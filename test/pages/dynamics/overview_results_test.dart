@@ -4,10 +4,17 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pili_aurora_next/common/widgets/flutter/refresh_indicator.dart'
+    show refreshIndicator;
+import 'package:pili_aurora_next/features/app_shell/application/shell_badges.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamic_activity_item.dart';
+import 'package:pili_aurora_next/features/content_discovery/presentation/discovery_page_handle.dart';
+import 'package:pili_aurora_next/generated/bilibili/app/dynamic/v1.pb.dart'
+    show DynRedItem, DynRedReply;
 import 'package:pili_aurora_next/generated/bilibili/app/dynamic/v2.pb.dart'
     show LikeListReply, ModuleAuthor, RepostListRsp, DynamicItem, Extend;
 import 'package:pili_aurora_next/grpc/grpc_req.dart';
+import 'package:pili_aurora_next/grpc/url.dart';
 import 'package:pili_aurora_next/http/api.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
@@ -15,6 +22,7 @@ import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart'
 import 'package:pili_aurora_next/features/community/application/dynamic_activity.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/community/application/dynamics_authors.dart';
+import 'package:pili_aurora_next/pages/dynamics/view.dart';
 import 'package:pili_aurora_next/pages/dynamics/widgets/author_panel.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
@@ -141,6 +149,87 @@ void main() {
     );
     await tester.tap(find.text('菜单'));
     await settle(tester);
+  }
+
+  for (final pullToRefresh in [true, false]) {
+    final description = pullToRefresh ? '下拉刷新全部动态时清除角标' : '点击动态按钮刷新全部动态时清除角标';
+    testWidgets(description, (tester) async {
+      await GStorage.setting.put(SettingBoxKey.filterBlockedAuthors, false);
+      addTearDown(
+        () => GStorage.setting.delete(SettingBoxKey.filterBlockedAuthors),
+      );
+      final container = ProviderContainer.test();
+      final badges = container.listen(shellBadgesProvider, (_, _) {}).read();
+      final detach = badges.attach(hasDynamics: true, hasHome: false);
+      badges.start(onDynamics: false);
+      await until(tester, () => requests.length == 1);
+      expect(requests.single.options.uri.path, GrpcUrl.dynRed);
+      requests.single.reply.complete(
+        GrpcReq.compressProtobuf(
+          DynRedReply(dynRedItem: DynRedItem(count: Int64(6))).writeToBuffer(),
+        ),
+      );
+      await until(tester, () => badges.dynamicCount.value == 6);
+
+      late DiscoveryPageHandle dynamics;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: DynamicsPage(
+              register: (handle) {
+                dynamics = handle;
+                return () {};
+              },
+            ),
+          ),
+        ),
+      );
+      Future<void> finishRefresh(int previousRequests) async {
+        final feedRequests = requests.where(
+          (request) =>
+              request.options.path == Api.followUp ||
+              request.options.path == Api.followDynamic,
+        );
+        await until(tester, () => feedRequests.length >= previousRequests + 2);
+        final refresh = feedRequests.skip(previousRequests);
+        expect(
+          refresh.map((request) => request.options.path),
+          unorderedEquals([
+            Api.followUp,
+            Api.followDynamic,
+          ]),
+        );
+        for (final request in refresh) {
+          request.reply.complete(
+            request.options.path == Api.followUp
+                ? ups([], '')
+                : {
+                    'code': 0,
+                    'data': {'items': [], 'has_more': false},
+                  },
+          );
+        }
+        await settle(tester);
+      }
+
+      await finishRefresh(0);
+      expect(badges.dynamicCount.value, 6);
+      if (pullToRefresh) {
+        final indicator = tester.widget<refreshIndicator>(
+          find.byType(refreshIndicator),
+        );
+        indicator.onRefresh();
+      } else {
+        dynamics.toTopOrRefresh();
+      }
+      await finishRefresh(2);
+      final badgeCount = badges.dynamicCount.value;
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpWidget(const SizedBox());
+      detach();
+      expect(badgeCount, 0);
+    });
   }
 
   testWidgets('全部关注先读动态续页，再补资料，去重并保留本地已读', (tester) async {

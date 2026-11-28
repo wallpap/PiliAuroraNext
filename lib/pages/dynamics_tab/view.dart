@@ -59,7 +59,7 @@ class _DynamicsTabPageState extends ConsumerState<DynamicsTabPage>
     _unregister = widget.onRegister(
       DiscoveryPageHandle(
         () => _scroll,
-        () => controller.onRefresh(),
+        _refreshFeed,
       ),
     );
   }
@@ -71,10 +71,15 @@ class _DynamicsTabPageState extends ConsumerState<DynamicsTabPage>
     super.dispose();
   }
 
-  Future<void> onRefresh() {
+  Future<void> _refreshFeed() {
     widget.onRefreshFeed?.call();
-    return Future.wait([widget.onRefreshAuthors(), controller.onRefresh()]);
+    return controller.onRefresh();
   }
+
+  Future<void> _refresh() => Future.wait([
+    _refreshFeed(),
+    widget.onRefreshAuthors(),
+  ]);
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +89,7 @@ class _DynamicsTabPageState extends ConsumerState<DynamicsTabPage>
     final query = _query;
     final state = ref.watch(dynamicsFeedProvider(query));
     return refreshIndicator(
-      onRefresh: onRefresh,
+      onRefresh: _refresh,
       child: FeedPagination(
         prefetchExtent: () => _scroll.position.viewportDimension,
         controller: _scroll,
