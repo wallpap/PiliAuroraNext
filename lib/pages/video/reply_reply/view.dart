@@ -265,10 +265,12 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         _highlight = null;
         _pendingReply = null;
       }
-      final seed = _showSeed ? widget.firstFloor : null;
+      final seed = _showSeed && snapshot.loading is! Success
+          ? widget.firstFloor
+          : null;
       final root =
           snapshot.root ??
-          (seed != null && !comments.isAuthorBlocked(seed) ? seed : null);
+          (seed != null && !comments.isReplyBlocked(seed) ? seed : null);
       final controller = _nestedController ?? _scrollController;
       final rows = snapshot.loading.dataOrNull;
       if (rows != null) {

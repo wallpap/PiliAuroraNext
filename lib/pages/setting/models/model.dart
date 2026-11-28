@@ -331,13 +331,43 @@ SettingsModel getBanWordModel({
   required String title,
   required String key,
   ValueChanged<RegExp>? onChanged,
+  String description = '使用|隔开，如：尝试|测试',
+}) => _getFilterTextModel<RegExp>(
+  title: title,
+  key: key,
+  description: description,
+  parse: (value) => RegExp(value, caseSensitive: false),
+  valueOf: (pattern) => pattern.pattern,
+  onChanged: onChanged,
+);
+
+SettingsModel getLiteralKeywordModel({
+  required String title,
+  required String key,
+}) => _getFilterTextModel<String>(
+  title: title,
+  key: key,
+  description: '每行一个关键词，按原样匹配。留空停用。',
+  parse: (value) => value.trim(),
+  valueOf: (value) => value,
+);
+
+SettingsModel _getFilterTextModel<T>({
+  required String title,
+  required String key,
+  required String description,
+  required T Function(String) parse,
+  required String Function(T) valueOf,
+  ValueChanged<T>? onChanged,
 }) {
-  String banWord = SettingsValues.general.readOr(key, '');
   bool editing = false;
   return NormalModel(
     leading: const Icon(Icons.filter_alt_outlined),
     title: title,
-    getSubtitle: () => banWord.isEmpty ? '点击添加' : banWord,
+    getSubtitle: () {
+      final value = SettingsValues.general.readOr(key, '');
+      return value.isEmpty ? '点击添加' : value;
+    },
     onTap: (context, setState) async {
       if (editing) return;
       editing = true;
@@ -346,17 +376,16 @@ SettingsModel getBanWordModel({
         await showDialog<void>(
           context: context,
           barrierDismissible: false,
-          builder: (_) => SettingInputDialog<RegExp>(
+          builder: (_) => SettingInputDialog<T>(
             title: title,
-            initialValue: banWord,
-            description: '使用|隔开，如：尝试|测试',
-            parse: (value) => RegExp(value, caseSensitive: false),
+            initialValue: SettingsValues.general.readOr(key, ''),
+            description: description,
+            parse: parse,
             validationMessage: '请输入有效的正则表达式',
             isCurrent: () => edit.isCurrent,
-            save: (pattern) async {
-              await SettingsValues.general.save(key, pattern.pattern);
-              banWord = pattern.pattern;
-              edit.apply(() => onChanged?.call(pattern));
+            save: (value) async {
+              await SettingsValues.general.save(key, valueOf(value));
+              edit.apply(() => onChanged?.call(value));
               setState();
             },
           ),

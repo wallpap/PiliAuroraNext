@@ -44,10 +44,7 @@ void main() {
       );
   });
   setUp(() async {
-    await GStorage.setting.putAll({
-      SettingBoxKey.banWordForReply: 'blocked',
-      SettingBoxKey.antiGoodsReply: true,
-    });
+    await GStorage.setting.put(SettingBoxKey.antiGoodsReply, true);
   });
   tearDownAll(() => Request.dio.close(force: true));
 
@@ -60,10 +57,9 @@ void main() {
   )).dataOrNull!;
 
   test(
-    'top and ordinary replies filter keyword and goods child previews equally',
+    'top and ordinary replies filter goods child previews equally',
     () async {
       List<ReplyInfo> children() => [
-        reply(2, 'blocked'),
         reply(3, Constants.goodsUrlPrefix),
         reply(4, 'allowed'),
       ];
@@ -72,21 +68,22 @@ void main() {
         replies: [reply(5, 'allowed', children())],
       );
       final result = await query();
-      expect(result.upTop.replies.map((r) => r.id.toInt()), [4]);
-      expect(result.replies.single.replies.map((r) => r.id.toInt()), [4]);
+      expect(result.upTop.replies.map((reply) => reply.id.toInt()), [4]);
+      expect(result.replies.single.replies.map((reply) => reply.id.toInt()), [
+        4,
+      ]);
     },
   );
 
   test(
     'blocked top reply is removed and disabled filters preserve children',
     () async {
-      body = MainListReply(upTop: reply(1, 'blocked'));
+      body = MainListReply(upTop: reply(1, Constants.goodsUrlPrefix));
       expect((await query()).hasUpTop(), isFalse);
-      await GStorage.setting.putAll({
-        SettingBoxKey.banWordForReply: '',
-        SettingBoxKey.antiGoodsReply: false,
-      });
-      body = MainListReply(upTop: reply(1, 'allowed', [reply(2, 'blocked')]));
+      await GStorage.setting.put(SettingBoxKey.antiGoodsReply, false);
+      body = MainListReply(
+        upTop: reply(1, 'allowed', [reply(2, Constants.goodsUrlPrefix)]),
+      );
       expect((await query()).upTop.replies.single.id.toInt(), 2);
     },
   );

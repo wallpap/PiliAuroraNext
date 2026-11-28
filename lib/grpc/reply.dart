@@ -1,5 +1,4 @@
 import 'package:pili_aurora_next/common/constants.dart';
-import 'package:pili_aurora_next/features/community/data/content_filter_preferences.dart';
 import 'package:pili_aurora_next/generated/bilibili/main/community/reply/v1.pb.dart';
 import 'package:pili_aurora_next/generated/bilibili/pagination.pb.dart';
 import 'package:pili_aurora_next/grpc/grpc_req.dart';
@@ -7,6 +6,7 @@ import 'package:pili_aurora_next/grpc/url.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
+import 'package:pili_aurora_next/services/settings/stored_preferences.dart';
 import 'package:fixnum/fixnum.dart';
 
 abstract final class ReplyGrpc {
@@ -29,13 +29,6 @@ abstract final class ReplyGrpc {
                       url.extra.hasGoodsPrefetchedCache());
             })) ||
         reply.content.message.contains(Constants.goodsUrlPrefix);
-  }
-
-  static bool Function(ReplyInfo) _commentFilter() {
-    final (:keywords, :hideGoods) = ContentFilterPreferences.comments();
-    return (reply) =>
-        keywords?.hasMatch(reply.content.message) == true ||
-        (hideGoods && _hasGoods(reply));
   }
 
   static Future<LoadingState<MainListReply>> mainList({
@@ -63,22 +56,20 @@ abstract final class ReplyGrpc {
       kind: .query,
       account: account ?? Accounts.main,
     );
-    if (res case Success(:final response)) {
-      final needRemoveGrpc = _commentFilter();
-      // keyword filter
+    if (res case Success(:final response) when Pref.antiGoodsReply) {
       if (response.hasUpTop()) {
-        if (needRemoveGrpc(response.upTop)) {
+        if (_hasGoods(response.upTop)) {
           response.clearUpTop();
         } else {
-          response.upTop.replies.removeWhere(needRemoveGrpc);
+          response.upTop.replies.removeWhere(_hasGoods);
         }
       }
 
       if (response.replies.isNotEmpty) {
         response.replies.removeWhere((item) {
-          final hasMatch = needRemoveGrpc(item);
+          final hasMatch = _hasGoods(item);
           if (!hasMatch && item.replies.isNotEmpty) {
-            item.replies.removeWhere(needRemoveGrpc);
+            item.replies.removeWhere(_hasGoods);
           }
           return hasMatch;
         });
@@ -111,7 +102,10 @@ abstract final class ReplyGrpc {
       kind: .query,
       account: account ?? Accounts.main,
     );
-    return res..dataOrNull?.root.replies.removeWhere(_commentFilter());
+    if (Pref.antiGoodsReply) {
+      res.dataOrNull?.root.replies.removeWhere(_hasGoods);
+    }
+    return res;
   }
 
   static Future<LoadingState<DialogListReply>> dialogList({
@@ -135,7 +129,8 @@ abstract final class ReplyGrpc {
       kind: .query,
       account: account ?? Accounts.main,
     );
-    return res..dataOrNull?.replies.removeWhere(_commentFilter());
+    if (Pref.antiGoodsReply) res.dataOrNull?.replies.removeWhere(_hasGoods);
+    return res;
   }
 
   static Future<LoadingState<SearchItemReply>> searchItem({

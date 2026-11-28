@@ -69,6 +69,39 @@ void main() {
     expect(Pref.minimumReplyUserLevel, 0);
   });
 
+  testWidgets('评论规则按字段和匹配方式保存，并载入原有内容正则', (tester) async {
+    await settings.put(SettingBoxKey.banWordForReply, '原有|规则');
+    final contentFilter = contentSettings.whereType<SettingsGroup>().firstWhere(
+      (group) => group.title == '内容过滤',
+    );
+    final rules = contentFilter.children.whereType<SettingsGroup>().single;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: rules.widget)));
+    await tester.tap(find.text('评论屏蔽规则'));
+    await tester.pumpAndSettle();
+    expect(find.text('原有|规则'), findsOneWidget);
+
+    final field = find.byType(TextFormField);
+    await tester.tap(find.text('评论用户名关键词'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '测试.+\n[广告');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(settings.get(SettingBoxKey.commentUsernameKeywords), '测试.+\n[广告');
+
+    await tester.tap(find.text('评论用户名正则'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '[');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('请输入有效的正则表达式'), findsOneWidget);
+    expect(settings.get(SettingBoxKey.commentUsernamePattern), isNull);
+    await tester.enterText(field, r'^测试[0-9]+$');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(settings.get(SettingBoxKey.commentUsernamePattern), r'^测试[0-9]+$');
+    expect(settings.get(SettingBoxKey.banWordForReply), '原有|规则');
+  });
+
   test('损坏或越界的评论等级设置回退为关闭', () async {
     for (final value in [-1, 7, '4', null]) {
       await settings.put(SettingBoxKey.minimumReplyUserLevel, value);

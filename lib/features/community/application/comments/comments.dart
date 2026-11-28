@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pili_aurora_next/features/community/application/comment_filter_settings.dart';
 import 'package:pili_aurora_next/features/community/data/comments/comments_repository.dart';
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
 import 'package:pili_aurora_next/features/community/domain/comment_filter.dart';
@@ -55,8 +56,9 @@ class CommentsState {
 }
 
 class _Owner {
-  _Owner(this.account);
+  _Owner(this.account) : rules = CommentFilterSettings.readRules();
   final Account account;
+  final CommentFilterRules rules;
   Int64? cursor;
   String? offset;
   bool disposed = false;
@@ -112,16 +114,17 @@ class Comments extends Notifier<CommentsState> {
 
   Account get accountIdentity => _owner.account;
 
-  bool isAuthorBlocked(CommentReply reply) =>
-      _owner.account.isLogin &&
-      BlockedAuthors.contains(reply.authorMid.toInt());
+  bool isReplyBlocked(CommentReply reply) =>
+      (_owner.account.isLogin &&
+          BlockedAuthors.contains(reply.authorMid.toInt())) ||
+      _owner.rules.matches(reply);
 
   CommentReply? _filterRoot(
     CommentReply? root,
     bool Function(CommentReply) isBlocked,
   ) {
     if (root == null || isBlocked(root)) return null;
-    final replies = filterRepliesByAuthor(root.replies, isBlocked);
+    final replies = filterReplies(root.replies, isBlocked);
     return identical(replies, root.replies)
         ? root
         : root.copy(replies: replies);
@@ -131,9 +134,7 @@ class Comments extends Notifier<CommentsState> {
     final before = state;
     final rows = before.loading.dataOrNull;
     bool isBlocked(CommentReply reply) => reply.authorMid.toInt() == mid;
-    final filtered = rows == null
-        ? null
-        : filterRepliesByAuthor(rows, isBlocked);
+    final filtered = rows == null ? null : filterReplies(rows, isBlocked);
     final root = _filterRoot(before.root, isBlocked);
     final hidesSeed = before.root == null && query.thread?.seedAuthor == mid;
     if (!hidesSeed &&
@@ -165,12 +166,17 @@ class Comments extends Notifier<CommentsState> {
     _owner.disposed = true;
     final owner = _owner = _Owner(_owner.account);
     final previous = state;
+    final rows = previous.loading.dataOrNull;
     state = CommentsState(
       source: owner,
-      loading: clear ? LoadingState.loading() : previous.loading,
+      loading: clear
+          ? LoadingState.loading()
+          : rows == null
+          ? previous.loading
+          : Success(List.unmodifiable(filterReplies(rows, isReplyBlocked))),
       sort: _sort,
       count: previous.count,
-      root: previous.root,
+      root: _filterRoot(previous.root, isReplyBlocked),
       subject: clear ? null : previous.subject,
       vote: clear ? null : previous.vote,
     );
@@ -280,7 +286,7 @@ class Comments extends Notifier<CommentsState> {
             minLevel,
             upMid == Int64.ZERO ? subject?.upMid : upMid,
           );
-          final visible = filterRepliesByAuthor(rows, isAuthorBlocked);
+          final visible = filterReplies(rows, isReplyBlocked);
           seen.addAll(visible.map((item) => item.id));
           items.addAll(visible);
           hasMore =
@@ -309,13 +315,13 @@ class Comments extends Notifier<CommentsState> {
       loading: replacing && !applied && error != null
           ? error
           : Success(
-              List.unmodifiable(filterRepliesByAuthor(items, isAuthorBlocked)),
+              List.unmodifiable(filterReplies(items, isReplyBlocked)),
             ),
       sort: sort,
       count: count,
       subject: subject,
       vote: vote,
-      root: _filterRoot(root, isAuthorBlocked),
+      root: _filterRoot(root, isReplyBlocked),
       hasMore: hasMore,
       pageError: !replacing || applied ? error : null,
     );
@@ -329,8 +335,8 @@ class Comments extends Notifier<CommentsState> {
 
   void published(CommentReply? item, {CommentReply? parent}) {
     if (!_current(_owner)) return;
-    if ((item != null && isAuthorBlocked(item)) ||
-        (parent != null && isAuthorBlocked(parent))) {
+    if ((item != null && isReplyBlocked(item)) ||
+        (parent != null && isReplyBlocked(parent))) {
       return;
     }
     final current = state.loading.dataOrNull;

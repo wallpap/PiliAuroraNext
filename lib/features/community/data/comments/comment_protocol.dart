@@ -25,7 +25,7 @@ CommentReply commentFromProtocol(wire.ReplyInfo reply) {
     like: reply.like,
     member: (
       mid: member.mid,
-      name: member.name,
+      name: member.name.isNotEmpty ? member.name : reply.memberV2.basic.name,
       face: member.face,
       level: member.level.toInt(),
       vipStatus: member.vipStatus.toInt(),

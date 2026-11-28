@@ -1,7 +1,47 @@
+import 'dart:convert';
+
 import 'package:fixnum/fixnum.dart';
+import 'package:pili_aurora_next/core/text/keyword_pattern.dart';
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
 
-List<CommentReply> filterRepliesByAuthor(
+final class CommentFilterRules {
+  CommentFilterRules({
+    required String usernameKeywords,
+    required String usernamePattern,
+    required String contentKeywords,
+    required String contentPattern,
+  }) : _usernameKeywords = _compileKeywords(usernameKeywords),
+       _usernamePattern = KeywordPattern().resolve(usernamePattern),
+       _contentKeywords = _compileKeywords(contentKeywords),
+       _contentPattern = KeywordPattern().resolve(contentPattern);
+
+  final RegExp? _usernameKeywords;
+  final RegExp? _usernamePattern;
+  final RegExp? _contentKeywords;
+  final RegExp? _contentPattern;
+
+  static RegExp? _compileKeywords(String input) {
+    final keywords = <String>{
+      for (final line in const LineSplitter().convert(input))
+        if (line.trim().isNotEmpty) RegExp.escape(line.trim()),
+    };
+    return keywords.isEmpty
+        ? null
+        : RegExp(keywords.join('|'), caseSensitive: false);
+  }
+
+  bool matches(CommentReply reply) {
+    final username = reply.member.name;
+    final message = reply.content.message;
+    return (username.isNotEmpty &&
+            (_usernameKeywords?.hasMatch(username) == true ||
+                _usernamePattern?.hasMatch(username) == true)) ||
+        _contentKeywords?.hasMatch(message) == true ||
+        _contentPattern?.hasMatch(message) == true;
+  }
+}
+
+List<CommentReply> filterReplies(
   List<CommentReply> replies,
   bool Function(CommentReply) isBlocked,
 ) {
@@ -12,7 +52,7 @@ List<CommentReply> filterRepliesByAuthor(
       filtered ??= replies.sublist(0, index);
       continue;
     }
-    final children = filterRepliesByAuthor(reply.replies, isBlocked);
+    final children = filterReplies(reply.replies, isBlocked);
     if (!identical(children, reply.replies)) {
       (filtered ??= replies.sublist(
         0,

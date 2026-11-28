@@ -260,9 +260,30 @@ List<SettingsModel> get contentSettings => [
         setKey: SettingBoxKey.showDynDispute,
         defaultVal: false,
       ),
-      getBanWordModel(
-        title: '评论关键词过滤',
-        key: SettingBoxKey.banWordForReply,
+      SettingsGroup(
+        title: '评论屏蔽规则',
+        subtitle: '按用户名或评论内容匹配，刷新评论区后生效',
+        leading: const Icon(Icons.filter_alt_outlined),
+        children: [
+          getLiteralKeywordModel(
+            title: '评论用户名关键词',
+            key: SettingBoxKey.commentUsernameKeywords,
+          ),
+          getBanWordModel(
+            title: '评论用户名正则',
+            key: SettingBoxKey.commentUsernamePattern,
+            description: r'匹配评论显示的用户名，例如 ^广告账号[0-9]+$。留空停用。',
+          ),
+          getLiteralKeywordModel(
+            title: '评论内容关键词',
+            key: SettingBoxKey.commentContentKeywords,
+          ),
+          getBanWordModel(
+            title: '评论内容正则',
+            key: SettingBoxKey.banWordForReply,
+            description: '匹配评论原文，例如 广告|推广。留空停用。',
+          ),
+        ],
       ),
       PopupModel(
         title: '最低评论用户等级',

@@ -47,6 +47,119 @@ void main() {
     Accounts.accountMode[AccountType.main.index] = account('old');
   });
 
+  test('用户名与内容规则覆盖置顶、预览、楼中楼和对话，游客也生效', () async {
+    Accounts.accountMode[AccountType.main.index] = AnonymousAccount();
+    await GStorage.setting.putAll({
+      SettingBoxKey.commentUsernameKeywords: '  Bot.+\r\n \r\n123 ',
+      SettingBoxKey.commentUsernamePattern: r'^(promo[0-9]+)?$',
+      SettingBoxKey.commentContentKeywords: 'A|B\n[广告]',
+      SettingBoxKey.banWordForReply: r'^legacy[0-9]+$',
+    });
+    ReplyInfo withName(int id, String name) => reply(id)..member.name = name;
+    ReplyInfo withMessage(int id, String message) =>
+        reply(id)..content = Content(message: message);
+    final fixture = CommentFixture()
+      ..responses.addAll([
+        Success(
+          MainListReply(
+            upTop: withName(1, 'BOT.+频道'),
+            replies: [
+              reply(
+                2,
+                children: [
+                  withMessage(3, '包含 a|b'),
+                  withName(4, 'bot频道')..mid = Int64(123),
+                  reply(5)
+                    ..clearMember()
+                    ..memberV2 = MemberV2(
+                      basic: MemberV2_Basic(name: 'PROMO42'),
+                    ),
+                  withMessage(6, 'a 或 b 是普通字母'),
+                ],
+              )..count = Int64(4),
+              withMessage(7, 'Legacy12'),
+            ],
+            subjectControl: SubjectControl(count: Int64(9)),
+            cursor: CursorReply(isEnd: true),
+          ),
+        ),
+        Success(
+          DetailListReply(
+            root: withName(1, 'bot.+频道')
+              ..count = Int64(2)
+              ..replies.addAll([withMessage(8, '[广告]'), reply(9)]),
+            cursor: CursorReply(isEnd: true),
+          ),
+        ),
+        Success(
+          DialogListReply(
+            replies: [withName(10, 'promo5'), reply(11)],
+            cursor: CursorReply(isEnd: true),
+          ),
+        ),
+      ]);
+    final container = commentContainer(fixture);
+    final main = commentsProvider(commentQuery());
+    final thread = commentsProvider(
+      commentQuery(
+        thread: (root: 1, reply: null, dialog: null, seedAuthor: null),
+      ),
+    );
+    final dialog = commentsProvider(
+      commentQuery(thread: (root: 1, reply: null, dialog: 1, seedAuthor: null)),
+    );
+    container
+      ..listen(main, (_, _) {})
+      ..listen(thread, (_, _) {})
+      ..listen(dialog, (_, _) {});
+    await flushComments();
+
+    final mainSnapshot = container.read(main);
+    final parent = mainSnapshot.loading.data.single;
+    expect(parent.id, Int64(2));
+    expect(parent.replies.map((reply) => reply.id.toInt()), [4, 6]);
+    expect(parent.count, Int64(4));
+    expect(mainSnapshot.count, 9);
+    final threadSnapshot = container.read(thread);
+    expect(threadSnapshot.root, isNull);
+    expect(threadSnapshot.loading.data.single.id, Int64(9));
+    expect(container.read(dialog).loading.data.single.id, Int64(11));
+
+    final controller = container.read(main.notifier);
+    expect(
+      controller.isReplyBlocked(commentFromProtocol(withName(12, 'promo9'))),
+      isTrue,
+    );
+    controller.published(commentFromProtocol(withMessage(13, '[广告]')));
+    expect(container.read(main), same(mainSnapshot));
+  });
+
+  test('刷新采用保存后的规则，损坏正则不影响关键词并可停用', () async {
+    MainListReply page() => MainListReply(
+      replies: [reply(1)..member.name = '测试用户', reply(2)],
+      cursor: CursorReply(isEnd: true),
+    );
+    final fixture = CommentFixture()
+      ..responses.addAll([Success(page()), Success(page()), Success(page())]);
+    final container = commentContainer(fixture);
+    final provider = commentsProvider(commentQuery());
+    container.listen(provider, (_, _) {});
+    final controller = container.read(provider.notifier);
+    await flushComments();
+    expect(container.read(provider).loading.data, hasLength(2));
+
+    await GStorage.setting.putAll({
+      SettingBoxKey.commentUsernameKeywords: '测试',
+      SettingBoxKey.commentUsernamePattern: '[',
+    });
+    await controller.refresh();
+    expect(container.read(provider).loading.data.single.id, Int64(2));
+
+    await GStorage.setting.put(SettingBoxKey.commentUsernameKeywords, '');
+    await controller.refresh();
+    expect(container.read(provider).loading.data, hasLength(2));
+  });
+
   test('确认拉黑后仅更新命中的评论，分页回包也不会恢复它们', () async {
     const blockedMid = 42;
     ReplyInfo blocked(int id) => reply(id)..mid = Int64(blockedMid);
