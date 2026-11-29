@@ -54,7 +54,8 @@ abstract final class PiliScheme {
       return null;
     }
     if (uri.scheme == 'bilibili' && !uri.hasPort) return uri;
-    return _isWebLink(uri) && (uri.host == b23_tv || _isBilibiliHost(uri.host))
+    return _isWebLink(uri) &&
+            (_shortLinkHosts.contains(uri.host) || _isBilibiliHost(uri.host))
         ? uri
         : null;
   }
@@ -603,6 +604,7 @@ abstract final class PiliScheme {
   }
 
   static const b23_tv = 'b23.tv';
+  static const _shortLinkHosts = {b23_tv, 'bili2233.cn'};
   static const bilibili = 'bilibili.com';
   static const bilibili_m = 'm.$bilibili';
   static const bilibili_t = 't.$bilibili';
@@ -663,13 +665,14 @@ abstract final class PiliScheme {
       }
     }
 
-    if (!_isWebLink(uri) || (!_isBilibiliHost(host) && host != b23_tv)) {
+    final isShortLink = _shortLinkHosts.contains(host);
+    if (!_isWebLink(uri) || (!_isBilibiliHost(host) && !isShortLink)) {
       launchURL();
       return false;
     }
 
     // redirect
-    if (host == b23_tv) {
+    if (isShortLink) {
       String? redirectUrl = await UrlUtils.parseRedirectUrl(uri.toString());
       // 已消费的旧链接不可再触发浏览器回退或覆盖用户的新导航。
       if (!current()) return true;

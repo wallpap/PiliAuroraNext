@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -11,6 +12,8 @@ import 'package:pili_aurora_next/router/app_scheme.dart';
 import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/router/navigation_request.dart';
 import 'package:pili_aurora_next/router/url_utils.dart';
+import 'package:pili_aurora_next/services/settings/storage.dart';
+import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import 'route_request_fixture.dart';
 
@@ -365,6 +368,39 @@ void main() {
       await fixture.finish(tester);
     });
   }
+
+  testWidgets('评论里的 bili2233.cn 短链优先进入视频页', (tester) async {
+    await fixture.mount(tester);
+    await GStorage.setting.put(SettingBoxKey.openInBrowser, true);
+    addTearDown(() => GStorage.setting.delete(SettingBoxKey.openInBrowser));
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final launchedUrls = <String>[];
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      if (call.method != 'launch') return false;
+      launchedUrls.add((call.arguments as Map)['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+
+    const link = 'https://bili2233.cn/s3d3z4S';
+    final operation = PageUtils.handleWebview(link);
+    await fixture.until(
+      tester,
+      () => requests.isNotEmpty || launchedUrls.isNotEmpty,
+    );
+    expect(launchedUrls, isEmpty);
+    expect(requests.single.options.method, 'HEAD');
+    expect(requests.single.options.uri, Uri.parse(link));
+    await fixture.complete(tester, operation, 0, '');
+    await fixture.until(tester, () => requests.length == 2);
+    await fixture.complete(tester, Future<void>.value(), 1, video(42));
+    expect(find.text('视频页面'), findsOneWidget);
+    expect(openedVideos.single['aid'], 123);
+    expect(openedVideos.single['cid'], 42);
+    expect(launchedUrls, isEmpty);
+    await fixture.finish(tester);
+  });
 
   testWidgets('分享卡片短链接解析后进入视频页', (tester) async {
     await fixture.mount(tester);

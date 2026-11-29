@@ -14,6 +14,7 @@ void main() {
         'https://www.bilibili.com/video/BV1K8sN6sEXW/?p=2',
       ),
       ('b23.tv/short', 'https://b23.tv/short'),
+      ('bili2233.cn/s3d3z4S', 'https://bili2233.cn/s3d3z4S'),
       ('//space.bilibili.com/42', 'https://space.bilibili.com/42'),
       ('bilibili://live/42', 'bilibili://live/42'),
     ]) {
@@ -31,6 +32,8 @@ void main() {
       'https://example-bilibili.com/video/av42',
       'https://example.org/?url=https://b23.tv/short',
       'https://b23.tv.example.org/short',
+      'https://bili2233.cn.example.org/short',
+      'https://sub.bili2233.cn/short',
       'https://example.org@www.bilibili.com/video/av42',
       'ftp://bilibili.com/video/av42',
       'bilibili:///video/42',
