@@ -12,7 +12,7 @@ class AppSelectField<T> extends StatefulWidget {
     required this.onSelected,
     this.enabled = true,
     this.width = AppMenuTheme.selectWidth,
-    this.menuWidth = AppMenuTheme.selectMenuWidth,
+    this.menuWidth = AppMenuTheme.selectMenuMaxWidth,
     this.maxMenuHeight = AppMenuTheme.selectMenuMaxHeight,
     this.tooltip,
     this.selectedWidget,
@@ -27,6 +27,8 @@ class AppSelectField<T> extends StatefulWidget {
   final ValueChanged<T> onSelected;
   final bool enabled;
   final double width;
+
+  /// 弹出菜单按选项内容调整宽度，此值是上限。
   final double menuWidth;
   final double maxMenuHeight;
   final String? tooltip;
@@ -69,13 +71,11 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
       crossAxisUnconstrained: false,
       style: AppMenuTheme.selectMenuStyle(
         colors,
-        width: widget.menuWidth,
+        minWidth: widget.width,
+        maxWidth: widget.menuWidth,
         maxHeight: widget.maxMenuHeight,
       ),
-      alignmentOffset: Offset(
-        widget.width - widget.menuWidth,
-        AppMenuTheme.menuPadding + 1,
-      ),
+      alignmentOffset: const Offset(0, AppMenuTheme.menuPadding + 1),
       onOpen: () {
         if (mounted) setState(() => _open = true);
       },

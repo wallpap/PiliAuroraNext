@@ -9,7 +9,7 @@ abstract final class AppMenuTheme {
   static const double itemHeight = 37;
   static const double selectItemSpacing = 3;
   static const double selectWidth = 128;
-  static const double selectMenuWidth = 252;
+  static const double selectMenuMaxWidth = 252;
   static const double selectMenuMaxHeight = 360;
 
   static Color surface(ColorScheme colors) => colors.surfaceContainerHigh;
@@ -75,13 +75,16 @@ abstract final class AppMenuTheme {
 
   static MenuStyle selectMenuStyle(
     ColorScheme colors, {
-    required double width,
+    required double minWidth,
+    required double maxWidth,
     required double maxHeight,
   }) {
     final style = menuThemeData(colors).style!;
     return style.copyWith(
-      minimumSize: WidgetStatePropertyAll<Size?>(Size(width, 0)),
-      maximumSize: WidgetStatePropertyAll<Size?>(Size(width, maxHeight)),
+      minimumSize: WidgetStatePropertyAll<Size?>(
+        Size(minWidth.clamp(0, maxWidth), 0),
+      ),
+      maximumSize: WidgetStatePropertyAll<Size?>(Size(maxWidth, maxHeight)),
     );
   }
 }
