@@ -10,7 +10,7 @@ class SelectDialog<T> extends StatelessWidget {
   final T? value;
   final String title;
   final List<(T, String)> values;
-  final Widget Function(BuildContext, int)? subtitleBuilder;
+  final Widget? Function(BuildContext, int)? subtitleBuilder;
   final bool toggleable;
 
   const SelectDialog({

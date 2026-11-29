@@ -93,7 +93,7 @@ Windows 的 [`InactivePaintCleanup`](../../lib/common/widgets/inactive_paint_cle
 
 ## 通用菜单与选择字段
 
-设置项优先使用 `lib/common/widgets/app_select_field.dart`，主题来自 `app_menu_theme.dart`，统一当前值、选中勾和长列表滚动。全局 popup/menu theme 统一菜单表面；内部选项用 `AppPopupMenuItem` 保证悬停圆角及裁剪，普通 `PopupMenuItem` 只继承外层主题。回归在 `test/common/widgets/app_select_field_test.dart`。
+设置项优先使用 `lib/common/widgets/app_select_field.dart`。字段显示当前值，菜单只列出选项，用勾标记当前项。全局 popup/menu theme 统一菜单表面。`AppPopupMenuItem` 提供悬停圆角及裁剪，普通 `PopupMenuItem` 只继承外层主题。回归在 `test/common/widgets/app_select_field_test.dart`。
 
 ## 空降助手
 

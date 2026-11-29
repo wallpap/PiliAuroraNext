@@ -5,7 +5,7 @@ import 'package:pili_aurora_next/common/widgets/app_select_field.dart';
 
 void main() {
   testWidgets(
-    'wraps the popup title, current value and options on narrow screens',
+    'wraps popup options without repeating the title or current value',
     (
       tester,
     ) async {
@@ -40,8 +40,14 @@ void main() {
       await tester.tap(find.byType(TextButton));
       await tester.pumpAndSettle();
 
-      for (final label in [title, '当前 $selected', option]) {
-        final text = find.text(label);
+      expect(find.text(title), findsNothing);
+      expect(find.text('当前 $selected'), findsNothing);
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      for (final label in [selected, option]) {
+        final text = find.descendant(
+          of: find.byType(MenuItemButton),
+          matching: find.text(label),
+        );
         final paragraph = tester.renderObject<RenderParagraph>(text);
         final first = paragraph.getBoxesForSelection(
           const TextSelection(baseOffset: 0, extentOffset: 1),
@@ -103,7 +109,6 @@ void main() {
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
 
-    expect(find.text('画质'), findsOneWidget);
     expect(find.text('8K 超清'), findsOneWidget);
     final selectedItem = find.ancestor(
       of: find.text(value).last,

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/app_menu_theme.dart';
 
-/// 设置页统一使用的选择字段，菜单支持当前值标题、选中勾和长列表滚动。
+/// 带选中勾和滚动菜单的选择字段。
 class AppSelectField<T> extends StatefulWidget {
   const AppSelectField({
     super.key,
@@ -83,7 +83,6 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
         if (mounted) setState(() => _open = false);
       },
       menuChildren: [
-        _buildHeader(colors),
         for (var index = 0; index < widget.options.length; index++) ...[
           if (index > 0) const SizedBox(height: AppMenuTheme.selectItemSpacing),
           _buildOption(
@@ -144,25 +143,6 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildHeader(ColorScheme colors) {
-    final smallStyle = TextStyle(
-      fontSize: 10,
-      color: colors.onSurfaceVariant,
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 2,
-        children: [
-          Text(widget.label, style: smallStyle, softWrap: true),
-          Text('当前 ${widget.selectedLabel}', style: smallStyle, softWrap: true),
-        ],
-      ),
     );
   }
 

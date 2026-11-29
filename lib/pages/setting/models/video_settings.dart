@@ -511,7 +511,7 @@ Future<void> _showVideoSyncDialog(
   BuildContext context,
   VoidCallback setState,
 ) async {
-  const options = <(String, String, String)>[
+  const options = <(String, String, String?)>[
     ('audio', '跟随声音时钟', '适合普通显示器，优先让画面跟上声音'),
     ('display-resample', '匹配屏幕刷新率（推荐）', '平滑调整画面节奏，减少卡顿和音画偏差'),
     ('display-resample-vdrop', '匹配刷新率，必要时跳帧', '平时平滑播放，偏差过大时跳过一帧'),
@@ -520,7 +520,7 @@ Future<void> _showVideoSyncDialog(
     ('display-vdrop', '匹配刷新率，跳过画面', '偏差过大时跳过画面帧'),
     ('display-adrop', '匹配刷新率，调整声音', '偏差过大时微调声音节奏'),
     ('display-desync', '跟随屏幕刷新率', '优先匹配屏幕，不主动保持音画同步'),
-    ('desync', '不做同步', '不校正音画与屏幕刷新率的差异'),
+    ('desync', '不做同步', null),
   ];
   final res = await showDialog<String>(
     context: context,
@@ -528,7 +528,10 @@ Future<void> _showVideoSyncDialog(
       title: '视频同步',
       value: Pref.videoSync,
       values: options.map((option) => (option.$1, option.$2)).toList(),
-      subtitleBuilder: (context, index) => Text(options[index].$3),
+      subtitleBuilder: (context, index) {
+        final description = options[index].$3;
+        return description == null ? null : Text(description);
+      },
     ),
   );
   if (res != null) {

@@ -493,8 +493,10 @@ List<SettingsModel> get playEnhancementSettings => [
 NormalModel get danmakuFrameRateSetting => NormalModel(
   title: '弹幕帧率（实验性）',
   leading: const Icon(Icons.speed_outlined),
-  getSubtitle: () =>
-      '${Pref.danmakuFrameRate == 0 ? '跟随屏幕' : '目标 ${Pref.danmakuFrameRate} FPS'}；立即生效',
+  getSubtitle: () {
+    final target = Pref.danmakuFrameRate;
+    return target == 0 ? '跟随屏幕 · 立即生效' : '目标 $target FPS · 立即生效。屏幕刷新率可能更高';
+  },
   onTap: _showDanmakuFrameRateDialog,
 );
 
@@ -666,13 +668,10 @@ Future<void> _showDanmakuFrameRateDialog(
       value: Pref.danmakuFrameRate,
       values: const [
         (0, '跟随屏幕'),
-        (60, '60 FPS'),
-        (90, '90 FPS'),
-        (120, '120 FPS'),
+        (60, '目标 60 FPS'),
+        (90, '目标 90 FPS'),
+        (120, '目标 120 FPS'),
       ],
-      subtitleBuilder: (_, index) => Text(
-        index == 0 ? '沿用屏幕刷新节奏；立即生效' : '目标弹幕帧率；屏幕刷新率受视频时序与设备档位影响，可能更高；立即生效',
-      ),
     ),
   );
   if (result == null || result == Pref.danmakuFrameRate) return;
