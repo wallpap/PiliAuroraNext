@@ -2,6 +2,12 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.3.1 — 2026-11-29
+
+- 恢复播放顺序等选择菜单的自适应宽度。短选项随内容收窄，长选项在窄窗口里可换行。
+- 修复部分密码登录和短信验证流程中极验加载失败的问题。
+- 安全中心成功发送短信验证码后，按钮显示 60 秒倒计时，结束后可再次发送。
+
 ## 1.3.0 — 2026-11-29
 
 - Android 首页新增「扫一扫」，可用相机或相册识别哔哩哔哩分享二维码。应用内也能直接打开 `bili2233.cn` 视频短链。
