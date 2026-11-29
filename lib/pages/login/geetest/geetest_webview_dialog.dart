@@ -10,18 +10,36 @@ import 'package:pili_aurora_next/services/web_user_agent.dart';
 import 'package:pili_aurora_next/services/webview_environment.dart';
 
 class GeetestWebviewDialog extends StatefulWidget {
-  const GeetestWebviewDialog(this.gt, this.challenge, {super.key});
+  const GeetestWebviewDialog(
+    this.gt,
+    this.challenge, {
+    this.onUnknownSite,
+    this.source,
+    super.key,
+  });
 
   final String gt;
   final String challenge;
+  final VoidCallback? onUnknownSite;
+  final String? source;
 
   @override
   State<GeetestWebviewDialog> createState() => _GeetestWebviewDialogState();
 
-  static Future<Map<String, dynamic>?> geetest(String gt, String challenge) {
+  static Future<Map<String, dynamic>?> geetest(
+    String gt,
+    String challenge, {
+    VoidCallback? onUnknownSite,
+    String? source,
+  }) {
     return showDialog<Map<String, dynamic>>(
       context: Get.context!,
-      builder: (context) => GeetestWebviewDialog(gt, challenge),
+      builder: (context) => GeetestWebviewDialog(
+        gt,
+        challenge,
+        onUnknownSite: onUnknownSite,
+        source: source,
+      ),
     );
   }
 }
@@ -50,12 +68,13 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     _finish();
   }
 
-  void _finish([Map<String, dynamic>? data]) {
+  void _finish({Map<String, dynamic>? data, VoidCallback? beforeClose}) {
     if (!mounted || _finished || ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
     _finished = true;
     _timeout?.cancel();
+    beforeClose?.call();
     Navigator.of(context).pop(data);
   }
 
@@ -66,10 +85,26 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
   }) {
     if (!mounted || _finished || _failure != null) return;
     _timeout?.cancel();
+    final source = widget.source;
     logger
         .scoped('geetest')
-        .w('人机验证失败 ($stage${code == null ? '' : '/$code'})');
-    setState(() => _failure = message);
+        .w(
+          '人机验证失败 (${source == null ? '' : '$source/'}'
+          '$stage${code == null ? '' : '/$code'})',
+        );
+    final unknownSite =
+        (stage == 'registration' || stage == 'challenge') &&
+        (code == 'error_34' || code == '34');
+    final retry = widget.onUnknownSite;
+    if (unknownSite &&
+        retry != null &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      _finish(beforeClose: retry);
+      return;
+    }
+    setState(() {
+      _failure = unknownSite ? '当前人机验证不可用，请关闭后重试或使用扫码登录。' : message;
+    });
   }
 
   String _buildHtml() {
@@ -77,12 +112,16 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       'gt': widget.gt,
       'challenge': widget.challenge,
     }).replaceAll('<', r'\u003c');
-    // 由极验加载器按服务端配置选择验证组件与资源版本。
+    // 读取极验配置的原始状态，避免加载器将无效注册转成通用组件。
     return '''
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
 <body><script>
+const input = $captcha;
+const apiHosts = ['api.geetest.com', 'api.geevisit.com'];
+const staticHosts = ['static.geetest.com', 'static.geevisit.com'];
+
 function report(name, ...args) {
   const send = () => window.flutter_inappwebview.callHandler(name, ...args);
   if (window.flutter_inappwebview?.callHandler) {
@@ -97,41 +136,90 @@ function fail(stage, error) {
   report('error', stage, code == null ? null : String(code));
 }
 
-function initialize() {
+function initialize(config, host) {
   try {
-    initGeetest({
-      ...$captcha,
+    const captcha = Geetest({
+      ...config,
+      ...input,
       offline: false,
       new_captcha: true,
       product: 'bind',
       width: '100%',
       https: true,
-      api_server_v3: ['api.geetest.com', 'api.geevisit.com'],
-      onError: error => fail('sdk_init', error),
-    }, captcha => {
-      captcha.onError(error => fail('challenge', error));
-      captcha.onSuccess(() => report('success', captcha.getValidate()));
-      captcha.onClose(() => report('close'));
-      captcha.onReady(() => {
-        captcha.verify();
-        report('ready');
-      });
+      protocol: 'https://',
+      api_server: apiHosts.includes(config.api_server) ? config.api_server : host,
+    });
+    captcha.onError(error => fail('challenge', error));
+    captcha.onSuccess(() => report('success', captcha.getValidate()));
+    captcha.onClose(() => report('close'));
+    captcha.onReady(() => {
+      captcha.verify();
+      report('ready');
     });
   } catch (error) {
     fail('sdk_init', error);
   }
 }
 
-function loadSdk(host, onError) {
+function scriptFrom(url, onLoad, onError) {
   const script = document.createElement('script');
-  script.src = 'https://' + host + '/static/js/gt.0.5.0.js';
-  script.onload = initialize;
+  script.src = url;
+  script.onload = onLoad;
   script.onerror = onError;
   document.head.appendChild(script);
 }
 
-loadSdk('static.geetest.com', () =>
-  loadSdk('static.geevisit.com', () => fail('sdk_load')));
+function loadComponent(config, host, index = 0) {
+  const path = ['fullpage', 'slide'].includes(config.type) && config[config.type];
+  if (typeof path !== 'string' || !path.startsWith('/static/js/') ||
+      !path.endsWith('.js')) {
+    fail('registration');
+    return;
+  }
+  const url = new URL(path, 'https://' + staticHosts[index]);
+  if (!url.pathname.startsWith('/static/js/')) {
+    fail('registration');
+    return;
+  }
+  function retry() {
+    if (index + 1 < staticHosts.length) loadComponent(config, host, index + 1);
+    else fail('sdk_load');
+  }
+  scriptFrom(url.href, () => {
+    if (typeof Geetest === 'function') initialize(config, host);
+    else retry();
+  }, retry);
+}
+
+function getRegistration(index = 0, previousError) {
+  const host = apiHosts[index];
+  const callback = 'geetest_' + (Date.now() + index);
+  const url = new URL('https://' + host + '/gettype.php');
+  url.searchParams.set('gt', input.gt);
+  url.searchParams.set('callback', callback);
+  let received = false;
+  function retry(error) {
+    if (index + 1 < apiHosts.length) getRegistration(index + 1, error);
+    else fail('registration', error ?? previousError);
+  }
+  window[callback] = response => {
+    received = true;
+    if (response?.status === 'success' && response.data) {
+      loadComponent(response.data, host);
+    } else if (['error_34', '34'].includes(String(response?.error_code))) {
+      retry(response);
+    } else {
+      fail('registration', response);
+    }
+  };
+  function finished() {
+    delete window[callback];
+    if (!received) retry();
+  }
+  scriptFrom(url.href, finished, finished);
+}
+
+getRegistration();
 </script></body>
 </html>
 ''';
@@ -161,11 +249,13 @@ loadSdk('static.geetest.com', () =>
               when challenge.isNotEmpty &&
                   validate.isNotEmpty &&
                   seccode.isNotEmpty) {
-            _finish({
-              'geetest_challenge': challenge,
-              'geetest_validate': validate,
-              'geetest_seccode': seccode,
-            });
+            _finish(
+              data: {
+                'geetest_challenge': challenge,
+                'geetest_validate': validate,
+                'geetest_seccode': seccode,
+              },
+            );
             return;
           }
           _showFailure('invalid_result');
@@ -175,6 +265,7 @@ loadSdk('static.geetest.com', () =>
         handlerName: 'error',
         callback: (args) {
           final stage = switch (args.firstOrNull) {
+            'registration' => 'registration',
             'sdk_load' => 'sdk_load',
             'sdk_init' => 'sdk_init',
             _ => 'challenge',

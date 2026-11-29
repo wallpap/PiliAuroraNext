@@ -289,7 +289,8 @@ abstract final class LoginHttp {
   static Future<LoginResult> preCapture() async {
     final res = await Request().post(
       Api.preCapture,
-      options: Options(extra: {'noRetry': true}),
+      // 账号拦截器添加的 Cookie 和 App 标头会使安全中心签发 Web 极验不可用的注册。
+      options: Options(extra: {'account': const NoAccount(), 'noRetry': true}),
     );
 
     return LoginResult.fromResponse(

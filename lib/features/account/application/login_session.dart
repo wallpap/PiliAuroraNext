@@ -84,11 +84,10 @@ class LoginSession {
 
   Future<LoginResult> requestRiskSms({
     required Uri uri,
-    required String challenge,
     required CaptchaDataModel captcha,
   }) => LoginHttp.safeCenterSmsCode(
     tmpCode: uri.queryParameters['tmp_token']!,
-    geeChallenge: challenge,
+    geeChallenge: captcha.geetest?.challenge,
     geeSeccode: captcha.seccode,
     geeValidate: captcha.validate,
     recaptchaToken: captcha.token,

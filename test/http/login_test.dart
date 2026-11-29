@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pili_aurora_next/features/account/application/account.dart';
+import 'package:pili_aurora_next/features/account/data/account_manager/account_mgr.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/login.dart';
@@ -94,6 +96,28 @@ void main() {
     final result = await LoginHttp.sendSmsCode(cid: 86, tel: 'synthetic');
     expect(result.isSuccess, isTrue);
     expect(result.data['captcha_key'], 'synthetic');
+  });
+
+  test('安全中心申请极验注册时不发送账号 Cookie 和 App 标头', () async {
+    final manager = AccountManager();
+    Request.dio.interceptors.insert(0, manager);
+    addTearDown(() => Request.dio.interceptors.remove(manager));
+    body = {
+      'code': 0,
+      'data': {
+        'gee_gt': 'fixture-gt',
+        'gee_challenge': 'fixture-challenge',
+        'recaptcha_token': 'fixture-token',
+      },
+    };
+
+    final result = await LoginHttp.preCapture();
+
+    expect(result.isSuccess, isTrue);
+    expect(captured.headers.containsKey('cookie'), isFalse);
+    expect(captured.headers.containsKey('app-key'), isFalse);
+    expect(captured.extra['account'], isA<NoAccount>());
+    expect(captured.extra['noRetry'], isTrue);
   });
 
   test('轮询保留等待扫码的业务码，缺少身份信息不误判为登录成功', () async {

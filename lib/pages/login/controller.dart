@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:pili_aurora_next/common/dial_prefix.dart';
-import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/common/widgets/button/icon_button.dart';
 import 'package:pili_aurora_next/features/account/presentation/account_switch_dialog.dart';
 import 'package:pili_aurora_next/features/account/application/login_session.dart';
@@ -13,8 +12,11 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
+typedef _CaptchaRegistration = ({String gt, String challenge, String token});
+
 class LoginPageController {
   static const _session = LoginSession();
+  static const _smsCooldownSeconds = 60;
   final TextEditingController telTextController = TextEditingController();
   final TextEditingController usernameTextController = TextEditingController();
   final TextEditingController passwordTextController = TextEditingController();
@@ -27,7 +29,6 @@ class LoginPageController {
 
   late final TabController tabController;
 
-  late final CaptchaDataModel captchaData = CaptchaDataModel();
   final qrCodeLeftTime = ValueNotifier(180);
   final statusQRCode = ValueNotifier('');
 
@@ -175,11 +176,19 @@ class LoginPageController {
   Future<void> getCaptcha(
     String geeGt,
     String geeChallenge,
-    FutureOr<void> Function() onSuccess,
-  ) async {
-    final res = await GeetestWebviewDialog.geetest(geeGt, geeChallenge);
+    FutureOr<void> Function() onSuccess, {
+    required CaptchaDataModel target,
+    required String source,
+    VoidCallback? onUnknownSite,
+  }) async {
+    final res = await GeetestWebviewDialog.geetest(
+      geeGt,
+      geeChallenge,
+      onUnknownSite: onUnknownSite,
+      source: source,
+    );
     if (!isClosed && res != null) {
-      captchaData
+      target
         ..validate = res['geetest_validate']
         ..seccode = res['geetest_seccode']
         ..geetest = GeetestData(
@@ -232,10 +241,26 @@ class LoginPageController {
       SmartDialog.showToast('用户名或密码不能为空');
       return;
     }
+    await _submitPassword(
+      username,
+      password,
+      isCurrent,
+      captcha: CaptchaDataModel(),
+      canRefreshRegistration: true,
+    );
+  }
+
+  Future<void> _submitPassword(
+    String username,
+    String password,
+    bool Function() isCurrent, {
+    required CaptchaDataModel captcha,
+    bool canRefreshRegistration = false,
+  }) async {
     final res = await _session.submitPassword(
       username: username,
       password: password,
-      captcha: captchaData,
+      captcha: captcha,
       isCurrent: isCurrent,
     );
     if (!isCurrent() || res == null) return;
@@ -279,6 +304,58 @@ class LoginPageController {
 
         TextEditingController textFieldController = TextEditingController();
         String captchaKey = '';
+        var sending = false;
+        var cooldownSeconds = 0;
+        Timer? cooldownTimer;
+
+        Future<void> sendRiskSms(
+          StateSetter updateButton,
+          bool Function() isDialogCurrent,
+        ) async {
+          if (sending || cooldownSeconds > 0 || !isDialogCurrent()) return;
+          updateButton(() => sending = true);
+          try {
+            await _verifySmsCaptcha(
+              null,
+              isDialogCurrent,
+              (proof) async {
+                final result = await _session.requestRiskSms(
+                  uri: currentUri,
+                  captcha: proof,
+                );
+                if (!isDialogCurrent()) return;
+                if (!result.isSuccess) {
+                  SmartDialog.showToast('发送短信验证码失败\n${result.message}');
+                  return;
+                }
+                captchaKey = result.data['captcha_key'];
+                updateButton(() => cooldownSeconds = _smsCooldownSeconds);
+                cooldownTimer = Timer.periodic(const Duration(seconds: 1), (
+                  timer,
+                ) {
+                  if (!isDialogCurrent()) {
+                    timer.cancel();
+                    return;
+                  }
+                  final remaining = _smsCooldownSeconds - timer.tick;
+                  if (remaining <= 0) timer.cancel();
+                  updateButton(
+                    () => cooldownSeconds = remaining > 0 ? remaining : 0,
+                  );
+                });
+                SmartDialog.showToast('短信验证码已发送，请查收');
+              },
+              source: 'risk_sms',
+            );
+          } catch (_) {
+            if (isDialogCurrent()) {
+              SmartDialog.showToast('发送短信验证码失败，请重试');
+            }
+          } finally {
+            if (isDialogCurrent()) updateButton(() => sending = false);
+          }
+        }
+
         showDialog(
           context: Get.context!,
           builder: (context) => AlertDialog(
@@ -326,53 +403,21 @@ class LoginPageController {
               ],
             ),
             actions: <Widget>[
-              TextButton(
-                child: const Text("发送验证码"),
-                onPressed: () async {
-                  final preCaptureRes = await _session.requestCaptcha();
-                  if (!isCurrent() || !context.mounted) return;
-                  if (!preCaptureRes.isSuccess) {
-                    SmartDialog.showToast(
-                      "获取验证码失败，请尝试其它登录方式\n"
-                      "(${preCaptureRes.code}) ${preCaptureRes.message}",
-                    );
-                    return;
-                  }
-                  String geeGt = preCaptureRes.data['gee_gt'];
-                  String geeChallenge = preCaptureRes.data['gee_challenge'];
-                  captchaData.token = preCaptureRes.data['recaptcha_token'];
-                  if (!isGeeArgumentValid(geeGt, geeChallenge)) {
-                    SmartDialog.showToast(
-                      "获取极验参数为空，请尝试其它登录方式\n"
-                      "(${preCaptureRes.code}) ${preCaptureRes.message}",
-                    );
-                    return;
-                  }
-
-                  getCaptcha(
-                    geeGt,
-                    geeChallenge,
-                    () async {
-                      if (!isCurrent() || !context.mounted) return;
-                      final safeCenterSendSmsCodeRes = await _session
-                          .requestRiskSms(
-                            uri: currentUri,
-                            challenge: geeChallenge,
-                            captcha: captchaData,
-                          );
-                      if (!isCurrent() || !context.mounted) return;
-                      if (!safeCenterSendSmsCodeRes.isSuccess) {
-                        SmartDialog.showToast(
-                          "发送短信验证码失败，请尝试其它登录方式\n"
-                          "(${safeCenterSendSmsCodeRes.code}) ${safeCenterSendSmsCodeRes.message}",
-                        );
-                        return;
-                      }
-                      SmartDialog.showToast("短信验证码已发送，请查收");
-                      captchaKey = safeCenterSendSmsCodeRes.data['captcha_key'];
-                    },
-                  );
-                },
+              StatefulBuilder(
+                builder: (buttonContext, updateButton) => TextButton(
+                  onPressed: sending || cooldownSeconds > 0
+                      ? null
+                      : () => sendRiskSms(
+                          updateButton,
+                          () =>
+                              isCurrent() &&
+                              buttonContext.mounted &&
+                              ModalRoute.of(buttonContext)?.isActive == true,
+                        ),
+                  child: Text(
+                    cooldownSeconds > 0 ? '等待$cooldownSeconds秒' : '发送验证码',
+                  ),
+                ),
               ),
               TextButton(
                 onPressed: Get.back,
@@ -438,7 +483,10 @@ class LoginPageController {
               ),
             ],
           ),
-        ).whenComplete(textFieldController.dispose);
+        ).whenComplete(() {
+          cooldownTimer?.cancel();
+          textFieldController.dispose();
+        });
 
         return;
       }
@@ -458,20 +506,45 @@ class LoginPageController {
           // login success
           break;
         case -105:
-          final captureUrl = res.data['url'];
-          final captureUri = captureUrl is String
-              ? Uri.tryParse(captureUrl)
-              : null;
-          captchaData.token = captureUri?.queryParameters['recaptcha_token'];
-          final geeGt = captureUri?.queryParameters['gee_gt'];
-          final geeChallenge = captureUri?.queryParameters['gee_challenge'];
-          if (!isGeeArgumentValid(geeGt, geeChallenge)) {
+          if (captcha.validate != null) {
+            SmartDialog.showToast('人机验证未通过，请重新登录');
+            return;
+          }
+          final registration = _registrationFromUrl(res.data['url']);
+          if (registration == null) {
             SmartDialog.showToast('验证信息不完整，请重试或使用其他登录方式');
             return;
           }
-          await getCaptcha(geeGt!, geeChallenge!, () async {
-            if (isCurrent()) await loginByPassword();
-          });
+          var unknownSite = false;
+          final proof = CaptchaDataModel(token: registration.token);
+          await getCaptcha(
+            registration.gt,
+            registration.challenge,
+            () async {
+              if (isCurrent()) {
+                await _submitPassword(
+                  username,
+                  password,
+                  isCurrent,
+                  captcha: proof,
+                );
+              }
+            },
+            target: proof,
+            source: canRefreshRegistration ? 'password' : 'password_refresh',
+            onUnknownSite: canRefreshRegistration
+                ? () => unknownSite = true
+                : null,
+          );
+          if (unknownSite && isCurrent()) {
+            // 密码登录的令牌由密码接口签发，安全中心的令牌用于短信。
+            await _submitPassword(
+              username,
+              password,
+              isCurrent,
+              captcha: CaptchaDataModel(),
+            );
+          }
           break;
         default:
           SmartDialog.showToast(res.message);
@@ -555,8 +628,9 @@ class LoginPageController {
   Future<void> _sendSmsCode(
     String tel,
     Object country,
-    bool Function() isCurrent,
-  ) async {
+    bool Function() isCurrent, {
+    CaptchaDataModel? captcha,
+  }) async {
     if (!isCurrent()) return;
     if (tel.isEmpty) {
       SmartDialog.showToast('手机号不能为空');
@@ -565,20 +639,20 @@ class LoginPageController {
     final res = await _session.requestSms(
       tel: tel,
       cid: country,
-      captcha: captchaData,
+      captcha: captcha ?? CaptchaDataModel(),
     );
     if (!isCurrent()) return;
     if (res.isSuccess) {
       SmartDialog.showToast('发送成功');
       smsSendTimestamp = DateTime.now().millisecondsSinceEpoch;
-      smsSendCooldown.value = 60;
+      smsSendCooldown.value = _smsCooldownSeconds;
       captchaKey = res.data['captcha_key'];
       _smsRecipient = (tel: tel, country: country);
       smsSendCooldownTimer?.cancel();
       smsSendCooldownTimer = Timer.periodic(const Duration(seconds: 1), (
         timer,
       ) {
-        smsSendCooldown.value = 60 - timer.tick;
+        smsSendCooldown.value = _smsCooldownSeconds - timer.tick;
         if (smsSendCooldown.value <= 0) {
           timer.cancel();
           smsSendCooldown.value = 0;
@@ -589,42 +663,16 @@ class LoginPageController {
       switch (res.code) {
         case 0:
         case -105:
-          String? captureUrl = res.data['recaptcha_url'];
-          String? geeGt;
-          String? geeChallenge;
-          if (captureUrl != null && captureUrl.isNotEmpty) {
-            Uri captureUri = Uri.parse(captureUrl);
-            captchaData.token = captureUri.queryParameters['recaptcha_token'];
-            geeGt = captureUri.queryParameters['gee_gt'];
-            geeChallenge = captureUri.queryParameters['gee_challenge'];
-          }
-
-          if (!isGeeArgumentValid(geeGt, geeChallenge)) {
-            logger.w(
-              '验证信息错误：${res.message}，尝试另一个验证码接口',
-            );
-            final preCaptureRes = await _session.requestCaptcha();
-            if (!isCurrent()) return;
-            if (!preCaptureRes.isSuccess) {
-              SmartDialog.showToast(
-                "获取验证码失败，请尝试其它登录方式\n"
-                "(${preCaptureRes.code}) ${preCaptureRes.message}",
-              );
-              return;
-            }
-            geeGt = preCaptureRes.data['gee_gt'];
-            geeChallenge = preCaptureRes.data['gee_challenge'];
-            captchaData.token = preCaptureRes.data['recaptcha_token'];
-          }
-
-          if (!isGeeArgumentValid(geeGt, geeChallenge)) {
-            SmartDialog.showToast("获取验证码失败，请尝试其它登录方式\n");
+          if (captcha != null) {
+            SmartDialog.showToast('人机验证未通过，请重新获取短信验证码');
             return;
           }
-
-          await getCaptcha(geeGt!, geeChallenge!, () {
-            return _sendSmsCode(tel, country, isCurrent);
-          });
+          await _verifySmsCaptcha(
+            res.data['recaptcha_url'],
+            isCurrent,
+            (proof) => _sendSmsCode(tel, country, isCurrent, captcha: proof),
+            source: 'sms',
+          );
           break;
         default:
           SmartDialog.showToast(res.message);
@@ -633,10 +681,68 @@ class LoginPageController {
     }
   }
 
-  bool isGeeArgumentValid(String? geeGt, String? geeChallenge) {
-    return geeGt?.isNotEmpty == true &&
-        geeChallenge?.isNotEmpty == true &&
-        captchaData.token?.isNotEmpty == true;
+  Future<void> _verifySmsCaptcha(
+    Object? url,
+    bool Function() isCurrent,
+    Future<void> Function(CaptchaDataModel) onVerified, {
+    required String source,
+  }) async {
+    Future<bool> open(
+      _CaptchaRegistration registration, {
+      required bool canRefresh,
+    }) async {
+      var unknownSite = false;
+      final proof = CaptchaDataModel(token: registration.token);
+      await getCaptcha(
+        registration.gt,
+        registration.challenge,
+        () async {
+          if (isCurrent()) await onVerified(proof);
+        },
+        target: proof,
+        source: canRefresh ? source : '${source}_refresh',
+        onUnknownSite: canRefresh ? () => unknownSite = true : null,
+      );
+      return unknownSite && isCurrent();
+    }
+
+    final initial =
+        _registrationFromUrl(url) ?? await _requestSmsRegistration(isCurrent);
+    if (initial == null || !await open(initial, canRefresh: true)) return;
+    final replacement = await _requestSmsRegistration(isCurrent);
+    if (replacement != null) await open(replacement, canRefresh: false);
+  }
+
+  Future<_CaptchaRegistration?> _requestSmsRegistration(
+    bool Function() isCurrent,
+  ) async {
+    final res = await _session.requestCaptcha();
+    if (!isCurrent()) return null;
+    if (!res.isSuccess) {
+      SmartDialog.showToast('获取人机验证失败，请重试\n${res.message}');
+      return null;
+    }
+    final registration = _registration(res.data);
+    if (registration == null) {
+      SmartDialog.showToast('人机验证信息不完整，请重试');
+    }
+    return registration;
+  }
+
+  _CaptchaRegistration? _registrationFromUrl(Object? url) =>
+      _registration(url is String ? Uri.tryParse(url)?.queryParameters : null);
+
+  _CaptchaRegistration? _registration(Map<String, Object?>? data) {
+    if (data
+        case {
+          'gee_gt': final String gt,
+          'gee_challenge': final String challenge,
+          'recaptcha_token': final String token,
+        }
+        when gt.isNotEmpty && challenge.isNotEmpty && token.isNotEmpty) {
+      return (gt: gt, challenge: challenge, token: token);
+    }
+    return null;
   }
 
   Future<void> setAccount(Map tokenInfo, List cookieInfo) async {

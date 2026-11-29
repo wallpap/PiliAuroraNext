@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pili_aurora_next/common/appearance/theme_builder.dart';
+import 'package:pili_aurora_next/http/api.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/pages/login/controller.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
+import 'package:pili_aurora_next/features/account/domain/login/model.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_http_adapter.dart';
@@ -60,21 +64,7 @@ void main() {
       ..smsSendTimestamp = DateTime.now().millisecondsSinceEpoch;
     final request = controller.loginBySmsCode();
     await _flush(tester);
-    adapter.json(0, {
-      'code': 0,
-      'data': {
-        'key': r'''-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsKp7BlzBqHjItsLoDk3O
-oTObb150+8f/ofV2B/ltmsbxIRDBBcq1vQPD9fCvh5+nhXG+v09RMBJHflAlDqxF
-6mH3dLYMcxLynahOHijj+LxYfiuymAaiX++UdV88mbFRDd5wkxNkz06525GjhvZt
-lWyViYnFj0J/x30OLupfYDZ/dPKL8TVy0ez36hyt/YZMviPtAMiXJYIIeOCsCmqa
-4DtX8qJ3JVE6XXfAS+DSYx9TxEylk3O+ctkjP2Pd2Q8uoCyGkeBL+89Aut5wkfB6
-NAj0muc73KLXjpD7vYYDsgbMp37hz9TdCn3TxrXB/n9yz8hgJga/t9u9qcSGsqj+
-SQIDAQAB
------END PUBLIC KEY-----
-''',
-      },
-    });
+    adapter.webKey(0);
     await _flush(tester);
     expect(adapter.pending, hasLength(2));
     controller.dispose();
@@ -88,6 +78,141 @@ SQIDAQAB
     await _flush(tester);
     await request;
     expect(controller.savedAccounts, 0);
+  });
+
+  testWidgets('密码登录从同一接口重新申请，重提时使用新令牌和验证结果', (tester) async {
+    await _mount(tester);
+    controller
+      ..usernameTextController.text = 'fixture'
+      ..passwordTextController.text = 'fixture'
+      ..unavailableCaptcha = 'first-gt';
+    final request = controller.loginByPassword();
+    await _flush(tester);
+    adapter.webKey(0);
+    await _flush(tester);
+    adapter.passwordChallenge(1, 'first');
+    await _flush(tester);
+
+    expect(adapter.requests[2].uri.toString(), Api.getWebKey);
+    adapter.webKey(2);
+    await _flush(tester);
+    expect(adapter.requests[3].uri.toString(), Api.loginByPwdApi);
+    expect(adapter.requests[3].data, isNot(contains('recaptcha_token')));
+    adapter.passwordChallenge(3, 'fresh');
+    await _flush(tester);
+    adapter.webKey(4);
+    await _flush(tester);
+    expect(
+      adapter.requests[5].data,
+      containsPair('recaptcha_token', 'fresh-token'),
+    );
+    expect(
+      adapter.requests[5].data,
+      containsPair('gee_challenge', 'verified-challenge'),
+    );
+
+    adapter.passwordChallenge(5, 'rejected');
+    await _flush(tester);
+    await request;
+    expect(adapter.requests, hasLength(6));
+    final dismissal = SmartDialog.dismiss(status: SmartStatus.allToast);
+    await tester.pumpAndSettle();
+    await dismissal;
+  });
+
+  testWidgets('安全中心短信刷新极验后提交新 challenge，发送成功后冷却', (tester) async {
+    addTearDown(Get.reset);
+    ThemeUtils.themeMode = ThemeMode.light;
+    ThemeUtils.lightTheme = ThemeData.light();
+    await tester.pumpWidget(
+      GetMaterialApp(
+        builder: FlutterSmartDialog.init(),
+        home: const SizedBox(),
+      ),
+    );
+    controller
+      ..usernameTextController.text = 'fixture'
+      ..passwordTextController.text = 'fixture'
+      ..unavailableCaptcha = 'first-gt';
+    final request = controller.loginByPassword();
+    await _flush(tester);
+    adapter.webKey(0);
+    await _flush(tester);
+    adapter.json(1, {
+      'code': 0,
+      'data': {
+        'status': 2,
+        'message': '需要验证手机号',
+        'url': 'https://passport.bilibili.com/?tmp_token=fixture&request_id=fixture&source=fixture',
+      },
+    });
+    await _flush(tester);
+    adapter.json(2, {
+      'code': 0,
+      'data': {
+        'account_info': {'tel_verify': true},
+      },
+    });
+    await _flush(tester);
+    await request;
+    await tester.pump(const Duration(milliseconds: 300));
+    final sendButton = find.widgetWithText(TextButton, '发送验证码');
+    await tester.tap(sendButton);
+    await _flush(tester);
+    expect(adapter.requests[3].uri.toString(), Api.preCapture);
+    adapter.smsRegistration(3, 'first');
+    await _flush(tester);
+    expect(adapter.requests[4].uri.toString(), Api.preCapture);
+    adapter.smsRegistration(4, 'fresh');
+    await _flush(tester);
+    expect(adapter.requests[5].uri.toString(), Api.safeCenterSmsCode);
+    expect(
+      adapter.requests[5].data,
+      containsPair('recaptcha_token', 'fresh-token'),
+    );
+    expect(
+      adapter.requests[5].data,
+      containsPair('gee_challenge', 'verified-challenge'),
+    );
+    expect(tester.widget<TextButton>(sendButton).onPressed, isNull);
+    adapter.json(5, {
+      'code': 0,
+      'data': {'captcha_key': 'fixture'},
+    });
+    await _flush(tester);
+
+    final coolingButton = find.widgetWithText(TextButton, '等待60秒');
+    expect(tester.widget<TextButton>(coolingButton).onPressed, isNull);
+    await tester.tap(coolingButton);
+    await tester.pump(const Duration(seconds: 59));
+    expect(find.text('等待1秒'), findsOneWidget);
+    expect(adapter.requests, hasLength(6));
+    await tester.pump(const Duration(seconds: 1));
+
+    await tester.tap(sendButton);
+    await _flush(tester);
+    expect(adapter.requests[6].uri.toString(), Api.preCapture);
+    adapter.smsRegistration(6, 'retry');
+    await _flush(tester);
+    expect(adapter.requests[7].uri.toString(), Api.safeCenterSmsCode);
+    adapter.json(7, {'code': -1, 'message': '模拟发送失败'});
+    await _flush(tester);
+    expect(tester.widget<TextButton>(sendButton).onPressed, isNotNull);
+
+    await tester.tap(sendButton);
+    await _flush(tester);
+    adapter.smsRegistration(8, 'success');
+    await _flush(tester);
+    adapter.json(9, {
+      'code': 0,
+      'data': {'captcha_key': 'retry-fixture'},
+    });
+    await _flush(tester);
+    expect(coolingButton, findsOneWidget);
+    Get.back<void>();
+    final dismissal = SmartDialog.dismiss(status: SmartStatus.allToast);
+    await tester.pumpAndSettle();
+    await dismissal;
   });
 
   testWidgets('获取短信验证码后修改号码不会沿用旧验证码', (tester) async {
@@ -307,6 +432,7 @@ Future<void> _mount(WidgetTester tester) => tester.pumpWidget(
 class _Controller extends LoginPageController {
   int savedAccounts = 0;
   Completer<void>? captcha;
+  String? unavailableCaptcha;
 
   @override
   Future<void> setAccount(Map tokenInfo, List cookieInfo) async {
@@ -317,14 +443,60 @@ class _Controller extends LoginPageController {
   Future<void> getCaptcha(
     String gt,
     String challenge,
-    FutureOr<void> Function() onSuccess,
-  ) async {
-    await captcha!.future;
+    FutureOr<void> Function() onSuccess, {
+    required CaptchaDataModel target,
+    required String source,
+    VoidCallback? onUnknownSite,
+  }) async {
+    if (gt == unavailableCaptcha) {
+      onUnknownSite?.call();
+      return;
+    }
+    if (captcha case final pending?) await pending.future;
+    target
+      ..geetest = GeetestData(gt: gt, challenge: 'verified-challenge')
+      ..seccode = 'verified-seccode'
+      ..validate = 'verified-result';
     await onSuccess();
   }
 }
 
 class _Adapter extends ControlledHttpAdapter {
+  void webKey(int index) => json(index, {
+    'code': 0,
+    'data': {
+      'hash': 'fixture',
+      'key': r'''-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsKp7BlzBqHjItsLoDk3O
+oTObb150+8f/ofV2B/ltmsbxIRDBBcq1vQPD9fCvh5+nhXG+v09RMBJHflAlDqxF
+6mH3dLYMcxLynahOHijj+LxYfiuymAaiX++UdV88mbFRDd5wkxNkz06525GjhvZt
+lWyViYnFj0J/x30OLupfYDZ/dPKL8TVy0ez36hyt/YZMviPtAMiXJYIIeOCsCmqa
+4DtX8qJ3JVE6XXfAS+DSYx9TxEylk3O+ctkjP2Pd2Q8uoCyGkeBL+89Aut5wkfB6
+NAj0muc73KLXjpD7vYYDsgbMp37hz9TdCn3TxrXB/n9yz8hgJga/t9u9qcSGsqj+
+SQIDAQAB
+-----END PUBLIC KEY-----
+''',
+    },
+  });
+
+  void passwordChallenge(int index, String name) => json(index, {
+    'code': -105,
+    'data': {
+      'url':
+          'https://passport.bilibili.com/?recaptcha_token=$name-token'
+          '&gee_gt=$name-gt&gee_challenge=$name-challenge',
+    },
+  });
+
+  void smsRegistration(int index, String name) => json(index, {
+    'code': 0,
+    'data': {
+      'recaptcha_token': '$name-token',
+      'gee_gt': '$name-gt',
+      'gee_challenge': '$name-challenge',
+    },
+  });
+
   void qr(int index, String code) => json(index, {
     'code': 0,
     'data': {'auth_code': code, 'url': 'https://example.test/$code'},
