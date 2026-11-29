@@ -66,6 +66,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
       controller: widget.controller ?? _menuController,
       consumeOutsideTap: widget.consumeOutsideTap,
       childFocusNode: _fieldFocusNode,
+      crossAxisUnconstrained: false,
       style: AppMenuTheme.selectMenuStyle(
         colors,
         width: widget.menuWidth,
@@ -83,12 +84,14 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
       },
       menuChildren: [
         _buildHeader(colors),
-        for (var index = 0; index < widget.options.length; index++)
+        for (var index = 0; index < widget.options.length; index++) ...[
+          if (index > 0) const SizedBox(height: AppMenuTheme.selectItemSpacing),
           _buildOption(
             colors,
             widget.options[index],
             autofocus: index == autofocusIndex,
           ),
+        ],
       ],
       builder: (context, controller, child) {
         return Tooltip(
@@ -151,18 +154,13 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 2,
         children: [
-          Expanded(child: Text(widget.label, style: smallStyle)),
-          Flexible(
-            child: Text(
-              '当前 ${widget.selectedLabel}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.end,
-              style: smallStyle,
-            ),
-          ),
+          Text(widget.label, style: smallStyle, softWrap: true),
+          Text('当前 ${widget.selectedLabel}', style: smallStyle, softWrap: true),
         ],
       ),
     );
@@ -187,13 +185,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
                 : null,
           ),
           const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              option.$2,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          Expanded(child: Text(option.$2, softWrap: true)),
         ],
       ),
     );
@@ -230,7 +222,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
         Size(0, AppMenuTheme.itemHeight),
       ),
       padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-        EdgeInsets.symmetric(horizontal: 9),
+        EdgeInsets.symmetric(horizontal: 9, vertical: 8),
       ),
       shape: WidgetStatePropertyAll<OutlinedBorder>(
         RoundedRectangleBorder(

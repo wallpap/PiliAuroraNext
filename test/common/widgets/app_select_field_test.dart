@@ -1,8 +1,64 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/app_select_field.dart';
 
 void main() {
+  testWidgets(
+    'wraps the popup title, current value and options on narrow screens',
+    (
+      tester,
+    ) async {
+      const title = 'SuperChat (醒目留言) 显示类型';
+      const selected = '有效时间内显示并保留完整的当前选择说明';
+      const option = '常驻显示并保留完整的选项说明';
+      const viewport = Size(220, 600);
+      await tester.binding.setSurfaceSize(viewport);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.6)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: AppSelectField<int>(
+                value: 0,
+                label: title,
+                selectedLabel: selected,
+                options: const [(0, selected), (1, option)],
+                onSelected: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byType(TextButton));
+      await tester.pumpAndSettle();
+
+      for (final label in [title, '当前 $selected', option]) {
+        final text = find.text(label);
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        final first = paragraph.getBoxesForSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 1),
+        );
+        final last = paragraph.getBoxesForSelection(
+          TextSelection(
+            baseOffset: label.length - 1,
+            extentOffset: label.length,
+          ),
+        );
+        expect(last, isNotEmpty, reason: label);
+        expect(last.single.top, greaterThan(first.single.top), reason: label);
+        expect(tester.getRect(text).right, lessThanOrEqualTo(viewport.width));
+      }
+    },
+  );
+
   testWidgets('opens the shared menu and selects from a long list', (
     tester,
   ) async {
@@ -49,6 +105,18 @@ void main() {
 
     expect(find.text('画质'), findsOneWidget);
     expect(find.text('8K 超清'), findsOneWidget);
+    final selectedItem = find.ancestor(
+      of: find.text(value).last,
+      matching: find.byType(MenuItemButton),
+    );
+    final nextItem = find.ancestor(
+      of: find.text('1080P'),
+      matching: find.byType(MenuItemButton),
+    );
+    expect(
+      tester.getRect(nextItem).top - tester.getRect(selectedItem).bottom,
+      greaterThan(0),
+    );
 
     await tester.ensureVisible(find.text('360P'));
     await tester.pumpAndSettle();

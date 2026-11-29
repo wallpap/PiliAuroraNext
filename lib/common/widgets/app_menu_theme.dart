@@ -7,6 +7,7 @@ abstract final class AppMenuTheme {
   // 内项圆角按外圆角收进一个 padding，保证两层弧线同心。
   static const double itemRadius = menuRadius - menuPadding;
   static const double itemHeight = 37;
+  static const double selectItemSpacing = 3;
   static const double selectWidth = 128;
   static const double selectMenuWidth = 252;
   static const double selectMenuMaxHeight = 360;
