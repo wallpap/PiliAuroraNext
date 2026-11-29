@@ -22,13 +22,11 @@ import 'package:pili_aurora_next/pages/video/controller.dart';
 import 'package:pili_aurora_next/pages/dynamics_repost/view.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/play_repeat.dart';
 import 'package:pili_aurora_next/services/service_locator.dart';
-import 'package:pili_aurora_next/platform/android/android_helper.dart';
 import 'package:pili_aurora_next/services/feedback/feed_back.dart';
 import 'package:pili_aurora_next/features/media_catalog/domain/video_id.dart';
 import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/platform/platform_info.dart';
 import 'package:pili_aurora_next/platform/sharing/share_actions.dart';
-import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -137,21 +135,19 @@ class PgcIntroController extends CommonIntroController {
           )
         : null;
 
-    String videoUrl =
-        '${HttpString.baseUrl}/bangumi/play/ep$epId${videoDetailCtr.playedTimePos(false)}';
+    final videoUrl = PlatformUtils.isMobile
+        ? '${HttpString.baseUrl}/bangumi/play/ep$epId${videoDetailCtr.playedTimeQuery}'
+        : null;
+    if (card == null && videoUrl == null && !isLogin) {
+      SmartDialog.showToast('暂无可用的分享方式');
+      return;
+    }
     showDialog(
       context: context,
       builder: (dialogContext) => SimpleDialog(
         clipBehavior: Clip.hardEdge,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          DialogOption(
-            child: const Text('复制链接', style: TextStyle(fontSize: 14)),
-            onPressed: () {
-              Get.back();
-              copyText(videoUrl);
-            },
-          ),
           if (card != null)
             DialogOption(
               child: const Text('生成分享卡片', style: TextStyle(fontSize: 14)),
@@ -162,14 +158,7 @@ class PgcIntroController extends CommonIntroController {
                 }
               },
             ),
-          DialogOption(
-            child: const Text('其它app打开', style: TextStyle(fontSize: 14)),
-            onPressed: () {
-              Get.back();
-              PiliAndroidHelper.openUrl(videoUrl);
-            },
-          ),
-          if (PlatformUtils.isMobile)
+          if (videoUrl != null)
             DialogOption(
               child: const Text('分享视频', style: TextStyle(fontSize: 14)),
               onPressed: () {

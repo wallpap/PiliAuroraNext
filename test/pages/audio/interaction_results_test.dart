@@ -2,9 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'dart:async';
 
-import 'package:flutter/services.dart';
-import 'package:pili_aurora_next/features/media_catalog/domain/video_id.dart';
-
 import 'package:dio/dio.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -16,6 +13,7 @@ import 'package:pili_aurora_next/grpc/grpc_req.dart';
 import 'package:pili_aurora_next/generated/bilibili/app/listener/v1.pb.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/pages/audio/controller.dart';
+import 'package:pili_aurora_next/pages/dynamics_repost/view.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
@@ -322,33 +320,21 @@ void main() {
     'share menu keeps one item snapshot while playback selection changes',
     (tester) async {
       await host(tester);
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied = (call.arguments as Map)['text'] as String;
-          }
-          return null;
-        },
+      controller.actionShareVideo(
+        tester.element(find.byKey(const ValueKey('body'))),
       );
-      try {
-        controller.actionShareVideo(
-          tester.element(find.byKey(const ValueKey('body'))),
-        );
-        await tester.pumpAndSettle();
-        controller
-          ..oid = Int64(2)
-          ..audioItem.value = track(2, type: 2);
-        await tester.tap(find.text('复制链接'));
-        await tester.pump();
-        expect(copied, contains(IdUtils.av2bv(1)));
-      } finally {
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
-        );
-      }
+      await tester.pumpAndSettle();
+      expect(find.text('复制链接'), findsNothing);
+      expect(find.text('其它app打开'), findsNothing);
+      expect(find.text('分享至消息'), findsOneWidget);
+      controller
+        ..oid = Int64(2)
+        ..audioItem.value = track(2, type: 2);
+      await tester.tap(find.text('分享至动态'));
+      await tester.pumpAndSettle();
+      final repost = tester.widget<RepostPanel>(find.byType(RepostPanel));
+      expect(repost.rid, 1);
+      expect(repost.dynType, 8);
     },
   );
   _check('account replacement blocks interaction with unrefreshed item state', (

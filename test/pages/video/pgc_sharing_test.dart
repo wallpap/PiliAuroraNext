@@ -26,7 +26,7 @@ import '../../support/memory_box.dart';
 
 class _VideoController extends GetxController implements VideoDetailController {
   @override
-  String playedTimePos(bool hasParams) => '?t=12.0';
+  String get playedTimeQuery => '?t=12.0';
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -124,6 +124,10 @@ void main() {
       );
       await tester.tap(find.text('打开分享'));
       await tester.pumpAndSettle();
+      expect(find.text('复制链接'), findsNothing);
+      expect(find.text('其它app打开'), findsNothing);
+      expect(find.byTooltip('精确分享'), findsNothing);
+      expect(find.text('分享至动态'), findsOneWidget);
       Accounts.accountMode[AccountType.main.index] = const NoAccount();
       await tester.tap(find.text('分享至消息'));
       await tester.pumpAndSettle();
@@ -212,44 +216,6 @@ void main() {
       skip: !PlatformUtils.isDesktop,
     );
   }
-
-  testWidgets('复制番剧链接包含播放进度', (tester) async {
-    String? copied;
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
-            if (call.method == 'Clipboard.setData') {
-              copied = call.arguments['text'] as String?;
-            }
-            return null;
-          });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-    );
-    final controller = _ShareController()
-      ..pgcItem = PgcInfoModel.fromJson({'title': '测试', 'type': 1})
-      ..epId = 123;
-    await tester.pumpWidget(
-      GetMaterialApp(
-        navigatorObservers: [FlutterSmartDialog.observer],
-        builder: FlutterSmartDialog.init(),
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => controller.actionShareVideo(context),
-              child: const Text('打开分享'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('打开分享'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('复制链接'));
-    await tester.pumpAndSettle();
-    expect(copied, 'https://www.bilibili.com/bangumi/play/ep123?t=12.0');
-    await tester.pump(const Duration(seconds: 3));
-  });
 
   for (final fromSection in [false, true]) {
     for (final idKey in ['ep_id', 'id']) {

@@ -221,10 +221,10 @@ class VideoDetailController with BlockMixin {
   int _routePlaybackGeneration = 0;
   Duration? defaultST;
   Duration? playedTime;
-  String playedTimePos(bool hasParams) {
+  String get playedTimeQuery {
     final pos = playedTime?.inMilliseconds;
     if (pos != null && pos > 0) {
-      return '${hasParams ? '&' : '?'}t=${pos / 1000}';
+      return '?t=${pos / 1000}';
     }
     return '';
   }

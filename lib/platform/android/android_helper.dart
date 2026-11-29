@@ -1,10 +1,7 @@
 import 'dart:convert';
-import 'dart:io' show Platform;
 import 'dart:ui';
 
 import 'package:pili_aurora_next/platform/android/bindings.g.dart';
-import 'package:pili_aurora_next/platform/device_actions.dart';
-import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/services/diagnostics/report_error.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -126,38 +123,6 @@ abstract final class PiliAndroidHelper {
       jUri.release();
       jLabel.release();
       jPath.release();
-    }
-  }
-
-  static Future<void> openUrl(
-    String url, {
-    String domain = '*.bilibili.com',
-  }) async {
-    JString? jDomain;
-    JString? jUrl;
-    try {
-      if (!Platform.isAndroid || DeviceUtils.sdkInt < 31) {
-        await PageUtils.launchURL(url);
-        return;
-      }
-      jDomain = domain.toJString();
-      if (AndroidHelper.isDomainVerified(jDomain)) {
-        jUrl = url.toJString();
-        final jStr = AndroidHelper.openUrl(jUrl);
-        if (jStr != null) {
-          // 原生返回值可能包含 Intent 与地址，不向用户交付异常正文。
-          jStr.release();
-          SmartDialog.showToast('无法打开链接，请检查可用的浏览器或应用');
-        }
-      } else {
-        await PageUtils.launchURL(url);
-      }
-    } catch (error, stack) {
-      logger.w('启动外部链接失败', error: error.runtimeType, stackTrace: stack);
-      SmartDialog.showToast('无法打开链接，请检查可用的浏览器或应用');
-    } finally {
-      jDomain?.release();
-      jUrl?.release();
     }
   }
 }

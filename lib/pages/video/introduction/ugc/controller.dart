@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:pili_aurora_next/common/widgets/button/icon_button.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/common/widgets/scroll_physics.dart'
     show ReloadMixin;
@@ -24,7 +23,6 @@ import 'package:pili_aurora_next/pages/dynamics_repost/view.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/play_repeat.dart';
 import 'package:pili_aurora_next/services/service_locator.dart';
 import 'package:pili_aurora_next/features/account/application/account_scope.dart';
-import 'package:pili_aurora_next/platform/android/android_helper.dart';
 import 'package:pili_aurora_next/platform/device_actions.dart';
 import 'package:pili_aurora_next/common/widgets/extensions/size_ext.dart';
 import 'package:pili_aurora_next/core/text/string_ext.dart';
@@ -36,7 +34,6 @@ import 'package:pili_aurora_next/features/following/presentation/follow_actions_
 import 'package:pili_aurora_next/platform/sharing/share_actions.dart';
 import 'package:pili_aurora_next/services/settings/display_preferences.dart';
 import 'package:pili_aurora_next/features/playback/application/video_preferences.dart';
-import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart' show Get, GetNavigation;
 import 'package:material_ui/material_ui.dart';
@@ -208,7 +205,6 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         : null;
     final partIndex = videoDetail.pages?.indexWhere((e) => e.cid == cid);
     final addIndex = partIndex != null && partIndex > 0;
-    final playedTimePos = videoDetailCtr.playedTimePos(addIndex);
     final videoUrl =
         '${HttpString.baseUrl}/video/$bvid/${addIndex ? '?p=${partIndex + 1}' : ''}';
     showDialog(
@@ -217,27 +213,6 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
         clipBehavior: Clip.hardEdge,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          ListTile(
-            dense: true,
-            title: const Text(
-              '复制链接',
-              style: TextStyle(fontSize: 14),
-            ),
-            onTap: () {
-              Get.back();
-              copyText(videoUrl);
-            },
-            trailing: playedTimePos.isNotEmpty
-                ? iconButton(
-                    tooltip: '精确分享',
-                    icon: const Icon(Icons.timer_outlined),
-                    onPressed: () {
-                      Get.back();
-                      copyText('$videoUrl$playedTimePos');
-                    },
-                  )
-                : null,
-          ),
           if (PlatformUtils.isDesktop || PlatformUtils.isMobile)
             ListTile(
               dense: true,
@@ -260,17 +235,6 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                 );
               },
             ),
-          ListTile(
-            dense: true,
-            title: const Text(
-              '其它app打开',
-              style: TextStyle(fontSize: 14),
-            ),
-            onTap: () {
-              Get.back();
-              PiliAndroidHelper.openUrl(videoUrl);
-            },
-          ),
           if (PlatformUtils.isMobile)
             ListTile(
               dense: true,

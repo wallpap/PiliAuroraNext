@@ -40,13 +40,11 @@ import 'package:pili_aurora_next/services/diagnostics/diagnostics.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/services/shutdown_timer_service.dart';
 import 'package:pili_aurora_next/features/account/application/account_scope.dart';
-import 'package:pili_aurora_next/platform/android/android_helper.dart';
 import 'package:pili_aurora_next/platform/network/connectivity.dart';
 import 'package:pili_aurora_next/features/media_catalog/domain/video_id.dart';
 import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/platform/platform_info.dart';
 import 'package:pili_aurora_next/platform/sharing/share_actions.dart';
-import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:fixnum/fixnum.dart' show Int64;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
@@ -967,9 +965,17 @@ class AudioController with AudioNormalizationMixin {
 
   void actionShareVideo(BuildContext context) {
     final item = audioItem.value?.info;
-    final target = item?.target.oid ?? oid;
-    final ugc = (item?.target.type ?? itemType) == 1;
     final accountOwner = AccountScope.capture();
+    if (!PlatformUtils.isMobile && !accountOwner.account.isLogin) {
+      SmartDialog.showToast('登录后可分享音频');
+      return;
+    }
+    if (item == null) {
+      SmartDialog.showToast('音频信息尚未加载，请重试');
+      return;
+    }
+    final target = item.target.oid;
+    final ugc = item.target.type == 1;
     bool current() =>
         context.mounted && !_audioClosed && accountOwner.isCurrent;
     final audioUrl = ugc
@@ -981,35 +987,17 @@ class AudioController with AudioNormalizationMixin {
         clipBehavior: Clip.hardEdge,
         contentPadding: const EdgeInsets.symmetric(vertical: 12),
         children: [
-          DialogOption(
-            child: const Text('复制链接', style: TextStyle(fontSize: 14)),
-            onPressed: () {
-              if (!current()) return;
-              Navigator.of(dialogContext).pop();
-              copyText(audioUrl);
-            },
-          ),
-          DialogOption(
-            child: const Text('其它app打开', style: TextStyle(fontSize: 14)),
-            onPressed: () {
-              if (!current()) return;
-              Navigator.of(dialogContext).pop();
-              PiliAndroidHelper.openUrl(audioUrl);
-            },
-          ),
           if (PlatformUtils.isMobile)
             DialogOption(
               child: const Text('分享视频', style: TextStyle(fontSize: 14)),
               onPressed: () {
                 if (!current()) return;
                 Navigator.of(dialogContext).pop();
-                if (item != null) {
-                  ShareUtils.shareText(
-                    '${item.title} '
-                    'UP主: ${item.artistName ?? ''}'
-                    ' - $audioUrl',
-                  );
-                }
+                ShareUtils.shareText(
+                  '${item.title} '
+                  'UP主: ${item.artistName ?? ''}'
+                  ' - $audioUrl',
+                );
               },
             ),
           if (accountOwner.account.isLogin)
@@ -1018,20 +1006,18 @@ class AudioController with AudioNormalizationMixin {
               onPressed: () {
                 if (!current()) return;
                 Navigator.of(dialogContext).pop();
-                if (item != null) {
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    useSafeArea: true,
-                    builder: (context) => RepostPanel(
-                      rid: target.toInt(),
-                      dynType: ugc ? 8 : 256,
-                      pic: item.cover,
-                      title: item.title,
-                      uname: item.artistName ?? '',
-                    ),
-                  );
-                }
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  useSafeArea: true,
+                  builder: (context) => RepostPanel(
+                    rid: target.toInt(),
+                    dynType: ugc ? 8 : 256,
+                    pic: item.cover,
+                    title: item.title,
+                    uname: item.artistName ?? '',
+                  ),
+                );
               },
             ),
           if (ugc && accountOwner.account.isLogin)
@@ -1040,30 +1026,28 @@ class AudioController with AudioNormalizationMixin {
               onPressed: () async {
                 if (!current()) return;
                 Navigator.of(dialogContext).pop();
-                if (item != null) {
-                  try {
-                    await PageUtils.pmShare(
-                      context,
-                      content: {
-                        "id": target.toString(),
-                        "title": item.title,
-                        "headline": item.title,
-                        "source": 5,
-                        "thumb": item.cover,
-                        "author": item.artistName ?? '',
-                        "author_id": item.artistId.toString(),
-                      },
-                    );
-                  } catch (error, stack) {
-                    logger
-                        .scoped('audio')
-                        .w(
-                          '音频消息分享失败',
-                          error: error.runtimeType,
-                          stackTrace: stack,
-                        );
-                    if (current()) SmartDialog.showToast('分享失败，请重试');
-                  }
+                try {
+                  await PageUtils.pmShare(
+                    context,
+                    content: {
+                      "id": target.toString(),
+                      "title": item.title,
+                      "headline": item.title,
+                      "source": 5,
+                      "thumb": item.cover,
+                      "author": item.artistName ?? '',
+                      "author_id": item.artistId.toString(),
+                    },
+                  );
+                } catch (error, stack) {
+                  logger
+                      .scoped('audio')
+                      .w(
+                        '音频消息分享失败',
+                        error: error.runtimeType,
+                        stackTrace: stack,
+                      );
+                  if (current()) SmartDialog.showToast('分享失败，请重试');
                 }
               },
             ),
