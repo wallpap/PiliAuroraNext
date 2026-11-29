@@ -1,12 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:pili_aurora_next/services/web_user_agent.dart';
-import 'package:pili_aurora_next/common/widgets/webview_ready.dart';
-import 'package:pili_aurora_next/services/logger.dart';
-import 'package:pili_aurora_next/services/webview_environment.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pili_aurora_next/common/widgets/webview_ready.dart';
+import 'package:pili_aurora_next/services/logger.dart';
+import 'package:pili_aurora_next/services/web_user_agent.dart';
+import 'package:pili_aurora_next/services/webview_environment.dart';
 
 class GeetestWebviewDialog extends StatefulWidget {
   const GeetestWebviewDialog(this.gt, this.challenge, {super.key});
@@ -28,15 +29,15 @@ class GeetestWebviewDialog extends StatefulWidget {
 class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
   Timer? _timeout;
   bool _finished = false;
-
-  static const _geetestJsUri =
-      'https://static.geetest.com/static/js/fullpage.0.0.0.js';
-  static const _geetestConfigUri = 'https://api.geetest.com/gettype.php';
+  bool _loading = true;
+  String? _failure;
 
   @override
   void initState() {
     super.initState();
-    _timeout = Timer(const Duration(seconds: 45), _close);
+    _timeout = Timer(const Duration(seconds: 45), () {
+      _showFailure('timeout', message: '人机验证超时，请关闭后重试。');
+    });
   }
 
   @override
@@ -58,97 +59,210 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     Navigator.of(context).pop(data);
   }
 
-  static String _buildHtml(String gt, String challenge) {
-    final ts = DateTime.now().millisecondsSinceEpoch;
-    final js =
-        'var C,S,T,t;'
-        'T=()=>{if(C&&S&&!t){t=Geetest(C).onSuccess(()=>R("success",t.getValidate())).onError(o=>R("error",o)).onClose(o=>R("close",o));t.onReady(()=>t.verify())}};'
-        'geetest_$ts=(d)=>{'
-        'if(!d||d.status!="success"){R("error",JSON.stringify(d));return};'
-        'C=Object.assign({gt:"$gt",challenge:"$challenge",offline:false,new_captcha:true,product:"bind",width:"100%",https:true,protocol:"https://"},d.data);T()'
-        '};'
-        'G=()=>{S=1;T()};'
-        'E=()=>{document.getElementById("E").textContent="验证码加载失败";R("error","geetest script load failed")}';
+  void _showFailure(
+    String stage, {
+    String? code,
+    String message = '人机验证加载失败，请关闭后重试。',
+  }) {
+    if (!mounted || _finished || _failure != null) return;
+    _timeout?.cancel();
+    logger
+        .scoped('geetest')
+        .w('人机验证失败 ($stage${code == null ? '' : '/$code'})');
+    setState(() => _failure = message);
+  }
 
-    return '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"></head>'
-        '<style>#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:red}</style>'
-        '<body><div id="E"></div>'
-        '<script>'
-        'R=(n,o)=>window.flutter_inappwebview?.callHandler(n,o);$js'
-        '</script>'
-        '<script src="$_geetestJsUri" onload="G()" onerror="E()"></script>'
-        '<script src="$_geetestConfigUri?gt=$gt&callback=geetest_$ts" onerror="E()"></script>'
-        '</body></html>';
+  String _buildHtml() {
+    final captcha = jsonEncode({
+      'gt': widget.gt,
+      'challenge': widget.challenge,
+    }).replaceAll('<', r'\u003c');
+    // 由极验加载器按服务端配置选择验证组件与资源版本。
+    return '''
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
+<body><script>
+function report(name, ...args) {
+  const send = () => window.flutter_inappwebview.callHandler(name, ...args);
+  if (window.flutter_inappwebview?.callHandler) {
+    send();
+  } else {
+    window.addEventListener('flutterInAppWebViewPlatformReady', send, { once: true });
+  }
+}
+
+function fail(stage, error) {
+  const code = typeof error === 'string' ? error : error?.error_code ?? error?.code;
+  report('error', stage, code == null ? null : String(code));
+}
+
+function initialize() {
+  try {
+    initGeetest({
+      ...$captcha,
+      offline: false,
+      new_captcha: true,
+      product: 'bind',
+      width: '100%',
+      https: true,
+      api_server_v3: ['api.geetest.com', 'api.geevisit.com'],
+      onError: error => fail('sdk_init', error),
+    }, captcha => {
+      captcha.onError(error => fail('challenge', error));
+      captcha.onSuccess(() => report('success', captcha.getValidate()));
+      captcha.onClose(() => report('close'));
+      captcha.onReady(() => {
+        captcha.verify();
+        report('ready');
+      });
+    });
+  } catch (error) {
+    fail('sdk_init', error);
+  }
+}
+
+function loadSdk(host, onError) {
+  const script = document.createElement('script');
+  script.src = 'https://' + host + '/static/js/gt.0.5.0.js';
+  script.onload = initialize;
+  script.onerror = onError;
+  document.head.appendChild(script);
+}
+
+loadSdk('static.geetest.com', () =>
+  loadSdk('static.geevisit.com', () => fail('sdk_load')));
+</script></body>
+</html>
+''';
+  }
+
+  Future<void> _loadWebView(InAppWebViewController controller) async {
+    if (!mounted || _finished || _failure != null) return;
+    // 先注册 Dart 回调，避免 WebView 从缓存加载时过早回传事件。
+    controller
+      ..addJavaScriptHandler(
+        handlerName: 'ready',
+        callback: (_) {
+          if (!mounted || _finished || _failure != null || !_loading) return;
+          setState(() => _loading = false);
+        },
+      )
+      ..addJavaScriptHandler(
+        handlerName: 'success',
+        callback: (args) {
+          if (_failure != null) return;
+          if (args.firstOrNull
+              case {
+                'geetest_challenge': final String challenge,
+                'geetest_validate': final String validate,
+                'geetest_seccode': final String seccode,
+              }
+              when challenge.isNotEmpty &&
+                  validate.isNotEmpty &&
+                  seccode.isNotEmpty) {
+            _finish({
+              'geetest_challenge': challenge,
+              'geetest_validate': validate,
+              'geetest_seccode': seccode,
+            });
+            return;
+          }
+          _showFailure('invalid_result');
+        },
+      )
+      ..addJavaScriptHandler(
+        handlerName: 'error',
+        callback: (args) {
+          final stage = switch (args.firstOrNull) {
+            'sdk_load' => 'sdk_load',
+            'sdk_init' => 'sdk_init',
+            _ => 'challenge',
+          };
+          final code = args.length > 1 ? args[1] : null;
+          _showFailure(
+            stage,
+            code: code is String && RegExp(r'^(error_)?\d{1,6}$').hasMatch(code)
+                ? code
+                : null,
+          );
+        },
+      )
+      ..addJavaScriptHandler(
+        handlerName: 'close',
+        callback: (_) {
+          if (_failure == null) _close();
+        },
+      );
+    try {
+      await controller.loadData(data: _buildHtml());
+    } catch (_) {
+      _showFailure('webview_load');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final html = _buildHtml(widget.gt, widget.challenge);
+    if (_failure case final message?) {
+      return AlertDialog(
+        title: const Text('人机验证'),
+        content: Text(message),
+        actions: [TextButton(onPressed: _close, child: const Text('关闭'))],
+      );
+    }
 
     return Stack(
       children: [
         WebViewReady(
-          builder: (_) => InAppWebView(
-            webViewEnvironment: AppWebViewEnvironment.instance,
-            initialSettings: InAppWebViewSettings(
-              clearCache: true,
-              javaScriptEnabled: true,
-              forceDark: ForceDark.OFF,
-              useHybridComposition: true,
-              algorithmicDarkeningAllowed: true,
-              useShouldOverrideUrlLoading: true,
-              userAgent: BrowserUa.mob,
-              mixedContentMode: .MIXED_CONTENT_ALWAYS_ALLOW,
+          builder: (_) => Stack(
+            fit: StackFit.expand,
+            children: [
+              InAppWebView(
+                webViewEnvironment: AppWebViewEnvironment.instance,
+                initialSettings: InAppWebViewSettings(
+                  clearCache: true,
+                  javaScriptEnabled: true,
+                  forceDark: ForceDark.OFF,
+                  useHybridComposition: true,
+                  algorithmicDarkeningAllowed: true,
+                  useShouldOverrideUrlLoading: true,
+                  userAgent: BrowserUa.mob,
+                  mixedContentMode: .MIXED_CONTENT_ALWAYS_ALLOW,
 
-              incognito: true,
-              allowFileAccess: false,
-              allowsLinkPreview: false,
-              allowContentAccess: false,
-              useOnDownloadStart: false,
-              geolocationEnabled: false,
-              thirdPartyCookiesEnabled: false,
-              enterpriseAuthenticationAppLinkPolicyEnabled: false,
-              saveFormData: false,
-              safeBrowsingEnabled: false,
-              isFraudulentWebsiteWarningEnabled: false,
-              domStorageEnabled: false,
-              databaseEnabled: false,
-              cacheEnabled: false,
-              cacheMode: .LOAD_NO_CACHE,
+                  incognito: true,
+                  allowFileAccess: false,
+                  allowsLinkPreview: false,
+                  allowContentAccess: false,
+                  useOnDownloadStart: false,
+                  geolocationEnabled: false,
+                  thirdPartyCookiesEnabled: false,
+                  enterpriseAuthenticationAppLinkPolicyEnabled: false,
+                  saveFormData: false,
+                  safeBrowsingEnabled: false,
+                  isFraudulentWebsiteWarningEnabled: false,
+                  domStorageEnabled: false,
+                  databaseEnabled: false,
+                  cacheEnabled: false,
+                  cacheMode: .LOAD_NO_CACHE,
 
-              horizontalScrollBarEnabled: false,
-              verticalScrollBarEnabled: false,
-              overScrollMode: .NEVER,
+                  horizontalScrollBarEnabled: false,
+                  verticalScrollBarEnabled: false,
+                  overScrollMode: .NEVER,
 
-              pageZoom: 1,
-            ),
-            initialData: InAppWebViewInitialData(data: html),
-            onWebViewCreated: (ctr) {
-              ctr
-                ..addJavaScriptHandler(
-                  handlerName: 'success',
-                  callback: (args) {
-                    if (args.isNotEmpty) {
-                      if (args[0] case Map<String, dynamic> data) {
-                        _finish(data);
-                        return;
-                      }
-                    }
-                    logger.scoped('geetest').w('验证码返回无效结果');
-                  },
-                )
-                ..addJavaScriptHandler(
-                  handlerName: 'error',
-                  callback: (args) {
-                    logger.scoped('geetest').w('验证码组件报告错误');
-                    _close();
-                  },
-                )
-                ..addJavaScriptHandler(
-                  handlerName: 'close',
-                  callback: (args) => _close(),
-                );
-            },
+                  pageZoom: 1,
+                ),
+                onWebViewCreated: _loadWebView,
+                onReceivedError: (_, request, _) {
+                  if (request.isForMainFrame == true) {
+                    _showFailure('webview_load');
+                  }
+                },
+              ),
+              if (_loading)
+                const IgnorePointer(
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+            ],
           ),
         ),
         Positioned(
