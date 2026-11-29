@@ -16,7 +16,6 @@ import 'package:pili_aurora_next/features/favorites/domain/fav_order_type.dart';
 import 'package:pili_aurora_next/features/favorites/presentation/favorite_detail_page.dart';
 import 'package:pili_aurora_next/features/favorites/presentation/favorite_panel.dart';
 import 'package:pili_aurora_next/features/favorites/presentation/favorite_sort_page.dart';
-import 'package:pili_aurora_next/features/favorites/presentation/selection_panel.dart';
 import 'package:pili_aurora_next/features/favorites/presentation/transfer_dialog.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
@@ -24,6 +23,7 @@ import 'package:pili_aurora_next/features/playback/domain/media/source_type.dart
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/features/media_catalog/domain/video_id.dart';
+import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
@@ -642,16 +642,39 @@ void main() {
     final query = (owner: Object(), target: (42 as Object, 2));
     container.listen(favoriteMembershipProvider(query), (_, _) {});
     await container.read(favoriteMembershipProvider(query).future);
+    repository.readMembership = () async => Success(
+      FavFolderData(
+        list: [
+          ...repository.available.take(2),
+          FavFolderInfo(id: 3, title: '收藏夹 3', mid: 1, attr: 3),
+        ],
+      ),
+    );
     final saved = <bool>[];
     await mount(
       tester,
-      FavoriteSelectionPanel(
-        target: (42, 2),
-        isCurrent: () => true,
-        onSaved: saved.add,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => PageUtils.showFavBottomSheet(
+            context: context,
+            target: (42, 2),
+            isCurrent: () => true,
+            onSaved: saved.add,
+          ),
+          child: const Text('收藏'),
+        ),
       ),
     );
+    await tester.tap(find.text('收藏'));
     await tester.pumpAndSettle();
+    expect(find.text('添加到收藏夹'), findsOneWidget);
+    expect(find.byIcon(Icons.folder_outlined), findsNWidgets(2));
+    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+    expect(find.text('0个内容 · 私密'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('取消')).dx,
+      lessThan(tester.getCenter(find.text('完成')).dx),
+    );
     await tester.tap(find.text('收藏夹 2'));
     await tester.pump();
     repository.mutation = () async => const UnknownResult();
@@ -664,6 +687,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved, [true]);
     expect(repository.writes, ['video:42:2:2:', 'video:42:2:2:']);
+    expect(find.text('添加到收藏夹'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('移动待确认保留选择与原数量，重试成功关闭自己的弹窗', (tester) async {

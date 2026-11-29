@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:get/route_manager.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pili_aurora_next/common/widgets/loading_widget/loading_widget.dart';
 import 'package:pili_aurora_next/features/favorites/application/favorite_library.dart';
 import 'package:pili_aurora_next/features/favorites/domain/folder_attributes.dart';
 
@@ -92,6 +93,7 @@ class _FavoriteSelectionPanelState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context).colorScheme;
     final provider = favoriteMembershipProvider(_query);
     final value = ref.watch(provider);
     final data = !value.isLoading && !value.hasError ? value.value : null;
@@ -100,11 +102,12 @@ class _FavoriteSelectionPanelState
       children: [
         AppBar(
           automaticallyImplyLeading: false,
+          backgroundColor: Colors.transparent,
           title: const Text('添加到收藏夹'),
           leading: IconButton(
             tooltip: '关闭',
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close),
+            icon: const Icon(Icons.close_outlined),
           ),
           actions: [
             TextButton.icon(
@@ -122,20 +125,26 @@ class _FavoriteSelectionPanelState
                         setState(() => _selected.add(created.id));
                       }
                     },
-              icon: const Icon(Icons.add),
+              icon: Icon(Icons.add, color: theme.primary),
               label: const Text('新建收藏夹'),
+              style: const ButtonStyle(
+                visualDensity: .compact,
+                padding: WidgetStatePropertyAll(
+                  .symmetric(horizontal: 18, vertical: 14),
+                ),
+              ),
             ),
+            const SizedBox(width: 16),
           ],
         ),
         Expanded(
           child: value.isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? m3eLoading
               : value.hasError
-              ? Center(
-                  child: TextButton(
-                    onPressed: () => ref.invalidate(provider),
-                    child: Text('${value.error}，点击重试'),
-                  ),
+              ? scrollErrorWidget(
+                  errMsg: '${value.error}',
+                  controller: widget.scrollController,
+                  onReload: () => ref.invalidate(provider),
                 )
               : data == null || data.folders.isEmpty
               ? const Center(child: Text('暂无收藏夹，请先创建'))
@@ -155,42 +164,65 @@ class _FavoriteSelectionPanelState
                         folder.mediaCount +
                         (checked ? 1 : 0) -
                         (data.selected.contains(folder.id) ? 1 : 0);
+                    final canToggle = !_saving && (!full || checked);
                     void toggle() => setState(() {
                       if (!_selected.add(folder.id)) {
                         _selected.remove(folder.id);
                       }
                     });
-                    return CheckboxListTile(
-                      value: checked,
-                      onChanged: _saving || (full && !checked)
-                          ? null
-                          : (_) => toggle(),
-                      title: Text(folder.title),
-                      subtitle: Text(
-                        '$count个内容${full ? '(已满)' : ''} · ${FolderAttributes.isPublicFavText(folder.attr)}',
+                    return Material(
+                      type: .transparency,
+                      child: ListTile(
+                        onTap: canToggle ? toggle : null,
+                        dense: true,
+                        leading: FolderAttributes.isPublicFav(folder.attr)
+                            ? const Icon(Icons.folder_outlined)
+                            : const Icon(Icons.lock_outline),
+                        minLeadingWidth: 0,
+                        title: Text(folder.title),
+                        subtitle: Text(
+                          '$count个内容${full ? '(已满)' : ''} · ${FolderAttributes.isPublicFavText(folder.attr)}',
+                        ),
+                        trailing: Transform.scale(
+                          scale: 0.9,
+                          child: Checkbox(
+                            value: checked,
+                            onChanged: canToggle ? (_) => toggle() : null,
+                          ),
+                        ),
                       ),
                     );
                   },
                 ),
         ),
         if (_error != null) Text(_error!),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: _saving ? null : () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
+        Divider(height: 1, color: theme.outline.withValues(alpha: 0.1)),
+        Padding(
+          padding: .only(
+            left: 20,
+            right: 20,
+            top: 12,
+            bottom: MediaQuery.viewPaddingOf(context).bottom + 12,
+          ),
+          child: Row(
+            spacing: 25,
+            mainAxisAlignment: .end,
+            children: [
+              FilledButton.tonal(
+                onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                style: FilledButton.styleFrom(
+                  visualDensity: .compact,
+                  foregroundColor: theme.outline,
+                  backgroundColor: theme.onInverseSurface,
                 ),
-                FilledButton(
-                  onPressed: _saving || data == null ? null : () => _save(data),
-                  child: Text(_saving ? '提交中' : '完成'),
-                ),
-              ],
-            ),
+                child: const Text('取消'),
+              ),
+              FilledButton.tonal(
+                onPressed: _saving || data == null ? null : () => _save(data),
+                style: const ButtonStyle(visualDensity: .compact),
+                child: Text(_saving ? '提交中' : '完成'),
+              ),
+            ],
           ),
         ),
       ],
