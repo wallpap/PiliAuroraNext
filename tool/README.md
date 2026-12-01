@@ -92,7 +92,7 @@ uv python install 3.14
 uv sync --locked
 ```
 
-之后用 `uv run --locked python ...` 启动 Python 工具。Pillow 固定为 13.0.0，供视觉资源导出、截图检查及图片解码夹具使用，与 Windows CI 一致；Ruff 固定为 0.17.5，用于工具代码的错误和风格检查；其他 Python 工具使用标准库。
+之后用 `uv run --locked python ...` 启动 Python 工具。Pillow 固定为 13.0.0，供视觉资源导出、截图检查及图片解码夹具使用，与 Windows CI 一致；Ruff 固定为 0.17.6，用于工具代码的错误和风格检查；其他 Python 工具使用标准库。
 
 ## Python 回归与并行执行
 
