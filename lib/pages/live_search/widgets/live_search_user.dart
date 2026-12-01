@@ -1,4 +1,5 @@
 import 'package:pili_aurora_next/common/assets.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/image/image_type.dart';
 import 'package:pili_aurora_next/features/search/domain/live/user_item.dart';
@@ -51,7 +52,7 @@ class LiveSearchUserItem extends StatelessWidget {
                     ),
                     if (item.liveStatus == 1) ...[
                       const SizedBox(width: 10),
-                      Image.asset(
+                      AnimatedAssetImage(
                         height: 14,
                         cacheHeight: 14.cacheSize(context),
                         Assets.livingRect,

@@ -37,8 +37,8 @@ class ImageLoadingScope extends InheritedWidget {
       enabled != oldWidget.enabled;
 }
 
-/// 静态帧沿用 LRU；动图 codec 的隐含成本不在像素预算内，最后一个监听
-/// 退出时交还缓存句柄。显式 keepAlive 仍可保留暂停中的动画。
+/// 静态帧和完整缓存的内置短动图沿用 LRU。其他动图在最后一个监听退出时
+/// 交还缓存句柄。显式 keepAlive 仍可保留暂停中的动画。
 class CachedImageCache extends ImageCache {
   final _entries = <Object, _ImageCacheEntry>{};
 
@@ -56,7 +56,9 @@ class CachedImageCache extends ImageCache {
       entry = _ImageCacheEntry(
         completer,
         onIdle: () {
-          if (completer._animated && identical(_entries[key], entry)) {
+          if (completer._animated &&
+              !completer._owner.retainsCompletedAnimation &&
+              identical(_entries[key], entry)) {
             // 使用 ImageCache 收到的真实键，兼容 ResizeImage 等外层 provider。
             evict(key, includeLive: false);
           }
@@ -376,6 +378,76 @@ class LocalImageProvider extends ImageProvider<LocalImageProvider> {
     scale,
     decodeTarget,
   );
+}
+
+/// 播放应用内的短循环素材，沿用 Image.asset 的布局和解码采样。
+class AnimatedAssetImage extends Image {
+  AnimatedAssetImage(
+    String assetName, {
+    super.key,
+    super.width,
+    super.height,
+    super.color,
+    super.filterQuality,
+    super.semanticLabel,
+    int? cacheWidth,
+    int? cacheHeight,
+  }) : super(
+         image: ResizeImage.resizeIfNeeded(
+           cacheWidth,
+           cacheHeight,
+           AnimatedAssetImageProvider(assetName),
+         ),
+       );
+}
+
+/// 为短循环素材复用首轮已合成帧，保留原始帧时长。
+class AnimatedAssetImageProvider
+    extends ImageProvider<({AssetBundleImageKey asset})> {
+  const AnimatedAssetImageProvider(this.assetName);
+
+  final String assetName;
+
+  @override
+  Future<({AssetBundleImageKey asset})> obtainKey(
+    ImageConfiguration configuration,
+  ) =>
+      AssetImage(assetName)
+          .obtainKey(configuration)
+          .then((key) => (asset: key));
+
+  @override
+  ImageStreamCompleter loadImage(
+    ({AssetBundleImageKey asset}) key,
+    ImageDecoderCallback decode,
+  ) {
+    final asset = key.asset;
+    final owner = _CodecOwner(cacheCompletedAnimation: true);
+    final codec = owner.load(
+      () async => decode(await asset.bundle.loadBuffer(asset.name)),
+      minimumFrameDuration: Duration.zero,
+    );
+    return _ImageCompleter(
+      owner,
+      codec: codec.catchError((Object error, StackTrace stack) {
+        if (error is! _ImageDecodeCancelled) {
+          PaintingBinding.instance.imageCache.evict(key);
+        }
+        Error.throwWithStackTrace(error, stack);
+      }),
+      scale: asset.scale,
+      debugLabel: asset.name,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other.runtimeType == runtimeType &&
+      other is AnimatedAssetImageProvider &&
+      other.assetName == assetName;
+
+  @override
+  int get hashCode => Object.hash(runtimeType, assetName);
 }
 
 ImageWork<ui.Image> loadImageFrame(
@@ -772,6 +844,9 @@ class _ImageHandle implements ImageStreamCompleterHandle {
 }
 
 class _CodecOwner {
+  _CodecOwner({this.cacheCompletedAnimation = false});
+
+  final bool cacheCompletedAnimation;
   final _resources = ImageResources.shared;
   Size? sourceSize;
   _ThrottledCodec? _codec;
@@ -779,14 +854,26 @@ class _CodecOwner {
   bool _disposed = false;
   bool hasListeners = false;
 
-  Future<ui.Codec> load(Future<ui.Codec> Function() create) async {
+  bool get retainsCompletedAnimation =>
+      cacheCompletedAnimation && (_codec?.hasCachedCycle ?? false);
+
+  Future<ui.Codec> load(
+    Future<ui.Codec> Function() create, {
+    Duration minimumFrameDuration = const Duration(milliseconds: 100),
+  }) async {
     if (_disposed) throw const _ImageDecodeCancelled();
     final admission = _admission = _DecodeAdmission(_resources.admit());
     try {
       await admission.ready;
       if (_disposed || admission.cancelled) throw const _ImageDecodeCancelled();
       final codec = await create();
-      final managed = _codec = _ThrottledCodec(codec, admission, _resources);
+      final managed = _codec = _ThrottledCodec(
+        codec,
+        admission,
+        _resources,
+        minimumFrameDuration,
+        cacheCompletedAnimation,
+      );
       if (_disposed || admission.cancelled) {
         managed.dispose();
         throw const _ImageDecodeCancelled();
@@ -812,9 +899,15 @@ class _CodecOwner {
   void releaseIdleAdmission() => _codec?.releaseIdleAdmission();
 }
 
-/// 延续原组件的动图帧率限制，避免短帧 GIF 持续占用 CPU。
+/// 按需解码并复用循环帧，最短帧时长由调用方指定。
 class _ThrottledCodec implements ui.Codec {
-  _ThrottledCodec(this._codec, this._decodeAdmission, this._resources) {
+  _ThrottledCodec(
+    this._codec,
+    this._decodeAdmission,
+    this._resources,
+    this._minimumFrameDuration,
+    this._releaseNativeWhenCached,
+  ) {
     Diagnostics.instance.gauge('imageCodecs', ++_activeCodecs);
   }
 
@@ -822,6 +915,8 @@ class _ThrottledCodec implements ui.Codec {
 
   final ui.Codec _codec;
   final ImageResources _resources;
+  final Duration _minimumFrameDuration;
+  final bool _releaseNativeWhenCached;
   bool _disposed = false;
   bool _nativeDisposed = false;
   bool _firstFrame = true;
@@ -829,6 +924,7 @@ class _ThrottledCodec implements ui.Codec {
   _FrameAdmission? _admission;
   _DecodeAdmission? _decodeAdmission;
   AnimationFrameSequence? _replay;
+  bool get hasCachedCycle => _replay?.isComplete ?? false;
 
   @override
   late final int frameCount = _codec.frameCount;
@@ -884,14 +980,18 @@ class _ThrottledCodec implements ui.Codec {
         throw const _ImageDecodeCancelled();
       }
       if (frameCount == 1) return frame;
-      const minimum = Duration(milliseconds: 100);
-      final timed = frame.duration < minimum
-          ? TimedImageFrame(frame.image, minimum)
+      final timed = frame.duration < _minimumFrameDuration
+          ? TimedImageFrame(frame.image, _minimumFrameDuration)
           : frame;
       if (first && repetitionCount != 0) {
         _replay = _resources.animationFrames.reserve(frameCount, frame.image);
       }
-      _replay?.remember(timed);
+      if (_replay case final replay?) {
+        replay.remember(timed);
+        if (_releaseNativeWhenCached && replay.isComplete) {
+          _disposeNativeCodec();
+        }
+      }
       return timed;
     } catch (error) {
       _replay?.dispose();

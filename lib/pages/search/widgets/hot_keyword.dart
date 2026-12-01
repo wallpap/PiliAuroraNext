@@ -73,7 +73,7 @@ class SliverHotKeyword extends StatelessWidget {
                           else if (i.showLiveIcon == true)
                             Padding(
                               padding: const .only(left: 4),
-                              child: Image.asset(
+                              child: AnimatedAssetImage(
                                 Assets.livingRect,
                                 width: 48,
                                 height: 15,

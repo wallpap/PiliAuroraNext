@@ -51,8 +51,10 @@ class AnimationFrameSequence {
   int _next = 0;
   bool _disposed = false;
 
+  bool get isComplete => _frames.length == _length;
+
   void remember(ui.FrameInfo frame) {
-    if (_disposed || _frames.length == _length) return;
+    if (_disposed || isComplete) return;
     if (AnimationFrameCache._frameBytes(frame.image) > _frameBytes) {
       dispose();
       return;
@@ -61,7 +63,7 @@ class AnimationFrameSequence {
   }
 
   ui.FrameInfo? next() {
-    if (_frames.length != _length) return null;
+    if (!isComplete) return null;
     final frame = _frames[_next];
     _next = (_next + 1) % _length;
     return TimedImageFrame(frame.image.clone(), frame.duration);

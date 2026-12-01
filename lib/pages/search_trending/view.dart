@@ -236,7 +236,7 @@ class _SearchTrendingPageState extends ConsumerState<SearchTrendingPage> {
                       ),
                     ] else if (item.showLiveIcon == true) ...[
                       const SizedBox(width: 4),
-                      Image.asset(
+                      AnimatedAssetImage(
                         Assets.livingRect,
                         width: 51,
                         height: 16,

@@ -1,5 +1,6 @@
 import 'package:pili_aurora_next/common/assets.dart';
 import 'package:pili_aurora_next/common/widgets/horizontal_wheel_scroll.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/features/playback/domain/pgc_detail/episode.dart';
 import 'package:pili_aurora_next/features/playback/domain/pgc_detail/new_ep.dart';
@@ -347,7 +348,7 @@ class _PgcPanelState extends State<PgcPanel> {
                     if (isPlaying)
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
-                        child: Image.asset(
+                        child: AnimatedAssetImage(
                           Assets.livingChart,
                           color: theme.primary,
                           width: 14,
@@ -603,7 +604,7 @@ class _PgcPanelState extends State<PgcPanel> {
       padding: const EdgeInsets.only(top: 9),
       child: Row(
         children: [
-          Image.asset(
+          AnimatedAssetImage(
             Assets.livingChart,
             color: theme.primary,
             width: 14,

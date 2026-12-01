@@ -6,6 +6,7 @@ import 'package:pili_aurora_next/common/style.dart';
 import 'package:pili_aurora_next/common/widgets/button/icon_button.dart';
 import 'package:pili_aurora_next/common/widgets/flutter/refresh_indicator.dart';
 import 'package:pili_aurora_next/common/widgets/gesture/tap_gesture_recognizer.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/hero.dart';
 import 'package:pili_aurora_next/common/widgets/progress_bar/audio_video_progress_bar.dart';
@@ -418,7 +419,7 @@ class _AudioPageState extends ConsumerState<AudioPage>
                                   if (isCurr) ...[
                                     WidgetSpan(
                                       alignment: .bottom,
-                                      child: Image.asset(
+                                      child: AnimatedAssetImage(
                                         Assets.livingChart,
                                         width: 16,
                                         height: 16,
@@ -460,7 +461,7 @@ class _AudioPageState extends ConsumerState<AudioPage>
                             if (isCurr) ...[
                               WidgetSpan(
                                 alignment: .bottom,
-                                child: Image.asset(
+                                child: AnimatedAssetImage(
                                   Assets.livingChart,
                                   width: 16,
                                   height: 16,

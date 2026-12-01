@@ -8,6 +8,7 @@ import 'package:pili_aurora_next/common/assets.dart';
 import 'package:pili_aurora_next/common/widgets/dialog/report.dart';
 import 'package:pili_aurora_next/common/widgets/flutter/chat_list_view.dart';
 import 'package:pili_aurora_next/common/widgets/flutter/text_field/text_field.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/loading_widget/loading_widget.dart';
 import 'package:pili_aurora_next/common/widgets/scaffold/simple_scaffold.dart';
@@ -130,7 +131,7 @@ class _WhisperDetailPageState
                 ),
                 if (isLive) ...[
                   const SizedBox(width: 10),
-                  Image.asset(
+                  AnimatedAssetImage(
                     Assets.livingRect,
                     height: 16,
                     cacheHeight: 16.cacheSize(context),

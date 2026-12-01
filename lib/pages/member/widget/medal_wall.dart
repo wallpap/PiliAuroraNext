@@ -1,4 +1,5 @@
 import 'package:pili_aurora_next/common/assets.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/pendant_avatar.dart';
 import 'package:pili_aurora_next/features/playback/domain/live/medals/data.dart';
@@ -106,7 +107,7 @@ class MedalWall extends StatelessWidget {
                     if (isLiving)
                       Padding(
                         padding: const .only(left: 4),
-                        child: Image.asset(
+                        child: AnimatedAssetImage(
                           Assets.livingChart,
                           height: 16,
                           cacheHeight: 16.cacheSize(context),

@@ -1,6 +1,7 @@
 import 'package:pili_aurora_next/common/assets.dart';
 import 'package:pili_aurora_next/common/style.dart';
 import 'package:pili_aurora_next/common/widgets/badge.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/badge_type.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart';
@@ -52,7 +53,7 @@ Widget liveRcmdPanel(
               Positioned(
                 right: 6,
                 top: 6,
-                child: Image.asset(
+                child: AnimatedAssetImage(
                   height: 16,
                   cacheHeight: 16.cacheSize(context),
                   Assets.livingRect,

@@ -4,6 +4,7 @@ import 'package:pili_aurora_next/common/widgets/badge.dart';
 import 'package:pili_aurora_next/common/widgets/dialog/dialog.dart';
 import 'package:pili_aurora_next/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:pili_aurora_next/common/widgets/flutter/list_tile.dart';
+import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/pendant_avatar.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/pages/whisper_secondary/view.dart';
@@ -211,7 +212,7 @@ class WhisperSessionItem extends StatelessWidget {
                     text: item.userLabel!,
                   ),
                 if (item.isLive)
-                  Image.asset(
+                  AnimatedAssetImage(
                     Assets.livingRect,
                     height: 15,
                     cacheHeight: 15.cacheSize(context),

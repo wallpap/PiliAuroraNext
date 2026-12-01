@@ -6,6 +6,7 @@ import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pili_aurora_next/common/assets.dart';
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 
 class _DecodeClock extends AutomatedTestWidgetsFlutterBinding {
@@ -105,13 +106,18 @@ Future<_Sample> _staticBatch(int requests) async {
   return (micros: clock.elapsedMicroseconds, nativeFrames: counter.decodes);
 }
 
-Future<_Sample> _animation(String asset, int frames) async {
-  final provider = LocalImageProvider(File(asset).absolute);
+Future<_Sample> _animation<T extends Object>(
+  ImageProvider<T> provider,
+  int frames,
+) async {
+  final key = await provider.obtainKey(ImageConfiguration.empty);
   final counter = _Counter();
   final done = Completer<void>();
   var delivered = 0;
   final clock = Stopwatch()..start();
-  final stream = provider.loadImage(provider, counter.decode);
+  // 注入计数解码器，区分原生取帧与已合成帧的交付。
+  // ignore: invalid_use_of_protected_member
+  final stream = provider.loadImage(key, counter.decode);
   late final ImageStreamListener listener;
   listener = ImageStreamListener((info, _) {
     info.dispose();
@@ -126,13 +132,23 @@ Future<_Sample> _animation(String asset, int frames) async {
   return (micros: clock.elapsedMicroseconds, nativeFrames: counter.decodes);
 }
 
-Future<void> _measure(String name, Future<_Sample> Function() run) async {
+Future<void> _measure(
+  String name,
+  Future<_Sample> Function() run, {
+  int? nativeFrames,
+}) async {
   await run();
   await run();
   final samples = [for (var sample = 0; sample < 7; sample++) await run()]
     ..sort((first, second) => first.micros.compareTo(second.micros));
   final median = samples[samples.length ~/ 2];
   printOnFailure('$name $samples');
+  if (nativeFrames != null) {
+    expect(
+      samples.map((sample) => sample.nativeFrames),
+      everyElement(nativeFrames),
+    );
+  }
   stdout.writeln(
     '$name median_us=${median.micros} native_frames=${median.nativeFrames}',
   );
@@ -145,11 +161,43 @@ void main() {
     await _measure('png_four_concurrent', () => _staticBatch(4));
     await _measure(
       'gif_four_loops',
-      () => _animation('assets/images/live/live.gif', 96),
+      () =>
+          _animation(LocalImageProvider(File(Assets.livingRect).absolute), 96),
     );
     await _measure(
       'webp_four_loops',
-      () => _animation('assets/images/loading.webp', 96),
+      () => _animation(
+        LocalImageProvider(File('assets/images/loading.webp').absolute),
+        96,
+      ),
     );
+  });
+
+  test('bundle GIFs at their UI sizes over four loops', () async {
+    for (final (name, asset, width, height) in [
+      ('chart', Assets.livingChart, 16, null),
+      ('rect', Assets.livingRect, null, 16),
+    ]) {
+      await _measure(
+        'gif_asset_${name}_stock',
+        () => _animation(
+          Image.asset(asset, cacheWidth: width, cacheHeight: height).image,
+          96,
+        ),
+        nativeFrames: 96,
+      );
+      await _measure(
+        'gif_asset_${name}_replay',
+        () => _animation(
+          AnimatedAssetImage(
+            asset,
+            cacheWidth: width,
+            cacheHeight: height,
+          ).image,
+          96,
+        ),
+        nativeFrames: 24,
+      );
+    }
   });
 }
