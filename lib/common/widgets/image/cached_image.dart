@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image_ce/cached_network_image.dart'
     show BaseCacheManager, DefaultCacheManager, FileInfo;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:pili_aurora_next/services/diagnostics/diagnostics.dart';
@@ -1201,6 +1202,7 @@ class CachedImage extends StatelessWidget {
     this.errorBuilder,
     this.fadeInDuration = const Duration(milliseconds: 120),
     this.fadeOutDuration = const Duration(milliseconds: 120),
+    this.animateOnlyWhenVisible = false,
   });
 
   final String imageUrl;
@@ -1220,6 +1222,7 @@ class CachedImage extends StatelessWidget {
   final ImageErrorWidgetBuilder? errorBuilder;
   final Duration fadeInDuration;
   final Duration fadeOutDuration;
+  final bool animateOnlyWhenVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -1227,15 +1230,16 @@ class CachedImage extends StatelessWidget {
     if (!ImageLoadingScope.isEnabled(context)) {
       return SizedBox(width: width, height: height);
     }
-    return Image(
-      image: CachedImageProvider(
-        imageUrl,
-        cacheManager: cacheManager,
-        width: decodeTarget == null ? memCacheWidth : null,
-        height: decodeTarget == null ? memCacheHeight : null,
-        maxDecodePixels: maxDecodePixels,
-        decodeTarget: decodeTarget,
-      ),
+    final provider = CachedImageProvider(
+      imageUrl,
+      cacheManager: cacheManager,
+      width: decodeTarget == null ? memCacheWidth : null,
+      height: decodeTarget == null ? memCacheHeight : null,
+      maxDecodePixels: maxDecodePixels,
+      decodeTarget: decodeTarget,
+    );
+    Widget buildImage(ImageProvider<CachedImageProvider> image) => Image(
+      image: image,
       width: width,
       height: height,
       fit: fit,
@@ -1256,6 +1260,9 @@ class CachedImage extends StatelessWidget {
         );
       },
     );
+    return animateOnlyWhenVisible
+        ? _ViewportImageAnimation(provider: provider, builder: buildImage)
+        : buildImage(provider);
   }
 
   Widget _placeholder(BuildContext context) => SizedBox(
@@ -1263,6 +1270,137 @@ class CachedImage extends StatelessWidget {
     height: height,
     child: placeholder?.call(context, imageUrl),
   );
+}
+
+class _ViewportImageAnimation extends StatefulWidget {
+  const _ViewportImageAnimation({
+    required this.provider,
+    required this.builder,
+  });
+
+  final CachedImageProvider provider;
+  final Widget Function(ImageProvider<CachedImageProvider>) builder;
+
+  @override
+  State<_ViewportImageAnimation> createState() =>
+      _ViewportImageAnimationState();
+}
+
+class _ViewportImageAnimationState extends State<_ViewportImageAnimation> {
+  final _positions = <ScrollPosition>{};
+  late var _provider = _MountedImageProvider(widget.provider);
+  bool _visible = false;
+  bool _checkScheduled = false;
+
+  @override
+  void didUpdateWidget(_ViewportImageAnimation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.provider != widget.provider) {
+      _provider = _MountedImageProvider(widget.provider);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 窗口尺寸变化时，即使滚动位置没变也需要重查裁剪范围。
+    MediaQuery.maybeSizeOf(context);
+    _stopListening();
+    for (
+      var scrollable = Scrollable.maybeOf(context);
+      scrollable != null;
+      scrollable = Scrollable.maybeOf(scrollable.context)
+    ) {
+      if (_positions.add(scrollable.position)) {
+        scrollable.position.addListener(_scheduleCheck);
+      }
+    }
+  }
+
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      if (!mounted) return;
+      final box = context.findRenderObject();
+      final visible = box is RenderBox && box.hasSize && _isInViewport(box);
+      if (_visible != visible) setState(() => _visible = visible);
+    });
+  }
+
+  bool _isInViewport(RenderBox box) {
+    if (box.size.isEmpty) return false;
+    var visible = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+    if (!visible.isFinite || visible.isEmpty) return false;
+    RenderObject child = box;
+    for (var parent = child.parent; parent != null; parent = child.parent) {
+      if (!parent.paintsChild(child)) return false;
+      final clip = parent.describeApproximatePaintClip(child);
+      if (clip != null) {
+        visible = visible.intersect(
+          MatrixUtils.transformRect(parent.getTransformTo(null), clip),
+        );
+        if (!visible.isFinite || visible.isEmpty) return false;
+      }
+      child = parent;
+    }
+    return true;
+  }
+
+  void _stopListening() {
+    for (final position in _positions) {
+      position.removeListener(_scheduleCheck);
+    }
+    _positions.clear();
+  }
+
+  @override
+  void dispose() {
+    _stopListening();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _scheduleCheck();
+    // 图片仍会取首帧。缓存区只暂停后续帧，父级 TickerMode 继续生效。
+    return TickerMode(enabled: _visible, child: widget.builder(_provider));
+  }
+}
+
+class _MountedImageProvider extends ImageProvider<CachedImageProvider> {
+  _MountedImageProvider(this.source);
+
+  final CachedImageProvider source;
+  _ImageCompleter? _completer;
+
+  @override
+  Future<CachedImageProvider> obtainKey(ImageConfiguration configuration) =>
+      source.obtainKey(configuration);
+
+  @override
+  void resolveStreamForKey(
+    ImageConfiguration configuration,
+    ImageStream stream,
+    CachedImageProvider key,
+    ImageErrorListener handleError,
+  ) {
+    // TickerMode 变化时 Image 会重新解析。优先接回当前挂载仍保活的动图，
+    // 即使全局缓存已在最后一个活动监听离开时将其逐出。
+    if (_completer case final current?
+        when current._animated && !current._released) {
+      stream.setCompleter(current);
+      return;
+    }
+    source.resolveStreamForKey(configuration, stream, key, handleError);
+    if (stream.completer case final _ImageCompleter completer) {
+      _completer = completer;
+    }
+  }
 }
 
 /// 按绘制周期分批交付图片首帧；不限制原生解码或保证 GPU 耗时。

@@ -69,12 +69,14 @@ class ImageGridView extends StatelessWidget {
     this.onViewImage,
     this.fullScreen = false,
     this.allowImageCopy = false,
+    this.animateOnlyWhenVisible = false,
   });
 
   final List<ImageModel> picArr;
   final VoidCallback? onViewImage;
   final bool fullScreen;
   final bool allowImageCopy;
+  final bool animateOnlyWhenVisible;
 
   static bool horizontalPreview = DisplayPreferences.landscapeImagePreview;
   static final _regex = RegExp(r'/videoV|/dynamicDetail$|/articlePage');
@@ -242,6 +244,7 @@ class ImageGridView extends StatelessWidget {
               children: [
                 NetworkImgLayer(
                   src: item.url,
+                  animateOnlyWhenVisible: animateOnlyWhenVisible,
                   sourceSize: item.width > 1 && item.height > 1
                       ? Size(item.width.toDouble(), item.height.toDouble())
                       : null,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image_ce/cached_network_image.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
@@ -439,6 +440,88 @@ void main() {
       await _tick(tester);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cached list images pause beyond the viewport after one frame', (
+    tester,
+  ) async {
+    final files = _FileCache(
+      File('test/common/widgets/image/fixtures/animated.webp').absolute,
+    )..gate = Completer<void>();
+    final provider = _NativeProvider(files);
+    final controller = ScrollController(initialScrollOffset: 10);
+    final image = CachedImage(
+      imageUrl: provider.url,
+      cacheManager: files,
+      width: 50,
+      height: 50,
+      maxDecodePixels: null,
+      animateOnlyWhenVisible: true,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+    );
+    try {
+      // 同键流使用真实解码器，并记录原生取帧次数。
+      cache.putIfAbsent(
+        provider,
+        () => provider.loadImage(
+          provider,
+          PaintingBinding.instance.instantiateImageCodecWithSize,
+        ),
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 100,
+              height: 100,
+              child: ListView.builder(
+                controller: controller,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(200),
+                itemExtent: 100,
+                itemCount: 4,
+                itemBuilder: (_, index) =>
+                    index == 1 ? Center(child: image) : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+      files.gate!.complete();
+      await _until(
+        tester,
+        () => find
+            .byWidgetPredicate(
+              (w) => w is RawImage && w.image != null,
+              skipOffstage: false,
+            )
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(provider.codecs, hasLength(1));
+      final codec = provider.codecs.single;
+      await _tick(tester, const Duration(seconds: 1));
+      expect(codec.requests, 1);
+
+      controller.jumpTo(40);
+      await _until(tester, () => codec.requests > 1);
+      controller.jumpTo(10);
+      await _tick(tester);
+      await _tick(tester);
+      final paused = codec.requests;
+      await _tick(tester, const Duration(seconds: 1));
+      expect(codec.requests, paused);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _until(tester, () => codec.disposals == 1);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      cache
+        ..clear()
+        ..clearLiveImages();
+      await _tick(tester);
+    }
   });
 
   for (final phase in ['file', 'frame']) {

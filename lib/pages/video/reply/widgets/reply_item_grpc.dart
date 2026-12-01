@@ -377,6 +377,7 @@ class ReplyItemGrpc extends StatelessWidget {
             padding: padding,
             child: ImageGridView(
               allowImageCopy: true,
+              animateOnlyWhenVisible: true,
               picArr: replyItem.content.pictures
                   .map(
                     (item) => ImageModel(
@@ -852,6 +853,7 @@ class ReplyItemGrpc extends StatelessWidget {
                 colorScheme: colorScheme,
                 child: NetworkImgLayer(
                   src: url,
+                  animateOnlyWhenVisible: true,
                   type: .emote,
                   width: size,
                   height: size,

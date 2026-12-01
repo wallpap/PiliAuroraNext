@@ -26,6 +26,7 @@ class NetworkImgLayer extends StatelessWidget {
     this.cacheWidth,
     this.sourceSize,
     this.cacheManager,
+    this.animateOnlyWhenVisible = false,
   });
 
   final String? src;
@@ -42,6 +43,7 @@ class NetworkImgLayer extends StatelessWidget {
   final bool? cacheWidth;
   final Size? sourceSize;
   final BaseCacheManager? cacheManager;
+  final bool animateOnlyWhenVisible;
 
   static Color? reduceLuxColor = DisplayPreferences.dimOverlayColor;
   static bool reduce = false;
@@ -98,6 +100,7 @@ class NetworkImgLayer extends StatelessWidget {
     }
     return CachedImage(
       cacheManager: cacheManager,
+      animateOnlyWhenVisible: animateOnlyWhenVisible,
       imageUrl:
           sourceSize == null &&
               (fit == BoxFit.cover ||
