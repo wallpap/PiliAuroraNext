@@ -1330,7 +1330,7 @@ class PlPlayerController
           (position - previous).abs() > const Duration(seconds: 30)) {
         _isSeekUndoCurrent = isCurrent;
         _seekUndoTimer = Timer(
-          const Duration(milliseconds: 2500),
+          const Duration(milliseconds: 1500),
           _clearSeekUndo,
         );
         _seekUndoPosition.value = previous;

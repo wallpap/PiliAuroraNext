@@ -534,16 +534,41 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           }),
         if (!isLive)
           Positioned.fill(
+            right: 12,
+            bottom: 76,
             child: ValueListenableBuilder(
               valueListenable: plPlayerController.seekUndoPosition,
               builder: (context, position, _) => position == null
                   ? const SizedBox.shrink()
-                  : Align(
-                      alignment: const Alignment(0, 0.5),
-                      child: FilledButton.icon(
-                        onPressed: plPlayerController.undoSeek,
-                        icon: const Icon(Icons.undo, size: 18),
-                        label: const Text('撤销跳转'),
+                  : ViewSafeArea(
+                      left: false,
+                      right: isFullScreen && !plPlayerController.removeSafeArea,
+                      child: Align(
+                        alignment: Alignment.bottomRight,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0x66000000),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 32),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            textStyle: const TextStyle(
+                              fontSize: 12,
+                              shadows: [
+                                Shadow(color: Colors.black87, blurRadius: 3),
+                              ],
+                            ),
+                          ),
+                          onPressed: plPlayerController.undoSeek,
+                          icon: const Icon(
+                            Icons.undo,
+                            size: 16,
+                            shadows: [
+                              Shadow(color: Colors.black87, blurRadius: 3),
+                            ],
+                          ),
+                          label: const Text('撤销跳转'),
+                        ),
                       ),
                     ),
             ),

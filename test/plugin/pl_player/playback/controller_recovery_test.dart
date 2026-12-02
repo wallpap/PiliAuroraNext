@@ -1333,7 +1333,7 @@ void main() {
     expect(player.state.playing, isFalse);
   });
 
-  _recoveryTest('撤销在 2.5 秒过期，小跳转和换片都会清除旧入口', (f) async {
+  _recoveryTest('撤销在 1.5 秒过期，小跳转和换片都会清除旧入口', (f) async {
     await f.load(start: PlaybackStartPolicy.pause);
     final targets = <Duration>[];
     f.runtime.onSeek = (target) async {
@@ -1345,7 +1345,7 @@ void main() {
     await f.seekTo(const Duration(seconds: 60));
     expect(f.controller.seekUndoPosition.value, isNotNull);
     await f.tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 2500)),
+      () => Future<void>.delayed(const Duration(milliseconds: 1500)),
     );
     expect(f.controller.seekUndoPosition.value, isNull);
     await f.controller.undoSeek();
