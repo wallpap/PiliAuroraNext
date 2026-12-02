@@ -172,10 +172,42 @@ enum ConversationPhase {
   failed,
 }
 
+/// 一次冻结后可供多个会话快照共享的消息列表。
+final class ConversationMessageList {
+  ConversationMessageList(Iterable<Message> messages)
+    : _items = List.unmodifiable(messages);
+
+  final List<Message> _items;
+}
+
 final class ConversationSnapshot {
   ConversationSnapshot({
-    required this.phase,
+    required ConversationPhase phase,
     required Iterable<Message> messages,
+    required bool hasOlder,
+    required int? historyCursor,
+    required int highestRenderedSequence,
+    required int acknowledgedSequence,
+    required String? error,
+    Iterable<EmotionSticker> emotions = const [],
+    Iterable<MessageOperation> operations = const [],
+    bool isSending = false,
+  }) : this.withMessageList(
+         phase: phase,
+         messages: ConversationMessageList(messages),
+         hasOlder: hasOlder,
+         historyCursor: historyCursor,
+         highestRenderedSequence: highestRenderedSequence,
+         acknowledgedSequence: acknowledgedSequence,
+         error: error,
+         emotions: emotions,
+         operations: operations,
+         isSending: isSending,
+       );
+
+  ConversationSnapshot.withMessageList({
+    required this.phase,
+    required ConversationMessageList messages,
     required this.hasOlder,
     required this.historyCursor,
     required this.highestRenderedSequence,
@@ -184,7 +216,7 @@ final class ConversationSnapshot {
     Iterable<EmotionSticker> emotions = const [],
     Iterable<MessageOperation> operations = const [],
     this.isSending = false,
-  }) : messages = List.unmodifiable(messages),
+  }) : messages = messages._items,
        emotions = List.unmodifiable(emotions),
        operations = List.unmodifiable(operations);
 

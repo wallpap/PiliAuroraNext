@@ -120,12 +120,36 @@ void main() {
     expect(chat.snapshot.acknowledgedSequence, 10);
   });
 
+  test('已读和加载状态复用消息列表，翻页后旧快照仍独立', () async {
+    final initial = chat.open();
+    adapter.latestRequests.single.complete(Success(page([10, 9])));
+    await initial;
+    final before = chat.snapshot;
+    expect(before.messages.clear, throwsUnsupportedError);
+
+    chat.markRendered(before.messages.first);
+    await settle();
+    expect(chat.snapshot.acknowledgedSequence, 10);
+    expect(chat.snapshot.messages, same(before.messages));
+
+    final older = chat.loadOlder();
+    expect(chat.snapshot.phase, ConversationPhase.loadingOlder);
+    expect(chat.snapshot.messages, same(before.messages));
+    adapter.olderRequests.single.complete(Success(page([9, 8])));
+    await older;
+    expect(chat.snapshot.messages.map((m) => m.sequence), [10, 9, 8]);
+    expect(before.messages.map((m) => m.sequence), [10, 9]);
+  });
+
   test('撤回遇到在途刷新仍按 ID 保留撤回状态', () async {
     final initial = chat.open();
     adapter.latestRequests.single.complete(Success(page([10, 9])));
     await initial;
+    final before = chat.snapshot;
     final refresh = chat.refresh();
     await chat.recall(message(9));
+    expect(chat.snapshot.messages.last.recalled, isTrue);
+    expect(before.messages.last.recalled, isFalse);
     adapter.latestRequests[1].complete(Success(page([11, 10, 9])));
     await refresh;
     expect(

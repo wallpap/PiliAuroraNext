@@ -33,6 +33,7 @@ final class Conversation {
   final Map<String, Message> _messagesById = {};
   final List<MessageOperation> _operations = [];
   final _initialSnapshot = ConversationSnapshot.initial();
+  ConversationMessageList? _orderedMessages;
 
   ConversationPhase _phase = ConversationPhase.initial;
   bool _hasOlder = true;
@@ -56,9 +57,9 @@ final class Conversation {
           _phase == ConversationPhase.initial &&
           !_isSending
       ? _initialSnapshot
-      : ConversationSnapshot(
+      : ConversationSnapshot.withMessageList(
           phase: _phase,
-          messages: _orderedMessages,
+          messages: _orderedMessages ??= _orderMessages(),
           hasOlder: _hasOlder,
           historyCursor: _historyCursor,
           highestRenderedSequence: _highestRenderedSequence,
@@ -79,7 +80,7 @@ final class Conversation {
     controller.onCancel = subscription.cancel;
   });
 
-  List<Message> get _orderedMessages {
+  ConversationMessageList _orderMessages() {
     final values = _messagesById.values.toList()
       ..sort((a, b) {
         final sequenceOrder = b.sequence.compareTo(a.sequence);
@@ -87,7 +88,7 @@ final class Conversation {
             ? sequenceOrder
             : b.messageKey.compareTo(a.messageKey);
       });
-    return values;
+    return ConversationMessageList(values);
   }
 
   Future<void> open() => refresh(retryFailedAcknowledgement: false);
@@ -338,11 +339,7 @@ final class Conversation {
       final result = _operationResult(response, operationId);
       _setOperation(operationId, 'recall', result.status);
       if (result.isSuccess) {
-        _messagesById.updateAll(
-          (_, item) => item.messageKey == message.messageKey
-              ? item.copyWith(recalled: true)
-              : item,
-        );
+        _markRecalled({message.messageKey});
         session.notifyChanged(
           MessagingChangeKind.conversation,
           talkerId: target.talkerId,
@@ -470,17 +467,25 @@ final class Conversation {
       if (key != null && key > 0) recallKeys.add(key);
       if (message.recallTargetKey != null) continue;
       final old = _messagesById[message.id];
-      _messagesById[message.id] = message.copyWith(
-        recalled: message.recalled || old?.recalled == true,
-      );
+      final updated = old?.recalled == true && !message.recalled
+          ? message.copyWith(recalled: true)
+          : message;
+      if (!identical(old, updated)) {
+        _messagesById[message.id] = updated;
+        _orderedMessages = null;
+      }
     }
-    if (recallKeys.isNotEmpty) {
-      _messagesById.updateAll(
-        (_, message) => recallKeys.contains(message.messageKey)
-            ? message.copyWith(recalled: true)
-            : message,
-      );
-    }
+    if (recallKeys.isNotEmpty) _markRecalled(recallKeys);
+  }
+
+  void _markRecalled(Set<int> keys) {
+    _messagesById.updateAll((_, message) {
+      if (message.recalled || !keys.contains(message.messageKey)) {
+        return message;
+      }
+      _orderedMessages = null;
+      return message.copyWith(recalled: true);
+    });
   }
 
   OperationResult _operationResult<T>(
