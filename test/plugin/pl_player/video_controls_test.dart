@@ -103,6 +103,29 @@ void main() {
     await tester.tap(find.byTooltip('选集'));
     expect(selected, [null, null, same(parts), player.bvid, 170001, 22]);
   });
+
+  testWidgets('点击时间可输入进度并拒绝无效或超出时长的输入', (tester) async {
+    final player = _ControlPlayer();
+    await tester.pumpWidget(_app(player, _Intro(), _Page()));
+    await tester.tap(find.byTooltip('跳转到时间'));
+    await tester.pumpAndSettle();
+    final input = find.byType(TextFormField);
+    final confirm = find.text('跳转');
+    await tester.enterText(input, '1:90');
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('请输入秒数、分:秒或时:分:秒'), findsOneWidget);
+    await tester.enterText(input, '601');
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('请输入 00:00 至 10:00 之间的时间'), findsOneWidget);
+    expect(player.seeks, isEmpty);
+    await tester.enterText(input, ' 1：30 ');
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await tester.pumpAndSettle();
+    expect(player.seeks, [const Duration(seconds: 90)]);
+    expect(input, findsNothing);
+  });
 }
 
 Widget _app(
@@ -125,6 +148,14 @@ Widget _app(
 );
 
 class _ControlPlayer extends PresentationPlayer {
+  @override
+  ({Duration start, Duration end, void Function(Duration) submit})
+  captureTimeSeek() => (
+    start: Duration.zero,
+    end: Duration(milliseconds: durationInMilliseconds),
+    submit: seeks.add,
+  );
+
   @override
   RxBool get muted => _muted;
   final _muted = false.obs;

@@ -32,6 +32,7 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pili_aurora_next/plugin/pl_player/view/video_time.dart';
+import 'package:pili_aurora_next/plugin/pl_player/view/video_time_seek.dart';
 
 typedef ShowPlayerEpisodes = void Function([
   int?,
@@ -73,6 +74,19 @@ class _VideoControlsState extends State<VideoControls> {
   VideoDetailController get videoDetailController =>
       widget.videoDetailController;
   CommonIntroController get introController => widget.introController;
+
+  Future<void> _showTimeSeek() async {
+    final player = plPlayerController;
+    final seek = player.captureTimeSeek();
+    if (seek == null) {
+      SmartDialog.showToast('当前视频暂时无法跳转');
+      return;
+    }
+    final target = await showVideoTimeSeek(context, seek.start, seek.end);
+    if (mounted && target != null && identical(player, plPlayerController)) {
+      seek.submit(target);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -139,16 +153,23 @@ class _VideoControlsState extends State<VideoControls> {
       ),
 
       /// 时间进度
-      BottomControlType.time => Obx(
-        () => VideoTime(
+      BottomControlType.time => Obx(() {
+        final duration = plPlayerController.duration.value;
+        final time = VideoTime(
           position: DurationUtils.formatDuration(
             plPlayerController.position.value,
           ),
-          duration: DurationUtils.formatDuration(
-            plPlayerController.duration.value,
+          duration: DurationUtils.formatDuration(duration),
+        );
+        if (plPlayerController.isLive || duration <= 0) return time;
+        return Tooltip(
+          message: '跳转到时间',
+          child: InkWell(
+            onTap: _showTimeSeek,
+            child: time,
           ),
-        ),
-      ),
+        );
+      }),
 
       /// 高能进度条
       BottomControlType.dmChart => ListenableBuilder(

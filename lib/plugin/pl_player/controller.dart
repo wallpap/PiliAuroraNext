@@ -1333,6 +1333,41 @@ class PlPlayerController
     });
   }
 
+  ({Duration start, Duration end, void Function(Duration) submit})?
+  captureTimeSeek() {
+    final owner = activePlaybackOwner;
+    final snapshot = currentPlaybackSnapshot;
+    final duration = _progressProjection.duration;
+    if (isLive ||
+        owner == null ||
+        !_isProjectedLoad(snapshot) ||
+        (snapshot.phase != PlaybackPhase.ready &&
+            snapshot.phase != PlaybackPhase.ended) ||
+        snapshot.capabilities.seekSupport != PlaybackSeekSupport.supported ||
+        duration <= Duration.zero) {
+      return null;
+    }
+    final start = snapshot.capabilities.seekStart ?? Duration.zero;
+    final seekEnd = snapshot.capabilities.seekEnd;
+    final end = seekEnd != null && seekEnd < duration ? seekEnd : duration;
+    if (end <= start) return null;
+    return (
+      start: start,
+      end: end,
+      submit: (target) {
+        final current = currentPlaybackSnapshot;
+        if (owner.isActive &&
+            snapshot.requestId == current.requestId &&
+            snapshot.loadId == current.loadId &&
+            _isProjectedLoad(current) &&
+            target >= start &&
+            target <= end) {
+          unawaited(seekTo(target, isSeek: false));
+        }
+      },
+    );
+  }
+
   /// 设置倍速
   Future<void> setPlaybackSpeed(double speed) async {
     final owner = _activeOwner;
