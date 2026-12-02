@@ -96,6 +96,8 @@ CI 校验仓库中的引擎产物和身份文件后，为各平台和架构装�
 
 三个 Android ABI 在独立 runner 上并行编译、装配和签名；主机测试及 Windows 覆盖安装测试也与打包并行。双平台构建与 PR 检查一样由 Linux 运行共享测试，Windows 运行本机和双宿主回归；只打包 Windows 时仍在 Windows 运行共享测试。并行会缩短等待时间，但可能增加 runner 总用时。即使测试失败，已经生成的工作流附件仍可用于排查；只有所选平台的构建和未跳过的测试全部通过后，才会统一发布 Release。Windows CI 允许 CMake 同时构建四个原生目标；原生回退验收和 CMake 共用 `build/upstream-mpv/` 中的归档，各自校验 SHA-256。
 
+GitHub Release 使用对应版本的更新日志作为发布说明。版本没有对应条目时，由 GitHub 生成说明。
+
 Android APK 构建失败时，工作流会在步骤输出中打印对应 `.build.log` 的最后 200 行；完整日志以 `android-build-logs-<run_id>-<run_attempt>-<abi>` 工作流附件保留，成功、失败或取消时均尝试上传已有日志。排查 `flutter failed` 时先查看这些日志，定位 Flutter 或 Gradle 的实际错误。
 
 ### Windows 打包与覆盖安装
