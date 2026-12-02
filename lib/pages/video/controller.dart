@@ -612,7 +612,7 @@ class VideoDetailController with BlockMixin {
       defaultST?.inMilliseconds ?? plPlayerController.positionInMilliseconds;
   @override
   Future<void> seekTo(Duration duration, {required bool isSeek}) =>
-      plPlayerController.seekTo(duration, isSeek: isSeek);
+      plPlayerController.seekTo(duration, isSeek: isSeek, offerUndo: false);
 
   @override
   Widget buildItem(Object item, Animation<double> animation) {

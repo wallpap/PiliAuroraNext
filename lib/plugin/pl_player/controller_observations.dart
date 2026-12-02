@@ -9,6 +9,7 @@ extension _PlayerObservations on PlPlayerController {
     if (snapshot.snapshotVersion != _session.currentSnapshot.snapshotVersion) {
       return;
     }
+    if (_isSeekUndoCurrent?.call() == false) _clearSeekUndo();
     if (_seekDrag case final drag? when !isSeekDragCurrent(drag.token)) {
       _invalidateSeekDrag();
       if (showSeekPreview) hideSeekPreview();
@@ -578,6 +579,7 @@ extension _PlayerObservations on PlPlayerController {
 
   void _resetProgressHandoff() {
     _seekRevision++;
+    _clearSeekUndo();
     _audioSeekInProgress = false;
     _progressProjection
       ..suspendPosition()

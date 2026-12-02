@@ -119,8 +119,11 @@ class PresentationPlayer implements PlPlayerController {
   }
 
   @override
-  Future<void> seekTo(Duration value, {bool isSeek = true}) async =>
-      seeks.add(value);
+  Future<void> seekTo(
+    Duration value, {
+    bool isSeek = true,
+    bool offerUndo = true,
+  }) async => seeks.add(value);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw StateError(

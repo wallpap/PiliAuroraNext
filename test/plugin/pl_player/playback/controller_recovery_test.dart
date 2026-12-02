@@ -1303,6 +1303,95 @@ void main() {
     expect(f.controller.positionInMilliseconds, 22375);
   });
 
+  _recoveryTest('撤销单次大跳转走同一原生 seek，并同步回退后的缓存边界', (f) async {
+    await f.load(start: PlaybackStartPolicy.pause);
+    final player = f.runtime.player;
+    player.state.position = const Duration(milliseconds: 10025);
+    player.state.buffer = const Duration(seconds: 19);
+    final targets = <Duration>[];
+    f.runtime.onSeek = (target) async {
+      targets.add(target);
+      player.state.position = target;
+      player.state.buffer = target + const Duration(seconds: 9);
+      return const PlaybackRuntimeCommandResult();
+    };
+
+    await f.seekTo(const Duration(milliseconds: 40025));
+    expect(f.controller.seekUndoPosition.value, isNull);
+    await f.seekTo(const Duration(seconds: 75));
+    expect(
+      f.controller.seekUndoPosition.value,
+      const Duration(milliseconds: 40025),
+    );
+    expect(f.controller.buffered.value, 84);
+    await f.runSeek(f.controller.undoSeek);
+    expect(targets.last, const Duration(milliseconds: 40025));
+    expect(f.controller.positionInMilliseconds, 40025);
+    expect(f.controller.buffered.value, 49);
+    expect(f.controller.seekUndoPosition.value, isNull);
+    expect(f.runtime.loads, hasLength(1));
+    expect(player.state.playing, isFalse);
+  });
+
+  _recoveryTest('撤销在 2.5 秒过期，小跳转和换片都会清除旧入口', (f) async {
+    await f.load(start: PlaybackStartPolicy.pause);
+    final targets = <Duration>[];
+    f.runtime.onSeek = (target) async {
+      targets.add(target);
+      f.runtime.player.state.position = target;
+      return const PlaybackRuntimeCommandResult();
+    };
+
+    await f.seekTo(const Duration(seconds: 60));
+    expect(f.controller.seekUndoPosition.value, isNotNull);
+    await f.tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 2500)),
+    );
+    expect(f.controller.seekUndoPosition.value, isNull);
+    await f.controller.undoSeek();
+    expect(targets, [const Duration(seconds: 60)]);
+
+    await f.seekTo(const Duration(seconds: 100));
+    expect(f.controller.seekUndoPosition.value, isNotNull);
+    await f.seekTo(const Duration(seconds: 120));
+    expect(f.controller.seekUndoPosition.value, isNull);
+
+    await f.seekTo(const Duration(seconds: 50));
+    expect(f.controller.seekUndoPosition.value, isNotNull);
+    await f.load(key: 'other', start: PlaybackStartPolicy.pause);
+    expect(f.controller.seekUndoPosition.value, isNull);
+    await f.controller.undoSeek();
+    expect(targets, [
+      const Duration(seconds: 60),
+      const Duration(seconds: 100),
+      const Duration(seconds: 120),
+      const Duration(seconds: 50),
+    ]);
+  });
+
+  _recoveryTest('上一次 seek 的迟到回执不能覆盖更近的跳转', (f) async {
+    await f.load(start: PlaybackStartPolicy.pause);
+    await f.runSeek(() async {
+      final firstSubmitted = Completer<void>();
+      final firstLanding = Completer<void>();
+      f.runtime.onSeek = (target) async {
+        if (target == const Duration(seconds: 70)) {
+          firstSubmitted.complete();
+          await firstLanding.future;
+        }
+        f.runtime.player.state.position = target;
+        return const PlaybackRuntimeCommandResult();
+      };
+      final first = f.controller.seekTo(const Duration(seconds: 70));
+      await firstSubmitted.future;
+      final second = f.controller.seekTo(const Duration(seconds: 90));
+      firstLanding.complete();
+      await Future.wait([first, second]);
+    });
+    expect(f.controller.positionInMilliseconds, 90000);
+    expect(f.controller.seekUndoPosition.value, isNull);
+  });
+
   _recoveryTest('时长确认不足一秒时也能完成等待中的跳转', (f) async {
     await f.load(start: PlaybackStartPolicy.pause);
     f.runtime.onSeek = (target) async {
@@ -2133,6 +2222,14 @@ class _Fixture {
   final runtime = _Runtime();
   late final PlPlayerController controller;
   late final PlaybackOwner owner;
+
+  Future<void> seekTo(Duration position) =>
+      runSeek(() => controller.seekTo(position));
+
+  Future<void> runSeek(Future<void> Function() seek) async {
+    await tester.runAsync(() => seek().timeout(const Duration(seconds: 2)));
+    await tester.pump();
+  }
 
   Future<void> load({
     String key = 'movie',

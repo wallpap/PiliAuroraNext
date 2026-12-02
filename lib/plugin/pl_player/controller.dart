@@ -7,7 +7,7 @@ import 'dart:math' show min;
 
 import 'package:pili_aurora_next/features/playback/application/volume_adjustment.dart';
 import 'package:flutter/foundation.dart'
-    show ValueListenable, visibleForTesting;
+    show ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 
 import 'package:pili_aurora_next/common/assets.dart';
@@ -806,6 +806,10 @@ class PlPlayerController
   StreamSubscription<bool>? _backgroundPolicySubscription;
   bool _audioSeekInProgress = false;
   int _seekRevision = 0;
+  Timer? _seekUndoTimer;
+  final _seekUndoPosition = ValueNotifier<Duration?>(null);
+  ValueListenable<Duration?> get seekUndoPosition => _seekUndoPosition;
+  bool Function()? _isSeekUndoCurrent;
   PlaybackOwner? _activeOwner;
   // 系统音频会话由进程共享，旧门面的在途请求也先排空再交接。
   static Future<void>? _audioSessionChange;
@@ -882,6 +886,7 @@ class PlPlayerController
     _facadeDisposed = true;
     audioSessionHandler?.detachPlaybackController(this);
     _progressProjection.cancelPendingSeek();
+    _clearSeekUndo();
     if (_listensToWindowEvents) {
       windowManager.removeListener(this);
       WidgetsBinding.instance.removeObserver(this);
@@ -1276,10 +1281,29 @@ class PlPlayerController
     );
   }
 
-  Future<void> seek(Duration position, {bool isSeek = false}) async {
+  Future<void> seek(Duration position, {bool isSeek = false}) =>
+      _seek(position, isSeek: isSeek, offerUndo: false);
+
+  Future<void> _seek(
+    Duration position, {
+    required bool isSeek,
+    required bool offerUndo,
+  }) async {
     final owner = _activeOwner;
     if (owner == null || !owner.isActive) return;
     final revision = ++_seekRevision;
+    _clearSeekUndo();
+    final request = _session.requestId;
+    final load = _session.loadId;
+    bool isCurrent() =>
+        revision == _seekRevision &&
+        owner.isActive &&
+        !isLive &&
+        _session.requestId == request &&
+        _session.loadId == load &&
+        _session.currentSnapshot.phase == PlaybackPhase.ready;
+
+    Duration? origin;
     _audioSeekInProgress = true;
     _audioRecovery?.onPlaybackChanged();
     danmakuDisplay?.seeking?.call();
@@ -1290,7 +1314,27 @@ class PlPlayerController
       details: {'targetMs': position.inMilliseconds, 'dragSeek': isSeek},
     );
     try {
-      final result = await owner.seek(position);
+      final result = await owner.seek(
+        position,
+        onSubmitting: offerUndo && !isLive
+            ? () {
+                // 前一次 seek 确认落点后才采样，避免把相邻跳转累计成一次。
+                origin = _observedPosition(_session.currentSnapshot);
+              }
+            : null,
+      );
+      final previous = origin;
+      if (result.outcome == CommandOutcome.applied &&
+          isCurrent() &&
+          previous != null &&
+          (position - previous).abs() > const Duration(seconds: 30)) {
+        _isSeekUndoCurrent = isCurrent;
+        _seekUndoTimer = Timer(
+          const Duration(milliseconds: 2500),
+          _clearSeekUndo,
+        );
+        _seekUndoPosition.value = previous;
+      }
       _diagnostics?.event(
         result.outcome == CommandOutcome.applied
             ? 'playback.seek.end'
@@ -1321,7 +1365,11 @@ class PlPlayerController
   }
 
   /// 跳转至指定位置
-  Future<void> seekTo(Duration position, {bool isSeek = true}) {
+  Future<void> seekTo(
+    Duration position, {
+    bool isSeek = true,
+    bool offerUndo = true,
+  }) {
     final owner = _activeOwner;
     if (owner == null || !owner.isActive) return Future.value();
     final target = position < Duration.zero ? Duration.zero : position;
@@ -1329,8 +1377,25 @@ class PlPlayerController
     final plan = _currentPlan;
     return _progressProjection.seekWhenDurationKnown(() async {
       if (!owner.isActive || !identical(plan, _currentPlan)) return;
-      await seek(target, isSeek: isSeek);
+      await _seek(target, isSeek: isSeek, offerUndo: offerUndo);
     });
+  }
+
+  Future<void> undoSeek() async {
+    final position = _seekUndoPosition.value;
+    final isCurrent = _isSeekUndoCurrent?.call() ?? false;
+    _clearSeekUndo();
+    if (position != null && isCurrent) {
+      await seekTo(position, isSeek: false, offerUndo: false);
+    }
+  }
+
+  void _clearSeekUndo() {
+    if (_seekUndoPosition.value == null) return;
+    _seekUndoTimer?.cancel();
+    _seekUndoTimer = null;
+    _isSeekUndoCurrent = null;
+    _seekUndoPosition.value = null;
   }
 
   ({Duration start, Duration end, void Function(Duration) submit})?
@@ -1404,6 +1469,7 @@ class PlPlayerController
     // repeat为true，将从头播放
     if (repeat || isCompleted) _heartDuration = 0;
     if (repeat && !isCompleted) {
+      _clearSeekUndo();
       await owner.seek(Duration.zero);
     }
     final result = await owner.setPlaying(true);

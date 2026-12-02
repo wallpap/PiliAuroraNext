@@ -532,6 +532,22 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                   )
                 : const SizedBox.shrink();
           }),
+        if (!isLive)
+          Positioned.fill(
+            child: ValueListenableBuilder(
+              valueListenable: plPlayerController.seekUndoPosition,
+              builder: (context, position, _) => position == null
+                  ? const SizedBox.shrink()
+                  : Align(
+                      alignment: const Alignment(0, 0.5),
+                      child: FilledButton.icon(
+                        onPressed: plPlayerController.undoSeek,
+                        icon: const Icon(Icons.undo, size: 18),
+                        label: const Text('撤销跳转'),
+                      ),
+                    ),
+            ),
+          ),
       ],
     );
     if (PlatformUtils.isDesktop) {

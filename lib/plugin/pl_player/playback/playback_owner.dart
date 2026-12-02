@@ -52,7 +52,10 @@ class PlaybackOwner {
   Future<CommandResult> setPlaying(bool playing) =>
       _session._setPlaying(this, playing);
 
-  Future<CommandResult> seek(Duration target) => _session._seek(this, target);
+  Future<CommandResult> seek(
+    Duration target, {
+    void Function()? onSubmitting,
+  }) => _session._seek(this, target, onSubmitting: onSubmitting);
 
   Future<CommandResult> reloadAudio() => _session._reloadAudio(this);
 

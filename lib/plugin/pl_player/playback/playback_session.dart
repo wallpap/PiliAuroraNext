@@ -1062,7 +1062,11 @@ class PlaybackSession implements PlaybackMediaClock {
     _playingWaiters.clear();
   }
 
-  Future<CommandResult> _seek(PlaybackOwner owner, Duration target) async {
+  Future<CommandResult> _seek(
+    PlaybackOwner owner,
+    Duration target, {
+    void Function()? onSubmitting,
+  }) async {
     final rejection = _rejectCommand(owner);
     if (rejection != null) return rejection;
     if (_currentPlan == null && !identical(_acceptedRequest?.owner, owner)) {
@@ -1158,6 +1162,7 @@ class PlaybackSession implements PlaybackMediaClock {
           if (_capabilities.seekSupport != PlaybackSeekSupport.supported) {
             throw const _PlaybackUnsupported();
           }
+          onSubmitting?.call();
           return _runtime.seek(
             target,
             PlaybackExecutionContext(
