@@ -15,20 +15,33 @@ class _Source implements DanmakuTimelineSource {
   final cache = DanmakuCache();
   final events = StreamController<DanmakuSourceChange>.broadcast(sync: true);
   final requests = <(int, int)>[];
+  var entryReads = 0;
+  var coverageReads = 0;
+  var missing = DanmakuCoverageState.missing;
   int revision = 0;
   @override
   Stream<DanmakuSourceChange> get changes => events.stream;
+  @override
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs) {
+    coverageReads++;
+    return cache.readCoverage(startUs, endUs, missingState: (_) => missing);
+  }
+
   @override
   DanmakuTimelineRange readRange(
     int startUs,
     int endUs, {
     int? maxEntriesPerBucket,
-  }) => cache.readRange(
-    startUs,
-    endUs,
-    ruleRevision: revision,
-    maxEntriesPerBucket: maxEntriesPerBucket,
-  );
+  }) {
+    entryReads++;
+    return cache.readRange(
+      startUs,
+      endUs,
+      ruleRevision: revision,
+      maxEntriesPerBucket: maxEntriesPerBucket,
+    );
+  }
+
   @override
   Future<void> ensureRange(int startUs, int endUs) async {
     requests.add((startUs, endUs));
@@ -93,6 +106,31 @@ DanmakuContentItem<void> _content(DanmakuTimelineEntry element) =>
     );
 
 void main() {
+  test('coverage notifications check failure without reading entries', () {
+    final source = _Source()..missing = DanmakuCoverageState.failed;
+    final renderer = _renderer();
+    final coordinator = DanmakuWindowCoordinator(
+      source: source,
+      renderer: renderer,
+      contentOf: _content,
+    );
+    addTearDown(source.events.close);
+    addTearDown(renderer.dispose);
+    addTearDown(coordinator.dispose);
+    const change = DanmakuSourceChange(
+      kind: DanmakuSourceChangeKind.coverage,
+      ruleRevision: 0,
+      endUs: 360000000,
+    );
+    source.events.add(change);
+    expect(coordinator.requestFailed, isTrue);
+    source.missing = DanmakuCoverageState.loading;
+    source.events.add(change);
+    expect(coordinator.requestFailed, isFalse);
+    expect(source.coverageReads, 2);
+    expect(source.entryReads, 0);
+  });
+
   test('source selection and per-frame preparation fill twelve slots by relative weight', () {
     final source = _Source()
       ..load([

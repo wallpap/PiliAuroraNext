@@ -27,6 +27,9 @@ class _Source implements DanmakuTimelineSource {
   @override
   Future<void> ensureRange(int startUs, int endUs) async {}
   @override
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs) =>
+      cache.readCoverage(startUs, endUs);
+  @override
   DanmakuTimelineRange readRange(
     int startUs,
     int endUs, {

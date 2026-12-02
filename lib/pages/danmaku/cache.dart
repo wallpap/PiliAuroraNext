@@ -41,21 +41,16 @@ class DanmakuCache {
   int _revision = 0;
   bool _fileComplete = false;
 
-  DanmakuTimelineRange readRange(
+  List<DanmakuRangeCoverage> readCoverage(
     int startUs,
     int endUs, {
-    int ruleRevision = 0,
-    int? maxEntriesPerBucket,
     DanmakuCoverageState Function(int segment)? missingState,
   }) {
     if (startUs < 0 || endUs < startUs) {
       throw ArgumentError('弹幕范围需满足 0 <= startUs <= endUs');
     }
-    if (maxEntriesPerBucket != null && maxEntriesPerBucket <= 0) {
-      throw ArgumentError.value(maxEntriesPerBucket, 'maxEntriesPerBucket');
-    }
     final coverage = <DanmakuRangeCoverage>[];
-    const segmentUs = 360 * Duration.microsecondsPerSecond;
+    const segmentUs = DanmakuSegment.durationMicros;
     var cursor = startUs;
     while (cursor < endUs) {
       final segment = cursor ~/ segmentUs;
@@ -71,6 +66,20 @@ class DanmakuCache {
       }
       cursor = end;
     }
+    return coverage;
+  }
+
+  DanmakuTimelineRange readRange(
+    int startUs,
+    int endUs, {
+    int ruleRevision = 0,
+    int? maxEntriesPerBucket,
+    DanmakuCoverageState Function(int segment)? missingState,
+  }) {
+    if (maxEntriesPerBucket != null && maxEntriesPerBucket <= 0) {
+      throw ArgumentError.value(maxEntriesPerBucket, 'maxEntriesPerBucket');
+    }
+    final coverage = readCoverage(startUs, endUs, missingState: missingState);
     final entries = <DanmakuTimelineEntry>[];
     var bucket = _buckets.firstKeyAfter(startUs ~/ 100000 - 1);
     while (bucket != null && bucket * 100000 < endUs) {

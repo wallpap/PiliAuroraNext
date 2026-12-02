@@ -65,12 +65,11 @@ class DanmakuWindowCoordinator<T> {
   void _changed(DanmakuSourceChange change) {
     if (_disposed) return;
     if (change.kind == DanmakuSourceChangeKind.coverage) {
-      final range = source.readRange(
+      final coverage = source.readCoverage(
         change.startUs,
         change.endUs ?? change.startUs + _bucketUs,
-        maxEntriesPerBucket: 1,
       );
-      requestFailed = range.coverage.any(
+      requestFailed = coverage.any(
         (part) => part.state == DanmakuCoverageState.failed,
       );
       if (requestFailed) _needsPreparation = false;
@@ -141,12 +140,7 @@ class DanmakuWindowCoordinator<T> {
     try {
       await source.ensureRange(fromUs, untilUs);
       requestFailed = source
-          .readRange(
-            fromUs,
-            untilUs,
-            maxEntriesPerBucket: 1,
-          )
-          .coverage
+          .readCoverage(fromUs, untilUs)
           .any((part) => part.state == DanmakuCoverageState.failed);
     } catch (_) {
       requestFailed = true;

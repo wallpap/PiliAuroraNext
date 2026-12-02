@@ -11,6 +11,48 @@ import 'package:pili_aurora_next/pages/danmaku/timeline_range.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'coverage inherits echo boundaries and leaves removal positions intact',
+    () {
+      final origin = _Source()
+        ..state = DanmakuCoverageState.failed
+        ..elements.add(
+          const DanmakuTimelineEntry(
+            id: 7,
+            positionUs: 500,
+            content: 'server entry',
+          ),
+        );
+      final source = DanmakuEchoSource(origin);
+      addTearDown(origin.events.close);
+      addTearDown(source.dispose);
+      source.add(DanmakuContentItem('echo'), 1000);
+      expect(source.readRange(0, 1000).entries.single.id, 7);
+      final reads = origin.entryReads;
+      expect(
+        source
+            .readCoverage(999, 2001)
+            .map(
+              (range) => (range.startUs, range.endUs, range.state),
+            ),
+        [
+          (999, 1000, DanmakuCoverageState.failed),
+          (1000, 2000, DanmakuCoverageState.loaded),
+          (2000, 2001, DanmakuCoverageState.failed),
+        ],
+      );
+      expect(origin.entryReads, reads);
+
+      final changes = <DanmakuSourceChange>[];
+      final subscription = source.changes.listen(changes.add);
+      addTearDown(subscription.cancel);
+      source.remove(7);
+      expect(changes.first.startUs, 500);
+      expect(changes.first.endUs, 1500);
+      expect(source.readRange(0, 1000).entries, isEmpty);
+    },
+  );
+
   test('rule invalidation allows current echo and local removal preserves other entries', () {
     final origin = _Source();
     final source = DanmakuEchoSource(origin);
@@ -151,6 +193,7 @@ void main() {
 
 class _Source implements DanmakuTimelineSource {
   final elements = <DanmakuTimelineEntry>[];
+  var entryReads = 0;
   final events = StreamController<DanmakuSourceChange>.broadcast(sync: true);
   DanmakuCoverageState state = DanmakuCoverageState.loaded;
   @override
@@ -158,19 +201,24 @@ class _Source implements DanmakuTimelineSource {
   @override
   Future<void> ensureRange(int startUs, int endUs) async {}
   @override
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs) => [
+    if (startUs < endUs) DanmakuRangeCoverage(startUs, endUs, state),
+  ];
+  @override
   DanmakuTimelineRange readRange(
     int startUs,
     int endUs, {
     int? maxEntriesPerBucket,
-  }) => DanmakuTimelineRange(
-    startUs: startUs,
-    endUs: endUs,
-    revision: 0,
-    entries: elements.where(
-      (entry) => entry.positionUs >= startUs && entry.positionUs < endUs,
-    ),
-    coverage: [
-      DanmakuRangeCoverage(startUs, endUs, state),
-    ],
-  );
+  }) {
+    entryReads++;
+    return DanmakuTimelineRange(
+      startUs: startUs,
+      endUs: endUs,
+      revision: 0,
+      entries: elements.where(
+        (entry) => entry.positionUs >= startUs && entry.positionUs < endUs,
+      ),
+      coverage: readCoverage(startUs, endUs),
+    );
+  }
 }

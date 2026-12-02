@@ -105,6 +105,9 @@ class DanmakuSourceChange {
 abstract interface class DanmakuTimelineSource {
   Stream<DanmakuSourceChange> get changes;
 
+  /// 查询半开区间 [startUs, endUs) 的覆盖状态，无需构造展示候选。
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs);
+
   /// 按媒体时间和来源次序读取；各 100 ms 桶的范围交集优先保留自己发送及高权重项，
   /// 覆盖状态仍描述完整请求范围。
   DanmakuTimelineRange readRange(

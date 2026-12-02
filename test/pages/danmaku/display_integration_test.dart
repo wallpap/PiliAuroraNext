@@ -252,6 +252,11 @@ class Origin implements DanmakuTimelineSource {
   @override
   Future<void> ensureRange(int startUs, int endUs) async {}
   @override
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs) => [
+    if (startUs < endUs)
+      DanmakuRangeCoverage(startUs, endUs, DanmakuCoverageState.loaded),
+  ];
+  @override
   DanmakuTimelineRange readRange(
     int startUs,
     int endUs, {
@@ -261,9 +266,7 @@ class Origin implements DanmakuTimelineSource {
     endUs: endUs,
     revision: 0,
     entries: const [],
-    coverage: [
-      DanmakuRangeCoverage(startUs, endUs, DanmakuCoverageState.loaded),
-    ],
+    coverage: readCoverage(startUs, endUs),
   );
 }
 

@@ -419,6 +419,10 @@ class PlDanmakuController implements DanmakuTimelineSource {
   }
 
   @override
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs) =>
+      _cache.readCoverage(startUs, endUs, missingState: _missingCoverage);
+
+  @override
   DanmakuTimelineRange readRange(
     int startUs,
     int endUs, {
@@ -428,23 +432,25 @@ class PlDanmakuController implements DanmakuTimelineSource {
     endUs,
     ruleRevision: _ruleRevision,
     maxEntriesPerBucket: maxEntriesPerBucket,
-    missingState: (segment) {
-      if (_isFileSource ? _fileFailed : _failedSegments.contains(segment)) {
-        return DanmakuCoverageState.failed;
-      }
-      if (_isFileSource
-          ? _fileLoading &&
-                segment >= _fileDesired.first &&
-                segment <= _fileDesired.last
-          : _requestedSeg.contains(segment)) {
-        return DanmakuCoverageState.loading;
-      }
-      if (_fileInvalidated || _invalidatedSegments.contains(segment)) {
-        return DanmakuCoverageState.invalidated;
-      }
-      return DanmakuCoverageState.missing;
-    },
+    missingState: _missingCoverage,
   );
+
+  DanmakuCoverageState _missingCoverage(int segment) {
+    if (_isFileSource ? _fileFailed : _failedSegments.contains(segment)) {
+      return DanmakuCoverageState.failed;
+    }
+    if (_isFileSource
+        ? _fileLoading &&
+              segment >= _fileDesired.first &&
+              segment <= _fileDesired.last
+        : _requestedSeg.contains(segment)) {
+      return DanmakuCoverageState.loading;
+    }
+    if (_fileInvalidated || _invalidatedSegments.contains(segment)) {
+      return DanmakuCoverageState.invalidated;
+    }
+    return DanmakuCoverageState.missing;
+  }
 
   Iterable<DanmakuTimelineEntry> peekBufferedDanmaku(int start, int end) =>
       readRange(start * 1000, end * 1000).entries.take(64);

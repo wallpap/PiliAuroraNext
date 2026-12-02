@@ -115,6 +115,10 @@ class DanmakuEchoSource implements DanmakuTimelineSource {
   }
 
   @override
+  List<DanmakuRangeCoverage> readCoverage(int startUs, int endUs) =>
+      _overlayCoverage(source.readCoverage(startUs, endUs));
+
+  @override
   DanmakuTimelineRange readRange(
     int startUs,
     int endUs, {
@@ -151,11 +155,25 @@ class DanmakuEchoSource implements DanmakuTimelineSource {
         final time = a.$2.positionUs.compareTo(b.$2.positionUs);
         return time == 0 ? a.$1.compareTo(b.$1) : time;
       });
+    return DanmakuTimelineRange(
+      startUs: startUs,
+      endUs: endUs,
+      revision: range.revision + _revision,
+      ruleRevision: _ruleRevision,
+      entries: ordered.map((item) => item.$2),
+      coverage: _overlayCoverage(range.coverage),
+    );
+  }
+
+  List<DanmakuRangeCoverage> _overlayCoverage(
+    List<DanmakuRangeCoverage> sourceCoverage,
+  ) {
+    if (_echoes.isEmpty || sourceCoverage.isEmpty) return sourceCoverage;
     final echoTimes =
         _echoes.values.map((echo) => echo.entry.positionUs).toSet().toList()
           ..sort();
     final coverage = <DanmakuRangeCoverage>[];
-    for (final part in range.coverage) {
+    for (final part in sourceCoverage) {
       var cursor = part.startUs;
       for (final time in echoTimes) {
         if (time + 1000 <= cursor || time >= part.endUs) continue;
@@ -176,14 +194,7 @@ class DanmakuEchoSource implements DanmakuTimelineSource {
         coverage.add(DanmakuRangeCoverage(cursor, part.endUs, part.state));
       }
     }
-    return DanmakuTimelineRange(
-      startUs: startUs,
-      endUs: endUs,
-      revision: range.revision + _revision,
-      ruleRevision: _ruleRevision,
-      entries: ordered.map((item) => item.$2),
-      coverage: coverage,
-    );
+    return coverage;
   }
 
   @override
