@@ -111,11 +111,13 @@ void main() {
     await tester.pumpAndSettle();
     final input = find.byType(TextFormField);
     final confirm = find.text('跳转');
-    await tester.enterText(input, '1:90');
-    await tester.tap(confirm);
-    await tester.pumpAndSettle();
-    expect(find.text('请输入秒数、分:秒或时:分:秒'), findsOneWidget);
-    await tester.enterText(input, '601');
+    for (final invalid in ['1:90', '１．６０', '1, ,30', '1 2 3 4', '1.']) {
+      await tester.enterText(input, invalid);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(find.text('请输入秒数、分:秒或时:分:秒'), findsOneWidget, reason: invalid);
+    }
+    await tester.enterText(input, '１０，０１');
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('请输入 00:00 至 10:00 之间的时间'), findsOneWidget);
@@ -125,6 +127,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(player.seeks, [const Duration(seconds: 90)]);
     expect(input, findsNothing);
+  });
+
+  testWidgets('时间跳转兼容全角数字、标点和空格', (tester) async {
+    final player = _ControlPlayer()..durationInMilliseconds = 14400000;
+    player.duration.value = 14400;
+    await tester.pumpWidget(_app(player, _Intro(), _Page()));
+
+    const expected = Duration(hours: 3, minutes: 58, seconds: 27);
+    for (final (text, target) in [
+      ('９０', const Duration(seconds: 90)),
+      ('1,30', const Duration(seconds: 90)),
+      ('3 58 27', expected),
+      ('3.58.27', expected),
+      ('３．５８，２７', expected),
+      ('３、５８。２７', expected),
+      (' 3　　58 ： 27 ', expected),
+    ]) {
+      await tester.tap(find.byTooltip('跳转到时间'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField), text);
+      await tester.tap(find.text('跳转'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextFormField), findsNothing, reason: text);
+      expect(player.seeks, [target], reason: text);
+      player.seeks.clear();
+    }
   });
 }
 

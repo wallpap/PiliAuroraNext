@@ -8,6 +8,7 @@
 | --- | --- |
 | [view.dart](view.dart) | 图层顺序、控件可见性和页面参数装配；创建并释放展示协调器 |
 | [video_controls.dart](video_controls.dart) | 点播控制菜单、上下集、选集、画质、字幕与倍速；保留页面和媒体归属检查 |
+| [video_time_seek.dart](video_time_seek.dart) | 时间输入弹窗、全半角和分隔符处理、格式及可跳转范围校验 |
 | [player_gestures.dart](player_gestures.dart) | 鼠标、触摸和触控板输入；持有手势识别器、缩放矩阵、系统亮度/音量监听及亮度提示计时器 |
 | [scale_restore.dart](scale_restore.dart) | 还原缩放按钮及动画 ticker；退出组件时取消动画 |
 | [danmaku_actions.dart](danmaku_actions.dart) | 弹幕选择、菜单定位、复制、举报、点赞和跳转；持有规则监听，不持有显示实例 |

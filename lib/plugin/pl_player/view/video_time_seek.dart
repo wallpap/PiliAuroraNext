@@ -27,7 +27,7 @@ Future<Duration?> showVideoTimeSeek(
             onFieldSubmitted: (_) => submit(),
             decoration: const InputDecoration(
               labelText: '播放时间',
-              hintText: '90、01:30 或 1:01:30',
+              hintText: '如 90、1:30、1.30 或 1 30',
             ),
             validator: (input) {
               target = _parseTime(input ?? '');
@@ -54,10 +54,18 @@ Future<Duration?> showVideoTimeSeek(
   );
 }
 
-final _timeFormat = RegExp(r'^[0-9]{1,9}(?:[:：][0-5]?[0-9]){0,2}$');
+final _fullWidthDigit = RegExp(r'[０-９]');
+final _timeSeparator = RegExp(r'\s*[:：,，.．、。]\s*|\s+');
+final _timeFormat = RegExp(r'^[0-9]{1,9}(?::[0-5]?[0-9]){0,2}$');
 
 Duration? _parseTime(String input) {
-  final text = input.trim();
+  final text = input
+      .trim()
+      .replaceAllMapped(
+        _fullWidthDigit,
+        (digit) => String.fromCharCode(digit[0]!.codeUnitAt(0) - 0xfee0),
+      )
+      .replaceAll(_timeSeparator, ':');
   if (!_timeFormat.hasMatch(text)) return null;
   return Duration(seconds: DurationUtils.parseDuration(text));
 }
