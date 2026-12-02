@@ -68,7 +68,7 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
 
   /// 需要用户显式继续扫描的领域可保留游标，页面同时关闭空页自动分页。
   bool get endOnEmptyBudget => true;
-  Object _generation = Object();
+  _FeedQuery _generation = _FeedQuery();
 
   /// 刷新与失败期间可展示同账号快照；写入和分页仍须通过 isCurrent。
   FeedState<T, M>? get displayState {
@@ -82,8 +82,7 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
 
   @override
   Future<FeedState<T, M>> build() async {
-    _generation = Object();
-    final source = _generation;
+    final source = _generation = _FeedQuery();
     final account = watchAccount();
     if (requiresLogin && !account.isLogin) throw const Error('账号未登录');
     final owner = ref;
@@ -113,9 +112,8 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
         next: next.next,
       );
     }
-    final seen = <Object>{};
     return FeedState(
-      items: page.items.where((item) => seen.add(itemKey(item))),
+      items: page.items.where((item) => source.keys.add(itemKey(item))),
       metadata: page.metadata,
       account: account,
       source: source,
@@ -130,13 +128,13 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
       ref.mounted &&
       !state.isLoading &&
       !state.hasError &&
+      identical(snapshot.source, _generation) &&
       identical(snapshot.source, state.value?.source) &&
       ownsAccount(snapshot.account);
 
   Future<void> refresh() async {
+    _generation = _FeedQuery();
     ref.invalidateSelf();
-    // invalidate 的调用在同步阶段使旧分页代次失效。
-    _generation = Object();
     await future;
   }
 
@@ -150,15 +148,12 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
       return;
     }
     final owner = ref;
-    final generation = _generation;
-    bool current() =>
-        owner.mounted &&
-        identical(generation, _generation) &&
-        isCurrent(before);
+    final source = _generation;
+    bool current() => owner.mounted && isCurrent(before);
     state = AsyncData(before.operation(loadingMore: true));
     try {
-      final items = [...before.items];
-      final seen = items.map(itemKey).toSet();
+      final additions = <T>[];
+      final pendingKeys = <Object>{};
       final cursors = <Object>{};
       Object? cursor = before.next;
       M metadata = before.metadata;
@@ -171,30 +166,37 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
         }
         final page = await fetch(before.account, cursor);
         if (!current()) return;
-        final length = items.length;
-        items.addAll(page.items.where((item) => seen.add(itemKey(item))));
+        for (final item in page.items) {
+          final key = itemKey(item);
+          if (!source.keys.contains(key) && pendingKeys.add(key)) {
+            additions.add(item);
+          }
+        }
         metadata = mergeMetadata(metadata, page.metadata);
         cursor = page.next;
         if (cursor != null && cursors.contains(cursor)) cursor = null;
-        if (items.length > length) break;
+        if (additions.isNotEmpty) break;
         if (budget == 4) {
           if (endOnEmptyBudget) cursor = null;
           exhausted = true;
         }
       }
       if (current()) {
-        state = AsyncData(
-          FeedState(
-            items: items,
-            metadata: metadata,
-            account: before.account,
-            source: before.source,
-            next: cursor,
-            error: exhausted && cursor != null
-                ? const Error('连续五页没有新增内容，请继续加载')
-                : null,
-          ),
+        final after = FeedState<T, M>._(
+          items: additions.isEmpty
+              ? before.items
+              : List.unmodifiable([...before.items, ...additions]),
+          metadata: metadata,
+          account: before.account,
+          source: source,
+          next: cursor,
+          error: exhausted && cursor != null
+              ? const Error('连续五页没有新增内容，请继续加载')
+              : null,
         );
+        // 只有已接受的分页结果才推进本次查询的去重集合。
+        source.keys.addAll(pendingKeys);
+        state = AsyncData(after);
       }
     } catch (error, stack) {
       if (current()) {
@@ -206,4 +208,8 @@ abstract class PagedFeed<T, M> extends AsyncNotifier<FeedState<T, M>> {
       }
     }
   }
+}
+
+class _FeedQuery {
+  final keys = <Object>{};
 }

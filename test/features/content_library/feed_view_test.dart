@@ -29,6 +29,7 @@ final _feedProvider = AsyncNotifierProvider<_Feed, FeedState<String, void>>(
 
 class _Feed extends PagedFeed<String, void> {
   final requests = <Completer<FeedPage<String, void>>>[];
+  bool failMetadataMerge = false;
 
   @override
   Account watchAccount() => ref.watch(_accountProvider);
@@ -38,6 +39,11 @@ class _Feed extends PagedFeed<String, void> {
   @override
   String itemKey(String item) => item;
   @override
+  void mergeMetadata(void previous, void next) {
+    if (failMetadataMerge) throw const Error('元数据合并失败');
+  }
+
+  @override
   Future<FeedPage<String, void>> fetch(Account account, Object? cursor) {
     final response = Completer<FeedPage<String, void>>();
     requests.add(response);
@@ -46,6 +52,36 @@ class _Feed extends PagedFeed<String, void> {
 }
 
 void main() {
+  test('分页提交失败后重试仍可追加该页，后续页沿用去重结果', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final feed = container.read(_feedProvider.notifier);
+    feed.requests.single.complete(FeedPage(['a'], metadata: null, next: 2));
+    final first = await container.read(_feedProvider.future);
+
+    feed.failMetadataMerge = true;
+    final failed = feed.loadMore();
+    feed.requests.last.complete(FeedPage(['a', 'b'], metadata: null, next: 3));
+    await failed;
+    expect(feed.displayState?.error, isNotNull);
+    expect(feed.displayState?.next, 2);
+    expect(feed.displayState?.items, ['a']);
+
+    feed.failMetadataMerge = false;
+    final retry = feed.loadMore(retry: true);
+    feed.requests.last.complete(
+      FeedPage(['a', 'b', 'b'], metadata: null, next: 3),
+    );
+    await retry;
+    expect(feed.displayState?.items, ['a', 'b']);
+
+    final next = feed.loadMore();
+    feed.requests.last.complete(FeedPage(['b', 'c'], metadata: null));
+    await next;
+    expect(feed.displayState?.items, ['a', 'b', 'c']);
+    expect(first.items, ['a']);
+  });
+
   testWidgets('内容库刷新保留已确认内容，失败可重试，切号隐藏旧账号内容', (tester) async {
     GStorage.setting = MemoryBox();
     final container = ProviderContainer();
