@@ -780,12 +780,15 @@ class MainAppState extends PopScopeState<MainApp>
     Widget? bottomNav;
     final EdgeInsets padding;
     if (_bars.useBottomNavigation) {
-      bottomNav = _bottomNav;
-      if (bottomNav != null) {
-        bottomNav = MediaQuery.removePadding(
-          context: context,
-          removeTop: true,
-          child: bottomNav,
+      final navigation = _bottomNav;
+      if (navigation != null) {
+        // 键盘动画只更新导航栏的 MediaQuery，避免重建整个页面壳。
+        bottomNav = Builder(
+          builder: (context) => MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: navigation,
+          ),
         );
       }
       padding = _padding.copyWith(bottom: 0);
