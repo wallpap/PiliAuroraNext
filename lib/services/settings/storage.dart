@@ -49,11 +49,19 @@ abstract final class GStorage {
           return deletedEntries > 4;
         },
       ).then((res) => localCache = res),
-      // 设置
-      Hive.openBox(
-        'setting',
-        bytes: bytes('setting'),
-      ).then((res) => setting = res),
+      // 已保存评论只依赖设置，与其余 Box 并行打开。
+      Hive.openBox('setting', bytes: bytes('setting')).then((res) async {
+        setting = res;
+        reply = Pref.saveReply
+            ? await Hive.openBox<Uint8List>(
+                'reply',
+                bytes: bytes('reply'),
+                keyComparator: _intStrDescKeyComparator,
+                compactionStrategy: (entries, deletedEntries) =>
+                    deletedEntries > 10,
+              )
+            : null;
+      }),
       // 搜索历史
       Hive.openBox(
         'historyWord',
@@ -95,19 +103,6 @@ abstract final class GStorage {
       LegacySettingBoxKey.androidFullscreenCalibration,
     )) {
       await setting.delete(LegacySettingBoxKey.androidFullscreenCalibration);
-    }
-
-    if (Pref.saveReply) {
-      reply = await Hive.openBox<Uint8List>(
-        'reply',
-        bytes: bytes('reply'),
-        keyComparator: _intStrDescKeyComparator,
-        compactionStrategy: (entries, deletedEntries) {
-          return deletedEntries > 10;
-        },
-      );
-    } else {
-      reply = null;
     }
   }
 

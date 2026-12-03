@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:pili_aurora_next/services/settings/application_settings.dart';
 
@@ -26,10 +27,15 @@ void main() {
         await old.put(SettingBoxKey.webdavPassword, 'fixture-webdav-secret');
         await old.put('unrelated', 'preserved');
         await old.close();
+        final replies = await Hive.openBox<Uint8List>('reply');
+        final savedReply = Uint8List.fromList([10, 3, 1, 2, 3]);
+        await replies.put('42', savedReply);
+        await replies.close();
 
         await GStorage.init();
         expect(Pref.webdavPassword, 'fixture-webdav-secret');
         expect(GStorage.setting.get('unrelated'), 'preserved');
+        expect(GStorage.reply?.get('42'), savedReply);
         final snapshot = await GStorage.playbackSnapshot();
         expect(
           latin1.decode(snapshot['setting']!),
