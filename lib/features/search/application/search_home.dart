@@ -111,7 +111,9 @@ class SearchNotifier extends Notifier<SearchState> {
     final version = ++_suggestVersion;
     _timer?.cancel();
     if (!readSearchOptions().suggestions || text.isEmpty) {
-      state = state.copyWith(suggestions: const []);
+      if (state.suggestions.isNotEmpty) {
+        state = state.copyWith(suggestions: const []);
+      }
       return;
     }
     if (immediate) {

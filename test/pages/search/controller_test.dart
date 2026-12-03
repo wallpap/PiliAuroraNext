@@ -6,6 +6,7 @@ import 'package:get/get.dart' hide Transition;
 import 'package:pili_aurora_next/pages/search/view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_ce/hive.dart';
+import 'package:material_ui/material_ui.dart' as material_ui show IconButton;
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/search/application/search_trending.dart';
@@ -358,6 +359,32 @@ void main() {
         .onScrollRatioChanged;
     await tester.pumpWidget(const SizedBox());
     expect(() => changed(1), returnsNormally);
+    Get.reset();
+  });
+
+  testWidgets('UID 搜索入口随输入和清空更新', (tester) async {
+    settings.data[SettingBoxKey.searchSuggestion] = false;
+    await tester.pumpWidget(
+      const ProviderScope(child: GetMaterialApp(home: SearchPage())),
+    );
+    await tester.pumpAndSettle();
+    final editor = find.byType(EditableText);
+    Finder action(String tooltip) => find.byWidgetPredicate(
+      (widget) => widget is material_ui.IconButton && widget.tooltip == tooltip,
+    );
+    final uidAction = action('UID搜索用户');
+
+    await tester.enterText(editor, 'test');
+    await tester.pump();
+    expect(uidAction, findsNothing);
+    await tester.enterText(editor, '12345');
+    await tester.pump();
+    expect(uidAction, findsOneWidget);
+    await tester.tap(action('清空'));
+    await tester.pumpAndSettle();
+    expect(uidAction, findsNothing);
+    expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
+    await tester.pumpWidget(const SizedBox());
     Get.reset();
   });
 

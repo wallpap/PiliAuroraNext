@@ -16,7 +16,8 @@ import 'package:pili_aurora_next/features/search/domain/suggestions/search_rcmd/
 import 'package:pili_aurora_next/features/search/application/search_home.dart';
 import 'package:pili_aurora_next/pages/search/widgets/hot_keyword.dart';
 import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
-import 'package:pili_aurora_next/features/search/domain/highlighted_text.dart' show Em;
+import 'package:pili_aurora_next/features/search/domain/highlighted_text.dart'
+    show Em;
 import 'package:pili_aurora_next/common/widgets/extensions/size_ext.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -34,14 +35,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final _focus = FocusNode();
   late final String? _hintText;
   int _initIndex = 0;
-  bool _showUid = false;
   SearchNotifier get _search => ref.read(searchProvider(_tag).notifier);
   SearchState get _state => ref.watch(searchProvider(_tag));
   List<String> get _history => ref.watch(searchHistoryProvider);
-  void _input(String value) {
-    setState(() => _showUid = IdUtils.digitOnlyRegExp.hasMatch(value));
-    _search.input(value);
-  }
+  void _input(String value) => _search.input(value);
 
   void _clear() {
     if (_controller.text.isEmpty) {
@@ -84,7 +81,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _clickKeyword(String keyword, {bool clearSuggest = true}) {
     _controller.text = keyword;
-    setState(() => _showUid = IdUtils.digitOnlyRegExp.hasMatch(keyword));
     if (clearSuggest) {
       _search.clearSuggestions();
     } else {
@@ -112,7 +108,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     super.initState();
     _hintText = Get.parameters['hintText'];
     _controller.text = Get.parameters['text'] ?? '';
-    _showUid = IdUtils.digitOnlyRegExp.hasMatch(_controller.text);
     if (_controller.text.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _search.input(_controller.text, immediate: true);
@@ -181,15 +176,18 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ),
     ),
     actions: [
-      _showUid
-          ? IconButton(
-              tooltip: 'UID搜索用户',
-              icon: const Icon(Icons.person_outline, size: 22),
-              onPressed: () => Get.toNamed(
-                '/member?mid=${_controller.text}',
-              ),
-            )
-          : const SizedBox.shrink(),
+      ValueListenableBuilder(
+        valueListenable: _controller,
+        builder: (_, input, button) =>
+            IdUtils.digitOnlyRegExp.hasMatch(input.text)
+            ? button!
+            : const SizedBox.shrink(),
+        child: IconButton(
+          tooltip: 'UID搜索用户',
+          icon: const Icon(Icons.person_outline, size: 22),
+          onPressed: () => Get.toNamed('/member?mid=${_controller.text}'),
+        ),
+      ),
       IconButton(
         tooltip: '清空',
         icon: const Icon(Icons.clear, size: 22),
