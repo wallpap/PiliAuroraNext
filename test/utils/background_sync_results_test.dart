@@ -28,6 +28,20 @@ class _CookiePlatform extends InAppWebViewPlatform {
   PlatformCookieManager createPlatformCookieManager(
     PlatformCookieManagerCreationParams params,
   ) => cookies;
+
+  @override
+  PlatformWebStorageManager createPlatformWebStorageManager(
+    PlatformWebStorageManagerCreationParams params,
+  ) => _WebStorage(params, cookies.events);
+}
+
+class _WebStorage extends PlatformWebStorageManager {
+  _WebStorage(super.params, this.events) : super.implementation();
+
+  final List<String> events;
+
+  @override
+  Future<void> deleteAllData() async => events.add('deleteStorage');
 }
 
 class _Cookies extends PlatformCookieManager {
@@ -162,6 +176,57 @@ void main() {
     expect(await stale, isFalse);
     expect(await current, isTrue);
     expect(cookies.events, ['set:123', 'set:456']);
+  });
+
+  test('网页首次打开同步 Cookie，之后复用当前账号的成功结果', () async {
+    cookies
+      ..onDelete = (() async => false)
+      ..onSet = (() async => false);
+    await expectLater(
+      WebAccountCookies.ensureAndroidSynced(),
+      throwsA(isA<result.Error>()),
+    );
+
+    cookies.onSet = () async => true;
+    expect(
+      await Future.wait([
+        WebAccountCookies.ensureAndroidSynced(),
+        WebAccountCookies.ensureAndroidSynced(),
+      ]),
+      [true, true],
+    );
+    expect(cookies.events, [
+      'delete',
+      'deleteStorage',
+      'set:123',
+      'delete',
+      'deleteStorage',
+      'set:123',
+    ]);
+
+    select(account(456));
+    expect(await WebAccountCookies.ensureAndroidSynced(), isTrue);
+    expect(await WebAccountCookies.sync(), isTrue);
+    expect(await WebAccountCookies.ensureAndroidSynced(), isTrue);
+    cookies.onDelete = () async => true;
+    await WebAccountCookies.clear();
+    expect(await WebAccountCookies.ensureAndroidSynced(), isTrue);
+    expect(cookies.events, [
+      'delete',
+      'deleteStorage',
+      'set:123',
+      'delete',
+      'deleteStorage',
+      'set:123',
+      'delete',
+      'deleteStorage',
+      'set:456',
+      'set:456',
+      'delete',
+      'delete',
+      'deleteStorage',
+      'set:456',
+    ]);
   });
 
   test('登出清理等待旧 Cookie 完成，原生拒绝后仍能同步新账号', () async {

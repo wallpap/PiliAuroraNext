@@ -249,7 +249,10 @@ Future<void> _bootstrapApplication(
 
   progress.phase = StartupPhase.requests;
   Request();
-  Request.setCookie(syncWebView: !playerWindow && !Platform.isWindows);
+  // Android 的 CookieManager 会加载系统 WebView，延到内置网页首次使用。
+  Request.setCookie(
+    syncWebView: !playerWindow && !Platform.isWindows && !Platform.isAndroid,
+  );
   unawaited(
     CoinBalance.instance.restore().catchError((Object error, StackTrace stack) {
       logger.w('启动余额同步失败', error: error.runtimeType, stackTrace: stack);

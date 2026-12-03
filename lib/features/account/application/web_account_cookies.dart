@@ -8,6 +8,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 
 abstract final class WebAccountCookies {
   static Future<void> _webCookieTail = Future.value();
+  static AccountScope? _syncedOwner;
 
   // 不同账号的原生写入串行交接，避免迟到的旧 Cookie 覆盖新登录。
   static Future<T> _queueWebCookies<T>(Future<T> Function() action) {
@@ -21,7 +22,12 @@ abstract final class WebAccountCookies {
   }
 
   /// 返回 false 表示切号后失效；原生拒绝或异常通过 Future 返回。
-  static Future<bool> sync([Account? account]) {
+  static Future<bool> sync([Account? account]) => _sync(account: account);
+
+  /// Android 网页首次打开时准备 Cookie，并在同一账号修订内复用成功结果。
+  static Future<bool> ensureAndroidSynced() => _sync(reuse: true);
+
+  static Future<bool> _sync({Account? account, bool reuse = false}) {
     final owner = AccountScope.capture();
     if (account != null && !identical(account, owner.account)) {
       return Future.value(false);
@@ -29,17 +35,29 @@ abstract final class WebAccountCookies {
     return _queueWebCookies(
       () => AppWebViewEnvironment.using(() async {
         if (!owner.isCurrent) return false;
-        await AppWebViewEnvironment.ensureInitialized();
-        if (!owner.isCurrent) return false;
-        final cookies = owner.account.cookieJar.toList();
+        final alreadySynced = _syncedOwner?.isCurrent ?? false;
+        if (reuse && alreadySynced) return true;
+        _syncedOwner = null;
+        final android = reuse || Platform.isAndroid;
         final webManager = web.CookieManager.instance(
           webViewEnvironment: AppWebViewEnvironment.instance,
         );
+        if (android && !alreadySynced) {
+          // Android 返回 false 时也可能只是 Cookie 存储为空。
+          await Future.wait([
+            webManager.deleteAllCookies(),
+            web.WebStorageManager.instance().deleteAllData(),
+          ]);
+          if (!owner.isCurrent) return false;
+        }
+        final cookies = owner.account.cookieJar.toList();
         final results = await Future.wait(
           cookies.map(
             (cookie) => webManager.setCookie(
               url: web.WebUri(
-                '${Platform.isWindows ? 'https://' : ''}${cookie.domain}',
+                android
+                    ? 'https://bilibili.com'
+                    : '${Platform.isWindows ? 'https://' : ''}${cookie.domain}',
               ),
               name: cookie.name,
               value: cookie.value,
@@ -53,7 +71,9 @@ abstract final class WebAccountCookies {
         if (results.any((success) => !success)) {
           throw const Error('网页 Cookie 同步失败，请重试');
         }
-        return owner.isCurrent;
+        if (!owner.isCurrent) return false;
+        _syncedOwner = owner;
+        return true;
       }),
     );
   }
@@ -63,8 +83,7 @@ abstract final class WebAccountCookies {
     return _queueWebCookies(
       () => AppWebViewEnvironment.using(() async {
         if (!owner.isCurrent) return;
-        await AppWebViewEnvironment.ensureInitialized();
-        if (!owner.isCurrent) return;
+        _syncedOwner = null;
         final cleared = await web.CookieManager.instance(
           webViewEnvironment: AppWebViewEnvironment.instance,
         ).deleteAllCookies();

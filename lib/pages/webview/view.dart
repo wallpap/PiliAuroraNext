@@ -287,8 +287,11 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
           : SafeArea(
               child: WebViewReady(
                 prepare: () async {
-                  if (AppWebViewEnvironment.isConfigured &&
-                      !await WebAccountCookies.sync()) {
+                  final ready = Platform.isAndroid
+                      ? await WebAccountCookies.ensureAndroidSynced()
+                      : !AppWebViewEnvironment.isConfigured ||
+                            await WebAccountCookies.sync();
+                  if (!ready) {
                     throw StateError(
                       'Web account changed during initialization',
                     );
@@ -297,7 +300,8 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
                 builder: (_) => InAppWebView(
                   webViewEnvironment: AppWebViewEnvironment.instance,
                   initialSettings: InAppWebViewSettings(
-                    clearCache: true,
+                    // Android 的自动清理也会删掉刚同步的 Cookie。
+                    clearCache: !Platform.isAndroid,
                     javaScriptEnabled: true,
                     forceDark: ForceDark.AUTO,
                     useHybridComposition: true,
