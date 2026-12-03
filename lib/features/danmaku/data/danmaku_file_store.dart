@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:pili_aurora_next/features/danmaku/data/danmaku_file_reader.dart';
 import 'package:pili_aurora_next/features/danmaku/domain/danmaku_element.dart';
@@ -147,6 +148,8 @@ Future<_OrderedRun> _buildOrderedRun(
     'pili-danmaku-sort-',
   );
   final ownedFiles = <String>{};
+  // 每个 run 完成写出后才开始下一个，整个排序共用同一个写缓冲。
+  final writeBuffer = Uint8List(DanmakuProcessingBudget.maxElementEncodedBytes);
   var nextId = 0;
   File newRun() {
     final file = File('${directory.path}/${nextId++}.pb');
@@ -161,27 +164,42 @@ Future<_OrderedRun> _buildOrderedRun(
 
   Future<File> merge(File left, File right) async {
     final result = newRun();
-    final writer = await result.open(mode: FileMode.write);
-    final a = StreamIterator(_elements(left, token));
-    final b = StreamIterator(_elements(right, token));
+    final handle = await result.open(mode: FileMode.write);
+    final writer = _RunWriter(handle, writeBuffer);
+    final a = StreamIterator(readDanmakuFileRecords(left, token: token));
+    final b = StreamIterator(readDanmakuFileRecords(right, token: token));
     try {
       var hasA = await a.moveNext();
       var hasB = await b.moveNext();
+      var leftIndex = 0;
+      var rightIndex = 0;
       while (hasA || hasB) {
         if (token?.isCancelled ?? false) throw const DanmakuWorkCancelled();
         // 左 run 来自较早的原始批次，相同时间戳始终优先选左侧。
-        if (!hasB || (hasA && a.current.progress <= b.current.progress)) {
-          await writeDanmakuFileRecord(writer, a.current);
-          hasA = await a.moveNext();
+        if (!hasB ||
+            (hasA &&
+                a.current[leftIndex].progress <=
+                    b.current[rightIndex].progress)) {
+          if (writer.add(a.current[leftIndex++]) case final pending?) {
+            await pending;
+          }
+          if (leftIndex == a.current.length) {
+            leftIndex = 0;
+            hasA = await a.moveNext();
+          }
         } else {
-          await writeDanmakuFileRecord(writer, b.current);
-          hasB = await b.moveNext();
+          if (writer.add(b.current[rightIndex++]) case final pending?) {
+            await pending;
+          }
+          if (rightIndex == b.current.length) {
+            rightIndex = 0;
+            hasB = await b.moveNext();
+          }
         }
       }
+      await writer.flush();
     } finally {
-      await a.cancel();
-      await b.cancel();
-      await writer.close();
+      await Future.wait([a.cancel(), b.cancel(), handle.close()]);
     }
     await removeRun(left);
     await removeRun(right);
@@ -198,14 +216,16 @@ Future<_OrderedRun> _buildOrderedRun(
           return time == 0 ? a.$1.compareTo(b.$1) : time;
         });
       var run = newRun();
-      final writer = await run.open(mode: FileMode.write);
+      final handle = await run.open(mode: FileMode.write);
+      final writer = _RunWriter(handle, writeBuffer);
       try {
         for (final (_, element) in ordered) {
           if (token?.isCancelled ?? false) throw const DanmakuWorkCancelled();
-          await writeDanmakuFileRecord(writer, element);
+          if (writer.add(element) case final pending?) await pending;
         }
+        await writer.flush();
       } finally {
-        await writer.close();
+        await handle.close();
       }
       var level = 0;
       while (level < levels.length && levels[level] != null) {
@@ -235,8 +255,52 @@ Future<_OrderedRun> _buildOrderedRun(
   }
 }
 
-Stream<DanmakuFileRecord> _elements(File file, DanmakuWorkToken? token) async* {
-  await for (final batch in readDanmakuFileRecords(file, token: token)) {
-    yield* Stream.fromIterable(batch);
+class _RunWriter {
+  _RunWriter(this._file, this._buffer);
+
+  final RandomAccessFile _file;
+  final Uint8List _buffer;
+  int _length = 0;
+
+  int get _available => _buffer.length - _length;
+
+  Future<void>? add(DanmakuFileRecord record) {
+    final wire = record.wire;
+    // elems 字段 tag 加长度 varint，64 KiB 元素最多占四个头字节。
+    if (wire.length + 4 > _available) return _writeAfterFlush(wire);
+    _appendHeader(wire.length);
+    _appendWire(wire);
+    return null;
+  }
+
+  void _appendHeader(int length) {
+    _buffer[_length++] = 10;
+    while (length >= 128) {
+      _buffer[_length++] = (length & 0x7f) | 0x80;
+      length >>= 7;
+    }
+    _buffer[_length++] = length;
+  }
+
+  void _appendWire(Uint8List wire) {
+    _buffer.setRange(_length, _length + wire.length, wire);
+    _length += wire.length;
+  }
+
+  Future<void> _writeAfterFlush(Uint8List wire) async {
+    await flush();
+    _appendHeader(wire.length);
+    if (wire.length <= _available) {
+      _appendWire(wire);
+    } else {
+      await flush();
+      await _file.writeFrom(wire);
+    }
+  }
+
+  Future<void> flush() async {
+    if (_length == 0) return;
+    await _file.writeFrom(_buffer, 0, _length);
+    _length = 0;
   }
 }

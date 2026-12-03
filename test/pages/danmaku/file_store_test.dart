@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/features/danmaku/data/danmaku_protobuf.dart';
 import 'package:pili_aurora_next/features/danmaku/domain/danmaku_element.dart';
+import 'package:pili_aurora_next/features/danmaku/domain/processing_budget.dart';
 import 'package:pili_aurora_next/generated/bilibili/community/service/dm/v1.pb.dart';
 import 'package:pili_aurora_next/features/danmaku/data/danmaku_file_store.dart';
 import 'package:pili_aurora_next/pages/danmaku/merge.dart';
@@ -172,6 +173,53 @@ void main() {
     );
     expect(await source.readAsBytes(), original);
   });
+
+  test(
+    'run merging writes complete records across buffer boundaries',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'pili-sort-buffer-',
+      );
+      final source = File('${directory.path}/source.pb');
+      final store = OrderedDanmakuFileStore(temporaryParent: directory);
+      addTearDown(() async {
+        await store.dispose();
+        await source.delete();
+        await directory.delete();
+      });
+      final largest = DanmakuElem(
+        content: 'x' * (DanmakuProcessingBudget.maxElementEncodedBytes - 4),
+      );
+      expect(
+        largest.writeToBuffer().length,
+        DanmakuProcessingBudget.maxElementEncodedBytes,
+      );
+      final tail = [
+        for (var i = 0; i < DanmakuProcessingBudget.batchElements + 1; i++)
+          DanmakuElem(content: '$i ${'tail' * 80}', progress: 1),
+      ];
+      await source.writeAsBytes(
+        DmSegMobileReply(elems: [...tail, largest]).writeToBuffer(),
+      );
+      final actual = await store.read(source).expand((batch) => batch).toList();
+      final expected = [largest, ...tail];
+      expect(
+        actual.map((element) => element.content),
+        expected.map((e) => e.content),
+      );
+      final run = directory
+          .listSync()
+          .whereType<Directory>()
+          .single
+          .listSync()
+          .whereType<File>()
+          .single;
+      expect(
+        await run.readAsBytes(),
+        DmSegMobileReply(elems: expected).writeToBuffer(),
+      );
+    },
+  );
 
   test('cancellation releases sorted runs and keeps original file', () async {
     final directory = Directory.systemTemp.createTempSync('pili-sort-cancel-');

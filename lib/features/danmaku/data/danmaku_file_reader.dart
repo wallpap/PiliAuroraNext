@@ -37,21 +37,6 @@ Stream<List<DanmakuFileRecord>> readDanmakuFileRecords(
   DanmakuWorkToken? token,
 }) => _readDanmakuFile(file, _decodeRecords, token: token);
 
-Future<void> writeDanmakuFileRecord(
-  RandomAccessFile writer,
-  DanmakuFileRecord record,
-) async {
-  var length = record.wire.length;
-  final header = <int>[10];
-  while (length >= 128) {
-    header.add((length & 0x7f) | 0x80);
-    length >>= 7;
-  }
-  header.add(length);
-  await writer.writeFrom(Uint8List.fromList(header));
-  await writer.writeFrom(record.wire);
-}
-
 Stream<List<T>> _readDanmakuFile<T>(
   File file,
   List<T> Function(List<Uint8List>) decode, {
@@ -129,7 +114,6 @@ class _FileWireReader {
   }
 
   Future<void> _fill() async {
-    if (_offset < _buffer.length) return;
     _buffer = await file.read(64 * 1024);
     _offset = 0;
     if (_buffer.isEmpty) throw const FormatException('弹幕文件意外结束');
@@ -139,7 +123,7 @@ class _FileWireReader {
     var value = 0;
     for (var shift = 0; shift < 70; shift += 7) {
       require(1);
-      await _fill();
+      if (_offset == _buffer.length) await _fill();
       final byte = _buffer[_offset++];
       position++;
       if (shift == 63 && byte > 1) {
@@ -164,7 +148,7 @@ class _FileWireReader {
     final result = Uint8List(count);
     var copied = 0;
     while (copied < count) {
-      await _fill();
+      if (_offset == _buffer.length) await _fill();
       final take = math.min(count - copied, _buffer.length - _offset);
       result.setRange(copied, copied + take, _buffer, _offset);
       copied += take;
