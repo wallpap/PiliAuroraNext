@@ -192,7 +192,7 @@ CI 统一分析 `lib test tool`，分析配置显式排除生成协议、生成�
 
 点播、直播各持有一份 `DanmakuFrameScheduler`，集中管理所属视图、视频采样订阅、连续更新与一次性刷新。显示值变化清除旧相位和待匹配帧；同一 Flutter 帧合并一次更新。位置使用帧目标时间，候选年龄和期限使用回调开始的单调时间。启动装配的呈现配置与自编引擎身份对应，构建入口见[引擎协议](../../tool/engine/README.md)。
 
-点播显示通过 `PlaybackMediaClock` 读取不可变的 `PlaybackMediaAnchor`，独立于低频播放快照。锚点包含媒体位置、进程单调时间、实际速率、推进状态、连续性标识和有效期；外推到有效期末端后停止。原生属性由 `native_media_clock_worker.dart` 在后台 isolate 读取，`NativeMediaClockSampling` 合并在途通知；运行时在发布前核对 Player、加载绑定、seek 序号和连续性，释放 Player 前等待读取退出。暂停、缓冲和倍速变化对应的锚点更新与 seek 确认流程见[运行流程](runtime-flows.md#媒体时钟与跳转确认)。
+点播显示通过 `PlaybackMediaClock` 读取不可变的 `PlaybackMediaAnchor`，独立于低频播放快照。锚点包含媒体位置、进程单调时间、实际速率、推进状态、连续性标识和有效期；外推到有效期末端后停止。`native_media_clock_worker.dart` 为同一个 Player 复用后台 isolate，`NativeMediaClockSampling` 合并在途通知。运行时在发布前核对 Player、加载绑定、seek 序号和连续性，释放 Player 前等待读取排空和 isolate 退出。暂停、缓冲和倍速变化对应的锚点更新与 seek 确认流程见[运行流程](runtime-flows.md#媒体时钟与跳转确认)。
 
 `PlDanmaku` 装配业务范围来源、只读媒体时钟和显示配置；`LiveDanmaku` 装配房间规范消息和运行状态。显示实现共用 `DanmakuWindowRenderer`，普通轨迹、跨轨准入、数量和命中规则来自 `canvas_danmaku` 的共享几何。绘制读取生效工作集，更新阶段管理位置、到期、选择及图片引用。
 

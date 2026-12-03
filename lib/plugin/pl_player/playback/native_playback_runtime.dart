@@ -149,6 +149,7 @@ class NativePlaybackRuntime
   bool _mediaClockSeekPending = false;
   bool get _seekInProgress => _seeking || _mediaClockSeekPending;
   final _mediaClockSampling = NativeMediaClockSampling();
+  NativeMediaClockWorker? _mediaClockWorker;
   bool _seekSubmissionBlocked = false;
   final _seekSubmissionChanges = StreamController<void>.broadcast(sync: true);
   Timer? _seekObservationTimeout;
@@ -1145,9 +1146,10 @@ class NativePlaybackRuntime
 
     _mediaClockSampling.request(
       () => isCurrent()
-          ? sampleNativeMediaClockOnWorker(
+          ? (_mediaClockWorker ??= NativeMediaClockWorker(
               handleAddress: handleAddress,
               libraryPath: libraryPath,
+            )).sample(
               playlistEntryId: binding.entryId!,
               continuity: continuity,
             )
@@ -1418,8 +1420,7 @@ class NativePlaybackRuntime
     _hookRegistration = null;
     recordStage('subscriptions-released');
     recordStage('waiting-for-media-clock');
-    _mediaClockSampling.invalidate();
-    await _mediaClockSampling.idle;
+    await _closeMediaClockWorker();
     recordStage('releasing-output');
     await _videoController?.releaseOutput();
     recordStage('output-released');
@@ -1512,8 +1513,7 @@ class NativePlaybackRuntime
         await subscription.cancel();
       }
       _subscriptions.clear();
-      _mediaClockSampling.invalidate();
-      await _mediaClockSampling.idle;
+      await _closeMediaClockWorker();
       await _hookRegistration?.dispose();
       await _videoController?.releaseOutput();
       _restoreRasterScheduling();
@@ -1527,6 +1527,13 @@ class NativePlaybackRuntime
     } finally {
       _restoreRasterScheduling();
     }
+  }
+
+  Future<void> _closeMediaClockWorker() async {
+    _mediaClockSampling.invalidate();
+    await _mediaClockSampling.idle;
+    await _mediaClockWorker?.close();
+    _mediaClockWorker = null;
   }
 
   Future<void> _closeRuntimeStreams() async {
