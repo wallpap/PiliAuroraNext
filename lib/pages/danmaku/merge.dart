@@ -314,6 +314,7 @@ class DanmakuMergeDelta {
 class DanmakuMerger {
   static const windowMilliseconds = 20000;
   static const _maxGroups = 2048;
+  static final _fullWidth = RegExp(r'[\uFF01-\uFF5E]');
   static final _punctuation = RegExp(
     r'[\s，。！？、；：,.!?;:~～…「」『』（）()【】\[\]"“”‘’]',
   );
@@ -340,11 +341,13 @@ class DanmakuMerger {
   }
 
   static String normalize(String text) {
-    final halfWidth = String.fromCharCodes(
-      text.runes.map(
-        (rune) => rune >= 0xff01 && rune <= 0xff5e ? rune - 0xfee0 : rune,
-      ),
-    );
+    final halfWidth = _fullWidth.hasMatch(text)
+        ? String.fromCharCodes(
+            text.runes.map(
+              (rune) => rune >= 0xff01 && rune <= 0xff5e ? rune - 0xfee0 : rune,
+            ),
+          )
+        : text;
     final normalized = halfWidth
         .toLowerCase()
         .replaceAll(_punctuation, '')
@@ -469,8 +472,10 @@ class DanmakuMergeCursor {
       }
       final runes = Uint32List(text.runes.length);
       var runeIndex = 0;
+      var parity = 0;
       for (final rune in text.runes) {
         runes[runeIndex++] = rune;
+        parity ^= 1 << (rune % 30);
       }
       // 语义特征每条提取一次，不随候选数量重复执行正则匹配。
       final meaning = DanmakuMerger._meaning
@@ -486,11 +491,13 @@ class DanmakuMergeCursor {
           length <= runes.length + distance;
           length++
         ) {
+          final bitLimit = 2 * distance - (runes.length - length).abs();
           for (final candidate
               in _lengths[(element.mode, length)] ?? const <_MergeGroup>[]) {
             if (++checked > 64) break search;
             // 数字与否定词保留语义，避免把不同时间、比分或相反观点合并。
             if (meaning == candidate.meaning &&
+                _withinParityLimit(parity ^ candidate.parity, bitLimit) &&
                 _withinDistance(runes, candidate.runes, distance)) {
               match = candidate;
               break search;
@@ -507,7 +514,14 @@ class DanmakuMergeCursor {
         counts?[match.index] = match.element.count;
         continue;
       }
-      final group = _MergeGroup(element, text, runes, meaning, _nextIndex++);
+      final group = _MergeGroup(
+        element,
+        text,
+        runes,
+        meaning,
+        parity,
+        _nextIndex++,
+      );
       if (_groups.length >= DanmakuMerger._maxGroups) evict();
       if (_groupBytes + group.bytes > maxGroupBytes) {
         throw DanmakuWorkTooLarge(_groupBytes + group.bytes, maxGroupBytes);
@@ -520,6 +534,16 @@ class DanmakuMergeCursor {
     }
     return result;
   }
+}
+
+// 每次插入、删除翻转一位，每次替换最多翻转两位。
+// 长度差至少需要相应次数的插入或删除。位冲突只会让更多候选进入精确比较。
+bool _withinParityLimit(int difference, int limit) {
+  while (difference != 0 && limit > 0) {
+    difference &= difference - 1;
+    limit--;
+  }
+  return difference == 0;
 }
 
 bool _withinDistance(Uint32List first, Uint32List second, int limit) {
@@ -585,12 +609,20 @@ bool _matchEdits(
 }
 
 class _MergeGroup {
-  _MergeGroup(this.element, this.text, this.runes, this.meaning, this.index);
+  _MergeGroup(
+    this.element,
+    this.text,
+    this.runes,
+    this.meaning,
+    this.parity,
+    this.index,
+  );
   final int index;
   final DanmakuElement element;
   final String text;
   final Uint32List runes;
   final String meaning;
+  final int parity;
   int get bytes =>
       384 +
       element.storageBytes +
