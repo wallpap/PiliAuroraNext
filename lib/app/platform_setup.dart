@@ -8,6 +8,7 @@ import 'package:pili_aurora_next/services/desktop_playback_windows.dart';
 import 'package:pili_aurora_next/services/settings/window_preferences.dart';
 import 'package:pili_aurora_next/services/webview_environment.dart';
 import 'package:pili_aurora_next/platform/desktop/window_position.dart';
+import 'package:pili_aurora_next/platform/android/display_mode.dart';
 import 'package:pili_aurora_next/platform/android/max_screen_size.dart';
 import 'package:pili_aurora_next/platform/files/path_actions.dart';
 import 'package:pili_aurora_next/platform/platform_info.dart';
@@ -16,9 +17,7 @@ import 'package:pili_aurora_next/services/settings/storage_key.dart';
 import 'package:pili_aurora_next/services/settings/stored_preferences.dart';
 import 'package:pili_aurora_next/common/appearance/theme_builder.dart';
 import 'package:pili_aurora_next/platform/desktop/window_background.dart';
-import 'package:collection/collection.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
@@ -53,18 +52,8 @@ Future<void> initializePlatformWindow() async {
     );
     if (Platform.isAndroid) {
       try {
-        final mode = await FlutterDisplayMode.supported;
-        final String? storageDisplay = GStorage.setting.get(
-          SettingBoxKey.displayMode,
-        );
-        DisplayMode? displayMode;
-        if (storageDisplay != null) {
-          displayMode = mode.firstWhereOrNull(
-            (e) => e.toString() == storageDisplay,
-          );
-        }
-        await FlutterDisplayMode.setPreferredMode(
-          displayMode ?? DisplayMode.auto,
+        await applySavedAndroidDisplayMode(
+          GStorage.setting.get(SettingBoxKey.displayMode),
         );
       } catch (error, stackTrace) {
         // 刷新率选择是可选能力，失败时保留系统模式并继续启动。

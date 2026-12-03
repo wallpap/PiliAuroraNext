@@ -15,6 +15,7 @@
     "test/utils/desktop_window_background_test.dart"
   ],
   "androidHost": [
+    "test/platform/android/display_mode_test.dart",
     "test/plugin/pl_player/android/"
   ],
   "bothHosts": [
