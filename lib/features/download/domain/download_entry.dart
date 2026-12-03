@@ -79,6 +79,50 @@ class BiliDownloadEntryInfo {
     this.ep,
   });
 
+  /// 复制用于页面快照的记录，保留内存状态和独立的可变子对象。
+  BiliDownloadEntryInfo.snapshotOf(BiliDownloadEntryInfo entry)
+    : mediaType = entry.mediaType,
+      hasDashAudio = entry.hasDashAudio,
+      isCompleted = entry.isCompleted,
+      totalBytes = entry.totalBytes,
+      downloadedBytes = entry.downloadedBytes,
+      title = entry.title,
+      typeTag = entry.typeTag,
+      cover = entry.cover,
+      videoQuality = entry.videoQuality,
+      preferedVideoQuality = entry.preferedVideoQuality,
+      preferredAudioQuality = entry.preferredAudioQuality,
+      qualityPithyDescription = entry.qualityPithyDescription,
+      guessedTotalBytes = entry.guessedTotalBytes,
+      totalTimeMilli = entry.totalTimeMilli,
+      danmakuCount = entry.danmakuCount,
+      timeUpdateStamp = entry.timeUpdateStamp,
+      timeCreateStamp = entry.timeCreateStamp,
+      canPlayInAdvance = entry.canPlayInAdvance,
+      interruptTransformTempFile = entry.interruptTransformTempFile,
+      avid = entry.avid,
+      spid = entry.spid,
+      bvid = entry.bvid,
+      ownerId = entry.ownerId,
+      ownerName = entry.ownerName,
+      pageData = switch (entry.pageData) {
+        final page? => PageInfo._copy(page),
+        null => null,
+      },
+      seasonId = entry.seasonId,
+      source = switch (entry.source) {
+        final source? => SourceInfo._copy(source),
+        null => null,
+      },
+      ep = switch (entry.ep) {
+        final episode? => EpInfo._copy(episode),
+        null => null,
+      } {
+    pageDirPath = entry.pageDirPath;
+    entryDirPath = entry.entryDirPath;
+    status = entry.status;
+  }
+
   factory BiliDownloadEntryInfo.fromJson(Map<String, dynamic> json) =>
       BiliDownloadEntryInfo(
         mediaType: json['media_type'] as int,
@@ -197,6 +241,20 @@ class PageInfo {
     this.downloadSubtitle,
   });
 
+  PageInfo._copy(PageInfo page)
+    : cid = page.cid,
+      page = page.page,
+      from = page.from,
+      part = page.part,
+      vid = page.vid,
+      hasAlias = page.hasAlias,
+      tid = page.tid,
+      width = page.width,
+      height = page.height,
+      rotate = page.rotate,
+      downloadTitle = page.downloadTitle,
+      downloadSubtitle = page.downloadSubtitle;
+
   factory PageInfo.fromJson(Map<String, dynamic> json) => PageInfo(
     cid: json['cid'] as int,
     page: json['page'] as int,
@@ -236,6 +294,8 @@ class SourceInfo {
     required this.avId,
     required this.cid,
   });
+
+  SourceInfo._copy(SourceInfo source) : avId = source.avId, cid = source.cid;
 
   factory SourceInfo.fromJson(Map<String, dynamic> json) => SourceInfo(
     avId: json['av_id'] as int,
@@ -284,6 +344,24 @@ class EpInfo {
     this.bvid = '',
     this.sortIndex = 0,
   });
+
+  EpInfo._copy(EpInfo episode)
+    : avId = episode.avId,
+      page = episode.page,
+      danmaku = episode.danmaku,
+      cover = episode.cover,
+      episodeId = episode.episodeId,
+      index = episode.index,
+      indexTitle = episode.indexTitle,
+      showTitle = episode.showTitle,
+      from = episode.from,
+      seasonType = episode.seasonType,
+      width = episode.width,
+      height = episode.height,
+      rotate = episode.rotate,
+      link = episode.link,
+      bvid = episode.bvid,
+      sortIndex = episode.sortIndex;
 
   factory EpInfo.fromJson(Map<String, dynamic> json) => EpInfo(
     avId: json['av_id'] as int,

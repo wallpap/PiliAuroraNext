@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pili_aurora_next/features/download/domain/download_entry.dart';
 import 'package:pili_aurora_next/features/download/domain/download_snapshot.dart';
 
 import '../../services/download/download_fixtures.dart';
@@ -16,6 +17,30 @@ void main() {
     task.toEntry().downloadedBytes = 55;
     expect(task.downloadedBytes, 10);
     expect(task.identity, same(entry));
+  });
+
+  test('番剧快照保留持久化字段和运行状态并隔离分集尺寸', () {
+    final entry =
+        downloadEntry(episode: true, updatedAt: 4, audioQuality: 30280)
+          ..pageDirPath = 'season'
+          ..entryDirPath = 'season/episode'
+          ..status = DownloadStatus.audioDownloading
+          ..videoQuality = 64;
+    final saved = entry.toJson();
+    final task = DownloadTask.capture(entry, generation: 3);
+    entry
+      ..status = DownloadStatus.pause
+      ..videoQuality = 80
+      ..ep!.height = 720;
+    final copy = task.toEntry();
+
+    expect(copy.toJson(), saved);
+    expect(copy.status, DownloadStatus.audioDownloading);
+    expect(copy.pageDirPath, 'season');
+    expect(copy.entryDirPath, 'season/episode');
+    expect(task.generation, 3);
+    copy.ep!.width = 1280;
+    expect(task.toEntry().ep!.width, 1920);
   });
 
   test('列表、分组和搜索快照不可修改，输入列表后续变化不回写', () {

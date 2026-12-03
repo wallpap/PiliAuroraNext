@@ -4,7 +4,7 @@ import 'package:pili_aurora_next/features/download/domain/download_entry.dart';
 class DownloadTask {
   DownloadTask.capture(BiliDownloadEntryInfo entry, {this.generation = 0})
     : identity = entry,
-      _entry = _copy(entry);
+      _entry = BiliDownloadEntryInfo.snapshotOf(entry);
 
   final Object identity;
   final int generation;
@@ -22,13 +22,7 @@ class DownloadTask {
   int get downloadedBytes => _entry.downloadedBytes;
   int get totalBytes => _entry.totalBytes;
 
-  BiliDownloadEntryInfo toEntry() => _copy(_entry);
-
-  static BiliDownloadEntryInfo _copy(BiliDownloadEntryInfo entry) =>
-      BiliDownloadEntryInfo.fromJson(entry.toJson())
-        ..pageDirPath = entry.pageDirPath
-        ..entryDirPath = entry.entryDirPath
-        ..status = entry.status;
+  BiliDownloadEntryInfo toEntry() => BiliDownloadEntryInfo.snapshotOf(_entry);
 }
 
 class DownloadSnapshot {
