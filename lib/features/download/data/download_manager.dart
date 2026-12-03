@@ -83,18 +83,21 @@ class DownloadManager {
       if (response.statusCode == 416) {
         await data.stream.drain<void>();
       } else {
+        final reportProgress = onReceiveProgress;
         int? last;
         written = await writeDownloadStream(
           data.stream,
           sink,
           initialBytes: received,
-          onProgress: (count) {
-            final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-            if (last != now) {
-              last = now;
-              onReceiveProgress?.call(count, total);
-            }
-          },
+          onProgress: reportProgress == null
+              ? null
+              : (count) {
+                  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+                  if (last != now) {
+                    last = now;
+                    reportProgress(count, total);
+                  }
+                },
         );
       }
       await sink.flush();

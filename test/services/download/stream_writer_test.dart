@@ -222,6 +222,7 @@ void main() {
     final consumer = _SlowConsumer()..release.complete();
     Stream<List<int>> source() async* {
       yield [1, 2, 3];
+      yield [4, 5];
       throw StateError('network failed');
     }
 
@@ -229,8 +230,25 @@ void main() {
       writeDownloadStream(source(), consumer),
       throwsStateError,
     );
-    expect(consumer.bytes, [1, 2, 3]);
+    expect(consumer.bytes, [1, 2, 3, 4, 5]);
   });
+
+  test(
+    'a large chunk and the final bytes keep their order around batches',
+    () async {
+      final large = Uint8List(128 * 1024)..fillRange(0, 128 * 1024, 4);
+      final consumer = _SlowConsumer()..release.complete();
+      final source = Stream.fromIterable([
+        [1],
+        [2, 3],
+        large,
+        [5, 6],
+      ]);
+
+      expect(await writeDownloadStream(source, consumer), large.length + 5);
+      expect(consumer.bytes, [1, 2, 3, ...large, 5, 6]);
+    },
+  );
 
   test('write failures propagate to the download task', () async {
     await expectLater(
