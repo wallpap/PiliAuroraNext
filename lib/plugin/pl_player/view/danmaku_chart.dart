@@ -44,30 +44,33 @@ class _DanmakuTrendChartState extends State<DanmakuTrendChart> {
       child: Container(
         height: 12,
         margin: EdgeInsets.only(bottom: widget.bottom),
-        child: LineChart(
-          duration: Duration.zero,
-          LineChartData(
-            titlesData: const FlTitlesData(show: false),
-            lineTouchData: const LineTouchData(enabled: false),
-            gridData: const FlGridData(show: false),
-            borderData: FlBorderData(show: false),
-            minX: 0,
-            maxX: _spots.last.x,
-            minY: 0,
-            maxY: _maxY,
-            lineBarsData: [
-              LineChartBarData(
-                spots: _spots,
-                isCurved: true,
-                barWidth: 1,
-                color: color,
-                dotData: const FlDotData(show: false),
-                belowBarData: BarAreaData(
-                  show: true,
-                  color: color.withValues(alpha: 0.4),
+        // 拖动进度条时，保留没有变化的曲线绘制结果。
+        child: RepaintBoundary(
+          child: LineChart(
+            duration: Duration.zero,
+            LineChartData(
+              titlesData: const FlTitlesData(show: false),
+              lineTouchData: const LineTouchData(enabled: false),
+              gridData: const FlGridData(show: false),
+              borderData: FlBorderData(show: false),
+              minX: 0,
+              maxX: _spots.last.x,
+              minY: 0,
+              maxY: _maxY,
+              lineBarsData: [
+                LineChartBarData(
+                  spots: _spots,
+                  isCurved: true,
+                  barWidth: 1,
+                  color: color,
+                  dotData: const FlDotData(show: false),
+                  belowBarData: BarAreaData(
+                    show: true,
+                    color: color.withValues(alpha: 0.4),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
