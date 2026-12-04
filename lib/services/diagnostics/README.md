@@ -4,6 +4,8 @@
 
 `runtime.jsonl` 与 `player.jsonl` 每行保存一个 `schema=1` 的 `DiagnosticLogRecord`。采集、读取历史和窗口转发共用事件模型，旧文件仍可读取。事件有 `channel`、`level`、`category` 和 `message`，需要时添加 `details` 或 `stack`。导出会清洗消息内容，字符串、列表和对象仍各自保持原有类型。
 
+应用启动安装 `DiagnosticErrorCapture`，将 Flutter 框架错误、根 isolate 未捕获错误和显式 `reportError` 写入同一异常通道。相同报错文本在三秒内合并，退出时恢复捕获器拥有的钩子。设备字段使用允许列表，旧报告仍走原有读取和导出链。
+
 按 `time` 对照不同来源的事件。同一进程内用 `elapsedUs` 计算间隔；定位窗口转发副本时用 `(runId, processId, windowId, sequence)`。
 
 查播放问题先按 `details.playerId` 和 `details.mediaGeneration` 分组。`decoder.state.changed` 只在首次观测或解码器状态变化时写入。周期性的 `playback.snapshot` 只在播放日志设为“跟踪”、性能记录关闭时写入。故障快照见 `details.state`。`mpv.error.context` 按 mpv 的 `prefix` 限频，`details.mpvErrorSequence` 指向同一来源的原始 mpv 日志。

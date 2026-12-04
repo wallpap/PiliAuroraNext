@@ -1,25 +1,37 @@
-import 'package:catcher_2/catcher_2.dart';
 import 'package:pili_aurora_next/services/diagnostics/diagnostics.dart';
 
+final class DiagnosticReport {
+  const DiagnosticReport(
+    this.error,
+    this.stackTrace, {
+    this.device = const {},
+    this.application = const {},
+    this.build = const {},
+  });
+
+  final Object error;
+  final StackTrace? stackTrace;
+  final Map<String, Object?> device;
+  final Map<String, Object?> application;
+  final Map<String, Object?> build;
+}
+
 /// 异常捕获只负责适配报告，过滤、持久化与导出脱敏交给统一日志模块。
-class DiagnosticReportHandler extends ReportHandler {
+class DiagnosticReportHandler {
   DiagnosticReportHandler({Diagnostics? diagnostics})
     : diagnostics = diagnostics ?? Diagnostics.instance;
 
   final Diagnostics diagnostics;
 
-  @override
-  Future<bool> handle(Report report) async {
+  Future<bool> handle(DiagnosticReport report) async {
     final record = diagnostics.log(
       DiagnosticLogLevel.error,
       'exception',
       report.error,
-      stack: report.stackTrace == null
-          ? null
-          : StackTrace.fromString(report.stackTrace.toString()),
+      stack: report.stackTrace,
       details: {
         'device': {
-          for (final entry in report.deviceParameters.entries)
+          for (final entry in report.device.entries)
             if (const {
               'platform',
               'version',
@@ -32,8 +44,8 @@ class DiagnosticReportHandler extends ReportHandler {
             }.contains(entry.key))
               entry.key: entry.value,
         },
-        'application': report.applicationParameters,
-        'build': report.customParameters,
+        'application': report.application,
+        'build': report.build,
       },
     );
     if (record == null || !await record.accepted) return false;

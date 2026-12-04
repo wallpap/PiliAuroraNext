@@ -13,7 +13,7 @@ sequenceDiagram
     participant Local as 路径与本地存储
     participant Platform as 平台初始化
     participant Net as Request / Cookie
-    participant App as Catcher2 / PiliAuroraNextApp
+    participant App as DiagnosticErrorCapture / PiliAuroraNextApp
 
     OS->>Boot: main() → bootstrapApplication()
     Boot->>Boot: 初始化呈现配置与 Flutter binding

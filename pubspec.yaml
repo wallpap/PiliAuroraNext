@@ -37,7 +37,6 @@ dependencies:
   brotli: 0.6.0
   cached_network_image_ce: 4.6.4+piliauroranext.3
   canvas_danmaku: 0.2.6+piliauroranext.1
-  catcher_2: 2.1.9+piliauroranext.1
   characters: 1.4.1
   chat_bottom_container: 0.5.2+piliauroranext.1
   collection: 1.19.1
@@ -84,6 +83,7 @@ dependencies:
   mime: 2.1.0
   mobile_scanner: 7.5.0
   native_device_orientation: 2.0.5+piliauroranext.1
+  package_info_plus: 10.2.1
   path: 1.9.1
   path_provider: 2.1.6
   permission_handler_android: 14.1.0
@@ -115,8 +115,6 @@ dependency_overrides:
     path: third_party/cached_network_image_ce
   canvas_danmaku:
     path: third_party/canvas_danmaku
-  catcher_2:
-    path: third_party/catcher_2
   chat_bottom_container:
     path: third_party/chat_bottom_container
   extended_nested_scroll_view:

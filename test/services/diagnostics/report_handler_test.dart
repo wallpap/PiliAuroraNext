@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:catcher_2/catcher_2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/services/diagnostics/diagnostics.dart';
 import 'package:pili_aurora_next/services/diagnostics/report_handler.dart';
@@ -26,20 +25,18 @@ void main() {
     () async {
       await diagnostics.initialize(directory: directory);
       final handler = DiagnosticReportHandler(diagnostics: diagnostics);
-      final report = Report(
+      final report = DiagnosticReport(
         'fixture error',
-        'fixture stack',
-        DateTime(2026),
-        const {
+        StackTrace.fromString('fixture stack'),
+        device: const {
           'token': 'fixture-secret',
           'id': 'fixture-id',
           'fingerprint': 'fixture-fingerprint',
           'identifierForVendor': 'fixture-vendor',
           'model': 'fixture-model',
         },
-        const {'version': '1', 'token': 'fixture-app-token'},
-        const {'commit': 'fixture'},
-        null,
+        application: const {'version': '1', 'token': 'fixture-app-token'},
+        build: const {'commit': 'fixture'},
       );
       expect(await handler.handle(report), isTrue);
       final record = diagnostics.recentLogs.single;
@@ -77,15 +74,7 @@ void main() {
     'report without persistent storage is not reported as delivered',
     () async {
       final handler = DiagnosticReportHandler(diagnostics: diagnostics);
-      final report = Report(
-        'error',
-        'stack',
-        DateTime(2026),
-        const {},
-        const {},
-        const {},
-        null,
-      );
+      const report = DiagnosticReport('error', null);
       expect(await handler.handle(report), isFalse);
     },
   );
@@ -94,15 +83,7 @@ void main() {
     await diagnostics.initialize(directory: directory);
     await diagnostics.pauseWrites();
     final handler = DiagnosticReportHandler(diagnostics: diagnostics);
-    final report = Report(
-      'paused error',
-      'stack',
-      DateTime(2026),
-      const {},
-      const {},
-      const {},
-      null,
-    );
+    const report = DiagnosticReport('paused error', null);
     var complete = false;
     final result = handler.handle(report).then((value) {
       complete = true;
@@ -125,16 +106,13 @@ void main() {
 
   test('legacy reports remain readable, exportable and clearable', () async {
     final legacy = File('${directory.path}/.pili_logs.json');
-    final report = Report(
-      'old error',
-      'old stack',
-      DateTime(2026),
-      const {'token': 'legacy-secret-fixture'},
-      const {},
-      const {},
-      null,
-    );
-    await legacy.writeAsString('${jsonEncode(report.toJson())}\n');
+    final report = {
+      'error': 'old error',
+      'stackTrace': 'old stack',
+      'dateTime': DateTime(2026).toIso8601String(),
+      'deviceParameters': {'token': 'legacy-secret-fixture'},
+    };
+    await legacy.writeAsString('${jsonEncode(report)}\n');
     await diagnostics.initialize(directory: directory, legacyReports: legacy);
     expect(diagnostics.recentLogs.single['message'], 'old error');
     expect(diagnostics.recentLogs.single['stack'], 'old stack');

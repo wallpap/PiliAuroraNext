@@ -222,13 +222,6 @@ packages:
       relative: true
     source: path
     version: "0.2.6+piliauroranext.1"
-  catcher_2:
-    dependency: "direct main"
-    description:
-      path: "third_party/catcher_2"
-      relative: true
-    source: path
-    version: "2.1.9+piliauroranext.1"
   characters:
     dependency: "direct main"
     description:
@@ -1252,7 +1245,7 @@ packages:
     source: hosted
     version: "3.0.0"
   package_info_plus:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: package_info_plus
       sha256: "127e1751e37ffb2ff4658beeaca77bad0c27bf5f932bd3a501c2296926d4b481"

@@ -64,21 +64,6 @@
       "reason": "保留定制弹幕模型、绘制器、字体与独立 UI 类型。"
     },
     {
-      "name": "catcher_2",
-      "version": "2.1.9+piliauroranext.1",
-      "upstream_version": "2.1.9",
-      "path": "third_party/catcher_2",
-      "source": {
-        "url": "https://github.com/My-Responsitories/catcher_2.git",
-        "commit": "0a9f6fd4ee2ac13ab75591ea70530e245ddb4366",
-        "path": "."
-      },
-      "licenses": [
-        "LICENSE"
-      ],
-      "reason": "保留异常捕获、Report 格式、堆栈过滤和 Windows 设备信息；捕获器日志经宿主回调接入诊断，不依赖 logger。"
-    },
-    {
       "name": "chat_bottom_container",
       "version": "0.5.2+piliauroranext.1",
       "upstream_version": "0.5.2",

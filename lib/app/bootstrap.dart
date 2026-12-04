@@ -34,6 +34,7 @@ import 'package:pili_aurora_next/services/cache/image_cache.dart';
 import 'package:pili_aurora_next/core/time/date_format.dart';
 import 'package:pili_aurora_next/services/settings/font_assets.dart';
 import 'package:pili_aurora_next/http/loading_state.dart' as font_result;
+import 'package:pili_aurora_next/services/diagnostics/error_capture.dart';
 import 'package:pili_aurora_next/services/diagnostics/report_handler.dart';
 import 'package:pili_aurora_next/services/diagnostics/diagnostics.dart';
 import 'package:pili_aurora_next/features/history/application/history_library.dart';
@@ -44,7 +45,6 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/stored_preferences.dart';
 import 'package:pili_aurora_next/services/webview_environment.dart';
 import 'package:pili_aurora_next/common/appearance/theme_builder.dart';
-import 'package:catcher_2/catcher_2.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -304,19 +304,14 @@ Future<void> _bootstrapApplication(
         '${NativePlayer.apiVersion >> 16}.${NativePlayer.apiVersion & 0xFFFF}',
   };
 
-  Catcher2(
-    [DiagnosticReportHandler()],
+  final errorCapture = DiagnosticErrorCapture(
+    handle: DiagnosticReportHandler().handle,
+    build: customParameters,
+  )..install();
+  cleanup.add(('error capture', errorCapture.dispose));
+  unawaited(errorCapture.loadMetadata());
+  runApp(
     PiliAuroraNextApp(exit: appExit, playbackRequest: initialization?.request),
-    logger: (level, message, {error, stackTrace}) {
-      final log = switch (level) {
-        ReportLogLevel.debug => logger.d,
-        ReportLogLevel.info => logger.i,
-        ReportLogLevel.warning => logger.w,
-        ReportLogLevel.error => logger.e,
-      };
-      log(message, error: error, stackTrace: stackTrace);
-    },
-    customParameters: customParameters,
   );
   startupComplete = true;
   if (!playerWindow) {
