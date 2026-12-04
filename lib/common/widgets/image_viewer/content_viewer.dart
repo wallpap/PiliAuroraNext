@@ -82,6 +82,7 @@ class _ContentViewerState extends State<ContentViewer> {
             );
     },
     viewport: _viewport,
+    largeUploadReady: widget.gridPreview?.openingFinished,
     builder: (context, pixels, source) {
       final isLongPic =
           !source.isEmpty &&

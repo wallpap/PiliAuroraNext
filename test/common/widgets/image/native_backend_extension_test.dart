@@ -1,5 +1,6 @@
 import 'native_fixture_support.dart';
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -45,6 +46,47 @@ void main() {
     expect(snapshot.existsSync(), isFalse);
     expect(store.statistics['leases'], 0);
   });
+  nativeTest(
+    'large native upload can be cancelled while the opening flight is pending',
+    () async {
+      final openingFinished = Completer<void>();
+      final largePixelsReceived = Completer<void>();
+      NativeWorkerDecoder.onEvent = (event) {
+        nativeWorkerEvents.add(event);
+        if (event['event'] == 'decode' &&
+            (event['bytes']! as int) >= (16 << 20)) {
+          largePixelsReceived.complete();
+        }
+      };
+      final lease = await store.acquire(fixture('wide'));
+      final decoder = await NativeWorkerDecoder.open(
+        lease,
+        largeUploadReady: openingFinished.future,
+      );
+      await lease.dispose();
+      try {
+        final small = await decoder
+            .decodeBase(1 << 20)
+            .timeout(const Duration(seconds: 5));
+        expect(small.bytes, lessThanOrEqualTo(4 << 20));
+        small.dispose();
+
+        final closeBeforeUpload = expectLater(
+          decoder.decodeBase(8 << 20).then((frame) => frame.dispose()),
+          throwsStateError,
+        );
+        await largePixelsReceived.future.timeout(const Duration(seconds: 5));
+        decoder.dispose();
+        await closeBeforeUpload.timeout(const Duration(seconds: 5));
+        expect(openingFinished.isCompleted, isFalse);
+        expect(store.statistics['leases'], 0);
+      } finally {
+        openingFinished.complete();
+        decoder.dispose();
+        await decoder.drained;
+      }
+    },
+  );
   nativeTest(
     'native shutdown drains successfully after stdin has closed',
     () async {

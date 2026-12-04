@@ -1,7 +1,8 @@
 import 'dart:io' show File;
 import 'dart:async';
 
-import 'package:pili_aurora_next/services/cache/image_cache.dart' show CacheManager;
+import 'package:pili_aurora_next/services/cache/image_cache.dart'
+    show CacheManager;
 import 'package:pili_aurora_next/common/widgets/image/image_resources.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/image_source_store.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/region_content_session.dart';
@@ -30,6 +31,7 @@ class ContentImage extends StatefulWidget {
     this.errorBuilder,
     this.builder,
     this.viewport,
+    this.largeUploadReady,
     this.onDemandChanged,
     this.color,
     this.colorBlendMode,
@@ -55,7 +57,8 @@ class ContentImage extends StatefulWidget {
     this.onDemandChanged,
     this.color,
     this.colorBlendMode,
-  }) : image = CachedImageProvider(
+  }) : largeUploadReady = null,
+       image = CachedImageProvider(
          url,
          cacheManager: cacheManager,
          width: memCacheWidth,
@@ -82,7 +85,8 @@ class ContentImage extends StatefulWidget {
     this.onDemandChanged,
     this.color,
     this.colorBlendMode,
-  }) : image = LocalImageProvider(
+  }) : largeUploadReady = null,
+       image = LocalImageProvider(
          file,
          width: memCacheWidth,
          height: memCacheHeight,
@@ -100,6 +104,7 @@ class ContentImage extends StatefulWidget {
   final ImageErrorWidgetBuilder? errorBuilder;
   final Widget Function(BuildContext, Widget, Size)? builder;
   final ValueListenable<ContentViewport?>? viewport;
+  final Future<void>? largeUploadReady;
   final ValueChanged<ContentDemand>? onDemandChanged;
   final Color? color;
   final BlendMode? colorBlendMode;
@@ -208,8 +213,12 @@ class _ContentImageState extends State<ContentImage> {
       lease = await CacheManager.imageSources.acquire(file);
       if (!mounted || generation != _generation) return;
       final retainedSource = lease;
+      final largeUploadReady = widget.largeUploadReady;
       final work = ImageResources.shared.schedule<NativeWorkerDecoder>(
-        () => NativeWorkerDecoder.open(retainedSource),
+        () => NativeWorkerDecoder.open(
+          retainedSource,
+          largeUploadReady: largeUploadReady,
+        ),
         dispose: (value) => value.dispose(),
         owner: this,
         preprocessing: true,

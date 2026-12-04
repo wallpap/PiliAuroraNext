@@ -89,6 +89,7 @@ class NativeWorkerDecoder implements DrainingRegionImageDecoder {
     this._lines,
     this._source,
     this.metadata,
+    this._largeUploadReady,
   ) {
     // 提前观察错误，关闭时无人等待也不会产生未处理的异步错误。
     unawaited(
@@ -148,7 +149,10 @@ class NativeWorkerDecoder implements DrainingRegionImageDecoder {
     }
   }
 
-  static Future<NativeWorkerDecoder> open(ImageSourceLease lease) async {
+  static Future<NativeWorkerDecoder> open(
+    ImageSourceLease lease, {
+    Future<void>? largeUploadReady,
+  }) async {
     final worker = executable;
     if (worker == null) throw UnsupportedError('当前平台没有区域解码后端');
     final source = lease.retain();
@@ -175,7 +179,13 @@ class NativeWorkerDecoder implements DrainingRegionImageDecoder {
           (metadata['height'] as int) <= 0) {
         throw StateError('区域解码元信息无效');
       }
-      return NativeWorkerDecoder._(process, lines, source, metadata);
+      return NativeWorkerDecoder._(
+        process,
+        lines,
+        source,
+        metadata,
+        largeUploadReady,
+      );
     } catch (_) {
       process?.kill();
       if (process != null) await process.exitCode;
@@ -189,6 +199,7 @@ class NativeWorkerDecoder implements DrainingRegionImageDecoder {
   final _WorkerOutput _lines;
   final ImageSourceLease _source;
   final Map<String, dynamic> metadata;
+  Future<void>? _largeUploadReady;
   int _index = 0;
   bool _disposed = false;
   final _closed = Completer<void>();
@@ -272,6 +283,12 @@ class NativeWorkerDecoder implements DrainingRegionImageDecoder {
         .pixels(bytes)
         .timeout(const Duration(seconds: 30));
     _report('decode', {'level': level, ...info});
+    if (_largeUploadReady case final ready? when bytes >= (16 << 20)) {
+      // 大图照常解码，转场由缩略图承接，像素上传等开场结束再提交。
+      _largeUploadReady = null;
+      await Future.any([ready, drained]);
+      if (_disposed) throw StateError('区域解码进程已关闭');
+    }
     final buffer = await ui.ImmutableBuffer.fromUint8List(data);
     ui.ImageDescriptor? descriptor;
     ui.Codec? codec;

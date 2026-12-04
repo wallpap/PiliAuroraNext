@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' show Theme;
@@ -24,6 +25,10 @@ class GridImagePreview {
   final ImageFlightPose _pose;
   final RawImageFlightPixels _pixels;
   final Size sourceSize;
+  Completer<void>? _openingFinished;
+
+  /// The opening animation ends before a large native image is uploaded.
+  Future<void>? get openingFinished => _openingFinished?.future;
 
   static Size _previewSize(ui.Image image, Size? source) {
     final pixels = Size(image.width.toDouble(), image.height.toDouble());
@@ -153,6 +158,15 @@ class _GridImageTransitionState extends State<GridImageTransition> {
     _thumbnailFrame?.hidden = false;
     _thumbnailFrame = null;
     _opening = false;
+    final openingFinished = _preview?._openingFinished;
+    if (openingFinished != null) {
+      _preview!._openingFinished = null;
+      unawaited(
+        WidgetsBinding.instance.endOfFrame.then(
+          (_) => openingFinished.complete(),
+        ),
+      );
+    }
     _returnFrom?.dispose();
     _returnTo?.dispose();
     _returnFrom = _returnTo = null;
@@ -170,6 +184,9 @@ class _GridImageTransitionState extends State<GridImageTransition> {
   @override
   Widget build(BuildContext context) {
     final windows = Theme.of(context).platform == TargetPlatform.windows;
+    if (windows && _opening) {
+      _preview!._openingFinished ??= Completer<void>();
+    }
     final gradualReveal = windows && !MediaQuery.disableAnimationsOf(context);
     _pageOpacity.reverseCurve = gradualReveal
         ? const Cubic(0.20, 0, 0.80, 1)
