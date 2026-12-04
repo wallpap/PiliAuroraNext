@@ -13,39 +13,26 @@ void main() {
   final messenger = binding.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('caches and passes through engine contexts', () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'sample');
-      expect(call.arguments, {'resources': false});
-      return {
-        'status': 'sampled',
-        'schemaVersion': 1,
-        'contexts': {
-          'raster': {'available': true, 'resourceBytes': 42},
-        },
+  for (final includeResources in [false, true]) {
+    test('caches engine contexts with resources=$includeResources', () async {
+      final contexts = {
+        'raster': {'available': true, 'resourceBytes': 42},
       };
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'sample');
+        expect(call.arguments, {'resources': includeResources});
+        return {'status': 'sampled', 'schemaVersion': 1, 'contexts': contexts};
+      });
+      final metrics = includeResources
+          ? WindowsGraphicsMemoryMetrics(includeResources: true)
+          : WindowsGraphicsMemoryMetrics();
+      addTearDown(metrics.stop);
+      await metrics.start();
+      expect(metrics.sample(), containsPair('status', 'sampled'));
+      expect(metrics.sample(), containsPair('contexts', contexts));
+      expect(metrics.sample(), containsPair('cacheAgeMs', isA<int>()));
     });
-    final metrics = WindowsGraphicsMemoryMetrics();
-    addTearDown(metrics.stop);
-    await metrics.start();
-    expect(metrics.sample()['status'], 'sampled');
-    expect(
-      ((metrics.sample()['contexts'] as Map)['raster'] as Map)['resourceBytes'],
-      42,
-    );
-    expect(metrics.sample()['cacheAgeMs'], isA<int>());
-  });
-
-  test('resource details are opt in', () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.arguments, {'resources': true});
-      return {'status': 'sampled'};
-    });
-    final metrics = WindowsGraphicsMemoryMetrics(includeResources: true);
-    addTearDown(metrics.stop);
-    await metrics.start();
-    expect(metrics.sample()['status'], 'sampled');
-  });
+  }
 
   testWidgets('missing channel stops polling', (tester) async {
     var calls = 0;

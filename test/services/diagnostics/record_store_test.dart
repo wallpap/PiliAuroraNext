@@ -12,24 +12,7 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  test('records rotate and recover after a failed write', () async {
-    final file = File('${directory.path}/bounded.jsonl');
-    final store = DiagnosticRecordStore(
-      file,
-      maxBytes: 140,
-      retainedFiles: 2,
-      maxPending: 8,
-    );
-    for (var i = 0; i < 10; i++) {
-      store.add({'message': 'record-$i-${'x' * 40}'});
-      await store.flush();
-    }
-    final files = await store.files();
-    expect(files.length, lessThanOrEqualTo(2));
-    for (final file in files) {
-      expect(await file.length(), lessThanOrEqualTo(140));
-    }
-    expect(await file.readAsString(), contains('record-9'));
+  test('a failed write is counted and subsequent writes recover', () async {
     final blocker = File('${directory.path}/blocked');
     await blocker.writeAsString('not a directory');
     final recoverable = DiagnosticRecordStore(
@@ -43,30 +26,20 @@ void main() {
     expect(await recoverable.file.readAsString(), contains('recovers'));
   });
 
-  test(
-    'slow writers drop excess work without retaining an unbounded queue',
-    () async {
-      final store = DiagnosticRecordStore(
-        File('${directory.path}/queue.jsonl'),
-        maxPending: 2,
-      );
-      for (var i = 0; i < 100; i++) {
+  for (final (limit, burst, retained) in [(null, 4096, 4096), (2, 100, 2)]) {
+    test('retains $retained records from a burst of $burst', () async {
+      final file = File('${directory.path}/burst.jsonl');
+      final store = limit == null
+          ? DiagnosticRecordStore(file)
+          : DiagnosticRecordStore(file, maxPending: limit);
+      for (var i = 0; i < burst; i++) {
         store.add({'index': i});
       }
-      expect(store.dropped, 98);
       await store.flush();
-      expect(await store.file.readAsLines(), hasLength(2));
-    },
-  );
-  test('default store retains a 4096 record burst without dropping', () async {
-    final store = DiagnosticRecordStore(File('${directory.path}/burst.jsonl'));
-    for (var i = 0; i < 4096; i++) {
-      store.add({'event': i});
-    }
-    await store.flush();
-    expect(store.dropped, 0);
-    expect(await store.file.readAsLines(), hasLength(4096));
-  });
+      expect(store.dropped, burst - retained);
+      expect(await file.readAsLines(), hasLength(retained));
+    });
+  }
 
   test(
     'byte budget and oversized records have explicit drop reasons',
@@ -98,7 +71,9 @@ void main() {
     expect(store.dropped, 0);
     expect(store.rotations, greaterThan(0));
     expect(store.evictedFiles, greaterThan(0));
-    for (final file in await store.files()) {
+    final files = await store.files();
+    expect(files, hasLength(2));
+    for (final file in files) {
       expect(await file.length(), lessThanOrEqualTo(128));
     }
     expect(await store.file.readAsString(), contains('"index":19'));
