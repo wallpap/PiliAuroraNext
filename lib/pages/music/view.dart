@@ -23,7 +23,6 @@ import 'package:pili_aurora_next/features/playback/application/music_detail.dart
 import 'package:pili_aurora_next/features/community/domain/comment_share_origin.dart';
 import 'package:pili_aurora_next/pages/music/video/view.dart';
 import 'package:pili_aurora_next/platform/android/android_helper.dart';
-import 'package:pili_aurora_next/core/time/date_format.dart';
 import 'package:pili_aurora_next/core/collections/iterable_ext.dart';
 import 'package:pili_aurora_next/core/text/string_ext.dart';
 import 'package:pili_aurora_next/common/layout/grid.dart';
@@ -32,7 +31,7 @@ import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/platform/sharing/share_actions.dart';
 import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:pili_aurora_next/services/diagnostics/report_error.dart';
-import 'package:fl_chart/fl_chart.dart';
+import 'package:pili_aurora_next/pages/music/heat_chart.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
@@ -584,14 +583,6 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
   Widget? _buildChart(MusicDetail item, double maxWidth) {
     final heat = item.hotSongHeat?.songHeat;
     if (heat == null || heat.isEmpty) return null;
-    final colorScheme = theme.colorScheme;
-    int maxHeat = heat.first.heat;
-    int minHeat = heat.first.heat;
-    for (int i = 1; i < heat.length; i++) {
-      final h = heat[i].heat;
-      if (h > maxHeat) maxHeat = h;
-      if (h < minHeat) minHeat = h;
-    }
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(
@@ -601,82 +592,7 @@ class _MusicDetailPageState extends CommonDynPageState<MusicDetailPage> {
           SizedBox(
             width: maxWidth,
             height: maxWidth * 0.5,
-            child: Padding(
-              padding: const EdgeInsetsGeometry.only(top: 4, right: 22),
-              child: LineChart(
-                LineChartData(
-                  lineTouchData: const LineTouchData(enabled: false),
-                  titlesData: FlTitlesData(
-                    show: true,
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    leftTitles: const AxisTitles(
-                      sideTitles: SideTitles(
-                        reservedSize: 55,
-                        showTitles: true,
-                      ),
-                    ),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 30 * sqrt2,
-                        getTitlesWidget: (index, meta) {
-                          return SideTitleWidget(
-                            angle: -pi / 4,
-                            space: 8 * sqrt2,
-                            meta: meta,
-                            child: Text(
-                              DateFormatUtils.shortFormat.format(
-                                DateTime.fromMillisecondsSinceEpoch(
-                                  heat[index.toInt()].date * 1000,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  borderData: FlBorderData(
-                    show: true,
-                    border: Border.all(color: colorScheme.onSurface),
-                  ),
-                  minX: 0,
-                  maxX: (heat.length - 1).toDouble(),
-                  minY: minHeat.toDouble(),
-                  maxY: maxHeat.toDouble(),
-                  lineBarsData: [
-                    LineChartBarData(
-                      spots: List.generate(
-                        heat.length,
-                        (index) => FlSpot(
-                          index.toDouble(),
-                          heat[index].heat.toDouble(),
-                        ),
-                      ),
-                      color: colorScheme.primary,
-                      barWidth: 1,
-                      dotData: const FlDotData(show: false),
-                      belowBarData: BarAreaData(
-                        show: true,
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            colorScheme.primary.withValues(alpha: 0.5),
-                            colorScheme.onPrimary.withValues(alpha: 0.5),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            child: MusicHeatChart(heat: heat),
           ),
         ],
       ),

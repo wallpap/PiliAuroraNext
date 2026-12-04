@@ -1,6 +1,5 @@
-import 'package:collection/collection.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pili_aurora_next/common/widgets/trend_line.dart';
 import 'package:pili_aurora_next/features/danmaku/application/danmaku_preferences.dart';
 
 class DanmakuTrendChart extends StatefulWidget {
@@ -20,20 +19,21 @@ class DanmakuTrendChart extends StatefulWidget {
 }
 
 class _DanmakuTrendChartState extends State<DanmakuTrendChart> {
-  late List<FlSpot> _spots = _buildSpots();
-  late double _maxY = widget.trend.max;
+  late double _maxY = _findMaxY();
 
-  List<FlSpot> _buildSpots() => [
-    for (final (index, value) in widget.trend.indexed)
-      FlSpot(index.toDouble(), value),
-  ];
+  double _findMaxY() {
+    var highest = 0.0;
+    for (final value in widget.trend) {
+      if (value.isFinite && value > highest) highest = value;
+    }
+    return highest > 0 ? highest : 1;
+  }
 
   @override
   void didUpdateWidget(DanmakuTrendChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.trend, widget.trend)) {
-      _spots = _buildSpots();
-      _maxY = widget.trend.max;
+      _maxY = _findMaxY();
     }
   }
 
@@ -46,30 +46,15 @@ class _DanmakuTrendChartState extends State<DanmakuTrendChart> {
         margin: EdgeInsets.only(bottom: widget.bottom),
         // 拖动进度条时，保留没有变化的曲线绘制结果。
         child: RepaintBoundary(
-          child: LineChart(
-            duration: Duration.zero,
-            LineChartData(
-              titlesData: const FlTitlesData(show: false),
-              lineTouchData: const LineTouchData(enabled: false),
-              gridData: const FlGridData(show: false),
-              borderData: FlBorderData(show: false),
-              minX: 0,
-              maxX: _spots.last.x,
+          child: CustomPaint(
+            child: const SizedBox.expand(),
+            painter: TrendLinePainter(
+              values: widget.trend,
               minY: 0,
               maxY: _maxY,
-              lineBarsData: [
-                LineChartBarData(
-                  spots: _spots,
-                  isCurved: true,
-                  barWidth: 1,
-                  color: color,
-                  dotData: const FlDotData(show: false),
-                  belowBarData: BarAreaData(
-                    show: true,
-                    color: color.withValues(alpha: 0.4),
-                  ),
-                ),
-              ],
+              color: color,
+              fill: color.withValues(alpha: 0.4),
+              smooth: true,
             ),
           ),
         ),
