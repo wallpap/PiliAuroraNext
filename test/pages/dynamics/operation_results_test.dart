@@ -5,7 +5,6 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/community/application/dynamic_details.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
@@ -22,6 +21,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -35,25 +35,17 @@ void main() {
   );
   final original = account(1);
   final replacement = account(2);
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    GStorage.userInfo = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      GStorage.userInfo = MemoryBox();
+    },
+  );
   setUp(() {
     Accounts.accountMode[AccountType.main.index] = original;
     requests.clear();
   });
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
 
   Future<void> mount(WidgetTester tester, [Widget? child]) async {
     addTearDown(() async {

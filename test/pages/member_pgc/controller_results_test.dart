@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/pages/member_pgc/view.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,9 +9,9 @@ import 'package:pili_aurora_next/features/content_discovery/application/discover
 import 'package:pili_aurora_next/features/member_space/domain/profiles/space_archive/item.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -53,25 +52,17 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   }
 
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Accounts.account = MemoryBox<LoginAccount>();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      Accounts.account = MemoryBox<LoginAccount>();
+    },
+  );
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.main.index] = account('old');
     container = ProviderContainer.test();
     query = (owner: Object(), mid: 5);
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
 
   test('不依赖父页加载状态；首屏错误可重试，缺失列表不伪装为空', () async {

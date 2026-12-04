@@ -4,16 +4,14 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/dialog/video_feedback.dart';
 import 'package:pili_aurora_next/features/content_discovery/application/video_feedback.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/recommendation/result.dart';
 import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,24 +22,12 @@ void main() {
     'fixture-key',
     null,
   );
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.recommend.index] = account(1);
   });
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
   Future<void> mount(
     WidgetTester tester, {
     VoidCallback? onRemove,

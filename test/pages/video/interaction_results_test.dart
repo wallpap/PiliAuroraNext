@@ -2,7 +2,6 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/playback/domain/video_detail/stat.dart';
 import 'package:pili_aurora_next/features/playback/domain/video_detail/stat_detail.dart';
@@ -18,7 +17,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 class _Ugc extends UgcIntroController {
   final stat = VideoStat.fromJson({});
@@ -56,15 +55,7 @@ void main() {
       ..bvid = IdUtils.av2bv(1)
       ..epId = 1,
   );
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(() {
     original = account(1);
     Accounts.accountMode[AccountType.main.index] = original;
@@ -78,10 +69,6 @@ void main() {
     controllers.clear();
     CoinBalance.instance.confirm(Accounts.main, null);
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
   Future<void> mount(WidgetTester tester) async {
     await tester.pumpWidget(

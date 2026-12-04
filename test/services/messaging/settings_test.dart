@@ -4,14 +4,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/generated/bilibili/app/im/v1.pb.dart';
 import 'package:pili_aurora_next/grpc/grpc_req.dart';
 import 'package:pili_aurora_next/grpc/url.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/services/messaging/session.dart';
 import 'package:pili_aurora_next/services/messaging/settings.dart';
 import 'package:pili_aurora_next/services/messaging/settings_models.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 import 'messaging_fixtures.dart';
 
 void main() {
@@ -21,24 +19,12 @@ void main() {
     }),
   );
   final requests = interceptor.requests;
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(requests.clear);
   tearDown(() {
     for (final request in requests) {
       if (!request.reply.isCompleted) request.reply.complete(<int>[]);
     }
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
 
   List<int> response(Map<int, Setting> settings) => GrpcReq.compressProtobuf(

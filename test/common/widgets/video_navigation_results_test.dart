@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/route_aware_mixin.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/subscriptions/domain/subscription_video.dart';
 import 'package:pili_aurora_next/features/subscriptions/presentation/video_card.dart';
@@ -12,10 +11,9 @@ import 'package:pili_aurora_next/services/messaging/message_models.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/router/page_utils.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,15 +22,7 @@ void main() {
   final opened = <Map>[];
   late ValueNotifier<SubDetailItemModel> source;
   late BuildContext pageContext;
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(() {
     requests.clear();
     opened.clear();
@@ -46,10 +36,6 @@ void main() {
   tearDown(() {
     source.dispose();
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
   Future<void> mount(WidgetTester tester, {Widget? child}) async {
     await tester.pumpWidget(

@@ -4,13 +4,11 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/features/search/presentation/search_verification_dialog.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../support/controlled_interceptor.dart';
-import '../support/memory_box.dart';
+import '../support/controlled_request.dart';
 
 class _CaptchaObserver extends NavigatorObserver {
   Map<String, dynamic>? result;
@@ -41,21 +39,9 @@ void main() {
       'geetest': {'gt': 'gt', 'challenge': 'challenge'},
     },
   };
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(requests.clear);
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
 
   Future<void> mount(WidgetTester tester, _CaptchaObserver observer) =>
       tester.pumpWidget(

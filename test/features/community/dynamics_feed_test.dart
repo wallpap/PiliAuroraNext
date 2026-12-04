@@ -9,7 +9,6 @@ import 'package:pili_aurora_next/features/community/application/dynamics_updates
 import 'package:pili_aurora_next/features/community/data/dynamics_repository.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamic_cursor.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/discovery_page.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/dynamics_type.dart';
@@ -23,6 +22,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 class _Repository extends DynamicsRepository {
@@ -121,17 +121,14 @@ void main() {
     type: host == -1 ? DynamicsTabType.all : DynamicsTabType.up,
     hostMid: host,
   );
-  setUpAll(() {
-    Accounts.account = MemoryBox<LoginAccount>();
-    GStorage.setting = MemoryBox({SettingBoxKey.filterBlockedAuthors: false});
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    GStorage.userInfo = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    setting: MemoryBox({SettingBoxKey.filterBlockedAuthors: false}),
+    prepareStorage: () {
+      Accounts.account = MemoryBox<LoginAccount>();
+      GStorage.userInfo = MemoryBox();
+    },
+  );
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.main.index] = account();
@@ -145,10 +142,6 @@ void main() {
     container.dispose();
     await updates.close();
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
 
   test('同 UID 换凭据废弃旧结果，推荐角色变化不替换动态归属', () async {

@@ -2,7 +2,6 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/pages/episode_panel/view.dart';
 import 'package:pili_aurora_next/pages/video/introduction/ugc/controller.dart';
@@ -10,9 +9,9 @@ import 'package:pili_aurora_next/features/playback/domain/episode_panel_type.dar
 import 'package:pili_aurora_next/features/playback/domain/video_detail/section.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -24,25 +23,17 @@ void main() {
     null,
     null,
   )..activated = true;
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Accounts.account = MemoryBox<LoginAccount>();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      Accounts.account = MemoryBox<LoginAccount>();
+    },
+  );
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.main.index] = login('old');
   });
 
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
   Future<void> resolve(WidgetTester tester, int index, Object response) =>
       tester.runAsync(() async {
         requests[index].reply.complete(response);

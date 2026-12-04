@@ -3,16 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/subscriptions/application/subscription_library.dart';
 import 'package:pili_aurora_next/features/subscriptions/presentation/subscription_actions.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 class _FailDeleteBox extends MemoryBox<dynamic> {
@@ -51,16 +50,13 @@ void main() {
       'has_more': false,
     },
   };
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    Accounts.account = MemoryBox<LoginAccount>();
-    GStorage.localCache = cache;
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    localCache: cache,
+    prepareStorage: () {
+      Accounts.account = MemoryBox<LoginAccount>();
+    },
+  );
   setUp(() {
     requests.clear();
     cache.failDelete = false;
@@ -70,10 +66,6 @@ void main() {
   tearDown(() {
     container.dispose();
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
   Future<void> mount(WidgetTester tester) async {
     container = ProviderContainer();

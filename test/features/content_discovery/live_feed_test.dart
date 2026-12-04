@@ -8,17 +8,16 @@ import 'package:pili_aurora_next/features/content_discovery/application/discover
 import 'package:pili_aurora_next/features/content_discovery/application/discovery_listing.dart';
 import 'package:pili_aurora_next/features/content_discovery/application/live_feed.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/live/feed_index/card_data_list_item.dart';
 import 'package:pili_aurora_next/pages/live/view.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 import 'live_fixture.dart';
 
@@ -50,15 +49,10 @@ void main() {
     null,
   );
   Future<void> tick() => Future<void>.delayed(Duration.zero);
-  setUpAll(() {
-    GStorage.setting = MemoryBox({SettingBoxKey.filterBlockedAuthors: false});
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    setting: MemoryBox({SettingBoxKey.filterBlockedAuthors: false}),
+  );
   setUp(() {
     requests.clear();
     filter = _Filter();
@@ -69,10 +63,6 @@ void main() {
     Accounts.accountMode[AccountType.recommend.index] = account(3);
   });
   tearDown(() => container.dispose());
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
   test('直播首页换凭据撤销旧列表和关注快照，主账号改变也重新过滤', () async {
     final provider = liveFeedProvider((
       owner: Object(),

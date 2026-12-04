@@ -10,7 +10,6 @@ import 'package:pili_aurora_next/generated/bilibili/main/community/reply/v1.pb.d
 import 'package:pili_aurora_next/common/widgets/dialog/report.dart';
 import 'package:pili_aurora_next/common/widgets/route_aware_mixin.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart';
@@ -41,6 +40,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/features/community/presentation/comment_visibility_dialog.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 class _PinFixture extends CommentFixture {
@@ -82,25 +82,17 @@ void main() {
   );
   final original = account(1);
   final replacement = account(2);
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    GStorage.userInfo = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      GStorage.userInfo = MemoryBox();
+    },
+  );
   setUp(() {
     Accounts.accountMode[AccountType.main.index] = original;
     requests.clear();
   });
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
 
   Future<void> mount(WidgetTester tester, Widget child) async {
     await tester.pumpWidget(

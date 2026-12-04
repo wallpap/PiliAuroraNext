@@ -5,15 +5,14 @@ import 'package:pili_aurora_next/features/community/application/topic_header.dar
 import 'package:pili_aurora_next/features/community/application/topic_queries.dart';
 import 'package:pili_aurora_next/features/favorites/application/favorite_library.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -71,15 +70,10 @@ void main() {
   };
   final header = topicHeaderProvider('12');
   TopicQuery query([int sort = 0]) => (owner: Object(), id: '12', sort: sort);
-  setUpAll(() {
-    GStorage.setting = MemoryBox({SettingBoxKey.filterBlockedAuthors: false});
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    setting: MemoryBox({SettingBoxKey.filterBlockedAuthors: false}),
+  );
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.main.index] = account(1);
@@ -96,10 +90,6 @@ void main() {
     }
     await tick();
     await updates.close();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
 
   test('头部刷新隔离乱序，失败保留快照，关闭后不接收迟到结果', () async {

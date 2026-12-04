@@ -5,13 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/route_aware_mixin.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/playback/domain/media/video_type.dart';
 import 'package:pili_aurora_next/pages/video/controller.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 class _Video extends VideoDetailController {
   bool closed = false;
@@ -25,15 +23,7 @@ void main() {
   final requests = interceptor.requests;
   final casts = <Map<String, String?>>[];
   late _Video controller;
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(() {
     requests.clear();
     casts.clear();
@@ -47,10 +37,6 @@ void main() {
   tearDown(() {
     controller.closed = true;
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
   Future<void> mount(WidgetTester tester) => tester.pumpWidget(
     GetMaterialApp(

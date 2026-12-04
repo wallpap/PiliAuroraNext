@@ -1,20 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/community/application/live_emote_panel.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/features/community/data/emote_repository.dart';
 import 'package:pili_aurora_next/features/community/domain/live_emote/datum.dart';
 import 'package:pili_aurora_next/pages/live_emote/view.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 class _Repository extends EmoteRepository {
   @override
@@ -42,19 +40,7 @@ void main() {
     },
   };
 
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
+  useControlledRequest(interceptor);
 
   test('直播表情绑定主账号，凭据替换后拒绝旧结果并释放旧页签', () async {
     final original = account('original');

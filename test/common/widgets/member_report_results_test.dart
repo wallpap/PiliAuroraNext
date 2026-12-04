@@ -4,14 +4,13 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/video_popup_menu.dart';
 import 'package:pili_aurora_next/features/member_space/presentation/member_report_dialog.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/recommendation/result.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -23,25 +22,17 @@ void main() {
     null,
     null,
   );
-  setUpAll(() {
-    Accounts.account = MemoryBox<LoginAccount>();
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      Accounts.account = MemoryBox<LoginAccount>();
+    },
+  );
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.main.index] = account(1);
   });
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
   Future<void> mount(WidgetTester tester) async {
     await tester.pumpWidget(
       GetMaterialApp(

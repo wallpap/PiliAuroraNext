@@ -37,17 +37,15 @@ import 'package:pili_aurora_next/generated/bilibili/app/dynamic/v2.pb.dart'
         VipInfo,
         WordNode;
 import 'package:pili_aurora_next/grpc/grpc_req.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/pages/common/dyn/like_list/view.dart';
 import 'package:pili_aurora_next/pages/common/dyn/repost_list/view.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -64,15 +62,7 @@ void main() {
     null,
   );
   Future<void> tick() => Future<void>.delayed(Duration.zero);
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(() {
     requests.clear();
     Accounts.accountMode[AccountType.main.index] = account();
@@ -85,10 +75,6 @@ void main() {
     }
     await tick();
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
 
   test('点赞作者保留外层成员 ID、空签名的存在性及头像装饰', () async {

@@ -2,15 +2,14 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/pages/setting/models/model.dart';
 import 'package:pili_aurora_next/pages/setting/models/privacy_settings.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 class _AccountBox extends MemoryBox<LoginAccount> {
@@ -42,16 +41,12 @@ void main() {
   final interceptor = ControlledInterceptor();
   final requests = interceptor.requests;
   var refreshes = 0;
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Accounts.account = _AccountBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      Accounts.account = _AccountBox();
+    },
+  );
   setUp(() {
     requests.clear();
     refreshes = 0;
@@ -61,10 +56,6 @@ void main() {
     }
   });
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
   Future<void> mount(WidgetTester tester, List<_Account> accounts) async {
     for (final account in accounts) {
       await Accounts.account.put('${account.mid}', account);

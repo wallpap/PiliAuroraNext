@@ -6,7 +6,6 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/features/community/application/dynamics_actions.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/video.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart';
@@ -19,7 +18,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
-import '../../support/memory_box.dart';
+import '../../support/controlled_request.dart';
 
 class _Article extends ArticleController {
   _Article(super.actions) : super(onFeedback: SmartDialog.showToast);
@@ -71,15 +70,7 @@ void main() {
       },
     },
   };
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(interceptor);
   setUp(() async {
     container = ProviderContainer();
     addTearDown(container.dispose);
@@ -104,10 +95,6 @@ void main() {
       }
     }
     Get.reset();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
   Future<void> flush() => Future<void>.delayed(Duration.zero);
   Future<void> until(WidgetTester tester, bool Function() condition) async {

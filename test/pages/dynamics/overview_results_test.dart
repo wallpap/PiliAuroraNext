@@ -16,7 +16,6 @@ import 'package:pili_aurora_next/generated/bilibili/app/dynamic/v2.pb.dart'
 import 'package:pili_aurora_next/grpc/grpc_req.dart';
 import 'package:pili_aurora_next/grpc/url.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart';
 import 'package:pili_aurora_next/features/community/application/dynamic_activity.dart';
@@ -30,6 +29,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -76,16 +76,12 @@ void main() {
     },
   };
 
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    GStorage.userInfo = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      GStorage.userInfo = MemoryBox();
+    },
+  );
   setUp(() async {
     original = account();
     Accounts.accountMode[AccountType.main.index] = original;
@@ -93,10 +89,6 @@ void main() {
     requests.clear();
   });
   tearDown(Get.reset);
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
 
   Future<void> until(WidgetTester tester, bool Function() condition) async {
     final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));

@@ -8,7 +8,6 @@ import 'package:pili_aurora_next/features/content_discovery/application/live_are
 import 'package:pili_aurora_next/features/content_discovery/data/live_catalog_repository.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/discovery_page.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/live_catalog.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/content_discovery/domain/live_area.dart';
@@ -17,10 +16,10 @@ import 'package:pili_aurora_next/features/content_discovery/domain/live/second_l
 import 'package:pili_aurora_next/pages/live_area_detail/view.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 import 'live_fixture.dart';
 
@@ -71,15 +70,10 @@ void main() {
       {'id': id, 'parent_id': 8},
     ],
   };
-  setUpAll(() {
-    GStorage.setting = MemoryBox({SettingBoxKey.filterBlockedAuthors: false});
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    setting: MemoryBox({SettingBoxKey.filterBlockedAuthors: false}),
+  );
   setUp(() {
     requests.clear();
     container = ProviderContainer();
@@ -87,10 +81,6 @@ void main() {
     Accounts.accountMode[AccountType.recommend.index] = account(3);
   });
   tearDown(() => container.dispose());
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
   test('目录只属于推荐角色，同 UID 换凭据撤销旧目录，失败可重试', () async {
     final provider = liveDirectoryProvider((owner: Object(), parentId: 8));
     container

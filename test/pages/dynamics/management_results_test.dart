@@ -9,7 +9,6 @@ import 'package:pili_aurora_next/features/community/application/dynamics_feed.da
 import 'package:pili_aurora_next/features/community/application/dynamics_updates.dart';
 import 'package:pili_aurora_next/features/community/application/member_dynamics.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/dynamics_type.dart';
@@ -19,6 +18,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 void main() {
@@ -58,16 +58,13 @@ void main() {
     return container.read(provider.notifier);
   }
 
-  setUpAll(() {
-    Accounts.account = MemoryBox<LoginAccount>();
-    GStorage.setting = MemoryBox({SettingBoxKey.filterBlockedAuthors: false});
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    setting: MemoryBox({SettingBoxKey.filterBlockedAuthors: false}),
+    prepareStorage: () {
+      Accounts.account = MemoryBox<LoginAccount>();
+    },
+  );
   setUp(() async {
     requests.clear();
     original = account();
@@ -89,10 +86,6 @@ void main() {
     }
     await tick();
     await updates.close();
-  });
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
   });
 
   test('空间动态按页面与凭据隔离，推荐角色不重建查询，释放后不再请求', () async {

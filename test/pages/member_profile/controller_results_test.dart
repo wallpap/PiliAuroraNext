@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/account/domain/profile_type.dart';
@@ -11,6 +10,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../../support/controlled_interceptor.dart';
+import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
 
 class _Cache extends MemoryBox<UserInfoData> {
@@ -37,16 +37,12 @@ void main() {
     'code': 0,
     'data': {'mid': 1, 'name': name, 'coins': 10},
   };
-  setUpAll(() {
-    GStorage.setting = MemoryBox();
-    GStorage.video = MemoryBox();
-    GStorage.localCache = MemoryBox();
-    GStorage.userInfo = cache;
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(interceptor);
-  });
+  useControlledRequest(
+    interceptor,
+    prepareStorage: () {
+      GStorage.userInfo = cache;
+    },
+  );
   setUp(() async {
     requests.clear();
     cache.fail = false;
@@ -58,10 +54,6 @@ void main() {
       );
   });
   tearDown(() => controller.dispose());
-  tearDownAll(() async {
-    Request.dio.close(force: true);
-    await interceptor.close();
-  });
 
   test('资料写入互斥，拒绝保留快照，可重试并只应用提交值', () async {
     final source = controller.state.data;
