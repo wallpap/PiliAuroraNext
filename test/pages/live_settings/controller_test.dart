@@ -30,12 +30,16 @@ class _RulesNotifier extends LiveBlockNotifier {
 }
 
 class _PreferencesNotifier extends LiveAreaPreferencesNotifier {
+  _PreferencesNotifier([this.items = const []]);
+  final List<AreaItem> items;
+  final drafts = <List<AreaItem>>[];
   final saves = <Completer<LoadingState<void>>>[];
   @override
-  Future<LiveAreaPreferences> build() async => LiveAreaPreferences([]);
+  Future<LiveAreaPreferences> build() async => LiveAreaPreferences(items);
   void replace() => state = AsyncData(LiveAreaPreferences([]));
   @override
   Future<LoadingState<void>> save(Object source, List<AreaItem> draft) {
+    drafts.add(List.of(draft));
     final reply = Completer<LoadingState<void>>();
     saves.add(reply);
     return reply.future;
@@ -413,6 +417,48 @@ void main() {
       UncontrolledProviderScope(container: container, child: const SizedBox()),
     );
     await tester.pump();
+  });
+
+  testWidgets('跨行拖拽按标签身份保存，取消拖拽保留顺序', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(280, 500));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const first = AreaItem(id: 1, name: '常用直播标签甲');
+    const second = AreaItem(id: 2, name: '常用直播标签乙');
+    const third = AreaItem(id: 3, name: '常用直播标签丙');
+    final notifier = _PreferencesNotifier([first, second, third]);
+    container.dispose();
+    container = ProviderContainer(
+      overrides: [
+        liveAreaPreferencesProvider.overrideWith(() => notifier),
+        liveAreasProvider.overrideWith((_) => []),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: LiveAreaPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final from = tester.getCenter(find.text(first.name!));
+    final to = tester.getCenter(find.text(third.name!));
+    expect(to.dy, greaterThan(from.dy));
+    final cancelled = await tester.startGesture(from);
+    await cancelled.moveTo(to);
+    await tester.pump();
+    await cancelled.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text(first.name!)), from);
+
+    final drag = await tester.startGesture(from);
+    await drag.moveTo(to);
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('完成'));
+    expect(notifier.drafts.single, [second, third, first]);
+    notifier.saves.single.complete(const Success(null));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('规则仅在成功读取后回调，失败与离页不清空播放器规则', (tester) async {

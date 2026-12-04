@@ -139,21 +139,6 @@
       "reason": "按需初始化共享图形资源，等待嵌入式 WebView 的原生创建和销毁回执后再释放环境。"
     },
     {
-      "name": "flutter_sortable_wrap",
-      "version": "1.0.6+piliauroranext.1",
-      "upstream_version": "1.0.6",
-      "path": "third_party/flutter_sortable_wrap",
-      "source": {
-        "url": "https://github.com/bggRGjQaUbCoE/flutter_sortable_wrap.git",
-        "commit": "4c26cbdad3b6efb5625cc5bd5fd0ae2459bf31f7",
-        "path": "."
-      },
-      "licenses": [
-        "LICENSE"
-      ],
-      "reason": "保留未发布的 1.0.6、独立 UI 类型和拖拽交互修正。"
-    },
-    {
       "name": "get",
       "version": "4.7.2+piliauroranext.1",
       "upstream_version": "4.7.2",

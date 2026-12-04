@@ -11,7 +11,6 @@ import 'package:pili_aurora_next/features/content_discovery/domain/live_area.dar
 import 'package:pili_aurora_next/pages/live_area_detail/view.dart';
 import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
 import 'package:pili_aurora_next/features/account/application/account_providers.dart';
-import 'package:flutter_sortable_wrap/sortable_wrap.dart';
 import 'package:get/route_manager.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,6 +78,32 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
     });
   }
 
+  bool _canReorder(LiveAreaPreferences data) {
+    if (_saving(data) || data.saving) return false;
+    final current = ref.read(liveAreaPreferencesProvider);
+    return !current.isLoading &&
+        !current.hasError &&
+        identical(current.value?.source, data.source);
+  }
+
+  void _startReorder(LiveAreaPreferences data) {
+    if (!_canReorder(data) || _editing(data)) return;
+    setState(() {
+      _draft = _LiveAreaDraft(data.source, [
+        ...data.items,
+      ], _DraftPhase.editing);
+    });
+  }
+
+  void _reorder(LiveAreaPreferences data, AreaItem item, AreaItem target) {
+    if (!_canReorder(data) || !_editing(data)) return;
+    final items = _draft!.items;
+    final from = items.indexOf(item);
+    final to = items.indexOf(target);
+    if (from < 0 || to < 0 || from == to) return;
+    setState(() => items.insert(to, items.removeAt(from)));
+  }
+
   void _open(AreaItem item) => Get.to(
     LiveAreaDetailPage(
       areaId: item.id,
@@ -138,74 +163,62 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
                     const Text('我的常用标签  点击进入标签'),
                     const SizedBox(height: 8),
                     if (items.isNotEmpty)
-                      SortableWrap(
+                      Wrap(
                         spacing: 12,
                         runSpacing: 8,
-                        onSortStart: (_) {
-                          if (_saving(data) || data.saving) return;
-                          if (!editing) {
-                            setState(() {
-                              _draft = _LiveAreaDraft(
-                                data.source,
-                                [...data.items],
-                                _DraftPhase.editing,
-                              );
-                            });
-                          }
-                        },
-                        onSorted: (oldIndex, newIndex) {
-                          if (_saving(data) || data.saving || !_editing(data)) {
-                            return;
-                          }
-                          setState(
-                            () => _draft!.items.insert(
-                              newIndex,
-                              _draft!.items.removeAt(oldIndex),
-                            ),
-                          );
-                        },
                         children: [
                           for (final item in items)
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    border: Border.all(
-                                      color: theme.colorScheme.outline,
+                            _SortableAreaTag(
+                              key: ValueKey((data.source, item)),
+                              item: item,
+                              source: data.source,
+                              enabled: !_saving(data) && !data.saving,
+                              onDragStarted: () => _startReorder(data),
+                              onDrop: (dragged) =>
+                                  _reorder(data, dragged, item),
+                              highlight: theme.colorScheme.primary,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      border: Border.all(
+                                        color: theme.colorScheme.outline,
+                                      ),
+                                      color: theme.colorScheme.surface,
+                                      borderRadius: const BorderRadius.all(
+                                        Radius.circular(4),
+                                      ),
                                     ),
-                                    color: theme.colorScheme.surface,
-                                    borderRadius: const BorderRadius.all(
-                                      Radius.circular(4),
-                                    ),
-                                  ),
-                                  child: SearchText(
-                                    text: item.name ?? '',
-                                    fontSize: 14,
-                                    bgColor: Colors.transparent,
-                                    padding: const .symmetric(
-                                      horizontal: 12,
-                                      vertical: 4,
-                                    ),
-                                    onTap: (_) =>
-                                        editing ? _toggle(item) : _open(item),
-                                  ),
-                                ),
-                                if (editing)
-                                  Positioned(
-                                    right: -4,
-                                    top: -4,
-                                    child: iconButton(
-                                      size: 16,
-                                      iconSize: 12,
-                                      icon: const Icon(Icons.horizontal_rule),
-                                      bgColor: theme.colorScheme.errorContainer,
-                                      iconColor:
-                                          theme.colorScheme.onErrorContainer,
-                                      onPressed: () => _toggle(item),
+                                    child: SearchText(
+                                      text: item.name ?? '',
+                                      fontSize: 14,
+                                      bgColor: Colors.transparent,
+                                      padding: const .symmetric(
+                                        horizontal: 12,
+                                        vertical: 4,
+                                      ),
+                                      onTap: (_) =>
+                                          editing ? _toggle(item) : _open(item),
                                     ),
                                   ),
-                              ],
+                                  if (editing)
+                                    Positioned(
+                                      right: -4,
+                                      top: -4,
+                                      child: iconButton(
+                                        size: 16,
+                                        iconSize: 12,
+                                        icon: const Icon(Icons.horizontal_rule),
+                                        bgColor:
+                                            theme.colorScheme.errorContainer,
+                                        iconColor:
+                                            theme.colorScheme.onErrorContainer,
+                                        onPressed: () => _toggle(item),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                         ],
                       ),
@@ -281,6 +294,58 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+typedef _TagDrag = ({Object source, AreaItem item});
+
+class _SortableAreaTag extends StatelessWidget {
+  const _SortableAreaTag({
+    super.key,
+    required this.item,
+    required this.source,
+    required this.enabled,
+    required this.onDragStarted,
+    required this.onDrop,
+    required this.highlight,
+    required this.child,
+  });
+
+  final AreaItem item;
+  final Object source;
+  final bool enabled;
+  final VoidCallback onDragStarted;
+  final ValueChanged<AreaItem> onDrop;
+  final Color highlight;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final draggable = Draggable<_TagDrag>(
+      data: (source: source, item: item),
+      maxSimultaneousDrags: enabled ? 1 : 0,
+      onDragStarted: onDragStarted,
+      feedback: Material(color: Colors.transparent, child: child),
+      childWhenDragging: Opacity(opacity: 0.25, child: child),
+      child: child,
+    );
+    return DragTarget<_TagDrag>(
+      onWillAcceptWithDetails: (details) =>
+          enabled &&
+          identical(details.data.source, source) &&
+          details.data.item != item,
+      onAcceptWithDetails: (details) => onDrop(details.data.item),
+      builder: (context, candidates, rejected) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: candidates.isEmpty
+            ? const BoxDecoration()
+            : BoxDecoration(
+                border: Border.all(color: highlight, width: 2),
+                borderRadius: BorderRadius.circular(4),
+              ),
+        child: draggable,
       ),
     );
   }

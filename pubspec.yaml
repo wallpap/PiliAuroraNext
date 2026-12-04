@@ -60,7 +60,6 @@ dependencies:
   flutter_inappwebview: 6.1.5
   flutter_riverpod: 3.4.3
   flutter_smart_dialog: 5.3.1
-  flutter_sortable_wrap: 1.0.6+piliauroranext.1
   flutter_svg: 2.5.0
   flutter_volume_controller: 2.0.2
   font_awesome_flutter: 11.0.0
@@ -123,8 +122,6 @@ dependency_overrides:
     path: third_party/flutter_html
   flutter_inappwebview_android:
     path: third_party/flutter_inappwebview_android
-  flutter_sortable_wrap:
-    path: third_party/flutter_sortable_wrap
   get:
     path: third_party/get
   material_design_icons_flutter:
