@@ -136,8 +136,7 @@ void main() {
       LocalCacheKey.publishKeyboardLandscape: 360,
     });
     await show(tester, scale: 2);
-    final composer = key.currentState!;
-    composer.updatePanelType(.more);
+    final composer = key.currentState!..updatePanelType(.more);
     await tester.pumpAndSettle();
     expect(find.text('更多面板'), findsOneWidget);
     expect(height(tester), 250);

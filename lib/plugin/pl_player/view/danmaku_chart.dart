@@ -47,7 +47,6 @@ class _DanmakuTrendChartState extends State<DanmakuTrendChart> {
         // 拖动进度条时，保留没有变化的曲线绘制结果。
         child: RepaintBoundary(
           child: CustomPaint(
-            child: const SizedBox.expand(),
             painter: TrendLinePainter(
               values: widget.trend,
               minY: 0,
@@ -56,6 +55,7 @@ class _DanmakuTrendChartState extends State<DanmakuTrendChart> {
               fill: color.withValues(alpha: 0.4),
               smooth: true,
             ),
+            child: const SizedBox.expand(),
           ),
         ),
       ),

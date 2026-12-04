@@ -28,4 +28,24 @@ abstract final class DisplayPreferences {
 
   static Future<void> saveImageQuality(int quality) =>
       GStorage.setting.put(SettingBoxKey.defaultPicQa, quality);
+
+  static String _publishKeyboardKey(bool landscape) => landscape
+      ? LocalCacheKey.publishKeyboardLandscape
+      : LocalCacheKey.publishKeyboardPortrait;
+
+  static double publishKeyboardHeight({required bool landscape}) {
+    final cached = GStorage.localCache.get(_publishKeyboardKey(landscape));
+    return cached is num && cached.isFinite && cached > 0
+        ? cached.toDouble()
+        : 0;
+  }
+
+  static Future<void> rememberPublishKeyboardHeight(
+    double height, {
+    required bool landscape,
+  }) async {
+    final cache = GStorage.localCache;
+    final key = _publishKeyboardKey(landscape);
+    if (cache.get(key) != height) await cache.put(key, height);
+  }
 }

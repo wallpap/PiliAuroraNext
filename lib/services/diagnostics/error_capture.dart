@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ffi' show Abi;
 import 'dart:io' show Platform;
 import 'dart:isolate';
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -13,17 +12,16 @@ import 'package:pili_aurora_next/services/logger.dart';
 /// Owns the error hooks of this application isolate.
 final class DiagnosticErrorCapture {
   DiagnosticErrorCapture({
-    required Future<bool> Function(DiagnosticReport) handle,
+    required this.handle,
     Map<String, Object?> build = const {},
     Duration duplicateWindow = const Duration(seconds: 3),
-  }) : _handle = handle,
-       _build = Map.unmodifiable(build),
+  }) : _build = Map.unmodifiable(build),
        _duplicateUs = duplicateWindow.inMicroseconds;
 
   static DiagnosticErrorCapture? _current;
   static DiagnosticErrorCapture? get current => _current;
 
-  final Future<bool> Function(DiagnosticReport) _handle;
+  final Future<bool> Function(DiagnosticReport) handle;
   final Map<String, Object?> _build;
   final int _duplicateUs;
   final _clock = Stopwatch()..start();
@@ -39,12 +37,13 @@ final class DiagnosticErrorCapture {
   };
 
   final _dispatcher = PlatformDispatcher.instance;
-  late final FlutterExceptionHandler _flutterHook = (details) =>
+  void _flutterHook(FlutterErrorDetails details) =>
       report(details.exception, details.stack);
-  late final bool Function(Object, StackTrace) _platformHook = (error, stack) {
+  bool _platformHook(Object error, StackTrace stack) {
     report(error, stack);
     return true;
-  };
+  }
+
   FlutterExceptionHandler? _previousFlutter;
   bool Function(Object, StackTrace)? _previousPlatform;
   RawReceivePort? _isolateErrors;
@@ -68,10 +67,10 @@ final class DiagnosticErrorCapture {
   void dispose() {
     if (!identical(current, this)) return;
     _current = null;
-    if (identical(FlutterError.onError, _flutterHook)) {
+    if (FlutterError.onError == _flutterHook) {
       FlutterError.onError = _previousFlutter;
     }
-    if (identical(_dispatcher.onError, _platformHook)) {
+    if (_dispatcher.onError == _platformHook) {
       _dispatcher.onError = _previousPlatform;
     }
     final port = _isolateErrors!;
@@ -115,7 +114,7 @@ final class DiagnosticErrorCapture {
 
   Future<void> _write(DiagnosticReport report) async {
     try {
-      await _handle(report);
+      await handle(report);
     } catch (error, stack) {
       logger.w('写入异常诊断失败', error: error.runtimeType, stackTrace: stack);
     }

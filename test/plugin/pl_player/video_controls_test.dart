@@ -1,5 +1,4 @@
 import 'package:flutter/gestures.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +16,7 @@ import 'package:pili_aurora_next/plugin/pl_player/models/data_status.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/bottom_progress_behavior.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/play_status.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/video_fit_type.dart';
+import 'package:pili_aurora_next/plugin/pl_player/view/danmaku_chart.dart';
 import 'package:pili_aurora_next/plugin/pl_player/view/video_controls.dart';
 import 'package:pili_aurora_next/plugin/pl_player/view/video_progress.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
@@ -45,17 +45,18 @@ void main() {
         ),
       ),
     );
-    final chart = tester.widget<LineChart>(find.byType(LineChart));
+    final chartFinder = find.byType(DanmakuTrendChart, skipOffstage: false);
+    final chart = tester.widget<DanmakuTrendChart>(chartFinder);
     player.position.value = 120;
     player.buffered.value = 180;
     await tester.pump();
     expect(tester.widget<ProgressBar>(find.byType(ProgressBar)).progress, 120);
-    expect(tester.widget<LineChart>(find.byType(LineChart)), same(chart));
+    expect(tester.widget<DanmakuTrendChart>(chartFinder), same(chart));
 
     player.showControls.value = true;
     await tester.pump();
     expect(find.byType(ProgressBar, skipOffstage: false), findsNothing);
-    expect(find.byType(LineChart, skipOffstage: false), findsNothing);
+    expect(chartFinder, findsNothing);
     player.dmChartEnabled = false;
     player.showControls.value = false;
     await tester.pump();

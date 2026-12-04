@@ -62,8 +62,9 @@ final class TrendLinePainter extends CustomPainter {
       }
     }
 
-    canvas.save();
-    canvas.clipRect(bounds);
+    canvas
+      ..save()
+      ..clipRect(bounds);
     if (fill != null || gradient != null) {
       final area = Path.from(line)
         ..lineTo(size.width, size.height)
@@ -76,14 +77,15 @@ final class TrendLinePainter extends CustomPainter {
           ..shader = gradient?.createShader(bounds),
       );
     }
-    canvas.drawPath(
-      line,
-      Paint()
-        ..color = color
-        ..strokeWidth = 1
-        ..style = PaintingStyle.stroke,
-    );
-    canvas.restore();
+    canvas
+      ..drawPath(
+        line,
+        Paint()
+          ..color = color
+          ..strokeWidth = 1
+          ..style = PaintingStyle.stroke,
+      )
+      ..restore();
     if (borderColor case final border?) {
       canvas.drawRect(
         bounds.deflate(0.5),

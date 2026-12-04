@@ -5,8 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/features/community/presentation/publish_panel_type.dart';
 import 'package:pili_aurora_next/services/logger.dart';
-import 'package:pili_aurora_next/services/settings/storage.dart';
-import 'package:pili_aurora_next/services/settings/storage_key.dart';
+import 'package:pili_aurora_next/services/settings/display_preferences.dart';
 
 class PublishBottomPanel extends StatefulWidget {
   const PublishBottomPanel({
@@ -32,7 +31,7 @@ class PublishBottomPanel extends StatefulWidget {
 
 class _PublishBottomPanelState extends State<PublishBottomPanel> {
   late PanelType _type = widget.panelType.value;
-  String? _heightKey;
+  bool? _landscape;
   double _uiScale = 1;
   double _inset = 0;
   double _safeBottom = 0;
@@ -67,27 +66,25 @@ class _PublishBottomPanelState extends State<PublishBottomPanel> {
     final scale =
         MediaQuery.devicePixelRatioOf(context) /
         View.of(context).devicePixelRatio;
-    final key = MediaQuery.orientationOf(context) == .portrait
-        ? LocalCacheKey.publishKeyboardPortrait
-        : LocalCacheKey.publishKeyboardLandscape;
-    if (_heightKey != key || scale != _uiScale) {
+    final landscape = MediaQuery.orientationOf(context) == .landscape;
+    final resized = _landscape != landscape || scale != _uiScale;
+    if (resized) {
       _saveHeight?.cancel();
-      _heightKey = key;
+      _landscape = landscape;
       _uiScale = scale;
-      final saved = GStorage.localCache.get(key);
-      _knownHeight = saved is num && saved.isFinite && saved > 0
-          ? saved / scale
-          : 0;
+      _knownHeight =
+          DisplayPreferences.publishKeyboardHeight(landscape: landscape) /
+          scale;
     }
     final previous = _inset;
     _inset = MediaQuery.viewInsetsOf(context).bottom;
-    if (previous == _inset) return;
+    if (!resized && previous == _inset) return;
     _saveHeight?.cancel();
     final visible = _inset > 0;
     if (visible && !_isCustomPanel && widget.inputFocus.hasFocus) {
       if (_inset >= _heldHeight) _clearHold();
       _knownHeight = max(_knownHeight, _inset);
-      _rememberHeight(key, _inset, scale);
+      _rememberHeight(_inset, scale, landscape);
     }
     if ((previous > 0) != visible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -101,16 +98,16 @@ class _PublishBottomPanelState extends State<PublishBottomPanel> {
     }
   }
 
-  void _rememberHeight(String key, double height, double scale) {
+  void _rememberHeight(double height, double scale, bool landscape) {
     // IME animations deliver several metrics updates. Persist the settled size.
     _saveHeight = Timer(const Duration(milliseconds: 180), () async {
       if (!mounted || !widget.inputFocus.hasFocus || _isCustomPanel) return;
       _knownHeight = height;
-      final unscaled = height * scale;
       try {
-        if (GStorage.localCache.get(key) != unscaled) {
-          await GStorage.localCache.put(key, unscaled);
-        }
+        await DisplayPreferences.rememberPublishKeyboardHeight(
+          height * scale,
+          landscape: landscape,
+        );
       } catch (error, stack) {
         logger.w('保存键盘高度失败', error: error.runtimeType, stackTrace: stack);
       }
