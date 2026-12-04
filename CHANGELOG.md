@@ -2,6 +2,18 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.4.2 — 2026-12-04
+
+- 修复从图片详情返回时，画面先跳到大图的局部放大区域、再缩回缩略图的问题。返回动画从详情页当前显示的整张图片开始，在接近缩略图时切换裁剪。
+- 修复开发工具中的 Android 弹幕帧率探针和 Windows 弹幕密度探针，使其适配现有的媒体时钟采样和弹幕覆盖范围接口。
+
+### 下载版本
+
+- Android 按设备架构选择 `arm64-v8a.apk`、`armeabi-v7a.apk` 或 `x86_64.apk`。
+- Windows x64 可选择安装版 `x64_setup.exe` 或便携版 `x64_portable.zip`。使用便携版时先完整解压，再启动 `PiliAuroraNext.exe`。
+
+[查看 1.4.1 至 1.4.2 的提交](https://github.com/wallpap/PiliAuroraNext/compare/1.4.1...1.4.2)
+
 ## 1.4.1 — 2026-12-04
 
 ### 播放与弹幕
