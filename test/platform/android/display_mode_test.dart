@@ -38,21 +38,17 @@ void main() {
     expect(calls, isEmpty);
   });
 
-  test('按已有偏好格式匹配当前设备支持的手动档位', () async {
-    await applySavedAndroidDisplayMode('#4 1080x2400 @ 120Hz');
-    expect(calls.map((call) => call.method), [
-      'getSupportedModes',
-      'setPreferredMode',
-    ]);
-    expect(calls.last.arguments, {'mode': 4});
-  });
-
-  test('已保存档位不可用时恢复自动档位', () async {
-    await applySavedAndroidDisplayMode('#4 1080x2400 @ 90Hz');
-    expect(calls.map((call) => call.method), [
-      'getSupportedModes',
-      'setPreferredMode',
-    ]);
-    expect(calls.last.arguments, {'mode': 0});
-  });
+  for (final (saved, selected) in [
+    ('#4 1080x2400 @ 120Hz', 4),
+    ('#4 1080x2400 @ 90Hz', 0),
+  ]) {
+    test('手动档位 $saved 可用时保留，否则回到自动档位', () async {
+      await applySavedAndroidDisplayMode(saved);
+      expect(calls.map((call) => call.method), [
+        'getSupportedModes',
+        'setPreferredMode',
+      ]);
+      expect(calls.last.arguments, {'mode': selected});
+    });
+  }
 }

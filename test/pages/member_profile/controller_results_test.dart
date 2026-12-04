@@ -138,22 +138,32 @@ void main() {
     expect(controller.saving, false);
   });
 
-  test('刷新期间旧写入待确认仍要求再次核对，不随快照替换解除', () async {
-    final pending = controller.update(ProfileType.uname, '新昵称');
-    await interceptor.waitForRequests(1);
-    final refresh = controller.load();
-    await interceptor.waitForRequests(2);
-    requests.last.reply.complete(info('查询快照'));
-    await refresh;
-    requests.first.reply.complete({'damaged': true});
-    expect(await pending, isA<UnknownResult>());
-    expect(controller.needsVerification, true);
-    expect(
-      (await controller.update(ProfileType.uname, '新昵称')).isSuccess,
-      false,
-    );
-    expect(requests, hasLength(2));
-  });
+  for (final readFinishesFirst in [false, true]) {
+    test('核对查询早于待确认写入发起，查询先完成=$readFinishesFirst', () async {
+      final pending = controller.update(ProfileType.uname, '新昵称');
+      await interceptor.waitForRequests(1);
+      final refresh = controller.load();
+      await interceptor.waitForRequests(2);
+
+      if (readFinishesFirst) {
+        requests.last.reply.complete(info('原昵称'));
+        await refresh;
+      }
+      requests.first.reply.complete({'damaged': true});
+      expect(await pending, isA<UnknownResult>());
+      if (!readFinishesFirst) {
+        requests.last.reply.complete(info('原昵称'));
+        await refresh;
+      }
+
+      expect(controller.needsVerification, isTrue);
+      expect(
+        (await controller.update(ProfileType.uname, '新昵称')).isSuccess,
+        isFalse,
+      );
+      expect(requests, hasLength(2));
+    });
+  }
 
   test('核对查询缺少上次修改字段时仍阻止重复提交', () async {
     final pending = controller.update(ProfileType.uname, '新昵称');
@@ -168,23 +178,6 @@ void main() {
     });
     await refresh;
     expect(controller.state, isA<Error>());
-    expect(controller.needsVerification, true);
-    expect(
-      (await controller.update(ProfileType.uname, '新昵称')).isSuccess,
-      false,
-    );
-    expect(requests, hasLength(2));
-  });
-
-  test('早于待确认回执发起的查询不能解除核对要求', () async {
-    final pending = controller.update(ProfileType.uname, '新昵称');
-    await interceptor.waitForRequests(1);
-    final earlyRefresh = controller.load();
-    await interceptor.waitForRequests(2);
-    requests.first.reply.complete({'damaged': true});
-    expect(await pending, isA<UnknownResult>());
-    requests.last.reply.complete(info('原昵称'));
-    await earlyRefresh;
     expect(controller.needsVerification, true);
     expect(
       (await controller.update(ProfileType.uname, '新昵称')).isSuccess,

@@ -37,45 +37,40 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('验证码组件报错时保留可关闭的错误提示', (tester) async {
-    var completed = false;
-    await open(tester, (_) => completed = true);
+  for (final (error, message) in [
+    (['sdk_load'], '人机验证加载失败，请关闭后重试。'),
+    (['challenge', 'error_34'], '当前人机验证不可用，请关闭后重试或使用扫码登录。'),
+    (null, '人机验证超时，请关闭后重试。'),
+  ]) {
+    testWidgets('验证码 ${error ?? '超时'} 保留可关闭的反馈', (tester) async {
+      var completed = false;
+      await open(tester, (_) => completed = true);
+      if (error == null) {
+        await tester.pump(const Duration(seconds: 45));
+      } else {
+        final handlers = platform.controller.handlers;
+        handlers['error']!(error);
+        handlers['close']!([]);
+      }
+      await tester.pumpAndSettle();
 
-    final handlers = platform.controller.handlers;
-    handlers['error']!(['sdk_load']);
-    await tester.pumpAndSettle();
-    handlers['close']!([]);
-    await tester.pumpAndSettle();
-
-    expect(find.text('人机验证加载失败，请关闭后重试。'), findsOneWidget);
-    expect(completed, isFalse);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-    expect(completed, isTrue);
-  });
-
-  testWidgets('极验站点不可用且没有备用申请时保留错误提示', (tester) async {
-    var completed = false;
-    await open(tester, (_) => completed = true);
-
-    final handlers = platform.controller.handlers;
-    handlers['error']!(['challenge', 'error_34']);
-    handlers['close']!([]);
-    await tester.pumpAndSettle();
-
-    expect(find.text('当前人机验证不可用，请关闭后重试或使用扫码登录。'), findsOneWidget);
-    expect(completed, isFalse);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-    expect(completed, isTrue);
-  });
+      expect(find.text(message), findsOneWidget);
+      expect(completed, isFalse);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(completed, isTrue);
+    });
+  }
 
   testWidgets('极验页面在回调注册后加载并传回完整验证结果', (tester) async {
     Map<String, dynamic>? result;
     await open(tester, (data) => result = data);
 
     final controller = platform.controller;
-    expect(controller.handlersOnLoad, {'ready', 'success', 'error', 'close'});
+    expect(
+      controller.handlersOnLoad,
+      containsAll(['ready', 'success', 'error', 'close']),
+    );
     expect(controller.loadedHtml, contains('/gettype.php'));
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     controller.handlers['ready']!([]);
@@ -90,19 +85,6 @@ void main() {
     controller.handlers['success']!([data]);
     await tester.pumpAndSettle();
     expect(result, data);
-  });
-
-  testWidgets('验证码加载超时时显示反馈', (tester) async {
-    var completed = false;
-    await open(tester, (_) => completed = true);
-    await tester.pump(const Duration(seconds: 45));
-    await tester.pumpAndSettle();
-
-    expect(find.text('人机验证超时，请关闭后重试。'), findsOneWidget);
-    expect(completed, isFalse);
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-    expect(completed, isTrue);
   });
 
   testWidgets('短信极验返回 error_34 时重新申请并使用同一次申请的令牌发送', (

@@ -3,27 +3,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/common/widgets/app_viewport.dart';
 
 void main() {
-  test('padding overrides can be released out of order and more than once', () {
-    final insets = ViewportInsets();
-    final releaseFirst = insets.preserve(const EdgeInsets.all(10));
-    final releaseSecond = insets.preserve(const EdgeInsets.all(20));
-    expect(insets.padding, const EdgeInsets.all(20));
-    releaseFirst();
-    expect(insets.padding, const EdgeInsets.all(20));
-    releaseFirst();
-    releaseSecond();
-    expect(insets.padding, isNull);
-  });
-
-  test('releasing the latest padding restores an older active override', () {
-    final insets = ViewportInsets();
-    final releaseFirst = insets.preserve(const EdgeInsets.all(10));
-    final releaseSecond = insets.preserve(const EdgeInsets.all(20));
-    releaseSecond();
-    expect(insets.padding, const EdgeInsets.all(10));
-    releaseFirst();
-    expect(insets.padding, isNull);
-  });
+  test(
+    'the latest active padding survives out-of-order and repeat releases',
+    () {
+      final insets = ViewportInsets();
+      final releaseFirst = insets.preserve(const EdgeInsets.all(10));
+      final releaseSecond = insets.preserve(const EdgeInsets.all(20));
+      final releaseThird = insets.preserve(const EdgeInsets.all(30));
+      expect(insets.padding, const EdgeInsets.all(30));
+      releaseFirst();
+      releaseFirst();
+      expect(insets.padding, const EdgeInsets.all(30));
+      releaseThird();
+      expect(insets.padding, const EdgeInsets.all(20));
+      releaseSecond();
+      expect(insets.padding, isNull);
+    },
+  );
 
   testWidgets('scales viewport and text independently', (tester) async {
     const scale = 2.0;

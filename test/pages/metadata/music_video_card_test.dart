@@ -97,22 +97,39 @@ void main() {
     expect(tester.takeException(), isNull);
     await finish(tester);
   });
-  testWidgets('空分 P 显式提示并允许再次查询', (tester) async {
-    await mount(tester);
-    await tap(tester, 1);
-    requests[0].reply.complete({'code': 0, 'data': []});
-    await until(tester, () => find.text('该视频暂无可播放分 P').evaluate().isNotEmpty);
-    expect(opened, 0);
-    await tap(tester, 2);
-    requests[1].reply.complete({
-      'code': 0,
-      'data': [
-        {'cid': 123},
-      ],
+  for (final (cid, response, message) in [
+    (null, {'code': 0, 'data': []}, '该视频暂无可播放分 P'),
+    (null, {'code': -404, 'message': '视频暂不可用'}, '视频暂不可用'),
+    (
+      0,
+      {
+        'code': 0,
+        'data': [
+          {'cid': 0},
+        ],
+      },
+      '响应数据解析失败，请重试',
+    ),
+  ]) {
+    testWidgets('$message 后可重试并打开播放页', (tester) async {
+      await mount(tester, cid: cid);
+      await tap(tester, 1);
+      requests[0].reply.complete(response);
+      await until(tester, () => find.text(message).evaluate().isNotEmpty);
+      expect(opened, 0);
+
+      await tap(tester, 2);
+      requests[1].reply.complete({
+        'code': 0,
+        'data': [
+          {'cid': 123},
+        ],
+      });
+      await until(tester, () => opened == 1);
+      await finish(tester);
     });
-    await until(tester, () => opened == 1);
-    await finish(tester);
-  });
+  }
+
   for (final accountChange in [true, false]) {
     testWidgets('${accountChange ? '换账号' : '离页返回'}后不交付旧查询结果', (tester) async {
       await mount(tester);
@@ -144,40 +161,4 @@ void main() {
       await finish(tester);
     });
   }
-  testWidgets('失败显示服务提示，再次点击能重试', (tester) async {
-    await mount(tester);
-    await tap(tester, 1);
-    requests[0].reply.complete({'code': -404, 'message': '视频暂不可用'});
-    await until(tester, () => find.text('视频暂不可用').evaluate().isNotEmpty);
-    await tap(tester, 2);
-    requests[1].reply.complete({
-      'code': 0,
-      'data': [
-        {'cid': 123},
-      ],
-    });
-    await until(tester, () => opened == 1);
-    await finish(tester);
-  });
-  testWidgets('无效 cid 重新查询，响应仍无效时不跳转且能重试', (tester) async {
-    await mount(tester, cid: 0);
-    await tap(tester, 1);
-    requests[0].reply.complete({
-      'code': 0,
-      'data': [
-        {'cid': 0},
-      ],
-    });
-    await until(tester, () => find.text('响应数据解析失败，请重试').evaluate().isNotEmpty);
-    expect(opened, 0);
-    await tap(tester, 2);
-    requests[1].reply.complete({
-      'code': 0,
-      'data': [
-        {'cid': 123},
-      ],
-    });
-    await until(tester, () => opened == 1);
-    await finish(tester);
-  });
 }
