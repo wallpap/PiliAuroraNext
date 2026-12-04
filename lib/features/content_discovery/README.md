@@ -40,7 +40,7 @@ PGC 首页通过 `pgcFeedProvider`、`pgcFollowsProvider`、`pgcTimelineProvider
 
 热门通过 `data/hot_repository.dart` 固定请求账号，入口偏好由 `discovery_preferences.dart` 订阅 Hive，最后一个订阅退出后释放；首页壳仅持有 Widget 注册的滚动／刷新句柄；卸载按句柄身份注销。共享回归位于 `test/features/content_discovery/discovery_listing_test.dart`。`discovery_pages_test.dart` 验证偏好订阅、首页句柄与滚动资源释放。
 
-排行榜由 `rankFeedProvider` 按页面实例和分类隔离，UGC／番剧／影视三个 Adapter 路径均使用查询捕获的推荐账号。榜单为单次快照，禁止自动分页；分类 Tab、滚动与重复点击回顶由 Widget 持有，子页通过窄句柄注册，不再互找控制器。真实 HTTP 换凭据与双页面回归见 `rank_feed_test.dart`。
+排行榜由 `rankFeedProvider` 按页面实例和分类隔离，UGC／番剧／影视三个 Adapter 路径均使用查询捕获的推荐账号。榜单为单次快照，禁止自动分页；分类 Tab、滚动与重复点击回顶由 Widget 持有，子页通过窄句柄注册，不再互找控制器。真实 HTTP 换凭据与双页面回归见 `feed_account_binding_test.dart`。
 
 精选合集由 `weeklyFeedProvider`（页面实例／期数）与 `preciousFeedProvider`（页面实例）持有。目录和详情固定同一推荐账号，多步查询在刷新、换凭据和释放后停止后续调度；列表、期数、说明和播放列表 ID 原子发布。切换期数由 Widget 更新查询键，迟到的选择弹窗按查询所有者失效。入站必刷接入实际视口分页及页尾重试。回归见 `curated_feed_test.dart` 与发现账号测试。
 
@@ -53,7 +53,7 @@ PGC 首页通过 `pgcFeedProvider`、`pgcFollowsProvider`、`pgcTimelineProvider
 ## 验证
 
 ```powershell
-fvm flutter test --no-pub test/features/content_discovery/ test/pages/common/discovery_list_controller_test.dart test/pages/common/discovery_account_results_test.dart test/pages/main/ test/architecture/dependency_rules_test.dart
+fvm flutter test --no-pub test/features/content_discovery/ test/pages/main/ test/architecture/dependency_rules_test.dart
 ```
 
 测试覆盖模拟时序、真实角色通知与 Hive 偏好、页面释放、历史位置、有序并发和卡片子树保留。HTTP 显式账号与签名等待回归见 `test/http/video_query_results_test.dart`。封面下载/解码由图片模块独立验证；真实推荐服务、Android/Windows 滚动与探针性能仍需设备验收。
