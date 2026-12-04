@@ -31,6 +31,7 @@ import 'package:pili_aurora_next/services/settings/storage_key.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -90,15 +91,6 @@ void main() {
   });
   tearDown(Get.reset);
 
-  Future<void> until(WidgetTester tester, bool Function() condition) async {
-    final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));
-    while (!condition() && tester.binding.clock.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 1));
-    }
-    expect(condition(), isTrue);
-    await tester.pump();
-  }
-
   Future<void> settle(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
@@ -112,14 +104,6 @@ void main() {
       ),
     );
     SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
-  }
-
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
   }
 
   Future<void> menu(
@@ -154,14 +138,14 @@ void main() {
       final badges = container.listen(shellBadgesProvider, (_, _) {}).read();
       final detach = badges.attach(hasDynamics: true, hasHome: false);
       badges.start(onDynamics: false);
-      await until(tester, () => requests.length == 1);
+      await tester.pumpUntil(() => requests.length == 1);
       expect(requests.single.options.uri.path, GrpcUrl.dynRed);
       requests.single.reply.complete(
         GrpcReq.compressProtobuf(
           DynRedReply(dynRedItem: DynRedItem(count: Int64(6))).writeToBuffer(),
         ),
       );
-      await until(tester, () => badges.dynamicCount.value == 6);
+      await tester.pumpUntil(() => badges.dynamicCount.value == 6);
 
       late DiscoveryPageHandle dynamics;
       await tester.pumpWidget(
@@ -183,7 +167,9 @@ void main() {
               request.options.path == Api.followUp ||
               request.options.path == Api.followDynamic,
         );
-        await until(tester, () => feedRequests.length >= previousRequests + 2);
+        await tester.pumpUntil(
+          () => feedRequests.length >= previousRequests + 2,
+        );
         final refresh = feedRequests.skip(previousRequests);
         expect(
           refresh.map((request) => request.options.path),
@@ -231,12 +217,12 @@ void main() {
     final provider = dynamicsAuthorsProvider(Object());
     container.listen(provider, (_, _) {});
     final controller = container.read(provider.notifier);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete(ups([10], 'dynamic-2'));
     await tester.pump();
     controller.markRead(10);
     final dynamicPage = controller.onLoadMore();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     expect(requests[1].options.path, Api.dynUplist);
     expect(requests[1].options.queryParameters['offset'], 'dynamic-2');
     requests[1].reply.complete({
@@ -260,7 +246,7 @@ void main() {
       isFalse,
     );
     final followingPage = controller.onLoadMore();
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect(requests[2].options.path, Api.followings);
     expect(requests[2].options.queryParameters['pn'], 1);
     requests[2].reply.complete({
@@ -278,7 +264,7 @@ void main() {
     expect(list.first.hasUpdate, isTrue);
     expect(list.first.uname, '续页作者');
     final end = controller.onLoadMore();
-    await until(tester, () => requests.length == 4);
+    await tester.pumpUntil(() => requests.length == 4);
     expect(requests[3].options.queryParameters['pn'], 2);
     requests[3].reply.complete({
       'code': 0,
@@ -295,19 +281,19 @@ void main() {
     final provider = dynamicsAuthorsProvider(Object());
     container.listen(provider, (_, _) {});
     final controller = container.read(provider.notifier);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete(ups([10], 'next'));
     await tester.pump();
     final failed = controller.retry();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     expect(requests[1].options.path, Api.dynUplist);
     requests[1].reply.complete({'code': -400, 'message': 'fixture failure'});
     await failed;
     final oldPage = controller.retry();
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect(requests[2].options.queryParameters['offset'], 'next');
     final refresh = controller.onRefresh();
-    await until(tester, () => requests.length == 4);
+    await tester.pumpUntil(() => requests.length == 4);
     expect(requests[3].options.path, Api.followUp);
     requests[3].reply.complete(ups([30], 'fresh'));
     await refresh;
@@ -323,7 +309,7 @@ void main() {
     await oldPage;
     expect(container.read(provider).loading.data.upList!.single.mid, 30);
     final next = controller.onLoadMore();
-    await until(tester, () => requests.length == 5);
+    await tester.pumpUntil(() => requests.length == 5);
     expect(requests[4].options.queryParameters['offset'], 'fresh');
     requests[4].reply.complete({
       'code': 0,
@@ -348,17 +334,17 @@ void main() {
     final provider = dynamicsAuthorsProvider(Object());
     container.listen(provider, (_, _) {});
     final controller = container.read(provider.notifier);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete(ups([10], 'same'));
     await tester.pump();
     final more = controller.onLoadMore();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({
       'code': 0,
       'data': (ups([10], 'same')['data'] as Map)['up_list'],
     });
     for (var page = 1; page <= 4; page++) {
-      await until(tester, () => requests.length == page + 2);
+      await tester.pumpUntil(() => requests.length == page + 2);
       expect(requests.last.options.path, Api.followings);
       expect(requests.last.options.queryParameters['pn'], page);
       requests.last.reply.complete({
@@ -375,12 +361,12 @@ void main() {
     expect(container.read(provider).canLoadMore, isFalse);
     expect(container.read(provider).error, isNotNull);
     final failed = controller.retry();
-    await until(tester, () => requests.length == 7);
+    await tester.pumpUntil(() => requests.length == 7);
     expect(requests.last.options.queryParameters['pn'], 5);
     requests.last.reply.complete({'code': -400, 'message': 'fixture failure'});
     await failed;
     final retry = controller.retry();
-    await until(tester, () => requests.length == 8);
+    await tester.pumpUntil(() => requests.length == 8);
     expect(requests.last.options.queryParameters['pn'], 5);
     requests.last.reply.complete({
       'code': 0,
@@ -402,10 +388,10 @@ void main() {
     addTearDown(container.dispose);
     final provider = dynamicsAuthorsProvider(Object());
     container.listen(provider, (_, _) {});
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     final replacement = account('new');
     Accounts.replaceCredentials(replacement);
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     expect(requests[0].options.extra['account'], same(original));
     expect(requests[1].options.extra['account'], same(replacement));
     requests[1].reply.complete(ups([2]));
@@ -431,12 +417,12 @@ void main() {
       expect(data.liveUsers?.group, liveGroup);
     }
 
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete(ups([1], 'next', '旧直播分组'));
     await tester.pump();
     var completed = false;
     final refresh = controller.onRefresh().then((_) => completed = true);
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     await tester.pump();
     expect(completed, isFalse);
     expectAuthors([1], '旧直播分组');
@@ -447,14 +433,14 @@ void main() {
     expectAuthors([1], '旧直播分组');
     expect(container.read(provider).error, isNotNull);
     final retry = controller.retry();
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect(requests.last.options.path, Api.followUp);
     requests.last.reply.complete(ups([2]));
     await retry;
     expectAuthors([2]);
     expect(container.read(provider).error, isNull);
     final more = controller.onLoadMore();
-    await until(tester, () => requests.length == 4);
+    await tester.pumpUntil(() => requests.length == 4);
     requests.last.reply.complete({
       'code': 0,
       'data': (ups([2])['data'] as Map)['up_list'],
@@ -465,7 +451,7 @@ void main() {
     expect(requests, hasLength(4));
     Accounts.replaceCredentials(account('new'));
     expect(container.read(provider).loading.dataOrNull, isNull);
-    await until(tester, () => requests.length == 5);
+    await tester.pumpUntil(() => requests.length == 5);
     requests.last.reply.complete(ups([3], ''));
     await tester.pump();
     expectAuthors([3]);
@@ -478,12 +464,12 @@ void main() {
     final provider = dynamicsAuthorsProvider(Object());
     container.listen(provider, (_, _) {});
     final controller = container.read(provider.notifier);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete(ups([1], ''));
     await tester.pump();
     for (var page = 1; page <= 2; page++) {
       final more = controller.onLoadMore();
-      await until(tester, () => requests.length == page + 1);
+      await tester.pumpUntil(() => requests.length == page + 1);
       expect(requests.last.options.queryParameters['pn'], page);
       requests.last.reply.complete({
         'code': 0,
@@ -530,17 +516,17 @@ void main() {
               ).writeToBuffer(),
       );
       final old = notifier.activate();
-      await until(tester, () => requests.length == 1);
+      await tester.pumpUntil(() => requests.length == 1);
       final replacement = account('new');
       Accounts.replaceCredentials(replacement);
-      await until(tester, () => requests.length == 2);
+      await tester.pumpUntil(() => requests.length == 2);
       expect(requests[1].options.extra['account'], same(replacement));
       requests[1].reply.complete(response(2));
-      await until(tester, () => !container.read(provider).loadingMore);
+      await tester.pumpUntil(() => !container.read(provider).loadingMore);
       requests[0].reply.complete(response(1));
       await old;
       final more = notifier.onLoadMore();
-      await until(tester, () => requests.length == 3);
+      await tester.pumpUntil(() => requests.length == 3);
       requests[2].reply.complete(response(2));
       await more;
       final state = container.read(provider);
@@ -561,23 +547,23 @@ void main() {
     await settle(tester);
     expect(requests, isEmpty);
     expect(find.text('动态缺少有效的评论来源，请刷新后重试'), findsOneWidget);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
     await menu(tester, item(), onSetReplySubject: (_) {});
     await tester.tap(find.text('互动设置'));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests.single.options.extra['account'], same(original));
     Accounts.accountMode[AccountType.main.index] = account('new');
     requests.single.reply.complete(interaction());
     await settle(tester);
     expect(find.text('开启评论精选'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('互动设置弹窗切号后不调用旧写入回调', (tester) async {
     final actions = <int>[];
     await menu(tester, item(), onSetReplySubject: actions.add);
     await tester.tap(find.text('互动设置'));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests.single.reply.complete(interaction());
     await settle(tester);
     expect(find.text('开启评论精选'), findsOneWidget);
@@ -585,7 +571,7 @@ void main() {
     await tester.tap(find.text('开启评论精选'));
     await settle(tester);
     expect(actions, isEmpty);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('动态举报确认成功后才拉黑，部分失败保留举报成功', (tester) async {
@@ -595,15 +581,15 @@ void main() {
     await tester.tap(find.text('垃圾广告'));
     await tester.tap(find.textContaining('拉黑该用户'));
     await tester.tap(find.text('确定'));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests[0].options.path, Api.dynamicReport);
     requests[0].reply.complete({'code': -403, 'message': '拒绝'});
     await settle(tester);
     expect(requests, hasLength(1));
     await tester.tap(find.text('确定'));
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({'code': 0});
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect(requests[2].options.path, Api.relationMod);
     expect(requests[2].options.extra['account'], same(original));
     expect(requests[2].options.extra['noRetry'], isTrue);
@@ -611,7 +597,7 @@ void main() {
     await settle(tester);
     expect(find.textContaining('举报成功；拉黑用户：操作结果待确认'), findsOneWidget);
     expect(find.text('请选择举报的理由：'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('动态举报切号后的迟到成功不拉黑或提示当前账号', (tester) async {
@@ -621,7 +607,7 @@ void main() {
     await tester.tap(find.text('垃圾广告'));
     await tester.tap(find.textContaining('拉黑该用户'));
     await tester.tap(find.text('确定'));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Accounts.accountMode[AccountType.main.index] = account('new');
     requests.single.reply.complete({'code': 0});
     await settle(tester);
@@ -630,6 +616,6 @@ void main() {
     expect(find.text('请选择举报的理由：'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await settle(tester);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

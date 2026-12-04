@@ -12,6 +12,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,13 +66,6 @@ void main() {
         requests[index].reply.complete(body);
         await Future<void>.delayed(Duration.zero);
       });
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
 
   testWidgets('举报等待确认且拒绝重复提交，成功后关闭所属弹窗', (tester) async {
     await mount(tester);
@@ -99,7 +93,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('举报成功'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('明确拒绝和待确认均保留举报选项，重试仍发送原选择', (tester) async {
@@ -118,7 +112,7 @@ void main() {
     expect(find.textContaining('操作结果待确认'), findsOneWidget);
     expect(requests.last.options.data, requests.first.options.data);
     expect(tester.takeException(), isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('关闭后的迟到成功不会关闭后来页面或显示成功提示', (tester) async {
@@ -133,7 +127,7 @@ void main() {
     expect(find.text('新页面'), findsOneWidget);
     expect(find.text('举报成功'), findsNothing);
     expect(tester.takeException(), isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('切号后的迟到拒绝不提示，旧弹窗禁止再次向新账号提交', (tester) async {
@@ -149,7 +143,7 @@ void main() {
     expect(requests, hasLength(1));
     expect(find.text('账号已切换，请重新打开举报'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('视频卡片拉黑不使用确认前替换的凭据，重开后成功移除卡片', (tester) async {
@@ -202,6 +196,6 @@ void main() {
     requests.single.reply.complete({'code': 0});
     await tester.pumpAndSettle();
     expect(removed, 1);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

@@ -13,6 +13,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   final interceptor = ControlledInterceptor();
@@ -51,14 +52,6 @@ void main() {
       ..pgcItem = PgcInfoModel(userStatus: UserStatus(favored: 0));
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    final dismissed = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissed;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
-
   testWidgets('课程收藏互斥且只在确认成功后改变状态', (tester) async {
     await mount(tester);
     for (final response in [
@@ -83,7 +76,7 @@ void main() {
         response['code'] == 0,
       );
     }
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
   testWidgets('课程收藏待确认后先查询，查询失败仍可重试', (tester) async {
     await mount(tester);
@@ -115,7 +108,7 @@ void main() {
     await tester.runAsync(() async => await pending);
     expect(controller.collection.bookmark.value.result.data, isTrue);
     expect(requests.last.options.queryParameters['season_id'], 1);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
   testWidgets('切换账号与课程后迟到收藏回执失效', (tester) async {
     await mount(tester);
@@ -130,6 +123,6 @@ void main() {
     await tester.runAsync(() async => await pending);
     expect(controller.collection.bookmark.value.result.data, isFalse);
     expect(find.text('收藏成功'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

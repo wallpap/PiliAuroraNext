@@ -24,6 +24,7 @@ import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_http_adapter.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _Video extends GetxController implements VideoDetailController {
   @override
@@ -136,15 +137,6 @@ void main() {
   });
   tearDownAll(() => Request.dio.close(force: true));
 
-  Future<void> until(WidgetTester tester, bool Function() condition) async {
-    final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));
-    while (!condition() && tester.binding.clock.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 1));
-    }
-    expect(condition(), isTrue);
-    await tester.pump();
-  }
-
   Future<void> mount(WidgetTester tester, {bool settings = false}) async {
     final scroll = ScrollController();
     addTearDown(scroll.dispose);
@@ -181,7 +173,7 @@ void main() {
     await tester.tap(find.byTooltip('提交'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('确定提交'));
-    await until(tester, () => adapter.requests.length == 1);
+    await tester.pumpUntil(() => adapter.requests.length == 1);
   }
 
   Future<void> finish(WidgetTester tester) async {
@@ -201,7 +193,7 @@ void main() {
     );
     expect(adapter.requests.single.extra['noRetry'], isTrue);
     adapter.pending[0].complete(ResponseBody.fromString('private body', 500));
-    await until(tester, () => find.byTooltip('提交').evaluate().isNotEmpty);
+    await tester.pumpUntil(() => find.byTooltip('提交').evaluate().isNotEmpty);
     expect(video.postList, hasLength(1));
     expect(video.handled, 0);
     expect(find.textContaining('操作结果待确认'), findsOneWidget);
@@ -213,7 +205,7 @@ void main() {
     await mount(tester);
     await submit(tester);
     adapter.json(0, []);
-    await until(tester, () => video.handled == 1);
+    await tester.pumpUntil(() => video.handled == 1);
     await tester.pumpAndSettle();
     expect(video.postList, isEmpty);
     expect(video.initSkipCount, 1);
@@ -230,7 +222,7 @@ void main() {
     Get.to(() => const Scaffold(body: Text('新页面')));
     await tester.pumpAndSettle();
     adapter.json(0, []);
-    await until(tester, () => find.text('提交成功').evaluate().isNotEmpty);
+    await tester.pumpUntil(() => find.text('提交成功').evaluate().isNotEmpty);
     expect(find.text('新页面'), findsOneWidget);
     expect(video.postList, hasLength(1));
     expect(video.handled, 0);
@@ -242,7 +234,7 @@ void main() {
     await submit(tester);
     video.cid.value = 2;
     adapter.json(0, []);
-    await until(tester, () => find.byTooltip('提交').evaluate().isNotEmpty);
+    await tester.pumpUntil(() => find.byTooltip('提交').evaluate().isNotEmpty);
     expect(video.handled, 0);
     expect(video.postList, hasLength(1));
     await finish(tester);
@@ -251,12 +243,11 @@ void main() {
   testWidgets('同一片段不能并发投票，待确认文案不变为明确失败', (tester) async {
     await mount(tester);
     final first = block.voteBlockSegment(uuid: 'segment', type: 1);
-    await until(tester, () => adapter.requests.length == 1);
+    await tester.pumpUntil(() => adapter.requests.length == 1);
     await block.voteBlockSegment(uuid: 'segment', category: SegmentType.intro);
     expect(adapter.requests, hasLength(1));
     adapter.pending[0].complete(ResponseBody.fromString('', 500));
-    await until(
-      tester,
+    await tester.pumpUntil(
       () => find.textContaining('操作结果待确认').evaluate().isNotEmpty,
     );
     await first;
@@ -265,10 +256,10 @@ void main() {
       ..then<void>((_) {
         completed = true;
       });
-    await until(tester, () => adapter.requests.length == 2);
+    await tester.pumpUntil(() => adapter.requests.length == 2);
     block.resetBlock();
     adapter.pending[1].complete(ResponseBody.fromString('', 200));
-    await until(tester, () => completed);
+    await tester.pumpUntil(() => completed);
     await second;
     await tester.pumpAndSettle();
     expect(find.text('投票成功'), findsNothing);
@@ -277,17 +268,17 @@ void main() {
 
   testWidgets('服务器状态显示失败原因与重试进度，旧查询不能覆盖新结果', (tester) async {
     await mount(tester, settings: true);
-    await until(tester, () => adapter.requests.length == 2);
+    await tester.pumpUntil(() => adapter.requests.length == 2);
     adapter.pending[0].complete(ResponseBody.fromString('', 429));
     adapter.json(1, {'viewCount': 1, 'minutesSaved': 2, 'segmentCount': 3});
-    await until(tester, () => find.text('提交太快，请稍后再试').evaluate().isNotEmpty);
+    await tester.pumpUntil(() => find.text('提交太快，请稍后再试').evaluate().isNotEmpty);
     await tester.tap(find.text('服务器状态'));
-    await until(tester, () => adapter.requests.length == 3);
+    await tester.pumpUntil(() => adapter.requests.length == 3);
     expect(find.text('检查中'), findsOneWidget);
     await tester.tap(find.text('服务器状态'));
-    await until(tester, () => adapter.requests.length == 4);
+    await tester.pumpUntil(() => adapter.requests.length == 4);
     adapter.pending[3].complete(ResponseBody.fromString('123', 200));
-    await until(tester, () => find.text('正常').evaluate().isNotEmpty);
+    await tester.pumpUntil(() => find.text('正常').evaluate().isNotEmpty);
     adapter.pending[2].complete(ResponseBody.fromString('', 500));
     await tester.pumpAndSettle();
     expect(find.text('正常'), findsOneWidget);
@@ -297,7 +288,7 @@ void main() {
 
   testWidgets('偏好写入失败保留确认值和输入，重试成功后再关闭', (tester) async {
     await mount(tester, settings: true);
-    await until(tester, () => adapter.requests.length == 2);
+    await tester.pumpUntil(() => adapter.requests.length == 2);
     adapter.pending[0].complete(ResponseBody.fromString('123', 200));
     adapter.json(1, {'viewCount': 1, 'minutesSaved': 2, 'segmentCount': 3});
     await tester.pumpAndSettle();

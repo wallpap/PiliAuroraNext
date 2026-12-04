@@ -42,6 +42,7 @@ import 'package:pili_aurora_next/features/community/presentation/comment_visibil
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _PinFixture extends CommentFixture {
   @override
@@ -107,15 +108,6 @@ void main() {
     await tester.pump();
   }
 
-  Future<void> until(WidgetTester tester, bool Function() condition) async {
-    final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));
-    while (!condition() && tester.binding.clock.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 1));
-    }
-    expect(condition(), isTrue);
-    await tester.pump();
-  }
-
   Future<void> settle(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
@@ -149,7 +141,7 @@ void main() {
         .toList();
     buttons[1].onPressed!();
     buttons[0].onPressed!();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(
       tester
           .widgetList<TextButton>(find.byType(TextButton))
@@ -163,7 +155,7 @@ void main() {
     expect(updates, 0);
     expect(find.text('操作结果待确认，请先核对后再操作'), findsOneWidget);
     await tester.tap(find.byType(TextButton).at(1));
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({'code': 0});
     await settle(tester);
     expect(item.like, Int64(5));
@@ -185,7 +177,7 @@ void main() {
       ),
     );
     await tester.tap(find.byType(TextButton).at(1));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     current.value = reply(3);
     await tester.pump();
     requests[0].reply.complete({'code': 0});
@@ -193,7 +185,7 @@ void main() {
     expect(first.like, Int64(4));
     expect(current.value.like, Int64(4));
     await tester.tap(find.byType(TextButton).at(1));
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     Accounts.accountMode[AccountType.main.index] = replacement;
     requests[1].reply.complete({'code': 0});
     await settle(tester);
@@ -237,7 +229,7 @@ void main() {
     final state = await openSender(tester, echoes, drafts);
     final publish = state.onPublish();
     await state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests.single.options.path, Api.shootDanmaku);
     state.editController.text = '新草稿';
     requests[0].reply.complete({'code': 0, 'data': <String, dynamic>{}});
@@ -257,7 +249,7 @@ void main() {
     final drafts = <String>[];
     final state = await openSender(tester, echoes, drafts);
     final publish = state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Get.back<void>();
     await settle(tester);
     Get.to<void>(() => const Scaffold(body: Text('新页面')));
@@ -281,7 +273,7 @@ void main() {
       1,
       mediaIsCurrent: () => true,
     ).toggleLike(extra);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Accounts.accountMode[AccountType.main.index] = replacement;
     requests[0].reply.complete({'code': 0});
     await settle(tester);
@@ -292,7 +284,7 @@ void main() {
       1,
       mediaIsCurrent: () => true,
     ).toggleLike(extra);
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({'code': 65006});
     await settle(tester);
     expect((await reconcile)!.isSuccess, isTrue);
@@ -308,9 +300,9 @@ void main() {
     final first = VideoDanmakuInteractions(1, mediaIsCurrent: () => true);
     final second = VideoDanmakuInteractions(1, mediaIsCurrent: () => true);
     final stats = first.refreshLike(readEntry);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     final write = second.toggleLike(writeEntry);
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({'code': 0});
     await settle(tester);
     expect((await write)!.isSuccess, isTrue);
@@ -323,7 +315,7 @@ void main() {
         '2': {'likes': 3, 'user_like': 0},
       },
     });
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect(readEntry.like, 0);
     expect(requests[2].options.path, Api.danmakuLikeStats);
     requests[2].reply.complete({
@@ -354,14 +346,14 @@ void main() {
     );
 
     final failed = recall();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete({'code': -403, 'message': '无法撤回'});
     await settle(tester);
     await failed;
     expect(removed, 0);
 
     final stale = recall();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     mediaCurrent = false;
     requests[1].reply.complete({'code': 0});
     await settle(tester);
@@ -370,7 +362,7 @@ void main() {
 
     mediaCurrent = true;
     final confirmed = recall();
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     requests[2].reply.complete({'code': 0});
     await settle(tester);
     await confirmed;
@@ -380,9 +372,9 @@ void main() {
 
   testWidgets('表情包重新登录后加载新数据，旧数据不会进入页面', (tester) async {
     await mount(tester, const EmoteManagePage());
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Accounts.replaceCredentials(account(1));
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({
       'code': 0,
       'data': {
@@ -391,7 +383,7 @@ void main() {
         ],
       },
     });
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     requests[2].reply.complete({
       'code': 0,
       'data': {'total': 0, 'packages': []},
@@ -412,7 +404,7 @@ void main() {
 
   testWidgets('表情包移除待确认保留原列表且释放按钮', (tester) async {
     await mount(tester, const EmoteManagePage());
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete({
       'code': 0,
       'data': {
@@ -421,14 +413,14 @@ void main() {
         ],
       },
     });
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({
       'code': 0,
       'data': {'total': 0, 'packages': []},
     });
     await settle(tester);
     await tester.tap(find.byTooltip('移除'));
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     requests[2].reply.complete({'code': '0'});
     await settle(tester);
     expect(find.text('保留表情'), findsOneWidget);
@@ -451,9 +443,9 @@ void main() {
         builder: (_, package, _) => EmotePackagePreviewPage(package: package),
       ),
     );
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     current.value = Package(id: 2, text: '新包');
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({
       'code': 0,
       'data': {
@@ -553,14 +545,14 @@ void main() {
     List<CommentReply> rows() => container.read(provider).loading.data;
     final target = rows().last;
     final rejected = comments.togglePinned(target);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(await comments.togglePinned(target), isNull);
     requests.first.reply.complete({'code': '0'});
     await settle(tester);
     expect(await rejected, isA<Error>());
     expect(rows().map((item) => item.id.toInt()), [1, 2]);
     final confirmed = comments.togglePinned(target);
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({'code': 0});
     await settle(tester);
     expect(await confirmed, isA<Success>());
@@ -586,7 +578,7 @@ void main() {
     await tester.pump();
     List<CommentReply> rows() => container.read(provider).loading.data;
     final pending = comments.togglePinned(rows().last);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     fixture.responses.add(Success(page()));
     await comments.refresh();
     expect(await comments.togglePinned(rows().last), isNull);
@@ -610,7 +602,7 @@ void main() {
       ..replyType = 1
       ..dynItem = DynamicItemModel.fromJson({'id_str': '1'});
     final failed = controller.onSetReplySubject(1);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     await controller.onSetReplySubject(1);
     expect(requests, hasLength(1));
     requests[0].reply.complete({'code': -403, 'message': '设置被拒绝'});
@@ -618,7 +610,7 @@ void main() {
     await failed;
     expect(find.text('设置被拒绝'), findsOneWidget);
     final confirmed = controller.onSetReplySubject(1);
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({
       'code': 0,
       'data': {'action_toast': '评论已关闭'},
@@ -662,7 +654,7 @@ void main() {
   testWidgets('评论管理：离开再返回原页，迟到响应不继续查询或弹窗', (tester) async {
     await mountReplyCheck(tester);
     final action = checkReply(reply(2));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Get.to<void>(() => const Scaffold(body: Text('其他页面')));
     await settle(tester);
     Get.back<void>();
@@ -709,7 +701,7 @@ void main() {
     Get.back<void>();
     await settle(tester);
     await tester.pump(const Duration(seconds: 8));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete({
       'code': 0,
       'data': {
@@ -737,13 +729,13 @@ void main() {
       isManual: true,
       ownerIsCurrent: () => current,
     );
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     current = false;
     requests[0].reply.complete({'code': -403, 'message': '旧来源查询失败'});
     await settle(tester);
     await replaced;
     final switched = checkReply(reply(2));
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     Accounts.accountMode[AccountType.main.index] = replacement;
     requests[1].reply.complete({'code': -403, 'message': '旧账号查询失败'});
     await settle(tester);
@@ -757,9 +749,9 @@ void main() {
   testWidgets('评论管理：结果弹窗账号失效后申诉只关闭自己的弹窗', (tester) async {
     await mountReplyCheck(tester);
     final action = checkReply(reply(2));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete({'code': 0, 'data': <String, dynamic>{}});
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests[1].reply.complete({'code': 12022, 'message': '不存在'});
     await settle(tester);
     await action;
@@ -776,7 +768,7 @@ void main() {
     await mount(tester, const SizedBox());
     final item = reply(2, root: Int64.ONE);
     final failed = checkReply(item);
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests[0].reply.complete({'code': -403, 'message': '访问被拒绝'});
     await settle(tester);
     await failed;
@@ -784,7 +776,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     final repeated = checkReply(item);
     for (var i = 1; i <= 2; i++) {
-      await until(tester, () => requests.length == i + 1);
+      await tester.pumpUntil(() => requests.length == i + 1);
       requests[i].reply.complete({
         'code': 0,
         'data': {
@@ -806,7 +798,7 @@ void main() {
     await mount(tester, const SizedBox());
     final action = checkReply(reply(2));
     for (var i = 0; i < 3; i++) {
-      await until(tester, () => requests.length == i + 1);
+      await tester.pumpUntil(() => requests.length == i + 1);
       requests[i].reply.complete(
         i == 2
             ? {'code': 12022, 'message': '不可见'}
@@ -845,10 +837,10 @@ void main() {
     await tester.tap(find.text('垃圾广告'));
     await tester.tap(find.text(' 拉黑该用户'));
     await tester.tap(find.text('确定'));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests[0].options.path, Api.danmakuReport);
     requests[0].reply.complete({'code': 0});
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     expect(requests[1].options.path, Api.danmakuFilterAdd);
     requests[1].reply.complete({'code': '0'});
     await settle(tester);

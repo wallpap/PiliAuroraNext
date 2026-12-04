@@ -27,6 +27,7 @@ import 'package:pili_aurora_next/common/appearance/theme_builder.dart';
 
 import '../../support/controlled_interceptor.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _Room implements LiveRoomController {
   @override
@@ -124,14 +125,6 @@ void main() {
     await interceptor.close();
   });
   Future<void> flush() => Future<void>.delayed(Duration.zero);
-  Future<void> until(WidgetTester tester, bool Function() condition) async {
-    final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));
-    while (!condition() && tester.binding.clock.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 1));
-    }
-    expect(condition(), isTrue);
-    await tester.pump();
-  }
 
   Future<void> clearToasts(WidgetTester tester) async {
     final dismissal = SmartDialog.dismiss(status: .allToast);
@@ -217,11 +210,11 @@ void main() {
     }
 
     await click();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     await click();
     expect(requests, hasLength(1));
     requests.first.reply.complete({'code': 0});
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     expect(count, 1);
     expect(requests.map((request) => request.options.data['click_time']), [
       1,
@@ -269,9 +262,9 @@ void main() {
       ),
     );
     await tester.pumpWidget(sidebar(1));
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     await tester.pumpWidget(sidebar(2));
-    await until(tester, () => requests.length == 4);
+    await tester.pumpUntil(() => requests.length == 4);
     for (final request in requests) {
       if (request.options.path == Api.liveContributionRank) {
         request.reply.complete(rank('观众'));
@@ -290,7 +283,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('旧舰长'), findsNothing);
     Accounts.replaceCredentials(account(1, 'replacement'));
-    await until(tester, () => requests.length == 6);
+    await tester.pumpUntil(() => requests.length == 6);
     for (final request in requests.skip(4)) {
       request.reply.complete(
         request.options.path == Api.liveGuardTopList
@@ -332,7 +325,7 @@ void main() {
     }
 
     await submit();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests.single.options.extra['account'], same(recommend));
     requests.single.reply.complete({'code': '0'});
     await tester.pumpAndSettle();
@@ -340,7 +333,7 @@ void main() {
     expect(find.text('提交成功'), findsNothing);
     await clearToasts(tester);
     await submit();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     Accounts.replaceCredentials(account(3, 'replacement'));
     requests.last.reply.complete({'code': 0});
     await tester.pumpAndSettle();
@@ -373,7 +366,7 @@ void main() {
     await tester.tap(find.textContaining('发送者', findRichText: true));
     await tester.pumpAndSettle();
     await tester.tap(find.text('屏蔽发送者'));
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests.single.options.extra['account'], same(main));
     expect((requests.single.options.data as Map)['roomid'], 1);
     room.roomId = 2;

@@ -41,6 +41,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import '../../support/controlled_interceptor.dart';
 import '../common/publish/upload_fixture.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _CapturePlayer implements Player {
   final captured = Completer<ui.Image?>();
@@ -136,14 +137,6 @@ void main() {
     }
     expect(condition(), isTrue);
     await tester.pump();
-  }
-
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
   }
 
   Future<BuildContext> mount(WidgetTester tester, [ReplyPage? panel]) async {
@@ -242,7 +235,7 @@ void main() {
       await tester.runAsync(() => image.toByteData(format: .png));
       await until(tester, () => image.debugDisposed);
       expect(state(tester).imageList, isEmpty);
-      await finish(tester);
+      await tester.dismissToastsAndUnmount();
     });
   }
 
@@ -287,7 +280,7 @@ void main() {
     );
     await settle(tester);
     expect(tester.widget<ReplyPage>(find.byType(ReplyPage)).items, isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('评论上传前固定草稿，防重复并在成功后保留新草稿', (tester) async {
@@ -330,7 +323,7 @@ void main() {
     expect(editor.hasPub, isFalse);
     expect(find.text('发送成功，已保留新草稿'), findsOneWidget);
     expect(find.text('评论准备失败，请重试'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('评论上传后切号不继续发送，待确认保留草稿且允许再次操作', (tester) async {
@@ -368,7 +361,7 @@ void main() {
     expect(delivered, 1);
     expect(find.byType(ReplyPage), findsNothing);
     expect(find.text('发送成功，请刷新评论列表查看'), findsOneWidget);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('评论关闭后的迟到成功不回调或关闭后来打开的页面', (tester) async {
@@ -388,7 +381,7 @@ void main() {
     expect(delivered, 0);
     expect(find.text('新页面'), findsOneWidget);
     expect(find.text('发送成功，请刷新评论列表查看'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   CommentReply item() => commentFromProtocol(
@@ -432,7 +425,7 @@ void main() {
     expect(deleted, 1);
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('删除成功'), findsOneWidget);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('删除弹窗取消或切号后拒绝迟到结果，保留新页面', (tester) async {
@@ -477,6 +470,6 @@ void main() {
     expect(deleted, 0);
     expect(find.text('新页面'), findsOneWidget);
     expect(find.text('删除成功'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

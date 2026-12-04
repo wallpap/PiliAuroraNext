@@ -12,6 +12,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _Intro extends PgcIntroController {
   int target = 1;
@@ -59,13 +60,6 @@ void main() {
       home: const Scaffold(),
     ),
   );
-  Future<void> finish(WidgetTester tester) async {
-    final dismissed = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissed;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
 
   test('追番状态失败可重试，未关注不要求分组，切号和换目标拒绝迟到结果', () async {
     final controller = own(_Intro());
@@ -123,7 +117,7 @@ void main() {
     });
     expect(controller.collection.tracking.value.result.data.followed, isTrue);
     expect(controller.collection.tracking.value.busy, isFalse);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('追番切号后的迟到写入成功不改变当前状态', (tester) async {
@@ -145,6 +139,6 @@ void main() {
     });
     expect(controller.collection.tracking.value.result.data.followed, isFalse);
     expect(controller.collection.tracking.value.busy, isFalse);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

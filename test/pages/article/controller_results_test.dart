@@ -19,6 +19,7 @@ import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _Article extends ArticleController {
   _Article(super.actions) : super(onFeedback: SmartDialog.showToast);
@@ -97,14 +98,6 @@ void main() {
     Get.reset();
   });
   Future<void> flush() => Future<void>.delayed(Duration.zero);
-  Future<void> until(WidgetTester tester, bool Function() condition) async {
-    final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));
-    while (!condition() && tester.binding.clock.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 1));
-    }
-    expect(condition(), isTrue);
-    await tester.pump();
-  }
 
   Future<void> settle(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 300));
@@ -124,14 +117,6 @@ void main() {
       ),
     );
     SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
-  }
-
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
   }
 
   test('正文换凭据后拒绝旧结果，仅当前正文发起评论与所属账号的历史上报', () async {
@@ -277,7 +262,7 @@ void main() {
     controller.stats.value = ModuleStatModel(favorite: favorite);
     var save = controller.onFav();
     await controller.onFav();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests.single.options.path, Api.addFavArticle);
     expect(requests.single.options.extra['account'], same(original));
     requests.single.reply.complete({'code': '0'});
@@ -287,14 +272,14 @@ void main() {
     expect(favorite.count, 0);
     expect(find.text('操作结果待确认，请先核对后再操作'), findsOneWidget);
     save = controller.onFav();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests.last.reply.complete({'code': 0});
     await settle(tester);
     await save;
     expect(favorite.status, isTrue);
     expect(favorite.count, 1);
     save = controller.onFav();
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect(requests.last.options.path, Api.delFavArticle);
     final refreshed = DynamicStat(count: 8, status: true);
     controller.stats.value = ModuleStatModel(favorite: refreshed);
@@ -304,7 +289,7 @@ void main() {
     expect(favorite.count, 1);
     expect(refreshed.count, 8);
     save = controller.onFav();
-    await until(tester, () => requests.length == 4);
+    await tester.pumpUntil(() => requests.length == 4);
     Accounts.accountMode[AccountType.main.index] = account(2);
     requests.last.reply.complete({'code': 0});
     await settle(tester);
@@ -313,10 +298,10 @@ void main() {
     Accounts.accountMode[AccountType.main.index] = original;
     refreshed.count = null;
     final staleInfo = controller.getArticleInfo();
-    await until(tester, () => requests.length == 5);
+    await tester.pumpUntil(() => requests.length == 5);
     final infoRequest = requests.last;
     save = controller.onFav();
-    await until(tester, () => requests.length == 6);
+    await tester.pumpUntil(() => requests.length == 6);
     requests.last.reply.complete({'code': 0});
     await settle(tester);
     await save;
@@ -335,7 +320,7 @@ void main() {
     expect(controller.summary.title, isNull);
     expect(refreshed.status, isFalse);
     expect(refreshed.count, isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('文章点赞缺少动态编号不发请求，拒绝或旧目标成功不修改计数', (tester) async {
@@ -349,7 +334,7 @@ void main() {
     expect(find.text('暂未获取到文章动态编号，请刷新后重试'), findsOneWidget);
     controller.articleData = ArticleViewData(dynIdStr: '33');
     var save = controller.onLike();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     final sameDynamic = DynamicItemModel.fromJson({
       'id_str': '33',
       'modules': {
@@ -372,7 +357,7 @@ void main() {
     expect(like.status, isTrue);
     expect(find.text('拒绝点赞'), findsOneWidget);
     save = controller.onLike();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     controller.id = '2';
     requests.last.reply.complete({'code': 0});
     await settle(tester);
@@ -380,7 +365,7 @@ void main() {
     expect(like.status, isTrue);
     controller.opusData = DynamicItemModel.fromJson({'id_str': 34});
     save = controller.onLike();
-    await until(tester, () => requests.length == 3);
+    await tester.pumpUntil(() => requests.length == 3);
     expect((requests.last.options.data as Map)['dyn_id_str'], '34');
     requests.last.reply.complete({'code': 0});
     await settle(tester);
@@ -389,10 +374,10 @@ void main() {
     expect(like.status, isFalse);
     like.count = null;
     final staleInfo = controller.getArticleInfo();
-    await until(tester, () => requests.length == 4);
+    await tester.pumpUntil(() => requests.length == 4);
     final infoRequest = requests.last;
     save = controller.onLike();
-    await until(tester, () => requests.length == 5);
+    await tester.pumpUntil(() => requests.length == 5);
     requests.last.reply.complete({'code': 0});
     await settle(tester);
     await save;
@@ -411,6 +396,6 @@ void main() {
     expect(controller.summary.title, isNull);
     expect(like.status, isTrue);
     expect(like.count, isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

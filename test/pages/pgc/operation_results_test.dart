@@ -18,6 +18,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -204,14 +205,6 @@ void main() {
     SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
-
   testWidgets('点评缺少可选作者、内容和统计时仍可展示', (tester) async {
     await tester.runAsync(() async {
       await tester.pumpWidget(
@@ -305,7 +298,7 @@ void main() {
     expect(find.text('新草稿'), findsOneWidget);
     expect(requests, hasLength(1));
     Navigator.of(tester.element(find.byType(PgcReviewPostPanel))).pop();
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('关闭点评面板后的迟到成功不关闭后来打开的页面', (tester) async {
@@ -323,6 +316,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新页面'), findsOneWidget);
     expect(requests.single.options.path, Api.pgcReviewMod);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

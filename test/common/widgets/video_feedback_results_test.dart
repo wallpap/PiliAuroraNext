@@ -12,6 +12,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,14 +66,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
-
   Future<void> submit(WidgetTester tester) => tester.runAsync(() async {
     tester.widget<SearchText>(find.byType(SearchText)).onTap!('减少推荐');
     await interceptor.waitForRequests(1);
@@ -108,7 +101,7 @@ void main() {
     expect(find.text('反馈成功'), findsOneWidget);
     expect(removed, 1);
     expect(tester.takeException(), isNull);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('反馈拒绝后保留弹窗，撤销成功关闭所属弹窗且不移除卡片', (tester) async {
@@ -127,7 +120,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(VideoFeedbackDialog), findsNothing);
     expect(removed, 0);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('推荐账号同 UID 换凭据后，迟到成功不移除卡片或关闭反馈', (tester) async {
@@ -139,6 +132,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(VideoFeedbackDialog), findsOneWidget);
     expect(removed, 0);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

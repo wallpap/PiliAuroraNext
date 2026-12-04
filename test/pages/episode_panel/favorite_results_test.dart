@@ -13,6 +13,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   final interceptor = ControlledInterceptor();
@@ -85,14 +86,6 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       });
 
-  Future<void> finish(WidgetTester tester) async {
-    final dismissed = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissed;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
-
   testWidgets('合集订阅防止重复提交，失败保留状态，待确认先查询', (tester) async {
     await mount(tester);
     expect(find.byTooltip('订阅'), findsOneWidget);
@@ -120,7 +113,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.byTooltip('取消订阅'), findsOneWidget);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
   testWidgets('合集切换同UID凭据后拒绝旧订阅回执，查询新状态', (tester) async {
     await mount(tester);
@@ -145,7 +138,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('订阅'), findsOneWidget);
     expect(find.text('订阅成功'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
   testWidgets('合集卸载后迟到查询不更新控件或提示', (tester) async {
     await mount(tester);

@@ -23,6 +23,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -79,14 +80,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
-
   DynamicItemModel item() => DynamicItemModel.fromJson({
     'id_str': '1',
     'modules': {
@@ -134,7 +127,7 @@ void main() {
     Get.back();
     await settle(tester);
     expect(find.text('首次打开的动态作者'), findsWidgets);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('动态评论来源在凭据更新后重新查询，迟到结果不覆盖新来源', (tester) async {
@@ -217,7 +210,7 @@ void main() {
       ),
       isTrue,
     );
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('重新打开动态仍共用可见范围写入锁，待确认和迟到成功不更新标签', (tester) async {
@@ -245,7 +238,7 @@ void main() {
     await settle(tester);
     expect(await stale, isA<Error>());
     expect(dynamic.modules.moduleAuthor!.badgeText, '仅自己可见');
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('投票提交冻结选项并处理回调异常，切号后的成功不消费', (tester) async {
@@ -302,7 +295,7 @@ void main() {
     await settle(tester);
     expect(find.text('账号已切换，请重新打开投票'), findsOneWidget);
     expect(find.text('已完成'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('预约防重复提交，可选回执缺失保留旧数据，切号不回写', (tester) async {
@@ -352,6 +345,6 @@ void main() {
     await settle(tester);
     expect(reserve.button!.status, 1);
     expect(reserve.reserveTotal, 8);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

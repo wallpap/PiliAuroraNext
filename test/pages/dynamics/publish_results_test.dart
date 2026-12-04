@@ -26,6 +26,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import '../../support/controlled_interceptor.dart';
 import '../common/publish/upload_fixture.dart';
 import '../../support/memory_box.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -109,14 +110,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> finish(WidgetTester tester) async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissal;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
-
   ({ProviderContainer container, VoteEditor editor, VoteEditorQuery query})
   voteEditor(int? id) {
     final container = ProviderContainer();
@@ -186,7 +179,7 @@ void main() {
     expect(find.byType(CreateDynPanel), findsOneWidget);
     expect(find.text('发布成功，已保留新草稿'), findsOneWidget);
     expect(find.text('发布准备失败，请重试'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('动态上传后切号不继续发布，待确认保留草稿并释放提交状态', (tester) async {
@@ -217,7 +210,7 @@ void main() {
     expect(state.editController.text, '草稿');
     expect(find.text('操作结果待确认，请先核对后再操作'), findsOneWidget);
     expect(find.text('发布中'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('转发成功和迟到失败不会关闭之后打开的页面', (tester) async {
@@ -250,7 +243,7 @@ void main() {
     await settle(tester);
     await second;
     expect(find.text('旧转发失败'), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   test('动态失效事件按应用作用域隔离，释放后忽略迟到通知', () async {
@@ -317,7 +310,7 @@ void main() {
       fixture.container.read(voteEditorProvider(fixture.query)).saving,
       isFalse,
     );
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('预约保存返回提交快照，切号或关闭后不交付旧成功结果', (tester) async {
@@ -352,7 +345,7 @@ void main() {
     Accounts.accountMode[AccountType.main.index] = replacement;
     expect(await switched.onCreate(), isA<Error>());
     expect(requests, hasLength(2));
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('投票与预约详情失败可重试，关闭后拒绝迟到的必需字段', (tester) async {
@@ -390,7 +383,7 @@ void main() {
     await stale;
     expect(vote.isCurrent, isFalse);
     reserveFixture.container.dispose();
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 
   testWidgets('动态可见性查询故障只报告无法确认，不误报仅自己可见', (tester) async {
@@ -403,6 +396,6 @@ void main() {
     expect(find.textContaining('暂时无法确认动态可见性'), findsOneWidget);
     expect(find.textContaining('shadow ban'), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
 }

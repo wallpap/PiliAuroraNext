@@ -9,6 +9,8 @@ import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:pili_aurora_next/platform/sharing/share_actions.dart';
 import 'package:pili_aurora_next/platform/platform_info.dart';
 
+import '../support/widget_test_lifecycle.dart';
+
 void main() {
   late Completer<void> receipt;
   var fail = false;
@@ -36,13 +38,6 @@ void main() {
       home: const Scaffold(),
     ),
   );
-  Future<void> finish(WidgetTester tester) async {
-    final dismissed = SmartDialog.dismiss(status: .allToast);
-    await tester.pumpAndSettle();
-    await dismissed;
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  }
 
   testWidgets('剪贴板确认前不显示成功，完成后返回并提示', (tester) async {
     await mount(tester);
@@ -62,7 +57,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(completed, isTrue);
     expect(find.text('已复制'), findsOneWidget);
-    await finish(tester);
+    await tester.dismissToastsAndUnmount();
   });
   for (final share in [false, true]) {
     testWidgets('${share ? '桌面分享' : '复制'}消费平台失败且不泄露正文', (tester) async {
@@ -78,7 +73,7 @@ void main() {
       expect(find.textContaining('private text'), findsNothing);
       expect(find.text('已复制'), findsNothing);
       expect(tester.takeException(), isNull);
-      await finish(tester);
+      await tester.dismissToastsAndUnmount();
     }, skip: share && !PlatformUtils.isDesktop);
   }
 }

@@ -20,6 +20,7 @@ import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../support/controlled_interceptor.dart';
 import '../../support/controlled_request.dart';
+import '../../support/widget_test_lifecycle.dart';
 
 class _Room implements LiveRoomController {
   @override
@@ -60,15 +61,6 @@ void main() {
     }
     Get.reset();
   });
-
-  Future<void> until(WidgetTester tester, bool Function() condition) async {
-    final deadline = tester.binding.clock.now().add(const Duration(seconds: 3));
-    while (!condition() && tester.binding.clock.now().isBefore(deadline)) {
-      await tester.pump(const Duration(milliseconds: 1));
-    }
-    expect(condition(), isTrue);
-    await tester.pump();
-  }
 
   Future<void> settle(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 300));
@@ -129,7 +121,7 @@ void main() {
     final state = await openSender(tester, owner, drafts);
     final publish = state.onPublish();
     await state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     expect(requests.single.options.path, Api.sendLiveMsg);
     expect(requests.single.options.extra['account'], same(original));
     final data = requests.single.options.data as FormData;
@@ -153,7 +145,7 @@ void main() {
     final drafts = <String>[];
     final state = await openSender(tester, owner, drafts);
     final publish = state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Get.back<void>();
     await settle(tester);
     unawaited(Get.to<void>(() => const Scaffold(body: Text('新页面'))));
@@ -172,7 +164,7 @@ void main() {
     final owner = _Room();
     final state = await openSender(tester, owner, []);
     var publish = state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     Accounts.accountMode[AccountType.main.index] = replacement;
     requests[0].reply.complete({'code': 0});
     await settle(tester);
@@ -181,7 +173,7 @@ void main() {
     expect(state.hasPub, isFalse);
     expect(find.text('发送成功'), findsNothing);
     publish = state.onPublish();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     expect(requests.last.options.extra['account'], same(replacement));
     owner.roomId = 34;
     requests.last.reply.complete({'code': 0});
@@ -200,7 +192,7 @@ void main() {
     final drafts = <String>[];
     final state = await openSender(tester, owner, drafts);
     var publish = state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     requests.single.reply.complete({'code': '0'});
     await settle(tester);
     await publish;
@@ -208,7 +200,7 @@ void main() {
     expect(state.hasPub, isFalse);
     expect(find.text('操作结果待确认，请先核对后再操作'), findsOneWidget);
     publish = state.onPublish();
-    await until(tester, () => requests.length == 2);
+    await tester.pumpUntil(() => requests.length == 2);
     requests.last.reply.complete({'code': 0});
     await settle(tester);
     await publish;
@@ -227,7 +219,7 @@ void main() {
     panel.onSendEmoticonUnique(emote);
     panel.onSendEmoticonUnique(emote);
     await state.onPublish();
-    await until(tester, () => requests.length == 1);
+    await tester.pumpUntil(() => requests.length == 1);
     final data = Map.fromEntries(
       (requests.single.options.data as FormData).fields,
     );
