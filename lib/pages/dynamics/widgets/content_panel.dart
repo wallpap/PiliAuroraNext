@@ -23,7 +23,7 @@ Widget content(
   required bool isSave,
   required bool isDetail,
 }) {
-  TextSpan? richNodes = richNode(
+  final richNodes = richNode(
     context,
     theme: theme,
     floor: floor,
@@ -35,88 +35,91 @@ Widget content(
   final pics = moduleDynamic?.major?.opus?.pics;
   final text =
       moduleDynamic?.desc?.text ?? moduleDynamic?.major?.opus?.summary?.text;
+  final children = <Widget>[
+    if (moduleDynamic?.topic case final topic?)
+      GestureDetector(
+        onTap: () => Get.toNamed(
+          '/dynTopic',
+          parameters: {
+            'id': topic.id!.toString(),
+            'name': topic.name!,
+          },
+        ),
+        child: Text.rich(
+          TextSpan(
+            children: [
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Icon(
+                    size: 18,
+                    CustomIcons.topic_tag,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ),
+              TextSpan(text: topic.name),
+            ],
+          ),
+          style: TextStyle(
+            fontSize: floor != 1
+                ? 14
+                : isDetail && !isSave
+                ? 16
+                : 15,
+            color: theme.colorScheme.primary,
+          ),
+        ),
+      ),
+    if (richNodes != null)
+      isDetail && floor == 1
+          ? SelectionText.rich(
+              richNodes,
+              style: isSave
+                  ? const TextStyle(fontSize: 15)
+                  : const TextStyle(fontSize: 16),
+              contextMenuBuilder: text == null || text.isEmpty
+                  ? null
+                  : (_, state) => dynTextMenuBuilder(
+                      state,
+                      text,
+                      item.modules.moduleDynamic,
+                    ),
+            )
+          : TextMore.rich(
+              style: floor == 1
+                  ? const TextStyle(fontSize: 15)
+                  : const TextStyle(fontSize: 14),
+              richNodes,
+              maxLines: isSave ? null : 6,
+              onShowMore: () => PageUtils.pushDynDetail(item, isPush: true),
+              primary: theme.colorScheme.primary,
+            ),
+    if (pics != null && pics.isNotEmpty)
+      ImageGridView(
+        fullScreen: true,
+        picArr: pics
+            .map(
+              (item) => ImageModel(
+                width: item.width,
+                height: item.height,
+                url: item.url ?? '',
+                liveUrl: item.liveUrl,
+              ),
+            )
+            .toList(),
+      ),
+  ];
   return Padding(
     padding: floor == 1
         ? const EdgeInsets.fromLTRB(12, 0, 12, 6)
         : const EdgeInsets.only(bottom: 6),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (moduleDynamic?.topic case final topic?)
-          GestureDetector(
-            onTap: () => Get.toNamed(
-              '/dynTopic',
-              parameters: {
-                'id': topic.id!.toString(),
-                'name': topic.name!,
-              },
-            ),
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.middle,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: Icon(
-                        size: 18,
-                        CustomIcons.topic_tag,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                  TextSpan(text: topic.name),
-                ],
-              ),
-              style: TextStyle(
-                fontSize: floor != 1
-                    ? 14
-                    : isDetail && !isSave
-                    ? 16
-                    : 15,
-                color: theme.colorScheme.primary,
-              ),
-            ),
+    child: children.length == 1
+        ? children.single
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: children,
           ),
-        if (richNodes != null)
-          isDetail && floor == 1
-              ? SelectionText.rich(
-                  richNodes,
-                  style: isSave
-                      ? const TextStyle(fontSize: 15)
-                      : const TextStyle(fontSize: 16),
-                  contextMenuBuilder: text == null || text.isEmpty
-                      ? null
-                      : (_, state) => dynTextMenuBuilder(
-                          state,
-                          text,
-                          item.modules.moduleDynamic,
-                        ),
-                )
-              : TextMore.rich(
-                  style: floor == 1
-                      ? const TextStyle(fontSize: 15)
-                      : const TextStyle(fontSize: 14),
-                  richNodes,
-                  maxLines: isSave ? null : 6,
-                  onShowMore: () => PageUtils.pushDynDetail(item, isPush: true),
-                  primary: theme.colorScheme.primary,
-                ),
-        if (pics != null && pics.isNotEmpty)
-          ImageGridView(
-            fullScreen: true,
-            picArr: pics
-                .map(
-                  (item) => ImageModel(
-                    width: item.width,
-                    height: item.height,
-                    url: item.url ?? '',
-                    liveUrl: item.liveUrl,
-                  ),
-                )
-                .toList(),
-          ),
-      ],
-    ),
   );
 }

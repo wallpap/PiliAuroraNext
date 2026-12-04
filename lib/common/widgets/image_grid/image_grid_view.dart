@@ -238,30 +238,34 @@ class ImageGridView extends StatelessWidget {
               picArr.length,
               index,
             );
-            Widget child = Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                NetworkImgLayer(
-                  src: item.url,
-                  animateOnlyWhenVisible: animateOnlyWhenVisible,
-                  sourceSize: item.width > 1 && item.height > 1
-                      ? Size(item.width.toDouble(), item.height.toDouble())
-                      : null,
-                  width: width,
-                  height: height,
-                  borderRadius: borderRadius,
-                  alignment: item.isLongPic ? .topCenter : .center,
-                  cacheWidth: item.width <= item.height,
-                  getPlaceHolder: () => placeHolder,
-                ),
-                if (item.isLivePhoto)
-                  const PBadge(text: 'Live', right: 8, bottom: 8, type: .gray)
-                else if (item.isLongPic)
-                  const PBadge(text: '长图', right: 8, bottom: 8),
-              ],
+            final isLongPic = item.isLongPic;
+            Widget child = NetworkImgLayer(
+              src: item.url,
+              animateOnlyWhenVisible: animateOnlyWhenVisible,
+              sourceSize: item.width > 1 && item.height > 1
+                  ? Size(item.width.toDouble(), item.height.toDouble())
+                  : null,
+              width: width,
+              height: height,
+              borderRadius: borderRadius,
+              alignment: isLongPic ? .topCenter : .center,
+              cacheWidth: item.width <= item.height,
+              getPlaceHolder: () => placeHolder,
             );
-            if (!item.isLongPic) {
+            if (item.isLivePhoto || isLongPic) {
+              child = Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: [
+                  child,
+                  if (item.isLivePhoto)
+                    const PBadge(text: 'Live', right: 8, bottom: 8, type: .gray)
+                  else
+                    const PBadge(text: '长图', right: 8, bottom: 8),
+                ],
+              );
+            }
+            if (!isLongPic) {
               child = Hero(tag: '${item.url}$hashCode', child: child);
             }
             child = Semantics(

@@ -19,6 +19,8 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _linkFoldedText = '网页链接';
+const _plainTextNode = 'RICH_TEXT_NODE_TYPE_TEXT';
+const _richNodeStyle = TextStyle(height: 1.65);
 
 // 富文本
 TextSpan? richNode(
@@ -66,13 +68,29 @@ TextSpan? richNode(
     if (richTextNodes == null || richTextNodes.isEmpty) {
       return null;
     } else {
-      for (final i in richTextNodes) {
+      for (var index = 0; index < richTextNodes.length; index++) {
+        final i = richTextNodes[index];
         switch (i.type) {
-          case 'RICH_TEXT_NODE_TYPE_TEXT':
+          case _plainTextNode:
             if (i.origText == _linkFoldedText) {
               item.linkFolded = true;
             }
-            spanChildren.add(TextSpan(text: i.origText));
+            StringBuffer? merged;
+            while (index + 1 < richTextNodes.length &&
+                richTextNodes[index + 1].type == _plainTextNode) {
+              final nextText = richTextNodes[++index].origText;
+              if (nextText == _linkFoldedText) {
+                item.linkFolded = true;
+              }
+              if (nextText != null && nextText.isNotEmpty) {
+                (merged ??= StringBuffer(i.origText ?? '')).write(nextText);
+              }
+            }
+            final text = merged?.toString() ?? i.origText;
+            if (spanChildren.isEmpty && index + 1 == richTextNodes.length) {
+              return TextSpan(text: text, style: _richNodeStyle);
+            }
+            spanChildren.add(TextSpan(text: text));
             break;
           // 表情
           case 'RICH_TEXT_NODE_TYPE_EMOJI' when (i.emoji != null):
@@ -374,7 +392,7 @@ TextSpan? richNode(
       }
       return TextSpan(
         children: spanChildren,
-        style: const TextStyle(height: 1.65),
+        style: _richNodeStyle,
       );
     }
   } catch (err, stackTrace) {

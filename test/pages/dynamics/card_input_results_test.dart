@@ -36,6 +36,48 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }
 
+  testWidgets('动态正文保留相邻文字的换行、链接标记和提及', (tester) async {
+    final item = DynamicItemModel.fromJson({
+      'modules': {
+        'module_dynamic': {
+          'desc': {
+            'rich_text_nodes': [
+              {'type': 'RICH_TEXT_NODE_TYPE_TEXT', 'orig_text': '这一行\n'},
+              {'type': 'RICH_TEXT_NODE_TYPE_TEXT', 'orig_text': '网页链接'},
+              {'type': 'RICH_TEXT_NODE_TYPE_TEXT', 'orig_text': '和下一行'},
+              {'type': 'RICH_TEXT_NODE_TYPE_AT', 'text': '@用户', 'rid': '1'},
+            ],
+          },
+        },
+      },
+    });
+    late TextSpan span;
+    await mount(tester, (context) {
+      span = richNode(
+        context,
+        theme: Theme.of(context),
+        floor: 1,
+        isDetail: false,
+        isSave: false,
+        item: item,
+      )!;
+      return Text.rich(span);
+    });
+
+    expect(span.toPlainText(), '这一行\n网页链接和下一行 @用户');
+    expect(item.linkFolded, isTrue);
+    final links = <String?>[];
+    span.visitChildren((child) {
+      if (child is TextSpan && child.recognizer is TapGestureRecognizer) {
+        links.add(child.text);
+      }
+      return true;
+    });
+    expect(links, [' @用户']);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
   testWidgets('富文本投票损坏ID点击后提示，不抛出解析错误', (tester) async {
     late TextSpan span;
     await mount(tester, (context) {

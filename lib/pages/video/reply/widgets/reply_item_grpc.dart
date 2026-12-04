@@ -95,8 +95,15 @@ class ReplyItemGrpc extends StatelessWidget {
   final VoidCallback? onUpdate;
   final CommentShareOrigin? musicShare;
 
-  static final _voteRegExp = RegExp(r"^\{vote:\d+?\}$");
-  static final _timeRegExp = RegExp(r'^(?:\d+[:：])?\d+[:：]\d+$');
+  static const _votePattern = r'\{vote:\d+?\}';
+  static const _timePattern = r'(?:\d+[:：])?\d+[:：]\d+';
+  static final _voteRegExp = RegExp('^$_votePattern\$');
+  static final _timeRegExp = RegExp('^$_timePattern\$');
+  // 时间戳、投票标记和 URL 都含有冒号。
+  static final _messageMarkers = RegExp(r'[:：]');
+  static final _builtInMessagePattern = RegExp(
+    '$_timePattern|$_votePattern|${Constants.urlRegex.pattern}',
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -327,6 +334,14 @@ class ReplyItemGrpc extends StatelessWidget {
   Widget _buildContent(BuildContext context, ColorScheme colorScheme) {
     final replyControl = replyItem.replyControl;
     final padding = EdgeInsets.only(left: replyLevel == 0 ? 6 : 45, right: 6);
+    final message = _buildMessage(
+      context,
+      colorScheme,
+      replyControl.showTranslation
+          ? replyItem.translatedContent ?? emptyCommentContent
+          : replyItem.content,
+      replyControl,
+    );
     return Column(
       mainAxisSize: .min,
       crossAxisAlignment: .start,
@@ -344,32 +359,25 @@ class ReplyItemGrpc extends StatelessWidget {
             primary: colorScheme.primary,
             style: const TextStyle(height: 1.75, fontSize: 14),
             maxLines: replyLevel == 1 ? CommentPreferences.lineLimit : null,
-            TextSpan(
-              children: [
-                if (replyControl.isUpTop) ...[
-                  const WidgetSpan(
-                    alignment: .middle,
-                    child: PBadge(
-                      text: 'TOP',
-                      size: .small,
-                      isStack: false,
-                      type: .line_primary,
-                      fontSize: 9,
-                      textScaleFactor: 1,
-                    ),
-                  ),
-                  const TextSpan(text: ' '),
-                ],
-                _buildMessage(
-                  context,
-                  colorScheme,
-                  replyControl.showTranslation
-                      ? replyItem.translatedContent ?? emptyCommentContent
-                      : replyItem.content,
-                  replyControl,
-                ),
-              ],
-            ),
+            replyControl.isUpTop
+                ? TextSpan(
+                    children: [
+                      const WidgetSpan(
+                        alignment: .middle,
+                        child: PBadge(
+                          text: 'TOP',
+                          size: .small,
+                          isStack: false,
+                          type: .line_primary,
+                          fontSize: 9,
+                          textScaleFactor: 1,
+                        ),
+                      ),
+                      const TextSpan(text: ' '),
+                      message,
+                    ],
+                  )
+                : message,
           ),
         ),
         if (replyItem.content.pictures.isNotEmpty) ...[
@@ -734,28 +742,34 @@ class ReplyItemGrpc extends StatelessWidget {
     CommentContent content,
     CommentControl replyControl,
   ) {
-    final List<InlineSpan> spanChildren = <InlineSpan>[];
-    bool hasNote = false;
+    final message = content.message;
+    final isNote = replyControl.isNote && replyControl.isNoteV2;
+    final hasSpecialTokens =
+        content.emotes.isNotEmpty ||
+        content.topics.isNotEmpty ||
+        content.atNameToMid.isNotEmpty ||
+        content.urls.isNotEmpty;
+    if (!hasSpecialTokens && !isNote && !_messageMarkers.hasMatch(message)) {
+      return TextSpan(text: message);
+    }
+    final pattern = hasSpecialTokens
+        ? RegExp(
+            [
+              for (final emote in content.emotes.keys) RegExp.escape(emote),
+              for (final topic in content.topics) RegExp.escape('#$topic#'),
+              for (final name in content.atNameToMid.keys)
+                RegExp.escape('@$name'),
+              for (final url in content.urls.keys) RegExp.escape(url),
+              _builtInMessagePattern.pattern,
+            ].join('|'),
+          )
+        : _builtInMessagePattern;
+    final spanChildren = <InlineSpan>[];
+    var hasNote = false;
+    late final matchedUrls = <String>{};
+    late final linkStyle = TextStyle(color: colorScheme.primary);
 
-    final urlKeys = content.urls.keys;
-    // 构建正则表达式
-    final List<String> specialTokens = [
-      ...content.emotes.keys,
-      ...content.topics.map((e) => '#$e#'),
-      ...content.atNameToMid.keys.map((e) => '@$e'),
-      ...urlKeys,
-    ];
-    String patternStr = [
-      ...specialTokens.map(RegExp.escape),
-      r'(?:\d+[:：])?\d+[:：]\d+',
-      r'\{vote:\d+?\}',
-      Constants.urlRegex.pattern,
-    ].join('|');
-    final RegExp pattern = RegExp(patternStr);
-
-    late List<String> matchedUrls = [];
-
-    void addPlainTextSpan(str) {
+    void addPlainTextSpan(String str) {
       spanChildren.add(TextSpan(text: str));
     }
 
@@ -783,7 +797,7 @@ class ReplyItemGrpc extends StatelessWidget {
           ),
         TextSpan(
           text: isCv ? '[笔记] ' : url.title,
-          style: TextStyle(color: colorScheme.primary),
+          style: linkStyle,
           recognizer: NoDeadlineTapGestureRecognizer()
             ..onTap = () {
               if (url.appUrlSchema.isEmpty) {
@@ -831,137 +845,134 @@ class ReplyItemGrpc extends StatelessWidget {
       }
     }
 
-    // 分割文本并处理每个部分
-    content.message.splitMapJoin(
-      pattern,
-      onMatch: (Match match) {
-        String matchStr = match[0]!;
-        late final name = matchStr.substring(1);
-        late final topic = matchStr.substring1;
-        if (content.emotes.containsKey(matchStr)) {
-          // 处理表情
-          final emote = content.emotes[matchStr]!;
-          final size = emote.size * 20.0;
-          final url = emote.webpUrl ?? emote.gifUrl ?? emote.url;
-          spanChildren.add(
-            WidgetSpan(
-              child: emoteTooltipBuilder(
-                url: url,
-                emote: matchStr,
-                triggerMode: .tap,
-                jumpUrl: emote.jumpUrl,
-                colorScheme: colorScheme,
-                child: NetworkImgLayer(
-                  src: url,
-                  animateOnlyWhenVisible: true,
-                  type: .emote,
-                  width: size,
-                  height: size,
-                ),
+    var end = 0;
+    for (final match in pattern.allMatches(message)) {
+      if (match.start > end) {
+        addPlainTextSpan(message.substring(end, match.start));
+      }
+      end = match.end;
+      String matchStr = match[0]!;
+      late final name = matchStr.substring(1);
+      late final topic = matchStr.substring1;
+      if (content.emotes.containsKey(matchStr)) {
+        // 处理表情
+        final emote = content.emotes[matchStr]!;
+        final size = emote.size * 20.0;
+        final url = emote.webpUrl ?? emote.gifUrl ?? emote.url;
+        spanChildren.add(
+          WidgetSpan(
+            child: emoteTooltipBuilder(
+              url: url,
+              emote: matchStr,
+              triggerMode: .tap,
+              jumpUrl: emote.jumpUrl,
+              colorScheme: colorScheme,
+              child: NetworkImgLayer(
+                src: url,
+                animateOnlyWhenVisible: true,
+                type: .emote,
+                width: size,
+                height: size,
               ),
             ),
-          );
-        } else if (matchStr.startsWith("@") &&
-            content.atNameToMid.containsKey(name)) {
-          // 处理@用户
+          ),
+        );
+      } else if (matchStr.startsWith("@") &&
+          content.atNameToMid.containsKey(name)) {
+        // 处理@用户
+        spanChildren.add(
+          TextSpan(
+            text: matchStr,
+            style: linkStyle,
+            recognizer: NoDeadlineTapGestureRecognizer()
+              ..onTap = () =>
+                  Get.toNamed('/member?mid=${content.atNameToMid[name]}'),
+          ),
+        );
+      } else if (_voteRegExp.hasMatch(matchStr)) {
+        spanChildren.add(
+          TextSpan(
+            text: '投票: ${content.vote.title}',
+            style: linkStyle,
+            recognizer: NoDeadlineTapGestureRecognizer()
+              ..onTap = () => showVoteDialog(context, content.vote.id.toInt()),
+          ),
+        );
+      } else if (_timeRegExp.hasMatch(matchStr)) {
+        matchStr = matchStr.replaceAll('：', ':');
+        final tools = videoTools;
+        final timeLength = tools?.durationMilliseconds();
+        if (tools == null || timeLength == null || timeLength <= 0) {
+          addPlainTextSpan(matchStr);
+          continue;
+        }
+        var secondsValue = BigInt.zero;
+        for (final part in matchStr.split(':')) {
+          final value = BigInt.tryParse(part);
+          if (value == null) {
+            secondsValue = BigInt.from(-1);
+            break;
+          }
+          secondsValue = secondsValue * BigInt.from(60) + value;
+        }
+        final isValid =
+            secondsValue >= BigInt.zero &&
+            secondsValue <= BigInt.from(timeLength ~/ 1000);
+        spanChildren.add(
+          TextSpan(
+            text: isValid ? ' $matchStr ' : matchStr,
+            style: isValid ? linkStyle : null,
+            recognizer: isValid
+                ? (NoDeadlineTapGestureRecognizer()
+                    ..onTap = () {
+                      final target = Duration(seconds: secondsValue.toInt());
+                      final duration = tools.durationMilliseconds();
+                      if (duration != null &&
+                          target.inMilliseconds <= duration &&
+                          tools.seek(target)) {
+                        SmartDialog.showToast('跳转至：$matchStr');
+                      }
+                    })
+                : null,
+          ),
+        );
+      } else {
+        final url = content.urls[matchStr];
+        if (url != null && matchedUrls.add(matchStr)) {
+          addUrl(matchStr, url, addPlainText: true);
+        } else if (matchStr.length > 1 && content.topics.contains(topic)) {
           spanChildren.add(
             TextSpan(
               text: matchStr,
-              style: TextStyle(color: colorScheme.primary),
+              style: linkStyle,
               recognizer: NoDeadlineTapGestureRecognizer()
-                ..onTap = () =>
-                    Get.toNamed('/member?mid=${content.atNameToMid[name]}'),
+                ..onTap = () {
+                  Get.toNamed(
+                    '/searchResult',
+                    parameters: {'keyword': topic},
+                  );
+                },
             ),
           );
-        } else if (_voteRegExp.hasMatch(matchStr)) {
+        } else if (Constants.urlRegex.hasMatch(matchStr)) {
           spanChildren.add(
             TextSpan(
-              text: '投票: ${content.vote.title}',
-              style: TextStyle(color: colorScheme.primary),
+              text: matchStr,
+              style: linkStyle,
               recognizer: NoDeadlineTapGestureRecognizer()
-                ..onTap = () =>
-                    showVoteDialog(context, content.vote.id.toInt()),
-            ),
-          );
-        } else if (_timeRegExp.hasMatch(matchStr)) {
-          matchStr = matchStr.replaceAll('：', ':');
-          final tools = videoTools;
-          final timeLength = tools?.durationMilliseconds();
-          var secondsValue = BigInt.zero;
-          for (final part in matchStr.split(':')) {
-            final value = BigInt.tryParse(part);
-            if (value == null) {
-              secondsValue = BigInt.from(-1);
-              break;
-            }
-            secondsValue = secondsValue * BigInt.from(60) + value;
-          }
-          final isValid =
-              tools != null &&
-              timeLength != null &&
-              timeLength > 0 &&
-              secondsValue >= BigInt.zero &&
-              secondsValue <= BigInt.from(timeLength ~/ 1000);
-          spanChildren.add(
-            TextSpan(
-              text: isValid ? ' $matchStr ' : matchStr,
-              style: isValid ? TextStyle(color: colorScheme.primary) : null,
-              recognizer: isValid
-                  ? (NoDeadlineTapGestureRecognizer()
-                      ..onTap = () {
-                        final target = Duration(seconds: secondsValue.toInt());
-                        final duration = tools.durationMilliseconds();
-                        if (duration != null &&
-                            target.inMilliseconds <= duration &&
-                            tools.seek(target)) {
-                          SmartDialog.showToast('跳转至：$matchStr');
-                        }
-                      })
-                  : null,
+                ..onTap = () => PageUtils.handleWebview(matchStr),
             ),
           );
         } else {
-          final url = content.urls[matchStr];
-          if (url != null && !matchedUrls.contains(matchStr)) {
-            addUrl(matchStr, url, addPlainText: true);
-            // 只显示一次
-            matchedUrls.add(matchStr);
-          } else if (matchStr.length > 1 && content.topics.contains(topic)) {
-            spanChildren.add(
-              TextSpan(
-                text: matchStr,
-                style: TextStyle(color: colorScheme.primary),
-                recognizer: NoDeadlineTapGestureRecognizer()
-                  ..onTap = () {
-                    Get.toNamed(
-                      '/searchResult',
-                      parameters: {'keyword': topic},
-                    );
-                  },
-              ),
-            );
-          } else if (Constants.urlRegex.hasMatch(matchStr)) {
-            spanChildren.add(
-              TextSpan(
-                text: matchStr,
-                style: TextStyle(color: colorScheme.primary),
-                recognizer: NoDeadlineTapGestureRecognizer()
-                  ..onTap = () => PageUtils.handleWebview(matchStr),
-              ),
-            );
-          } else {
-            addPlainTextSpan(matchStr);
-          }
+          addPlainTextSpan(matchStr);
         }
-        return '';
-      },
-      onNonMatch: (String nonMatchStr) {
-        addPlainTextSpan(nonMatchStr);
-        return nonMatchStr;
-      },
-    );
+      }
+    }
+    if (end < message.length) {
+      addPlainTextSpan(message.substring(end));
+    }
 
-    if (!hasNote && replyControl.isNote && replyControl.isNoteV2) {
+    if (!hasNote && isNote) {
       final Color color;
       NoDeadlineTapGestureRecognizer? recognizer;
 
@@ -991,7 +1002,9 @@ class ReplyItemGrpc extends StatelessWidget {
       );
     }
 
-    return TextSpan(children: spanChildren);
+    return spanChildren.length == 1
+        ? spanChildren.single
+        : TextSpan(children: spanChildren);
   }
 
   Widget morePanel({

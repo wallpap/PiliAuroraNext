@@ -31,7 +31,7 @@ Widget noneWidget(ThemeData theme, String? tips) => Row(
   ],
 );
 
-Widget module(
+Widget? module(
   BuildContext context, {
   required int floor,
   required ThemeData theme,
@@ -60,7 +60,7 @@ Widget module(
     // 文章
     case 'DYNAMIC_TYPE_ARTICLE':
     case 'DYNAMIC_TYPE_WORD':
-      return const SizedBox.shrink();
+      return null;
     // 视频
     case 'DYNAMIC_TYPE_AV':
     case 'DYNAMIC_TYPE_UGC_SEASON':
