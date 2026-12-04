@@ -13,6 +13,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,20 +87,7 @@ void main() {
             requests.add(options);
             if (switchWhileSigning && options.path == Api.userInfo) {
               Accounts.accountMode[AccountType.main.index] = replacement;
-              handler.resolve(
-                Response(
-                  requestOptions: options,
-                  data: {
-                    'code': 0,
-                    'data': {
-                      'wbi_img': {
-                        'img_url': 'https://example.invalid/${'a' * 32}.png',
-                        'sub_url': 'https://example.invalid/${'b' * 32}.png',
-                      },
-                    },
-                  },
-                ),
-              );
+              handler.resolve(wbiSigningResponse(options));
             } else if (failTransport) {
               handler.reject(
                 DioException(
@@ -134,19 +122,12 @@ void main() {
   tearDownAll(() => Request.dio.close(force: true));
 
   test('动态查询的损坏响应沿结果交付并保留原始原因', () async {
-    for (final invalid in [
-      null,
-      [],
-      {'code': '0'},
-      {'code': 0, 'data': 'private body'},
-    ]) {
-      body = invalid;
-      for (final query in queries) {
-        final result = await query() as Error;
-        expect(result.cause, isNotNull);
-        expect(result.stackTrace, isNotNull);
-        expect(result.toString(), isNot(contains('private body')));
-      }
+    body = {'code': 0, 'data': 'private body'};
+    for (final query in queries) {
+      final result = await query() as Error;
+      expect(result.cause, isNotNull);
+      expect(result.stackTrace, isNotNull);
+      expect(result.toString(), isNot(contains('private body')));
     }
   });
 

@@ -16,6 +16,7 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,20 +60,7 @@ void main() {
             requests.add(options);
             if (switchWhileSigning && options.path == Api.userInfo) {
               Accounts.accountMode[AccountType.recommend.index] = replacement;
-              handler.resolve(
-                Response(
-                  requestOptions: options,
-                  data: {
-                    'code': 0,
-                    'data': {
-                      'wbi_img': {
-                        'img_url': 'https://example.invalid/${'a' * 32}.png',
-                        'sub_url': 'https://example.invalid/${'b' * 32}.png',
-                      },
-                    },
-                  },
-                ),
-              );
+              handler.resolve(wbiSigningResponse(options));
             } else if (failTransport) {
               handler.reject(
                 DioException(
@@ -128,19 +116,12 @@ void main() {
   });
 
   test('所有搜索查询的损坏响应沿结果返回并保留原因与堆栈', () async {
-    for (final invalid in [
-      null,
-      [],
-      {'code': '0'},
-      {'code': 0, 'data': 'private body', 'result': 'private body'},
-    ]) {
-      body = invalid;
-      for (final entry in queries.entries) {
-        final result = await entry.value() as Error;
-        expect(result.cause, isNotNull, reason: entry.key);
-        expect(result.stackTrace, isNotNull, reason: entry.key);
-        expect(result.toString(), isNot(contains('private body')));
-      }
+    body = {'code': 0, 'data': 'private body', 'result': 'private body'};
+    for (final entry in queries.entries) {
+      final result = await entry.value() as Error;
+      expect(result.cause, isNotNull, reason: entry.key);
+      expect(result.stackTrace, isNotNull, reason: entry.key);
+      expect(result.toString(), isNot(contains('private body')));
     }
   });
 

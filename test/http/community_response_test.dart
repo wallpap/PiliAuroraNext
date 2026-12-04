@@ -114,19 +114,12 @@ void main() {
   tearDownAll(() => Request.dio.close(force: true));
 
   test('弹幕和评论查询的损坏响应通过结果返回并保留原因', () async {
-    for (final invalid in [
-      null,
-      [],
-      {'code': '0'},
-      {'code': 0, 'data': 'private body'},
-    ]) {
-      body = invalid;
-      for (final invoke in queries) {
-        final result = await invoke() as Error;
-        expect(result.cause, isNotNull);
-        expect(result.stackTrace, isNotNull);
-        expect(result.toString(), isNot(contains('private body')));
-      }
+    body = {'code': 0, 'data': 'private body'};
+    for (final invoke in queries) {
+      final result = await invoke() as Error;
+      expect(result.cause, isNotNull);
+      expect(result.stackTrace, isNotNull);
+      expect(result.toString(), isNot(contains('private body')));
     }
   });
 

@@ -47,3 +47,16 @@ final class ResponseFixture extends Interceptor {
     }
   }
 }
+
+Response<Object?> wbiSigningResponse(RequestOptions options) => Response(
+  requestOptions: options,
+  data: {
+    'code': 0,
+    'data': {
+      'wbi_img': {
+        'img_url': 'https://example.invalid/${'a' * 32}.png',
+        'sub_url': 'https://example.invalid/${'b' * 32}.png',
+      },
+    },
+  },
+);
