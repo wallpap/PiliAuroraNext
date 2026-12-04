@@ -5,16 +5,24 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image_ce/cached_network_image.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:pili_aurora_next/common/widgets/image/content_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
+import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/content_demand.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/native_worker_backend.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/region_content_session.dart';
+import 'package:pili_aurora_next/common/widgets/image_grid/image_grid_view.dart';
 import 'package:pili_aurora_next/services/cache/image_cache.dart' as app_cache;
+import 'package:pili_aurora_next/services/settings/storage.dart';
 
-class _Cache implements BaseCacheManager {
+import '../../../support/memory_box.dart';
+
+class _Cache implements DefaultCacheManager {
   _Cache(this.file);
   final File file;
   @override
@@ -29,6 +37,28 @@ class _Cache implements BaseCacheManager {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<List<int>> _windowPixels(
+  WidgetTester tester,
+  Finder window,
+  List<Offset> points,
+) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(window);
+  final image = boundary.toImageSync();
+  try {
+    final bytes = (await tester.runAsync(
+      () => image.toByteData(format: ui.ImageByteFormat.rawRgba),
+    ))!;
+    return [
+      for (final point in points)
+        bytes.getUint32(
+          (point.dy.toInt() * image.width + point.dx.toInt()) * 4,
+        ),
+    ];
+  } finally {
+    image.dispose();
+  }
 }
 
 void main() {
@@ -108,8 +138,152 @@ void main() {
   }
 
   nativeTestWidgets(
-    'real ContentImage switches static detail, oversized fallback and animation in one session',
+    'real Windows gallery return and ContentImage backend lifecycle',
     (tester) async {
+      {
+        GStorage.setting = MemoryBox<dynamic>();
+        GStorage.localCache = MemoryBox<dynamic>();
+        final previousCache = DefaultCacheManager.instance;
+        DefaultCacheManager.instance = _Cache(fixture('png'));
+        addTearDown(() => DefaultCacheManager.instance = previousCache);
+        const boundary = ValueKey('window');
+        final window = find.byKey(boundary);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              navigatorKey: Get.key,
+              theme: ThemeData(platform: TargetPlatform.windows),
+              home: ColoredBox(
+                color: const Color(0xff343434),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const Positioned(
+                      left: 80,
+                      top: 50,
+                      width: 30,
+                      height: 40,
+                      child: ColoredBox(color: Colors.white),
+                    ),
+                    Align(
+                      alignment: Alignment.topRight,
+                      child: SizedBox(
+                        width: 205,
+                        child: ImageGridView(
+                          fullScreen: true,
+                          picArr: [
+                            ImageModel(
+                              width: 720,
+                              height: 550,
+                              url: 'https://fixture.invalid/comment.png',
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        final thumbnail = find.byType(NetworkImgLayer);
+        final thumbnailPixels = find.descendant(
+          of: thumbnail,
+          matching: find.byWidgetPredicate(
+            (w) => w is RawImage && w.image != null,
+          ),
+        );
+        await until(tester, () => thumbnailPixels.evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+        final target = tester.getCenter(thumbnail);
+        final backgroundPoints = [
+          const Offset(68, 70),
+          const Offset(79, 70),
+          const Offset(80, 70),
+          const Offset(92, 70),
+          target,
+        ];
+        final backingPage = await _windowPixels(
+          tester,
+          window,
+          backgroundPoints,
+        );
+        await tester.tapAt(target, kind: ui.PointerDeviceKind.mouse);
+        final region = find.byType(RegionImageSurface);
+        await until(tester, () => region.evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+
+        const points = [Offset(10, 300), Offset(120, 300), Offset(550, 225)];
+        final settled = await _windowPixels(tester, window, points);
+        final animation = ModalRoute.of(tester.element(region))!.animation!;
+        await tester.tapAt(
+          const Offset(785, 300),
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pump();
+        expect(animation.status, AnimationStatus.reverse);
+        final first = await _windowPixels(tester, window, points);
+        await tester.pump(const Duration(milliseconds: 50));
+        final moving = await _windowPixels(tester, window, points);
+        await tester.pump(const Duration(milliseconds: 40));
+        final earlyBackground = await _windowPixels(
+          tester,
+          window,
+          backgroundPoints,
+        );
+        await tester.pump(const Duration(milliseconds: 60));
+        final middleBackground = await _windowPixels(
+          tester,
+          window,
+          backgroundPoints,
+        );
+        await tester.pump(const Duration(milliseconds: 90));
+        final lateBackground = await _windowPixels(
+          tester,
+          window,
+          backgroundPoints,
+        );
+        await tester.pump(const Duration(milliseconds: 555));
+        await tester.pumpAndSettle();
+        final returned = await _windowPixels(tester, window, backgroundPoints);
+        await close(tester);
+        DefaultCacheManager.instance = previousCache;
+
+        expect(settled[1], isNot(settled[0]));
+        expect(first, settled);
+        expect(
+          moving[1],
+          moving[0],
+          reason: 'the image is already moving toward the thumbnail at 50 ms',
+        );
+        expect(
+          moving[2],
+          isNot(moving[0]),
+          reason: 'image remains visible in flight',
+        );
+        int red(int pixel) => pixel >>> 24;
+        expect(middleBackground[1], middleBackground[0]);
+        expect(middleBackground[2], middleBackground[3]);
+        expect(
+          [
+            earlyBackground,
+            middleBackground,
+            lateBackground,
+            returned,
+          ].map((pixels) => red(pixels[3])),
+          [
+            inInclusiveRange(50, 90),
+            inInclusiveRange(115, 140),
+            inInclusiveRange(185, 220),
+            255,
+          ],
+          reason: 'the backing page brightens over the full return',
+        );
+        expect(returned, backingPage);
+      }
       {
         final viewport = ValueNotifier<ContentViewport?>(
           const ContentViewport(Rect.fromLTWH(0, 0, 8192, 3972), .15),

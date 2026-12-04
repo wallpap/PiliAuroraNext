@@ -57,7 +57,7 @@ class ImageGridBuilder extends RenderObjectWidget {
   });
 
   final List<ImageModel> picArr;
-  final ValueChanged<int> onTap;
+  final void Function(int, RenderImageGrid) onTap;
   final OnShowMenu? onSecondaryTapUp;
   final OnShowMenu? onLongPressStart;
   final List<Widget> Function(BuildContext context, ImageGridInfo imageGridInfo)
@@ -111,8 +111,8 @@ class RenderImageGrid extends RenderBox
     }
   }
 
-  ValueChanged<int> _onTap;
-  set onTap(ValueChanged<int> value) {
+  void Function(int, RenderImageGrid) _onTap;
+  set onTap(void Function(int, RenderImageGrid) value) {
     _onTap = value;
   }
 
@@ -129,7 +129,15 @@ class RenderImageGrid extends RenderBox
   int? _index;
 
   void _handleOnTap() {
-    _onTap(_index!);
+    _onTap(_index!, this);
+  }
+
+  RenderBox? cellAt(int index) {
+    for (var cell = firstChild; cell != null; cell = childAfter(cell)) {
+      final data = cell.parentData as MultiChildLayoutParentData;
+      if (data.id == index) return cell;
+    }
+    return null;
   }
 
   void _handleSecondaryTapUp(TapUpDetails details) {

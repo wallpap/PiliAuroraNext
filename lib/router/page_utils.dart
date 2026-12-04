@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:pili_aurora_next/common/widgets/fractionally_sized_box.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/gallery_viewer.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/grid_image_transition.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/hero_dialog_route.dart';
 import 'package:pili_aurora_next/features/community/application/dynamic_details.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
@@ -52,9 +53,11 @@ abstract final class PageUtils {
     ValueChanged<int>? onPageChanged,
     String tag = '',
     bool allowImageCopy = false,
+    GridImageTransitionSource? gridTransition,
   }) {
     return Get.key.currentState!.push<void>(
       HeroDialogRoute(
+        fadePage: gridTransition == null,
         pageBuilder: (context, animation, secondaryAnimation) => GalleryViewer(
           sources: imgList,
           initIndex: initialPage,
@@ -62,6 +65,7 @@ abstract final class PageUtils {
           onPageChanged: onPageChanged,
           tag: tag,
           allowImageCopy: allowImageCopy,
+          gridTransition: gridTransition,
         ),
       ),
     );

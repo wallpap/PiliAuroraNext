@@ -25,6 +25,8 @@ import 'package:pili_aurora_next/common/widgets/gesture/image_horizontal_drag_ge
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/content_image.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/content_viewer.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/grid_image_transition.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/image_flight_frame.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/viewer.dart';
 import 'package:pili_aurora_next/common/widgets/scroll_physics.dart'
     show tabBarScrollPhysics;
@@ -63,6 +65,7 @@ class GalleryViewer extends StatefulWidget {
     this.onPageChanged,
     this.tag = '',
     this.allowImageCopy = false,
+    this.gridTransition,
   });
 
   final double minScale;
@@ -73,6 +76,7 @@ class GalleryViewer extends StatefulWidget {
   final ValueChanged<int>? onPageChanged;
   final String tag;
   final bool allowImageCopy;
+  final GridImageTransitionSource? gridTransition;
 
   @override
   State<GalleryViewer> createState() => _GalleryViewerState();
@@ -84,6 +88,7 @@ class _GalleryViewerState extends State<GalleryViewer>
   late final int _quality;
   late final RxInt _currIndex;
   GlobalKey? _key;
+  final _flightKeys = <int, GlobalKey>{};
   EdgeInsets? _padding;
 
   late bool _hasInit = false;
@@ -322,6 +327,20 @@ class _GalleryViewerState extends State<GalleryViewer>
 
   @override
   Widget build(BuildContext context) {
+    final source = widget.gridTransition;
+    if (source == null) return _buildGallery(null, true);
+    return GridImageTransition(
+      animation: ModalRoute.of(context)!.animation!,
+      source: source,
+      currentIndex: () => _currIndex.value,
+      viewerFrame: (index) => findImageFlightFrame(
+        _flightKeys[index]?.currentContext?.findRenderObject(),
+      ),
+      builder: _buildGallery,
+    );
+  }
+
+  Widget _buildGallery(GridImagePreview? preview, bool showImage) {
     return Listener(
       behavior: .opaque,
       onPointerDown: _onPointerDown,
@@ -338,16 +357,22 @@ class _GalleryViewerState extends State<GalleryViewer>
                 alignment: .topLeft,
                 animation: _animateController,
                 onTransform: _onTransform,
-                child: PageView.builder(
-                  controller: _pageController,
-                  onPageChanged: _onPageChanged,
-                  physics: const AlwaysScrollableScrollPhysics(
-                    parent: tabBarScrollPhysics,
+                child: Opacity(
+                  opacity: showImage ? 1 : 0,
+                  child: PageView.builder(
+                    controller: _pageController,
+                    onPageChanged: _onPageChanged,
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: tabBarScrollPhysics,
+                    ),
+                    itemCount: widget.sources.length,
+                    itemBuilder: (context, index) => _itemBuilder(
+                      index,
+                      index == widget.initIndex ? preview : null,
+                    ),
+                    horizontalDragGestureRecognizer:
+                        horizontalDragGestureRecognizer,
                   ),
-                  itemCount: widget.sources.length,
-                  itemBuilder: _itemBuilder,
-                  horizontalDragGestureRecognizer:
-                      horizontalDragGestureRecognizer,
                 ),
               );
             },
@@ -421,7 +446,7 @@ class _GalleryViewerState extends State<GalleryViewer>
           }
         };
 
-  Widget _itemBuilder(BuildContext context, int index) {
+  Widget _itemBuilder(int index, GridImagePreview? preview) {
     final item = widget.sources[index];
     final Widget child;
     switch (item.sourceType) {
@@ -441,9 +466,14 @@ class _GalleryViewerState extends State<GalleryViewer>
         );
       case SourceType.networkImage:
         final isLongPic = item.isLongPic;
+        final useGridTransition = widget.gridTransition != null && !isLongPic;
         child = ContentViewer(
-          key: _key,
+          key: useGridTransition
+              ? _flightKeys.putIfAbsent(index, GlobalKey.new)
+              : _key,
           image: CachedImageProvider(_getActualUrl(item.url)),
+          gridPreview: preview,
+          trackImageFlight: useGridTransition,
           minScale: widget.minScale,
           maxScale: widget.maxScale,
           containerSize: _containerSize,
@@ -453,7 +483,9 @@ class _GalleryViewerState extends State<GalleryViewer>
           placeholder: (context) => Stack(
             fit: StackFit.expand,
             children: [
-              if (widget.quality != _quality)
+              if (preview != null)
+                preview.buildImage()
+              else if (widget.quality != _quality)
                 ContentImage(
                   fit: BoxFit.scaleDown,
                   image: ResizeImage.resizeIfNeeded(
@@ -476,7 +508,7 @@ class _GalleryViewerState extends State<GalleryViewer>
           onDragUpdate: _onDragUpdate,
           onDragEnd: _onDragEnd,
         );
-        if (isLongPic) return _imageActivity(index, child);
+        if (isLongPic || useGridTransition) return _imageActivity(index, child);
       case SourceType.livePhoto:
         child = Obx(
           key: _key,

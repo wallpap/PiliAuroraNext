@@ -6,6 +6,8 @@ import 'package:pili_aurora_next/common/style.dart';
 import 'package:pili_aurora_next/common/widgets/gesture/image_horizontal_drag_gesture_recognizer.dart';
 import 'package:pili_aurora_next/common/widgets/image/content_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/content_demand.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/grid_image_transition.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/image_flight_frame.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/viewer.dart';
 
 class ContentViewer extends StatefulWidget {
@@ -19,6 +21,8 @@ class ContentViewer extends StatefulWidget {
     required this.horizontalDragGestureRecognizer,
     this.sourceSize,
     this.placeholder,
+    this.gridPreview,
+    this.trackImageFlight = false,
     this.onDragStart,
     this.onDragUpdate,
     this.onDragEnd,
@@ -34,6 +38,8 @@ class ContentViewer extends StatefulWidget {
   final DoubleTapGestureRecognizer doubleTapGestureRecognizer;
   final ImageHorizontalDragGestureRecognizer horizontalDragGestureRecognizer;
   final WidgetBuilder? placeholder;
+  final GridImagePreview? gridPreview;
+  final bool trackImageFlight;
   final ValueChanged<ScaleStartDetails>? onDragStart;
   final ValueChanged<ScaleUpdateDetails>? onDragUpdate;
   final ValueChanged<ScaleEndDetails>? onDragEnd;
@@ -59,12 +65,22 @@ class _ContentViewerState extends State<ContentViewer> {
     sourceSize: widget.sourceSize,
     fit: BoxFit.scaleDown,
     placeholder: widget.placeholder,
-    errorBuilder: (_, _, _) => const Center(
-      child: Text(
+    errorBuilder: (_, _, _) {
+      const message = Text(
         '图片加载失败',
         style: TextStyle(color: Color(0xffffffff), fontSize: 14),
-      ),
-    ),
+      );
+      final preview = widget.gridPreview;
+      return preview == null
+          ? const Center(child: message)
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                preview.buildImage(),
+                const Align(alignment: Alignment(0, 0.75), child: message),
+              ],
+            );
+    },
     viewport: _viewport,
     builder: (context, pixels, source) {
       final isLongPic =
@@ -84,7 +100,9 @@ class _ContentViewerState extends State<ContentViewer> {
             : widget.maxScale,
         isLongPic: isLongPic,
         containerSize: widget.containerSize,
-        childSize: source,
+        childSize: source.isEmpty
+            ? widget.gridPreview?.sourceSize ?? source
+            : source,
         onDragStart: widget.onDragStart,
         onDragUpdate: widget.onDragUpdate,
         onDragEnd: widget.onDragEnd,
@@ -95,7 +113,9 @@ class _ContentViewerState extends State<ContentViewer> {
           _viewport.value = viewport;
           widget.onViewportChanged?.call(viewport);
         },
-        child: pixels,
+        child: widget.trackImageFlight
+            ? ImageFlightFrame(child: pixels)
+            : pixels,
       );
     },
   );

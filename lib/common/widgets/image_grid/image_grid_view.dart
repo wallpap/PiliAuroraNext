@@ -22,6 +22,8 @@ import 'package:pili_aurora_next/common/widgets/badge.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/common/widgets/image_grid/image_grid_builder.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/gallery_viewer.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/grid_image_transition.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/image_flight_frame.dart';
 import 'package:pili_aurora_next/common/widgets/scaffold/mini_scaffold.dart';
 import 'package:pili_aurora_next/common/media/image_preview_source.dart';
 import 'package:pili_aurora_next/common/widgets/extensions/context_ext.dart';
@@ -59,6 +61,10 @@ class ImageModel {
   bool get isLivePhoto =>
       _isLivePhoto ??= enableLivePhoto && liveUrl?.isNotEmpty == true;
 
+  Size? get _sourceSize => width > 1 && height > 1
+      ? Size(width.toDouble(), height.toDouble())
+      : null;
+
   static bool enableLivePhoto = DisplayPreferences.playLivePhotos;
 }
 
@@ -81,7 +87,7 @@ class ImageGridView extends StatelessWidget {
   static bool horizontalPreview = DisplayPreferences.landscapeImagePreview;
   static final _regex = RegExp(r'/videoV|/dynamicDetail$|/articlePage');
 
-  void _onTap(BuildContext context, int index) {
+  void _onTap(BuildContext context, int index, RenderImageGrid grid) {
     final imgList = picArr.map(
       (item) {
         bool isLive = item.isLivePhoto;
@@ -120,6 +126,33 @@ class ImageGridView extends StatelessWidget {
       imgList: imgList,
       tag: hashCode.toString(),
       allowImageCopy: allowImageCopy,
+      gridTransition: _gridTransition(context, index, grid, imgList),
+    );
+  }
+
+  GridImageTransitionSource? _gridTransition(
+    BuildContext context,
+    int index,
+    RenderImageGrid grid,
+    List<SourceModel> sources,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context) ||
+        sources.every(
+          (item) => item.isLongPic || item.sourceType != .networkImage,
+        )) {
+      return null;
+    }
+    final overlay = Get.key.currentState?.overlay?.context.findRenderObject();
+    if (overlay is! RenderBox) return null;
+    return GridImageTransitionSource(
+      overlay: overlay,
+      initialImageSize: picArr[index]._sourceSize,
+      thumbnailAt: (index) => grid.attached
+          ? findImageFlightFrame(
+              grid.cellAt(index),
+              imageId: sources[index].url,
+            )
+          : null,
     );
   }
 
@@ -205,7 +238,7 @@ class ImageGridView extends StatelessWidget {
       padding: const .only(top: 6),
       child: ImageGridBuilder(
         picArr: picArr,
-        onTap: (index) => _onTap(context, index),
+        onTap: (index, grid) => _onTap(context, index, grid),
         onSecondaryTapUp: enableImgMenu && PlatformUtils.isDesktop
             ? (index, offset) => _showMenu(context, index, offset)
             : null,
@@ -231,7 +264,11 @@ class ImageGridView extends StatelessWidget {
             ),
           );
           return List.generate(picArr.length, (index) {
-            void onTap() => _onTap(context, index);
+            void onTap() {
+              final grid = context.findRenderObject();
+              if (grid is RenderImageGrid) _onTap(context, index, grid);
+            }
+
             final item = picArr[index];
             final borderRadius = _borderRadius(
               info.column,
@@ -245,15 +282,17 @@ class ImageGridView extends StatelessWidget {
                 NetworkImgLayer(
                   src: item.url,
                   animateOnlyWhenVisible: animateOnlyWhenVisible,
-                  sourceSize: item.width > 1 && item.height > 1
-                      ? Size(item.width.toDouble(), item.height.toDouble())
-                      : null,
+                  sourceSize: item._sourceSize,
                   width: width,
                   height: height,
                   borderRadius: borderRadius,
                   alignment: item.isLongPic ? .topCenter : .center,
                   cacheWidth: item.width <= item.height,
                   getPlaceHolder: () => placeHolder,
+                  imageBuilder: item.isLongPic || item.isLivePhoto
+                      ? null
+                      : (child) =>
+                            ImageFlightFrame(imageId: item.url, child: child),
                 ),
                 if (item.isLivePhoto)
                   const PBadge(text: 'Live', right: 8, bottom: 8, type: .gray)
@@ -261,7 +300,7 @@ class ImageGridView extends StatelessWidget {
                   const PBadge(text: '长图', right: 8, bottom: 8),
               ],
             );
-            if (!item.isLongPic) {
+            if (!item.isLongPic && item.isLivePhoto) {
               child = Hero(tag: '${item.url}$hashCode', child: child);
             }
             child = Semantics(

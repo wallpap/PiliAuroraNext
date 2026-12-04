@@ -9,9 +9,11 @@ import 'package:material_ui/material_ui.dart';
 class HeroDialogRoute<T> extends PageRoute<T> {
   HeroDialogRoute({
     required this.pageBuilder,
+    this.fadePage = true,
   });
 
   final RoutePageBuilder pageBuilder;
+  final bool fadePage;
 
   @override
   bool get opaque => false;
@@ -38,6 +40,7 @@ class HeroDialogRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (!fadePage) return child;
     return FadeTransition(
       opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
       child: child,

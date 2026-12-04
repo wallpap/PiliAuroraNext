@@ -1200,6 +1200,7 @@ class CachedImage extends StatelessWidget {
     this.colorBlendMode,
     this.placeholder,
     this.errorBuilder,
+    this.imageBuilder,
     this.fadeInDuration = const Duration(milliseconds: 120),
     this.fadeOutDuration = const Duration(milliseconds: 120),
     this.animateOnlyWhenVisible = false,
@@ -1220,6 +1221,7 @@ class CachedImage extends StatelessWidget {
   final BlendMode? colorBlendMode;
   final Widget Function(BuildContext, String)? placeholder;
   final ImageErrorWidgetBuilder? errorBuilder;
+  final Widget Function(Widget)? imageBuilder;
   final Duration fadeInDuration;
   final Duration fadeOutDuration;
   final bool animateOnlyWhenVisible;
@@ -1249,6 +1251,7 @@ class CachedImage extends StatelessWidget {
       colorBlendMode: colorBlendMode,
       errorBuilder: errorBuilder ?? (context, _, _) => _placeholder(context),
       frameBuilder: (context, child, frame, synchronouslyLoaded) {
+        if (frame != null) child = imageBuilder?.call(child) ?? child;
         if (synchronouslyLoaded && frame != null) return child;
         return _ImageFadeIn(
           key: ValueKey(imageUrl),

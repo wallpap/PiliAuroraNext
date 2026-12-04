@@ -21,6 +21,7 @@ class NetworkImgLayer extends StatelessWidget {
     this.quality = 1,
     this.borderRadius = Style.mdRadius,
     this.getPlaceHolder,
+    this.imageBuilder,
     this.fit = .cover,
     this.alignment = .center,
     this.cacheWidth,
@@ -38,6 +39,7 @@ class NetworkImgLayer extends StatelessWidget {
   final int quality;
   final BorderRadius borderRadius;
   final ValueGetter<Widget>? getPlaceHolder;
+  final Widget Function(Widget)? imageBuilder;
   final BoxFit fit;
   final Alignment alignment;
   final bool? cacheWidth;
@@ -125,6 +127,7 @@ class NetworkImgLayer extends StatelessWidget {
       fadeOutDuration: fadeOutDuration,
       fadeInDuration: fadeInDuration,
       filterQuality: FilterQuality.low,
+      imageBuilder: imageBuilder,
       placeholder: (_, _) =>
           getPlaceHolder?.call() ??
           _placeholder(context, isEmote: isEmote, isAvatar: isAvatar),
