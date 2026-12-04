@@ -1,6 +1,5 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/video.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
@@ -9,6 +8,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -17,40 +17,20 @@ void main() {
     null,
     null,
   );
-  final requests = <RequestOptions>[];
-  Object? body;
-  bool fail = false;
+
+  final wire = ResponseFixture();
   setUpAll(() {
     GStorage.setting = MemoryBox();
     GStorage.video = MemoryBox();
     GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            if (fail) {
-              handler.reject(
-                DioException(
-                  requestOptions: options,
-                  type: DioExceptionType.receiveTimeout,
-                ),
-              );
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
   setUp(() {
-    requests.clear();
+    wire.reset();
     Accounts.accountMode[AccountType.main.index] = account;
-    fail = false;
+    wire.reset();
   });
-  tearDownAll(() => Request.dio.close(force: true));
+  tearDownAll(wire.close);
   final writes = <Future<LoadingState<String>> Function()>[
     () => VideoHttp.pgcAdd(seasonId: 1, account: account),
     () => VideoHttp.pgcDel(seasonId: 1, account: account),
@@ -58,23 +38,24 @@ void main() {
   ];
 
   test('追番写入保留业务拒绝、待确认和原账号，关闭自动重试', () async {
-    body = {'code': -403, 'message': '拒绝操作'};
+    wire.body = {'code': -403, 'message': '拒绝操作'};
     for (final write in writes) {
       final error = await write() as Error;
       expect(error.code, -403);
       expect(error, isNot(isA<UnknownResult>()));
-      expect(requests.last.extra['account'], same(account));
-      expect(requests.last.extra['noRetry'], isTrue);
-      expect((requests.last.data as Map)['csrf'], 'fixture-csrf');
+      expect(wire.requests.last.extra['account'], same(account));
+      expect(wire.requests.last.extra['noRetry'], isTrue);
+      expect((wire.requests.last.data as Map)['csrf'], 'fixture-csrf');
     }
-    fail = true;
+    wire.fail = true;
     for (final write in writes) {
       final error = await write() as UnknownResult;
       expect(error.cause, isA<DioException>());
       expect(error.stackTrace, isNotNull);
     }
-    fail = false;
-    body = {'message': 'missing-code'};
+    wire
+      ..fail = false
+      ..body = {'message': 'missing-code'};
     for (final write in writes) {
       expect(await write(), isA<UnknownResult>());
     }
@@ -87,12 +68,12 @@ void main() {
       {'toast': 1},
       {'toast': ''},
     ]) {
-      body = {'code': 0, 'result': result};
+      wire.body = {'code': 0, 'result': result};
       for (final write in writes) {
         expect((await write()).data, isNotEmpty);
       }
     }
-    body = {
+    wire.body = {
       'code': 0,
       'result': {'toast': '已更新'},
     };
@@ -109,6 +90,6 @@ void main() {
       expect(result, isA<Error>());
       expect(result, isNot(isA<UnknownResult>()));
     }
-    expect(requests, isEmpty);
+    expect(wire.requests, isEmpty);
   });
 }

@@ -1,16 +1,16 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/data/profile_editor_repository.dart';
-import 'package:pili_aurora_next/http/retry_interceptor.dart';
 import 'package:pili_aurora_next/features/account/domain/profile_type.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -19,42 +19,16 @@ void main() {
     'synthetic-access',
     null,
   );
-  final requests = <RequestOptions>[];
-  Object? body;
-  bool failTransport = false;
+
+  final wire = ResponseFixture(timeout: .connectionError, retry: true);
   setUpAll(() {
     GStorage.setting = MemoryBox();
     GStorage.video = MemoryBox();
     GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(RetryInterceptor(Request.dio, 2, 0))
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            if (failTransport) {
-              handler.reject(
-                DioException(
-                  requestOptions: options,
-                  type: DioExceptionType.connectionError,
-                ),
-                true,
-              );
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
-  setUp(() {
-    requests.clear();
-    failTransport = false;
-    body = null;
-  });
-  tearDownAll(() => Request.dio.close(force: true));
+  setUp(wire.reset);
+  tearDownAll(wire.close);
 
   test('资料查询绑定账号，缺失或错误账号资料不冒充成功', () async {
     for (final data in [
@@ -63,22 +37,25 @@ void main() {
       {'mid': 2},
       {'mid': 1, 'coins': 'bad'},
     ]) {
-      body = {'code': 0, 'data': data};
+      wire.body = {'code': 0, 'data': data};
       final result = await ProfileEditorRepository.info(account);
       expect(result, isA<Error>());
       expect((result as Error).cause, isNotNull);
     }
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'mid': 1, 'name': '测试', 'coins': 10},
     };
     expect((await ProfileEditorRepository.info(account)).data.name, '测试');
-    expect(requests.last.extra['account'], same(account));
-    expect(requests.last.queryParameters['access_key'], 'synthetic-access');
+    expect(wire.requests.last.extra['account'], same(account));
+    expect(
+      wire.requests.last.queryParameters['access_key'],
+      'synthetic-access',
+    );
   });
 
   test('资料写入保留业务拒绝；成功无回显有效，签名账号固定且禁重试', () async {
-    body = {'code': -403, 'message': '修改被拒绝'};
+    wire.body = {'code': -403, 'message': '修改被拒绝'};
     expect(
       (await ProfileEditorRepository.update(
         account: account,
@@ -87,7 +64,7 @@ void main() {
       )).toString(),
       '修改被拒绝',
     );
-    body = {'code': 0};
+    wire.body = {'code': 0};
     for (final type in ProfileType.values) {
       expect(
         (await ProfileEditorRepository.update(
@@ -97,7 +74,7 @@ void main() {
         )).isSuccess,
         true,
       );
-      final request = requests.last;
+      final request = wire.requests.last;
       expect(request.extra['account'], same(account));
       expect(request.extra['noRetry'], true);
       expect((request.data as Map)['access_key'], 'synthetic-access');
@@ -106,7 +83,7 @@ void main() {
   });
 
   test('写入损坏响应与断连均待确认，不自动重放', () async {
-    body = {'private-response': 'secret'};
+    wire.body = {'private-response': 'secret'};
     final malformed = await ProfileEditorRepository.update(
       account: account,
       type: ProfileType.uname,
@@ -115,15 +92,16 @@ void main() {
     expect(malformed.cause, isA<FormatException>());
     expect(malformed.stackTrace, isNotNull);
     expect(malformed.toString(), isNot(contains('secret')));
-    failTransport = true;
-    requests.clear();
+    wire
+      ..fail = true
+      ..requests.clear();
     final disconnected = await ProfileEditorRepository.update(
       account: account,
       type: ProfileType.uname,
       value: '昵称',
     );
     expect(disconnected, isA<UnknownResult>());
-    expect(requests, hasLength(1));
+    expect(wire.requests, hasLength(1));
   });
 
   test('头像准备失败属于本地错误，上传结果沿写入契约交付', () async {
@@ -136,9 +114,9 @@ void main() {
     );
     expect(missing, isA<Error>());
     expect(missing, isNot(isA<UnknownResult>()));
-    expect(requests, isEmpty);
+    expect(wire.requests, isEmpty);
     await image.writeAsBytes([1, 2, 3]);
-    body = {'code': 0};
+    wire.body = {'code': 0};
     expect(
       (await ProfileEditorRepository.avatar(
         account: account,
@@ -146,9 +124,9 @@ void main() {
       )).isSuccess,
       true,
     );
-    expect(requests.single.extra['account'], same(account));
-    expect(requests.single.extra['noRetry'], true);
-    expect(requests.single.queryParameters['csrf'], 'synthetic-csrf');
-    expect((requests.single.data as FormData).files.single.key, 'face');
+    expect(wire.requests.single.extra['account'], same(account));
+    expect(wire.requests.single.extra['noRetry'], true);
+    expect(wire.requests.single.queryParameters['csrf'], 'synthetic-csrf');
+    expect((wire.requests.single.data as FormData).files.single.key, 'face');
   });
 }

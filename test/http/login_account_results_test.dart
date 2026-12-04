@@ -1,14 +1,12 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/login.dart';
-import 'package:pili_aurora_next/http/retry_interceptor.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -17,46 +15,24 @@ void main() {
     'fixture-access',
     null,
   );
-  final requests = <RequestOptions>[];
-  Object? body;
-  var failTransport = false;
-  DioException? lastFailure;
+
+  final wire = ResponseFixture(timeout: .connectionError, retry: true);
   setUpAll(() {
     GStorage.setting = MemoryBox();
     GStorage.video = MemoryBox();
     GStorage.localCache = MemoryBox()
       ..data[LocalCacheKey.buvid] = 'fixture-buvid';
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(RetryInterceptor(Request.dio, 2, 0))
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            if (failTransport) {
-              final error = lastFailure = DioException(
-                requestOptions: options,
-                type: DioExceptionType.connectionError,
-              );
-              handler.reject(error, true);
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
   setUp(() {
-    requests.clear();
-    body = null;
-    failTransport = false;
-    lastFailure = null;
+    wire
+      ..reset()
+      ..reset();
   });
-  tearDownAll(() => Request.dio.close(force: true));
+  tearDownAll(wire.close);
 
   test('账号撤销和设备查询保留业务拒绝及错误码', () async {
-    body = {'code': -403, 'message': '拒绝请求'};
+    wire.body = {'code': -403, 'message': '拒绝请求'};
     for (final result in [
       await LoginHttp.logout(account),
       await LoginHttp.loginDevices(account: account),
@@ -69,27 +45,28 @@ void main() {
   });
 
   test('撤销无需回显即可成功，断连和损坏响应待确认且不重放', () async {
-    body = {'code': 0};
+    wire.body = {'code': 0};
     expect(await LoginHttp.logout(account), isA<Success<void>>());
-    expect(requests.single.extra['account'], same(account));
-    expect(requests.single.extra['noRetry'], isTrue);
-    expect(requests.single.data, {'biliCSRF': 'fixture-csrf'});
-    body = {'message': 'private response'};
+    expect(wire.requests.single.extra['account'], same(account));
+    expect(wire.requests.single.extra['noRetry'], isTrue);
+    expect(wire.requests.single.data, {'biliCSRF': 'fixture-csrf'});
+    wire.body = {'message': 'private response'};
     final malformed = await LoginHttp.logout(account) as UnknownResult;
     expect(malformed.cause, isA<FormatException>());
     expect(malformed.stackTrace, isNotNull);
     expect(malformed.toString(), isNot(contains('private response')));
-    requests.clear();
-    failTransport = true;
+    wire
+      ..requests.clear()
+      ..fail = true;
     final failure = await LoginHttp.logout(account) as UnknownResult;
-    expect(failure.cause, same(lastFailure));
+    expect(failure.cause, same(wire.lastFailure));
     expect(failure.stackTrace, isNotNull);
-    expect(requests, hasLength(1));
+    expect(wire.requests, hasLength(1));
   });
 
   test('设备查询保留凭据绑定和可空列表，合法设备按字段解析', () async {
     for (final devices in [null, <Object>[]]) {
-      body = {
+      wire.body = {
         'code': 0,
         'data': {'devices': devices},
       };
@@ -97,11 +74,11 @@ void main() {
       expect(result.isSuccess, isTrue);
       expect(result.data.devices ?? [], isEmpty);
     }
-    expect(requests.last.extra['account'], same(account));
-    expect(requests.last.extra['noRetry'], isFalse);
-    expect(requests.last.queryParameters['csrf'], 'fixture-csrf');
-    expect(requests.last.queryParameters['access_key'], 'fixture-access');
-    body = {
+    expect(wire.requests.last.extra['account'], same(account));
+    expect(wire.requests.last.extra['noRetry'], isFalse);
+    expect(wire.requests.last.queryParameters['csrf'], 'fixture-csrf');
+    expect(wire.requests.last.queryParameters['access_key'], 'fixture-access');
+    wire.body = {
       'code': 0,
       'data': {
         'devices': [
@@ -129,18 +106,19 @@ void main() {
         ],
       },
     ]) {
-      body = {'code': 0, 'data': data};
+      wire.body = {'code': 0, 'data': data};
       final failure = await LoginHttp.loginDevices(account: account) as Error;
       expect(failure, isNot(isA<UnknownResult>()));
       expect(failure.cause, isNotNull);
       expect(failure.stackTrace, isNotNull);
       expect(failure.toString(), isNot(contains('private response')));
     }
-    requests.clear();
-    failTransport = true;
+    wire
+      ..requests.clear()
+      ..fail = true;
     final failure = await LoginHttp.loginDevices(account: account) as Error;
     expect(failure, isNot(isA<UnknownResult>()));
-    expect(failure.cause, same(lastFailure));
-    expect(requests, hasLength(3));
+    expect(failure.cause, same(wire.lastFailure));
+    expect(wire.requests, hasLength(3));
   });
 }

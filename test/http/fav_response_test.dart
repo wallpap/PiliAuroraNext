@@ -1,7 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/http/fav.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
@@ -10,13 +9,12 @@ import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  Object? body;
-  bool failTransport = false;
-  void Function()? beforeResponse;
-  final requests = <RequestOptions>[];
+  final wire = ResponseFixture();
+
   final account = LoginAccount(
     BiliCookieJar.fromJson({'DedeUserID': '1', 'bili_jct': 'synthetic-csrf'}),
     null,
@@ -31,38 +29,15 @@ void main() {
       LocalCacheKey.timeStamp: DateTime.now().millisecondsSinceEpoch,
     });
     previous = Accounts.main;
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            beforeResponse?.call();
-            if (failTransport) {
-              handler.reject(
-                DioException(
-                  requestOptions: options,
-                  type: DioExceptionType.receiveTimeout,
-                ),
-              );
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
   setUp(() {
     Accounts.accountMode[AccountType.main.index] = account;
-    requests.clear();
-    beforeResponse = null;
-    failTransport = false;
-    body = null;
+    wire.reset();
   });
   tearDownAll(() {
     Accounts.accountMode[AccountType.main.index] = previous;
-    Request.dio.close(force: true);
+    wire.close();
   });
   final queries = <String, Future<LoadingState<dynamic>> Function()>{
     '详情': () => FavHttp.userFavFolderDetail(mediaId: 1, pn: 1, ps: 20),
@@ -124,7 +99,7 @@ void main() {
 
   for (final query in queries.entries) {
     test('${query.key}损坏响应作为错误返回，保留解析原因和堆栈', () async {
-      body = {'code': 0, 'data': 'private malformed data'};
+      wire.body = {'code': 0, 'data': 'private malformed data'};
       final result = await query.value() as Error;
       expect(result, isNot(isA<UnknownResult>()));
       expect(result.cause, isNotNull);
@@ -134,18 +109,18 @@ void main() {
   }
   for (final write in writes.entries) {
     test('${write.key}确认成功后才返回成功，损坏响应与传输失败均待确认', () async {
-      body = {
+      wire.body = {
         'code': 0,
         'data': {'id': 1, 'title': 'sample', 'attr': 2},
       };
       expect(await write.value(), isA<Success>());
-      expect(requests.last.method, 'POST');
-      expect(requests.last.extra['noRetry'], isTrue);
-      expect(requests.last.extra['account'], same(account));
-      body = {'message': 'missing status'};
+      expect(wire.requests.last.method, 'POST');
+      expect(wire.requests.last.extra['noRetry'], isTrue);
+      expect(wire.requests.last.extra['account'], same(account));
+      wire.body = {'message': 'missing status'};
       final malformed = await write.value() as UnknownResult;
       expect(malformed.cause, isA<FormatException>());
-      failTransport = true;
+      wire.fail = true;
       final failed = await write.value() as UnknownResult;
       expect(failed.cause, isA<DioException>());
       expect(failed.stackTrace, isNotNull);
@@ -153,7 +128,7 @@ void main() {
   }
 
   test('所有收藏接口保留业务拒绝码，缺失消息不误报未登录', () async {
-    body = {'code': -403};
+    wire.body = {'code': -403};
     for (final invoke in [...queries.values, ...writes.values]) {
       final result = await invoke() as Error;
       expect(result, isNot(isA<UnknownResult>()));
@@ -165,22 +140,22 @@ void main() {
 
   test('笔记和空间列表保留可空与空列表的区别', () async {
     for (final query in [FavHttp.userNoteList, FavHttp.noteList]) {
-      body = {'code': 0, 'data': null};
+      wire.body = {'code': 0, 'data': null};
       expect((await query(page: 1)).data, isNull);
-      body = {
+      wire.body = {
         'code': 0,
         'data': {'list': []},
       };
       expect((await query(page: 1)).data, isEmpty);
     }
-    body = {'code': 0, 'data': null};
+    wire.body = {'code': 0, 'data': null};
     expect((await FavHttp.spaceFav(mid: 1)).data, isNull);
-    body = {'code': 0, 'data': []};
+    wire.body = {'code': 0, 'data': []};
     expect((await FavHttp.spaceFav(mid: 1)).data, isEmpty);
   });
 
   test('创建缺失 ID 的响应待确认，查询缺失 ID 的响应作为格式错误', () async {
-    body = {'code': 0, 'data': {}};
+    wire.body = {'code': 0, 'data': {}};
     expect(await writes['创建收藏夹']!(), isA<UnknownResult>());
     expect(await writes['修改收藏夹']!(), isA<UnknownResult>());
     final query = await FavHttp.favFolderInfo(mediaId: 1) as Error;
@@ -189,13 +164,13 @@ void main() {
   });
 
   test('只有明确不存在的视频才能判定不可用，其他失败继续保留', () async {
-    body = {'code': -404};
+    wire.body = {'code': -404};
     expect((await FavHttp.subscriptionVideoAvailable(42)).data, isFalse);
-    body = {'code': 0, 'data': {}};
+    wire.body = {'code': 0, 'data': {}};
     expect((await FavHttp.subscriptionVideoAvailable(42)).data, isTrue);
-    body = {'code': -352, 'message': '需要验证'};
+    wire.body = {'code': -352, 'message': '需要验证'};
     expect((await FavHttp.subscriptionVideoAvailable(42) as Error).code, -352);
-    failTransport = true;
+    wire.fail = true;
     expect(await FavHttp.subscriptionVideoAvailable(42), isA<Error>());
   });
 
@@ -208,15 +183,16 @@ void main() {
       null,
       null,
     );
-    beforeResponse = () =>
-        Accounts.accountMode[AccountType.main.index] = replacement;
-    body = {'code': 0};
+    wire
+      ..body = {'code': 0}
+      ..beforeReply = (_) =>
+          Accounts.accountMode[AccountType.main.index] = replacement;
     await FavHttp.favVideo(resources: '42:2', addIds: '1');
-    expect(requests.single.extra['account'], same(account));
-    expect((requests.single.data as Map)['csrf'], 'synthetic-csrf');
-    beforeResponse = null;
+    expect(wire.requests.single.extra['account'], same(account));
+    expect((wire.requests.single.data as Map)['csrf'], 'synthetic-csrf');
+    wire.beforeReply = null;
     await FavHttp.unfavAll(account: account, rid: 42, type: 2);
-    expect(requests.last.extra['account'], same(account));
-    expect((requests.last.data as Map)['csrf'], 'synthetic-csrf');
+    expect(wire.requests.last.extra['account'], same(account));
+    expect((wire.requests.last.data as Map)['csrf'], 'synthetic-csrf');
   });
 }

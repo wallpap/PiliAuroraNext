@@ -1,6 +1,5 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/validate.dart';
 import 'package:pili_aurora_next/features/account/domain/login/gaia_result.dart';
@@ -8,12 +7,12 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  Object? body;
-  bool failTransport = false;
-  final requests = <RequestOptions>[];
+  final wire = ResponseFixture();
+
   final account = LoginAccount(
     BiliCookieJar.fromJson({'DedeUserID': '1', 'bili_jct': 'synthetic-csrf'}),
     null,
@@ -23,33 +22,14 @@ void main() {
     GStorage.setting = MemoryBox();
     GStorage.video = MemoryBox();
     GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            if (failTransport) {
-              handler.reject(
-                DioException(
-                  requestOptions: options,
-                  type: DioExceptionType.receiveTimeout,
-                ),
-              );
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
   setUp(() {
-    requests.clear();
-    failTransport = false;
-    body = null;
+    wire
+      ..reset()
+      ..reset();
   });
-  tearDownAll(() => Request.dio.close(force: true));
+  tearDownAll(wire.close);
   Future<LoadingState<GaiaVerificationResult>> verify({
     String validate = 'proof',
   }) => ValidateHttp.gaiaVgateValidate(
@@ -61,7 +41,7 @@ void main() {
   );
 
   test('注册返回完整且不可空的挑战参数，账号和 CSRF 固定', () async {
-    body = {
+    wire.body = {
       'code': 0,
       'data': {
         'token': 'token',
@@ -75,9 +55,9 @@ void main() {
     expect(challenge.token, 'token');
     expect(challenge.gt, 'gt');
     expect(challenge.challenge, 'challenge');
-    expect(requests.single.extra['account'], same(account));
-    expect(requests.single.extra['noRetry'], isTrue);
-    expect(requests.single.queryParameters['csrf'], 'synthetic-csrf');
+    expect(wire.requests.single.extra['account'], same(account));
+    expect(wire.requests.single.extra['noRetry'], isTrue);
+    expect(wire.requests.single.queryParameters['csrf'], 'synthetic-csrf');
   });
 
   test('缺少 token、gt 或 challenge 的注册结果不能作为成功使用', () async {
@@ -93,7 +73,7 @@ void main() {
         'geetest': {'gt': 'gt', 'challenge': 'challenge'},
       },
     ]) {
-      body = {'code': 0, 'data': data};
+      wire.body = {'code': 0, 'data': data};
       final result = await ValidateHttp.gaiaVgateRegister(
         'voucher',
         account: account,
@@ -104,7 +84,7 @@ void main() {
   });
 
   test('通过验证必须携带非空 ID，明确拒绝与损坏结果分开交付', () async {
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'is_valid': 1, 'grisk_id': 'verified-id'},
     };
@@ -112,7 +92,7 @@ void main() {
       (await verify()).data,
       isA<GaiaVerified>().having((v) => v.riskId, 'risk ID', 'verified-id'),
     );
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'is_valid': 0},
     };
@@ -124,7 +104,7 @@ void main() {
       {'is_valid': 1, 'grisk_id': ''},
       {'is_valid': '1'},
     ]) {
-      body = {'code': 0, 'data': data};
+      wire.body = {'code': 0, 'data': data};
       expect(await verify(), isA<UnknownResult>());
     }
   });
@@ -135,19 +115,19 @@ void main() {
       isNot(isA<UnknownResult>()),
     );
     expect(await verify(validate: ''), isNot(isA<UnknownResult>()));
-    expect(requests, isEmpty);
-    body = {'code': -412, 'message': '验证过期'};
+    expect(wire.requests, isEmpty);
+    wire.body = {'code': -412, 'message': '验证过期'};
     final result = await verify() as Error;
     expect(result, isNot(isA<UnknownResult>()));
     expect(result.code, -412);
   });
 
   test('在途传输失败保持待确认，保留原始异常并关闭重试', () async {
-    failTransport = true;
+    wire.fail = true;
     final result = await verify() as UnknownResult;
     expect(result.cause, isA<DioException>());
     expect(result.stackTrace, isNotNull);
-    expect(requests, hasLength(1));
-    expect(requests.single.extra['noRetry'], isTrue);
+    expect(wire.requests, hasLength(1));
+    expect(wire.requests.single.extra['noRetry'], isTrue);
   });
 }

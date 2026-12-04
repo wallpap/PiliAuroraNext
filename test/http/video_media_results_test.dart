@@ -1,7 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/http/api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/video.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
@@ -15,14 +14,12 @@ import 'package:pili_aurora_next/features/playback/data/subtitle_repository.dart
 import 'package:pili_aurora_next/features/playback/domain/subtitle_format.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  final requests = <RequestOptions>[];
-  Object? body;
-  DioException? lastError;
-  bool fail = false;
-  void Function(RequestOptions)? onRequest;
+
+  final wire = ResponseFixture();
   final original = LoginAccount(
     BiliCookieJar.fromJson({'DedeUserID': '1'}),
     null,
@@ -42,60 +39,38 @@ void main() {
     GStorage.setting = MemoryBox();
     GStorage.video = MemoryBox();
     GStorage.localCache = MemoryBox();
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            onRequest?.call(options);
-            if (fail) {
-              final error = lastError = DioException(
-                requestOptions: options,
-                type: .receiveTimeout,
-              );
-              handler.reject(error);
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
   setUp(() async {
     Accounts.accountMode[AccountType.video.index] = original;
-    requests.clear();
-    lastError = null;
-    fail = false;
-    onRequest = null;
-    body = null;
+    wire.reset();
     await GStorage.localCache.putAll({
       LocalCacheKey.timeStamp: DateTime.now().millisecondsSinceEpoch,
       LocalCacheKey.mixinKey: 'fixture-key',
     });
   });
-  tearDownAll(() => Request.dio.close(force: true));
+  tearDownAll(wire.close);
   test('网络或解析失败保留原因，不触发不相关的番剧协议回退', () async {
-    fail = true;
+    wire.fail = true;
     final failed = await play() as Error;
-    expect(failed.cause, same(lastError));
-    expect(requests.single.path, Api.ugcUrl);
-    fail = false;
-    requests.clear();
-    body = {'code': 0, 'data': 'invalid payload'};
+    expect(failed.cause, same(wire.lastFailure));
+    expect(wire.requests.single.path, Api.ugcUrl);
+    wire
+      ..fail = false
+      ..requests.clear()
+      ..body = {'code': 0, 'data': 'invalid payload'};
     final malformed = await play() as Error;
     expect(malformed.cause, isNotNull);
     expect(malformed.stackTrace, isNotNull);
-    expect(requests.single.path, Api.ugcUrl);
+    expect(wire.requests.single.path, Api.ugcUrl);
   });
   test('业务拒绝允许回退，所有路径保留账号、语言和音量均衡参数', () async {
-    onRequest = (options) {
+    wire.beforeReply = (options) {
       if (options.path == Api.ugcUrl) {
-        body = {'code': -404};
+        wire.body = {'code': -404};
         Accounts.accountMode[AccountType.video.index] = AnonymousAccount();
       } else {
-        body = {
+        wire.body = {
           'code': 0,
           'result': {
             'video_info': {'quality': 80},
@@ -120,8 +95,8 @@ void main() {
     );
     expect(result.data.quality, 80);
     expect(result.data.lastPlayTime, 123);
-    expect(requests.map((r) => r.path), [Api.ugcUrl, Api.pgcUrl]);
-    for (final request in requests) {
+    expect(wire.requests.map((r) => r.path), [Api.ugcUrl, Api.pgcUrl]);
+    for (final request in wire.requests) {
       expect(request.extra['account'], same(original));
       expect(request.queryParameters['cur_language'], 'ja');
       expect(request.queryParameters['voice_balance'], 1);
@@ -140,10 +115,10 @@ void main() {
     expect(cancelled.cause, same(token.cancelError));
     final malformed = await play() as Error;
     expect(malformed.cause, isA<TypeError>());
-    expect(requests, isEmpty);
+    expect(wire.requests, isEmpty);
   });
   test('字幕使用独立正文协议，支持完整及相对地址、空字幕和三种格式', () async {
-    body = {
+    wire.body = {
       'body': [
         {'from': 0, 'to': 1, 'content': '字幕'},
       ],
@@ -152,8 +127,8 @@ void main() {
       (await SubtitleRepository.fetch('//fixture.test/a')).data,
       contains('WEBVTT'),
     );
-    expect(requests.last.uri.toString(), 'https://fixture.test/a');
-    expect(requests.last.extra['account'], isA<NoAccount>());
+    expect(wire.requests.last.uri.toString(), 'https://fixture.test/a');
+    expect(wire.requests.last.extra['account'], isA<NoAccount>());
     expect(
       (await SubtitleRepository.fetch(
         'https://fixture.test/a',
@@ -168,7 +143,7 @@ void main() {
       )).data,
       contains('"body"'),
     );
-    body = {'body': <Object>[]};
+    wire.body = {'body': <Object>[]};
     expect(
       (await SubtitleRepository.fetch('https://fixture.test/a')).data,
       'WEBVTT\n\n',
@@ -177,7 +152,7 @@ void main() {
   test('字幕失败不再等同无数据，非法地址不发送、转换异常和断连可诊断', () async {
     final invalid = await SubtitleRepository.fetch('file:///private-file');
     expect(invalid, isA<Error>());
-    expect(requests, isEmpty);
+    expect(wire.requests, isEmpty);
     for (final data in [
       <String, dynamic>{},
       {
@@ -186,19 +161,19 @@ void main() {
         ],
       },
     ]) {
-      body = data;
+      wire.body = data;
       final result =
           await SubtitleRepository.fetch('https://fixture.test/a') as Error;
       expect(result.cause, isNotNull);
       expect(result.stackTrace, isNotNull);
     }
-    fail = true;
+    wire.fail = true;
     final failed =
         await SubtitleRepository.fetch('https://fixture.test/a') as Error;
-    expect(failed.cause, same(lastError));
+    expect(failed.cause, same(wire.lastFailure));
   });
   test('AI 总结保留内外业务状态，预览无数据与坏响应均有明确结果', () async {
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'code': 1},
     };
@@ -206,7 +181,7 @@ void main() {
       (await VideoHttp.aiConclusion(bvid: 'BV-test', cid: 1) as Error).code,
       1,
     );
-    body = {'code': -403, 'message': '拒绝访问'};
+    wire.body = {'code': -403, 'message': '拒绝访问'};
     expect(
       (await VideoHttp.aiConclusion(bvid: 'BV-test', cid: 1) as Error).code,
       -403,
@@ -218,7 +193,7 @@ void main() {
       )) as Error).code,
       -403,
     );
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'code': 'bad'},
     };
@@ -226,7 +201,7 @@ void main() {
       (await VideoHttp.aiConclusion(bvid: 'BV-test', cid: 1) as Error).cause,
       isA<FormatException>(),
     );
-    body = {
+    wire.body = {
       'code': 0,
       'data': {
         'img_x_len': 1,
@@ -241,7 +216,7 @@ void main() {
       (await SeekPreviewRepository.fetch((bvid: 'BV-test', cid: 1))).toString(),
       '暂无视频预览',
     );
-    body = {'code': 0, 'data': <String, dynamic>{}};
+    wire.body = {'code': 0, 'data': <String, dynamic>{}};
     expect(
       (await SeekPreviewRepository.fetch((
         bvid: 'BV-test',
@@ -249,7 +224,7 @@ void main() {
       )) as Error).cause,
       isNotNull,
     );
-    body = {
+    wire.body = {
       'code': 0,
       'data': {
         'img_x_len': 1,
@@ -266,7 +241,7 @@ void main() {
       result.dataOrNull?.frameAt(10)?.url,
       'https://fixture.test/sprite.jpg',
     );
-    expect(requests.last.queryParameters, {
+    expect(wire.requests.last.queryParameters, {
       'bvid': 'BV-preview',
       'cid': 2,
       'index': 1,

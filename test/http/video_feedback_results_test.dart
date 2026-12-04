@@ -6,8 +6,10 @@ import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/features/media_catalog/domain/video_id.dart';
+import 'package:pili_aurora_next/services/settings/storage.dart';
 
-import 'video_write_fixture.dart';
+import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -21,13 +23,18 @@ void main() {
     'recommend-key',
     null,
   );
-  final fixture = VideoWriteFixture(DioExceptionType.sendTimeout);
+  final fixture = ResponseFixture(timeout: .sendTimeout, retry: true);
   final requests = fixture.requests;
-  setUpAll(fixture.install);
+  setUpAll(() {
+    GStorage.setting = MemoryBox();
+    GStorage.video = MemoryBox();
+    GStorage.localCache = MemoryBox();
+    fixture.install();
+  });
   setUp(() {
     Accounts.accountMode[AccountType.main.index] = main;
     Accounts.accountMode[AccountType.recommend.index] = recommend;
-    fixture.reset();
+    fixture.reset(body: {'code': 0});
   });
   tearDownAll(fixture.close);
   final writes = <Future<LoadingState<void>> Function()>[

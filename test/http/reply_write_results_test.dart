@@ -4,9 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/generated/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
-import 'package:pili_aurora_next/http/retry_interceptor.dart';
 import 'package:pili_aurora_next/http/video.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
@@ -14,6 +12,7 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 class _ReplyCache extends MemoryBox<Uint8List> {
   bool fail = false;
@@ -39,9 +38,8 @@ void main() {
     null,
   );
   final cache = _ReplyCache();
-  final requests = <RequestOptions>[];
-  Object? body;
-  var timeout = false;
+
+  final wire = ResponseFixture(retry: true);
   Future<LoadingState<ReplyInfo?>> add() =>
       VideoHttp.replyAdd(account: account, type: 1, oid: 1, message: '内容');
   Future<LoadingState<void>> delete() =>
@@ -68,57 +66,36 @@ void main() {
     GStorage.video = MemoryBox();
     GStorage.localCache = MemoryBox();
     GStorage.reply = cache;
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(RetryInterceptor(Request.dio, 2, 0))
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            requests.add(options);
-            if (timeout) {
-              handler.reject(
-                DioException(
-                  requestOptions: options,
-                  type: DioExceptionType.receiveTimeout,
-                ),
-                true,
-              );
-            } else {
-              handler.resolve(Response(requestOptions: options, data: body));
-            }
-          },
-        ),
-      );
+    wire.install();
   });
   setUp(() {
     Accounts.accountMode[AccountType.main.index] = AnonymousAccount();
-    requests.clear();
+    wire.reset();
     cache
       ..fail = false
       ..data.clear();
-    timeout = false;
   });
-  tearDownAll(() => Request.dio.close(force: true));
+  tearDownAll(wire.close);
 
   test('评论写入区分拒绝与待确认，固定账号和 CSRF 且不重试', () async {
     for (final invoke in [add, delete]) {
-      body = {'code': 12022, 'message': '评论不可操作'};
+      wire.body = {'code': 12022, 'message': '评论不可操作'};
       final rejected = await invoke() as Error;
       expect(rejected, isNot(isA<UnknownResult>()));
       expect(rejected.code, 12022);
       expect(rejected.toString(), '评论不可操作');
-      body = {'code': '0'};
+      wire.body = {'code': '0'};
       expect(await invoke(), isA<UnknownResult>());
-      requests.clear();
-      timeout = true;
+      wire
+        ..requests.clear()
+        ..fail = true;
       final unknown = await invoke() as UnknownResult;
       expect(unknown.cause, isA<DioException>());
-      expect(requests, hasLength(1));
-      expect(requests.single.extra['account'], same(account));
-      expect(requests.single.extra['noRetry'], isTrue);
-      expect((requests.single.data as Map)['csrf'], account.csrf);
-      timeout = false;
+      expect(wire.requests, hasLength(1));
+      expect(wire.requests.single.extra['account'], same(account));
+      expect(wire.requests.single.extra['noRetry'], isTrue);
+      expect((wire.requests.single.data as Map)['csrf'], account.csrf);
+      wire.fail = false;
     }
   });
 
@@ -130,7 +107,7 @@ void main() {
       {'reply': echo()..['oid'] = 9},
       {'reply': echo()..['rpid'] = 0},
     ]) {
-      body = {'code': 0, 'data': data};
+      wire.body = {'code': 0, 'data': data};
       final result = await add();
       expect(result, isA<Success>());
       expect(result.dataOrNull, isNull);
@@ -139,7 +116,7 @@ void main() {
   });
 
   test('有效回显保存到本地，缓存写入和清理失败均保留远端成功', () async {
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'reply': echo()},
     };
@@ -147,12 +124,12 @@ void main() {
     expect(added.dataOrNull!.id.toInt(), 2);
     expect(cache.data['2'], isNotEmpty);
     cache.fail = true;
-    body = {
+    wire.body = {
       'code': 0,
       'data': {'reply': echo()},
     };
     expect((await add()).dataOrNull!.id.toInt(), 2);
-    body = {'code': 0};
+    wire.body = {'code': 0};
     expect(await delete(), isA<Success>());
     expect(cache.data['2'], isNotEmpty);
     cache.fail = false;

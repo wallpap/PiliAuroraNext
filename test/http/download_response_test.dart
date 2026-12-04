@@ -1,7 +1,5 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/features/download/data/download_api.dart';
-import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/download/domain/download_media.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
@@ -9,10 +7,11 @@ import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../services/download/download_fixtures.dart';
 import '../support/memory_box.dart';
+import 'response_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  Object? body;
+  final wire = ResponseFixture();
   setUpAll(() {
     GStorage.setting = MemoryBox<dynamic>();
     GStorage.video = MemoryBox<dynamic>();
@@ -20,21 +19,12 @@ void main() {
       LocalCacheKey.mixinKey: 'synthetic',
       LocalCacheKey.timeStamp: DateTime.now().millisecondsSinceEpoch,
     });
-    Request();
-    Request.dio.interceptors
-      ..clear()
-      ..add(
-        InterceptorsWrapper(
-          onRequest: (options, handler) {
-            handler.resolve(Response(requestOptions: options, data: body));
-          },
-        ),
-      );
+    wire.install();
   });
-  tearDownAll(() => Request.dio.close(force: true));
+  tearDownAll(wire.close);
 
   test('下载失败抛出携带业务码的异常', () async {
-    body = {'code': -404, 'message': 'not found'};
+    wire.body = {'code': -404, 'message': 'not found'};
     await expectLater(
       DownloadHttp.getVideoUrl(entry: downloadEntry()),
       throwsA(isA<Error>().having((error) => error.code, 'code', -404)),
@@ -43,7 +33,7 @@ void main() {
 
   test('有视频流但缺少可选格式与音频显示字段仍可准备下载', () async {
     final entry = downloadEntry()..mediaType = 1;
-    body = {
+    wire.body = {
       'code': 0,
       'data': {
         'dash': {
@@ -67,7 +57,7 @@ void main() {
     final entry = downloadEntry()
       ..preferedVideoQuality = 64
       ..hasDashAudio = true;
-    body = {
+    wire.body = {
       'code': 0,
       'data': {
         'accept_quality': [120, 80, 64, 32],
@@ -97,7 +87,7 @@ void main() {
         },
       },
     ]) {
-      body = {'code': 0, 'data': data};
+      wire.body = {'code': 0, 'data': data};
       await expectLater(
         DownloadHttp.getVideoUrl(entry: downloadEntry()),
         throwsA(isA<FormatException>()),
