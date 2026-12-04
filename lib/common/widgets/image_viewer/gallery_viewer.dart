@@ -423,13 +423,11 @@ class _GalleryViewerState extends State<GalleryViewer>
 
   Widget _itemBuilder(BuildContext context, int index) {
     final item = widget.sources[index];
-    final tag = '${item.url}${widget.tag}';
     final Widget child;
     switch (item.sourceType) {
       case SourceType.fileImage:
         child = ContentViewer(
           key: _key,
-          heroTag: tag,
           image: LocalImageProvider(File(item.url)),
           minScale: widget.minScale,
           maxScale: widget.maxScale,
@@ -442,9 +440,9 @@ class _GalleryViewerState extends State<GalleryViewer>
           onChangePage: _onChangePage,
         );
       case SourceType.networkImage:
+        final isLongPic = item.isLongPic;
         child = ContentViewer(
           key: _key,
-          heroTag: item.isLongPic ? null : tag,
           image: CachedImageProvider(_getActualUrl(item.url)),
           minScale: widget.minScale,
           maxScale: widget.maxScale,
@@ -478,6 +476,7 @@ class _GalleryViewerState extends State<GalleryViewer>
           onDragUpdate: _onDragUpdate,
           onDragEnd: _onDragEnd,
         );
+        if (isLongPic) return _imageActivity(index, child);
       case SourceType.livePhoto:
         child = Obx(
           key: _key,
@@ -504,9 +503,12 @@ class _GalleryViewerState extends State<GalleryViewer>
               : const SizedBox.shrink(),
         );
     }
-    return item.sourceType == SourceType.livePhoto
-        ? Hero(tag: tag, child: child)
-        : _imageActivity(index, child);
+    return Hero(
+      tag: '${item.url}${widget.tag}',
+      child: item.sourceType == SourceType.livePhoto
+          ? child
+          : _imageActivity(index, child),
+    );
   }
 
   Widget _imageActivity(int index, Widget child) => Obx(

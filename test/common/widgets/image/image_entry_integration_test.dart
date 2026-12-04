@@ -4,21 +4,19 @@ import 'dart:ui' as ui;
 
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
-import 'package:pili_aurora_next/common/media/image_preview_source.dart';
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/content_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
+import 'package:pili_aurora_next/common/widgets/image_grid/image_grid_view.dart';
 import 'package:pili_aurora_next/pages/article/widgets/html_render.dart';
-import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
 import '../../../support/memory_box.dart';
 
-class _Cache implements BaseCacheManager {
+class _Cache implements DefaultCacheManager {
   _Cache(this.file);
   final File file;
   int loads = 0;
@@ -39,12 +37,7 @@ class _Cache implements BaseCacheManager {
 
 Future<void> _png(File file) async {
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder)
-    ..drawColor(const Color(0xff123456), BlendMode.src)
-    ..drawRect(
-      const Rect.fromLTWH(0, 0, 400, 400),
-      ui.Paint()..color = const Color(0xffdd3300),
-    );
+  ui.Canvas(recorder).drawColor(const Color(0xff123456), BlendMode.src);
   final picture = recorder.endRecording();
   final image = picture.toImageSync(1600, 400);
   picture.dispose();
@@ -53,10 +46,13 @@ Future<void> _png(File file) async {
   await file.writeAsBytes(bytes!.buffer.asUint8List());
 }
 
-Future<RawImage> _loaded(WidgetTester tester) async {
-  final finder = find.byWidgetPredicate(
+Future<RawImage> _loaded(WidgetTester tester, {Finder? within}) async {
+  final image = find.byWidgetPredicate(
     (widget) => widget is RawImage && widget.image != null,
   );
+  final finder = within == null
+      ? image
+      : find.descendant(of: within, matching: image);
   for (var attempt = 0; attempt < 100; attempt++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 5)),
@@ -80,7 +76,10 @@ void main() {
   late Directory directory;
   late File file;
   setUpAll(() {
-    GStorage.setting = MemoryBox<dynamic>({SettingBoxKey.defaultPicQa: 80});
+    GStorage.setting = MemoryBox<dynamic>({
+      SettingBoxKey.defaultPicQa: 80,
+      SettingBoxKey.previewQuality: 80,
+    });
     GStorage.localCache = MemoryBox<dynamic>();
   });
   setUp(() async {
@@ -95,67 +94,89 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  testWidgets('return from a wide photo starts with the whole preview', (
-    tester,
-  ) async {
-    final scene = GlobalKey();
-    final provider = LocalImageProvider(file);
-    Future<int> leftEdgePixel() async {
-      final boundary =
-          scene.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final image = boundary.toImageSync();
-      try {
-        final bytes = (await image.toByteData())!;
-        return bytes.getUint32((300 * image.width + 50) * 4);
-      } finally {
-        image.dispose();
-      }
-    }
+  testWidgets(
+    'grid photo expands from its thumbnail and returns at thumbnail size',
+    (
+      tester,
+    ) async {
+      final cache = DefaultCacheManager.instance;
+      DefaultCacheManager.instance = _Cache(file);
+      addTearDown(() => DefaultCacheManager.instance = cache);
 
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: scene,
-        child: MaterialApp(
+      await tester.pumpWidget(
+        MaterialApp(
           navigatorKey: Get.key,
           theme: ThemeData(platform: TargetPlatform.android),
           home: Align(
             alignment: Alignment.topLeft,
-            child: GestureDetector(
-              onTap: () => PageUtils.imageView(
-                imgList: [
-                  SourceModel(url: file.path, sourceType: SourceType.fileImage),
+            child: SizedBox(
+              width: 200,
+              child: ImageGridView(
+                fullScreen: true,
+                picArr: [
+                  ImageModel(
+                    width: 1600,
+                    height: 400,
+                    url: 'https://example.test/gallery.png',
+                  ),
                 ],
-              ),
-              child: Hero(
-                tag: file.path,
-                child: Image(
-                  image: provider,
-                  width: 100,
-                  height: 100,
-                  fit: BoxFit.cover,
-                ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    await _loaded(tester);
-    await tester.tapAt(const Offset(50, 50));
-    await tester.pumpAndSettle();
-    await _loaded(tester);
-    final previewPixel = await tester.runAsync(leftEdgePixel);
-    expect(previewPixel, 0xdd3300ff);
+      );
+      await _loaded(tester);
+      await tester.pumpAndSettle();
+      final thumbnail = find.byType(NetworkImgLayer);
+      final preview = find.byType(ContentImage);
+      final thumbnailRect = tester.getRect(thumbnail);
+      final viewport =
+          Offset.zero &
+          (tester.view.physicalSize / tester.view.devicePixelRatio);
 
-    Get.key.currentState!.pop();
-    await tester.pump();
-    await tester.pump();
-    expect(await tester.runAsync(leftEdgePixel), previewPixel);
-    await tester.pumpAndSettle();
-    expect(find.byType(ContentImage), findsNothing);
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      await tester.tapAt(thumbnailRect.center);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getRect(preview), thumbnailRect);
+
+      const halfTransition = Duration(milliseconds: 150);
+      await tester.pump(halfTransition);
+      final opening = tester.getRect(preview);
+      expect(
+        opening.width,
+        inExclusiveRange(thumbnailRect.width, viewport.width),
+      );
+      expect(
+        opening.height,
+        inExclusiveRange(thumbnailRect.height, viewport.height),
+      );
+      await tester.pump(halfTransition);
+      await tester.pump();
+      expect(tester.getRect(preview), viewport);
+      await _loaded(tester, within: preview);
+
+      Get.key.currentState!.pop();
+      await tester.pump();
+      await tester.pump();
+      final returning = tester.getRect(thumbnail);
+      expect(returning.size, thumbnailRect.size);
+      expect(returning.center, viewport.center);
+
+      await tester.pump(halfTransition);
+      final midReturn = tester.getRect(thumbnail);
+      expect(midReturn.size, thumbnailRect.size);
+      expect(
+        midReturn.center.dy,
+        inExclusiveRange(thumbnailRect.center.dy, viewport.center.dy),
+      );
+
+      await tester.pumpAndSettle();
+      expect(tester.getRect(thumbnail), thumbnailRect);
+      expect(preview, findsNothing);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('unknown wide network cover samples enough pixels for cover', (
     tester,

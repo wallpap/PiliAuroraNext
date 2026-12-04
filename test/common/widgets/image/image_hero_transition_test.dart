@@ -4,7 +4,7 @@ import 'package:pili_aurora_next/common/widgets/image_viewer/hero.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/hero_dialog_route.dart';
 
 void main() {
-  testWidgets('image return flight shrinks from the preview to the thumbnail', (
+  testWidgets('image return flight moves at the thumbnail size', (
     tester,
   ) async {
     const tag = 'image';
@@ -57,12 +57,22 @@ void main() {
     await tester.pump();
     await tester.pump();
     final flight = find.byKey(thumbnail);
-    expect(tester.getRect(flight), previewRect);
+    expect(
+      tester.getRect(flight),
+      Rect.fromCenter(
+        center: previewRect.center,
+        width: thumbnailSize.width,
+        height: thumbnailSize.height,
+      ),
+    );
 
     await tester.pump(const Duration(milliseconds: 150));
     final midFlight = tester.getRect(flight);
-    expect(midFlight.width, inExclusiveRange(80, 480));
-    expect(midFlight.height, inExclusiveRange(60, 360));
+    expect(midFlight.size, thumbnailSize);
+    expect(
+      midFlight.center.dy,
+      inExclusiveRange(thumbnailRect.center.dy, previewRect.center.dy),
+    );
 
     await tester.pumpAndSettle();
     expect(tester.getRect(flight), thumbnailRect);

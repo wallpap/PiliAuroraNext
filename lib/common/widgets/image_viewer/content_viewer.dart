@@ -17,7 +17,6 @@ class ContentViewer extends StatefulWidget {
     required this.maxScale,
     required this.doubleTapGestureRecognizer,
     required this.horizontalDragGestureRecognizer,
-    this.heroTag,
     this.sourceSize,
     this.placeholder,
     this.onDragStart,
@@ -28,7 +27,6 @@ class ContentViewer extends StatefulWidget {
   });
 
   final ImageProvider image;
-  final Object? heroTag;
   final Size? sourceSize;
   final Size containerSize;
   final double minScale;
@@ -80,7 +78,6 @@ class _ContentViewerState extends State<ContentViewer> {
                 source.width
           : widget.minScale;
       return Viewer(
-        heroTag: isLongPic ? null : widget.heroTag,
         minScale: minimum,
         maxScale: isLongPic
             ? math.max(widget.maxScale, minimum * 3)
