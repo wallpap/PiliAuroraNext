@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show max;
 
 import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:pili_aurora_next/common/widgets/button/toolbar_icon_button.dart';
@@ -17,13 +16,13 @@ import 'package:pili_aurora_next/features/community/application/comments/comment
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
 import 'package:pili_aurora_next/features/community/presentation/comment_video_tools.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
-import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart' show FilePicModel;
+import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart'
+    show FilePicModel;
 import 'package:pili_aurora_next/pages/common/publish/common_rich_text_pub_page.dart';
 import 'package:pili_aurora_next/pages/emote/view.dart';
 import 'package:pili_aurora_next/pages/video/reply_search_item/view.dart';
 import 'package:pili_aurora_next/core/time/duration_format.dart';
 import 'package:pili_aurora_next/features/account/application/account_scope.dart';
-import 'package:pili_aurora_next/common/widgets/extensions/context_ext.dart';
 import 'package:pili_aurora_next/common/layout/grid.dart';
 import 'package:pili_aurora_next/core/text/latex_to_unicode.dart';
 import 'package:pili_aurora_next/platform/files/path_actions.dart';
@@ -236,13 +235,7 @@ class _ReplyPageState extends CommonRichTextPubPageState<ReplyPage> {
   }
 
   @override
-  Widget buildMorePanel() {
-    double height = context.isTablet ? 300 : 170;
-    final keyboardHeight = controller.keyboardHeight;
-    if (keyboardHeight != 0) {
-      height = max(height, keyboardHeight);
-    }
-
+  Widget buildMorePanel(double height) {
     Widget item({
       required VoidCallback onTap,
       required Icon icon,

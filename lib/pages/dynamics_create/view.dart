@@ -1,5 +1,4 @@
 import 'dart:async' show unawaited;
-import 'dart:math' show max;
 
 import 'package:pili_aurora_next/common/style.dart';
 import 'package:pili_aurora_next/common/widgets/button/icon_button.dart';
@@ -18,7 +17,8 @@ import 'package:pili_aurora_next/features/community/domain/dynamic_draft.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/community/domain/comments/reply_option_type.dart';
 import 'package:pili_aurora_next/features/community/presentation/comments/reply_option_icon.dart';
-import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart' show PicModel;
+import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart'
+    show PicModel;
 import 'package:pili_aurora_next/features/community/domain/vote.dart';
 import 'package:pili_aurora_next/features/community/domain/reserve.dart';
 import 'package:pili_aurora_next/features/community/domain/dyn_topic_top/topic_item.dart';
@@ -31,7 +31,6 @@ import 'package:pili_aurora_next/pages/emote/view.dart';
 import 'package:pili_aurora_next/features/account/application/account_scope.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/core/time/date_format.dart';
-import 'package:pili_aurora_next/common/widgets/extensions/context_ext.dart';
 import 'package:pili_aurora_next/common/layout/grid.dart';
 import 'package:pili_aurora_next/services/feedback/feed_back.dart';
 import 'package:pili_aurora_next/features/community/presentation/dynamic_visibility_check.dart';
@@ -609,13 +608,7 @@ class _CreateDynPanelState extends CommonRichTextPubPageState<CreateDynPanel> {
   );
 
   @override
-  Widget buildMorePanel() {
-    double height = context.isTablet ? 300 : 170;
-    final keyboardHeight = controller.keyboardHeight;
-    if (keyboardHeight != 0) {
-      height = max(height, keyboardHeight);
-    }
-
+  Widget buildMorePanel(double height) {
     Widget item({
       required VoidCallback onTap,
       required Icon icon,

@@ -64,21 +64,6 @@
       "reason": "保留定制弹幕模型、绘制器、字体与独立 UI 类型。"
     },
     {
-      "name": "chat_bottom_container",
-      "version": "0.5.2+piliauroranext.1",
-      "upstream_version": "0.5.2",
-      "path": "third_party/chat_bottom_container",
-      "source": {
-        "url": "https://github.com/bggRGjQaUbCoE/flutter_chat_packages.git",
-        "commit": "d2f7b8df63126d9f347c1320de10db15deab06db",
-        "path": "packages/chat_bottom_container"
-      },
-      "licenses": [
-        "LICENSE"
-      ],
-      "reason": "保留独立 UI 类型、uiScale 与 AGP 9 配置。"
-    },
-    {
       "name": "extended_nested_scroll_view",
       "version": "6.2.1+piliauroranext.1",
       "upstream_version": "6.2.1",

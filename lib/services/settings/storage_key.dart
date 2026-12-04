@@ -276,6 +276,8 @@ abstract final class LocalCacheKey {
       recentEmotes = 'recentEmotes',
       blackMidsByAccount = 'blackMidsByAccount',
       danmakuFilterRules = 'danmakuFilterRules',
+      publishKeyboardPortrait = 'publishKeyboardPortrait',
+      publishKeyboardLandscape = 'publishKeyboardLandscape',
       mixinKey = 'mixinKey',
       timeStamp = 'timeStamp',
       buvid = 'buvid';

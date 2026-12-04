@@ -38,7 +38,6 @@ dependencies:
   cached_network_image_ce: 4.6.4+piliauroranext.3
   canvas_danmaku: 0.2.6+piliauroranext.1
   characters: 1.4.1
-  chat_bottom_container: 0.5.2+piliauroranext.1
   collection: 1.19.1
   connectivity_plus: 7.3.1
   cookie_jar: 4.0.9
@@ -114,8 +113,6 @@ dependency_overrides:
     path: third_party/cached_network_image_ce
   canvas_danmaku:
     path: third_party/canvas_danmaku
-  chat_bottom_container:
-    path: third_party/chat_bottom_container
   extended_nested_scroll_view:
     path: third_party/extended_nested_scroll_view
   flutter_html:

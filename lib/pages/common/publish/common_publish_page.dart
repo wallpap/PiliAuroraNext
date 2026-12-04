@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show max;
 
 import 'package:pili_aurora_next/features/community/presentation/publish_panel_type.dart';
 import 'package:pili_aurora_next/common/widgets/extensions/context_ext.dart';
-import 'package:pili_aurora_next/services/settings/display_preferences.dart';
-import 'package:chat_bottom_container/chat_bottom_container.dart';
+import 'package:pili_aurora_next/pages/common/publish/publish_bottom_panel.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract class CommonPublishPage<T> extends StatefulWidget {
@@ -26,11 +24,10 @@ abstract class CommonPublishPage<T> extends StatefulWidget {
 abstract class CommonPublishPageState<T extends CommonPublishPage>
     extends State<T>
     with WidgetsBindingObserver {
-  late bool _paused = false;
+  bool _paused = false;
+  int _panelChange = 0;
+  Timer? _focusTimer;
   late final FocusNode focusNode;
-  late final controller = ChatBottomPanelContainerController<PanelType>(
-    uiScale: DisplayPreferences.uiScale,
-  );
   TextEditingController get editController;
 
   final panelType = ValueNotifier(PanelType.none);
@@ -73,13 +70,20 @@ abstract class CommonPublishPageState<T extends CommonPublishPage>
   }
 
   void _onFocusChanged() {
-    if (focusNode.hasFocus && readOnly.value) {
-      updatePanelType(.keyboard);
+    if (focusNode.hasFocus) {
+      if (readOnly.value) {
+        updatePanelType(.keyboard);
+      } else {
+        panelType.value = .keyboard;
+      }
+    } else if (panelType.value == .keyboard) {
+      panelType.value = .none;
     }
   }
 
   @override
   void dispose() {
+    _focusTimer?.cancel();
     focusNode.removeListener(_onFocusChanged);
     if (!hasPub) {
       onSave();
@@ -95,14 +99,11 @@ abstract class CommonPublishPageState<T extends CommonPublishPage>
     super.dispose();
   }
 
-  void _safeRequestFocus() {
-    if (mounted) {
-      focusNode.requestFocus();
-    }
-  }
-
   void _requestFocus({Duration duration = const Duration(microseconds: 200)}) {
-    Timer(duration, _safeRequestFocus);
+    _focusTimer?.cancel();
+    _focusTimer = Timer(duration, () {
+      if (mounted && !_paused) focusNode.requestFocus();
+    });
   }
 
   @override
@@ -113,17 +114,19 @@ abstract class CommonPublishPageState<T extends CommonPublishPage>
         final panelType = this.panelType.value;
         if (panelType == .keyboard || panelType == .none) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _paused) return;
+            if (this.panelType.value case .emoji || .more) return;
             if (focusNode.hasFocus) {
               focusNode.unfocus();
-              _requestFocus();
-            } else {
-              _requestFocus();
             }
+            _requestFocus();
           });
         }
       }
     } else if (state == .paused) {
       _paused = true;
+      _panelChange++;
+      _focusTimer?.cancel();
       if (focusNode.hasFocus) {
         focusNode.unfocus();
       }
@@ -131,108 +134,52 @@ abstract class CommonPublishPageState<T extends CommonPublishPage>
   }
 
   void updatePanelType(PanelType type) {
-    final isSwitchToKeyboard = PanelType.keyboard == type;
-    bool isUpdated = false;
-    switch (type) {
-      case PanelType.keyboard:
-        updateInputView(isReadOnly: false);
-        break;
-      case PanelType.emoji || PanelType.more:
-        isUpdated = updateInputView(isReadOnly: true);
-        break;
-      default:
-        break;
-    }
-
-    void updatePanelTypeFunc() {
-      controller.updatePanelType(
-        isSwitchToKeyboard
-            ? ChatBottomPanelType.keyboard
-            : ChatBottomPanelType.other,
-        data: type,
-        forceHandleFocus: isSwitchToKeyboard
-            ? ChatBottomHandleFocus.requestFocus
-            : ChatBottomHandleFocus.unfocus,
-      );
-    }
-
-    if (isUpdated) {
-      // Waiting for the input view to update.
-      WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
-        if (mounted) updatePanelTypeFunc();
+    _focusTimer?.cancel();
+    final change = ++_panelChange;
+    final wasReadOnly = readOnly.value;
+    final isCustom = type == .emoji || type == .more;
+    readOnly.value = isCustom;
+    panelType.value = type;
+    if (type != .keyboard) {
+      focusNode.unfocus();
+    } else if (wasReadOnly) {
+      // Wait for the input to become editable before requesting its keyboard.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_paused && change == _panelChange) {
+          focusNode.requestFocus();
+        }
       });
     } else {
-      updatePanelTypeFunc();
+      focusNode.requestFocus();
     }
   }
 
   Future<void> hidePanel([_]) async {
+    final change = ++_panelChange;
     if (focusNode.hasFocus) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (!mounted) return;
-      focusNode.unfocus();
     }
-    updateInputView(isReadOnly: false);
-    if (ChatBottomPanelType.none == controller.currentPanelType) return;
-    controller.updatePanelType(ChatBottomPanelType.none);
+    if (mounted && change == _panelChange) updatePanelType(.none);
   }
 
-  bool updateInputView({
-    required bool isReadOnly,
-  }) {
-    if (readOnly.value != isReadOnly) {
-      readOnly.value = isReadOnly;
-      return true;
-    }
-    return false;
-  }
+  Widget buildEmojiPickerPanel(double height) =>
+      SizedBox(height: height, child: customPanel);
 
-  Widget buildEmojiPickerPanel() {
-    double height = context.isTablet ? 300 : 170;
-    final keyboardHeight = controller.keyboardHeight;
-    if (keyboardHeight != 0) {
-      height = max(height, keyboardHeight);
-    }
-    return SizedBox(
-      height: height,
-      child: customPanel,
-    );
-  }
+  Widget buildMorePanel(double height) => throw UnimplementedError();
 
-  Widget buildMorePanel() => throw UnimplementedError();
-
-  Widget buildPanelContainer([Color? panelBgColor]) {
-    return ChatBottomPanelContainer<PanelType>(
-      controller: controller,
-      inputFocusNode: focusNode,
-      otherPanelWidget: (type) {
-        if (type == null) return const SizedBox.shrink();
-        switch (type) {
-          case PanelType.emoji:
-            return buildEmojiPickerPanel();
-          case PanelType.more:
-            return buildMorePanel();
-          default:
-            return const SizedBox.shrink();
-        }
-      },
-      onPanelTypeChange: (panelType, data) {
-        switch (panelType) {
-          case ChatBottomPanelType.none:
-            this.panelType.value = PanelType.none;
-            break;
-          case ChatBottomPanelType.keyboard:
-            this.panelType.value = PanelType.keyboard;
-            break;
-          case ChatBottomPanelType.other:
-            if (data == null) return;
-            this.panelType.value = data;
-            break;
-        }
-      },
-      panelBgColor: panelBgColor ?? theme.colorScheme.surface,
-    );
-  }
+  Widget buildPanelContainer([Color? panelBgColor]) => PublishBottomPanel(
+    panelType: panelType,
+    inputFocus: focusNode,
+    minimumPanelHeight: context.isTablet ? 300 : 170,
+    color: panelBgColor ?? theme.colorScheme.surface,
+    buildPanel: (type, height) => switch (type) {
+      .emoji => buildEmojiPickerPanel(height),
+      .more => buildMorePanel(height),
+      _ => const SizedBox.shrink(),
+    },
+    onKeyboardVisibilityChanged: (visible) =>
+        panelType.value = visible ? .keyboard : .none,
+  );
 
   void onSubmitted(String value) {
     if (enablePublish.value) {
