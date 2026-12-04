@@ -23,6 +23,7 @@ import 'package:pili_aurora_next/common/widgets/gesture/image_horizontal_drag_ge
 import 'package:pili_aurora_next/common/layout/num_ext.dart';
 import 'package:pili_aurora_next/core/async/rate_limiter.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/content_demand.dart';
+import 'package:pili_aurora_next/common/widgets/image_viewer/hero.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart' show FrictionSimulation;
@@ -49,6 +50,7 @@ class Viewer extends StatefulWidget {
     required this.horizontalDragGestureRecognizer,
     required this.onChangePage,
     required this.child,
+    this.heroTag,
     this.onViewportChanged,
   });
 
@@ -58,6 +60,7 @@ class Viewer extends StatefulWidget {
   final Size containerSize;
   final Size childSize;
   final Widget child;
+  final Object? heroTag;
   final ValueChanged<ContentViewport>? onViewportChanged;
 
   final ValueChanged<ScaleStartDetails>? onDragStart;
@@ -488,6 +491,19 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     _scheduleViewport();
+    Widget child = widget.child;
+    if (widget.heroTag case final tag?) {
+      // The Hero follows the painted photo inside the gesture viewport.
+      child = Center(
+        child: SizedBox.fromSize(
+          size: _imageSize.isEmpty ? widget.containerSize : _imageSize,
+          child: HeroMode(
+            enabled: _scale == widget.minScale,
+            child: previewImageHero(tag: tag, child: child),
+          ),
+        ),
+      );
+    }
     return Listener(
       behavior: .opaque,
       onPointerDown: _onPointerDown,
@@ -496,7 +512,7 @@ class _ViewerState extends State<Viewer> with SingleTickerProviderStateMixin {
       child: ClipRect(
         child: Transform(
           transform: _matrix,
-          child: widget.child,
+          child: child,
         ),
       ),
     );

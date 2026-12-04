@@ -4,11 +4,15 @@ import 'dart:ui' as ui;
 
 import 'package:cached_network_image_ce/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
+import 'package:pili_aurora_next/common/media/image_preview_source.dart';
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/content_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/network_img_layer.dart';
 import 'package:pili_aurora_next/pages/article/widgets/html_render.dart';
+import 'package:pili_aurora_next/router/page_utils.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
@@ -35,7 +39,12 @@ class _Cache implements BaseCacheManager {
 
 Future<void> _png(File file) async {
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawColor(const Color(0xff123456), BlendMode.src);
+  ui.Canvas(recorder)
+    ..drawColor(const Color(0xff123456), BlendMode.src)
+    ..drawRect(
+      const Rect.fromLTWH(0, 0, 400, 400),
+      ui.Paint()..color = const Color(0xffdd3300),
+    );
   final picture = recorder.endRecording();
   final image = picture.toImageSync(1600, 400);
   picture.dispose();
@@ -84,6 +93,68 @@ void main() {
       ..clear()
       ..clearLiveImages();
     await directory.delete(recursive: true);
+  });
+
+  testWidgets('return from a wide photo starts with the whole preview', (
+    tester,
+  ) async {
+    final scene = GlobalKey();
+    final provider = LocalImageProvider(file);
+    Future<int> leftEdgePixel() async {
+      final boundary =
+          scene.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final image = boundary.toImageSync();
+      try {
+        final bytes = (await image.toByteData())!;
+        return bytes.getUint32((300 * image.width + 50) * 4);
+      } finally {
+        image.dispose();
+      }
+    }
+
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: scene,
+        child: MaterialApp(
+          navigatorKey: Get.key,
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: GestureDetector(
+              onTap: () => PageUtils.imageView(
+                imgList: [
+                  SourceModel(url: file.path, sourceType: SourceType.fileImage),
+                ],
+              ),
+              child: Hero(
+                tag: file.path,
+                child: Image(
+                  image: provider,
+                  width: 100,
+                  height: 100,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _loaded(tester);
+    await tester.tapAt(const Offset(50, 50));
+    await tester.pumpAndSettle();
+    await _loaded(tester);
+    final previewPixel = await tester.runAsync(leftEdgePixel);
+    expect(previewPixel, 0xdd3300ff);
+
+    Get.key.currentState!.pop();
+    await tester.pump();
+    await tester.pump();
+    expect(await tester.runAsync(leftEdgePixel), previewPixel);
+    await tester.pumpAndSettle();
+    expect(find.byType(ContentImage), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('unknown wide network cover samples enough pixels for cover', (
