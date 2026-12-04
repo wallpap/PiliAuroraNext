@@ -47,13 +47,15 @@ You can install PiliAuroraNext alongside PiliPlus. Each app uses its own identif
 
 | Use | Features |
 | --- | --- |
-| Browse | Recommendations, trending content, rankings, search, videos, series, articles, audio, live streams, and activity feeds |
-| Watch | Video and audio quality, playback speed, subtitles, episodes, history, hardware decoding, and live-stream source selection |
+| Browse | Recommendations, trending content, rankings, search, videos, series, articles, audio, live streams, activity feeds, user profiles, and community spaces |
+| Watch | Video and audio quality, playback speed, subtitles, episodes, resume playback, hardware decoding, super resolution, animated captures, and live-stream source selection |
 | Windows playback windows | Pop out videos and live streams while browsing; move, resize, arrange, pin, and adjust each window's volume |
-| Danmaku | Merge similar comments, enlarge repeated text, adjust track spacing and density-bar colors; follow the display on Windows, or follow the display or select 60/90/120 FPS on Android |
-| Interact | Comments, following, followers, notifications, text and image messages, share cards, live-stream emotes, and sticker management |
+| Danmaku | Block or like danmaku, merge similar text, enlarge repeated text, and adjust track spacing and density-bar colors. Follows the display on Windows. Android can follow the display or use 60/90/120 FPS |
+| Interact and share | Post updates, comment, follow users, view followers and notifications, and send text and image messages. Create video share cards, manage stickers and live-stream emotes, or open shared content by QR code on Android |
 | Organize | Multiple accounts, favorites, history, watch later, series subscriptions, offline downloads, and download audio quality |
-| Filter and back up | Blacklist and collaboration-author filters, commenter levels, SponsorBlock, account and settings import/export, and WebDAV settings backups; DLNA casting and WebView are also supported |
+| Filter content | Blacklist and collaboration author filters, comment filters by username or text, minimum commenter level, and SponsorBlock |
+| Settings and backups | Custom theme colors, account and settings import and export, and WebDAV settings backups |
+| Other playback and web features | DLNA casting, Android picture-in-picture, and an in-app browser |
 
 Availability depends on Bilibili APIs, account permissions, platform, and the media. Performance varies with hardware, drivers, codec, quality, danmaku settings, and the number of windows.
 
@@ -62,7 +64,7 @@ Availability depends on Bilibili APIs, account permissions, platform, and the me
 | Goal | How |
 | --- | --- |
 | Watch while browsing | Open the player's playback-window menu and [pop out a Windows playback window](doc/guides/playback.md#windows-播放窗口) |
-| Seek to a specific time | [Enter a timestamp or undo a large seek](doc/guides/playback.md#输入时间跳转) |
+| Seek to a specific time | [Enter a timestamp](doc/guides/playback.md#输入时间跳转). You have 4 seconds to undo a large seek |
 | Open shared content | [Scan a QR code on Android](doc/guides/content.md#扫码打开分享内容) |
 | Reduce repeated danmaku | [Enable merging](doc/guides/playback.md#弹幕合并与帧率) in playback settings or the player's danmaku panel |
 | Adjust video buffering | [Choose a video cache policy](doc/guides/playback.md#视频缓存) in playback settings |
