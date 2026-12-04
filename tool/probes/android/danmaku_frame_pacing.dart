@@ -90,6 +90,10 @@ class _MediaClock implements PlaybackMediaClock {
     subscription = player.stream.position.listen((_) => sample());
   }
   final Player player;
+  late final _worker = NativeMediaClockWorker(
+    handleAddress: player.handle,
+    libraryPath: player.nativeLibraryPath,
+  );
   final sampling = NativeMediaClockSampling();
   final events = StreamController<PlaybackMediaAnchor?>.broadcast(sync: true);
   late final StreamSubscription<Duration> subscription;
@@ -109,9 +113,7 @@ class _MediaClock implements PlaybackMediaClock {
     final id = entry;
     if (id == null) return;
     sampling.request(
-      () => sampleNativeMediaClockOnWorker(
-        handleAddress: player.handle,
-        libraryPath: player.nativeLibraryPath,
+      () => _worker.sample(
         playlistEntryId: id,
         continuity: 0,
       ),
@@ -125,6 +127,7 @@ class _MediaClock implements PlaybackMediaClock {
   Future<void> close() async {
     await subscription.cancel();
     await sampling.close();
+    await _worker.close();
     await events.close();
   }
 }
