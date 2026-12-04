@@ -219,6 +219,8 @@ CI 统一分析 `lib test tool`，分析配置显式排除生成协议、生成�
 
 工具链和平台构建要求见[构建与测试](build-and-test.md)；运行时调用时序见[运行流程图](runtime-flows.md)。
 
+Android 应用 ID 和 `namespace` 在 [Gradle 应用配置](../../android/app/build.gradle.kts)中维护。修改 `namespace` 时同步 Java 和 Kotlin 包及 [JNI 生成配置](../../tool/jnigen.dart)。Debug、Profile 和独立设备测试包通过应用 ID 后缀与正式版并存。Dart 包名由 [`pubspec.yaml`](../../pubspec.yaml) 定义。
+
 ## 凭证存储与备份
 
 `CredentialCipher` 复用现有 `encrypt` 依赖，以 AES-GCM 和随机 nonce 加密账号 Cookie、Token 与 WebDAV 密码。本机 Hive 和 JSON 备份共用版本化密文格式，普通设置保持原格式。

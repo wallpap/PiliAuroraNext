@@ -2,20 +2,19 @@
 
 ## 开始工作
 
-1. 检查 `git status --short`、`git diff`，保留已有改动；沿调用关系阅读相关代码和测试。
-2. 按现有边界做最小修改。功能入口见[功能领域地图](doc/development/features.md)，路由在 `lib/router/app_pages.dart`。
-3. 使用 `fvm` 调用固定版本 Flutter/Dart，应用构建走 `tool/build.ps1`（默认 Release，自动装配固定引擎）；环境与验证范围见[构建与测试](doc/development/build-and-test.md)，测试位置见 [`test/README.md`](test/README.md)。
-4. 交付时说明改动、实际验证结果和未验证范围。
+1. 查看 `git status --short`、`git diff` 和 `git diff --cached`，保留已有改动。
+2. 从[功能领域地图](doc/development/features.md)或[路由表](lib/router/app_pages.dart)定位入口，沿调用链阅读源码和测试。按现有模块边界做最小修改。
+3. 用 `fvm` 调用固定版本的 Flutter 和 Dart，用 `tool/build.ps1` 构建。按[构建与测试](doc/development/build-and-test.md#静态检查与测试)选择验证命令。
+4. 交付时列出改动、实际验证结果和未验证范围。
 
 ## 按改动查阅
 
-- 消息、私信、未读角标和私信分享：先读[消息模块](lib/services/messaging/README.md)，核对账号 Session、订阅/租约释放和异步结果语义。
-- 状态、分页、账号切换：读[状态管理](doc/development/state-management.md)，核对所有权、迟到响应和释放。
-- 播放会话、原生输出：读[播放状态模型](doc/development/playback-model.md)与[架构](doc/development/architecture.md)，分别检查 Android、Windows 路径。
-- 弹幕合并、帧率：读[功能地图](doc/development/features.md#弹幕合并与调度)；诊断和设备问题读[维护排障](doc/maintenance/troubleshooting.md)。GPU、MediaCodec 和显示行为需目标设备验证。
-- 信息流屏蔽、合作作者检查：读[功能地图](doc/development/features.md#首页与内容发现)。
-- 构建、引擎或默认策略：读[默认构建与策略](doc/development/build-defaults.md)，区分已采用修复、诊断实验和设备待验收项；实验资料按[归档约定](tool/experiments/README.md#实验资料归档)更新索引。
-- 依赖：先核对 `pubspec.yaml`、`pubspec.lock`、`dependency_overrides` 和[第三方依赖说明](third_party/README.md)，同步来源及许可证登记。
-- protobuf/JNI：修改源定义或生成脚本，再按[构建与测试](doc/development/build-and-test.md)中的流程生成产物。
-
-- 文档：按[文档维护约定](doc/README.md#维护文档)保留稳定约束、操作方法和源码入口。迁移进度、盘点、设计草稿与验证报告放在忽略的 `doc/dev/`，临时输出放在 `build/`。版本、默认值和测试清单引用配置或脚本；公开导航只链接 Git 跟踪的资料，移动后检查引用与锚点。
+- 消息、私信、未读角标或私信分享先读[消息模块](lib/services/messaging/README.md)，核对账号 Session、订阅和租约的释放及异步结果。
+- 状态、分页或账号切换先读[状态与异步结果](doc/development/state-management.md)，核对所有权、迟到响应和释放。
+- 播放会话或原生输出先读[播放状态模型](doc/development/playback-model.md)和[播放统一架构](doc/development/architecture.md#播放统一架构)，分别核对 Android、Windows 路径。
+- 弹幕合并或帧率改动先查[弹幕合并与调度](doc/development/features.md#弹幕合并与调度)。设备问题按[维护与排障](doc/maintenance/troubleshooting.md)采集，GPU、MediaCodec 和显示行为在目标设备验证。
+- 信息流屏蔽或合作作者检查先读[首页与内容发现](doc/development/features.md#首页与内容发现)。
+- 构建、引擎或默认策略先查[默认构建与策略](doc/development/build-defaults.md)。处理实验材料时按[实验资料归档](tool/experiments/README.md#实验资料归档)更新索引。
+- 依赖改动先核对 `pubspec.yaml` 中的依赖和 `dependency_overrides`，再检查 `pubspec.lock`，按[第三方依赖说明](third_party/README.md)同步来源及许可证登记。
+- protobuf 或 JNI 改动先更新源定义或生成脚本，再按[协议产物](lib/generated/README.md#生成与检查)或 [JNI 生成流程](doc/development/build-and-test.md#生成-android-jni-bindings)更新产物。
+- 文档改动按[维护文档](doc/README.md#维护文档)核对事实来源、归档位置和链接。

@@ -37,11 +37,11 @@ PiliAuroraNext 是面向 Android 和 Windows x64 的 Bilibili 第三方客户端
 
 使用 Windows 便携版时，先完整解压 ZIP，再启动 `PiliAuroraNext.exe`。
 
-应用的“检查更新”比较正式发布的版本号，通过浏览器下载安装包；预发布版本从 Releases 页面手动下载。
+在应用内选择“检查更新”，发现正式版更新后，点击下载按钮在浏览器中下载安装包。预发布版本可在 Releases 页面手动下载。
 
-Windows 安装版更新时，先退出主窗口和独立播放窗口，再安装到原目录。便携版将 ZIP 完整解压到新目录；账号和设置保存在 Windows 用户数据目录。更新后在“关于”核对版本，任务栏固定项若指向旧目录，可取消后从新版窗口重新固定。
+更新 Windows 安装版前，退出主窗口和独立播放窗口，再安装到原目录。更新便携版时，将 ZIP 完整解压到新目录。账号和设置仍保存在 [Windows 用户数据目录](doc/guides/data-security.md#本机数据)。启动后在“关于”核对版本。任务栏固定项若仍指向旧目录，从新版窗口重新固定。
 
-PiliAuroraNext 使用独立的应用标识和数据目录，可以与 PiliPlus 并存；两者的账号状态、设置、缓存和离线文件各自保存。目前提供 Android 和 Windows x64 发布包。
+PiliAuroraNext 可以与 PiliPlus 并存。两款应用使用各自的应用标识和数据目录，分别保存账号、设置、缓存和离线文件。
 
 ## 可以做什么
 
@@ -59,29 +59,24 @@ PiliAuroraNext 使用独立的应用标识和数据目录，可以与 PiliPlus �
 
 ## 常用设置与操作
 
-| 想要的效果 | 操作与生效时机 |
+| 想要的效果 | 操作指南 |
 | --- | --- |
-| 一边看一边浏览 | Windows 播放器顶部“播放窗口”菜单选择“弹出为独立小窗”；小窗准备好后接管播放与声音，可再打开其他小窗 |
-| 减少重复弹幕 | 在播放设置或播放器弹幕面板开启“弹幕合并”，即时生效；默认关闭，匹配规则见[播放指南](doc/guides/playback.md#弹幕合并与帧率) |
-| 调整视频预读 | “设置 → 播放设置 → 视频缓存策略”选择省内存、均衡或流畅优先，默认均衡，下次加载点播媒体时生效；直播使用独立策略 |
-| 屏蔽不想看的作者 | “设置 → 账号与隐私”中的增强黑名单屏蔽与合作作者检查默认开启；合作作者检查会增加请求和加载时间，可单独关闭 |
-| 按等级过滤评论 | “设置 → 内容与互动 → 内容过滤”选择最低评论用户等级，刷新评论区后生效；默认不屏蔽，缺少资料的评论保留 |
-| 备份或换设备 | 使用[账号与设置备份](doc/guides/data-security.md)；本机凭证与 WebDAV 密码按字段加密，备份无需额外密码，导出文件仍需妥善保存 |
+| 一边看一边浏览 | [在 Windows 弹出独立播放窗口](doc/guides/playback.md#windows-播放窗口) |
+| 减少重复弹幕 | [开启弹幕合并](doc/guides/playback.md#弹幕合并与帧率) |
+| 调整视频预读 | [选择视频缓存策略](doc/guides/playback.md#视频缓存) |
+| 屏蔽不想看的作者 | [设置黑名单和合作作者检查](doc/guides/content.md#黑名单屏蔽) |
+| 按等级过滤评论 | [设置最低评论用户等级](doc/guides/content.md#评论等级过滤) |
+| 备份或换设备 | [导出与恢复账号和设置](doc/guides/data-security.md#导入与导出) |
 
 保存、发送或修改资料时，如果提示“结果待确认”，先刷新对应页面核对结果，再决定是否重试。
 
 ## 使用指南
 
-- [播放与弹幕](doc/guides/playback.md)：独立窗口、音量、缓存、合并与帧率、空降助手。
-- [内容过滤与互动](doc/guides/content.md)：黑名单、评论等级、弹幕点赞、评论菜单与表情包。
-- [账号与设置备份](doc/guides/data-security.md)：导入导出、WebDAV、跨设备恢复与本机数据。
-- [维护与排障](doc/maintenance/troubleshooting.md)：常见故障与诊断记录。
+在[使用指南索引](doc/README.md#使用指南)中查找扫码、分享卡片、评论与表情包、WebDAV 备份和诊断记录等操作。
 
 ## 界面预览
 
 ### Windows
-
-多窗口播放可以弹出视频或直播小窗，并在主窗口继续浏览或者同时看另外的小窗，图中展示了多个小窗并行播放。Windows 弹幕自动跟随屏幕刷新节奏，显示效果可在弹幕设置中调整。
 
 <p align="center">
   <img src="assets/display/windows-multiwindow-showcase.png" alt="Windows 多窗口播放" width="800">
@@ -113,7 +108,7 @@ PiliAuroraNext 使用独立的应用标识和数据目录，可以与 PiliPlus �
 
 ## 开发与贡献
 
-从源码运行或参与开发，请从[构建与测试](doc/development/build-and-test.md)开始；模块入口见[功能地图](doc/development/features.md)。完整导航见[项目文档](doc/README.md)。
+从源码构建先查[构建与测试](doc/development/build-and-test.md#环境)。修改功能时，用[功能领域地图](doc/development/features.md)定位代码和测试。按开发任务查阅其余资料，见[开发文档索引](doc/README.md#开发)。
 
 ## 赞助支持
 

@@ -1,62 +1,55 @@
 # 构建与测试
 
-从仓库根目录运行本页命令。首次开发按环境、依赖、构建的顺序准备；修改已有功能时直接查[静态检查与测试](#静态检查与测试)。任务导航见[文档索引](../README.md#开发)。
-
-当前应用名为 `PiliAuroraNext`，Dart 包名为 `pili_aurora_next`，Android 应用 ID 为 `com.wallpap.piliauroranext`；构建参数和工具环境变量使用 `PILIAURORANEXT_` 前缀。本地定制依赖从 `+piliauroranext.1` 建立迁移基线，维护规则见[第三方依赖](../../third_party/README.md#版本与来源)。
-
-Android 的 `namespace`、`applicationId`、Java/Kotlin 包声明与源码目录统一为 `com.wallpap.piliauroranext`，JNI 生成配置与绑定同步维护；Debug、Profile 和独立测试包分别追加 `.debug`、`.profile`、`.dev`。
-
-既有备份的凭证格式，以及固定预编译引擎的诊断通道和补丁材料保留兼容标识。变更它们时须验证旧备份或重建对应二进制，避免仅替换字符串破坏兼容性。
+从仓库根目录运行本页命令。首次构建先按目标平台准备[环境](#环境)，再[安装依赖](#安装依赖)并运行[构建命令](#构建)。已有工作区可直接查[静态检查与测试](#静态检查与测试)。
 
 ## 环境
 
-| 工具 | 固定版本与配置 |
+| 目标 | 需要准备 |
 | --- | --- |
-| Flutter / Dart | 根目录 `.fvmrc` 与 `pubspec.yaml` |
-| Gradle | `android/gradle/wrapper/gradle-wrapper.properties` |
-| Android Gradle Plugin / Kotlin | `android/settings.gradle.kts` |
-| JDK | `android/gradle/gradle-daemon-jvm.properties` 与 `android/build.gradle.kts` |
-| Android SDK | `android/app/build.gradle.kts`，Flutter 默认值来自固定 SDK |
+| 两端通用 | 完整 Git 工作区。PATH 中应有 `pwsh`、`dart`、`fvm` 和 `python`。Flutter 版本由 [`.fvmrc`](../../.fvmrc) 固定，Dart 约束见 [`pubspec.yaml`](../../pubspec.yaml)。Python 工具环境见[工具入口](../../tool/README.md#python-工具环境)。 |
+| Windows x64 | Visual Studio 的“使用 C++ 的桌面开发”工作负载。 |
+| Android | 按 [Gradle JDK 配置](../../android/gradle/gradle-daemon-jvm.properties)安装 JDK，并让 `JAVA_HOME` 和 Android Studio 的 Gradle JDK 使用该版本。按 [Android 应用配置](../../android/app/build.gradle.kts)安装 SDK 平台，按 [APK 装配脚本](../../tool/engine/frame_plan/build_apk.py)准备 Release 所需的 Build Tools。 |
 
-Android Studio 的 Gradle JDK 与 `JAVA_HOME` 使用项目要求的 JDK。构建工具链版本与设备的 `minSdk`、`targetSdk` 分别配置。
+Android 的 Gradle 版本见 [Wrapper 配置](../../android/gradle/wrapper/gradle-wrapper.properties)，Android Gradle Plugin 和 Kotlin 版本见 [Gradle 设置](../../android/settings.gradle.kts)。应用配置中的 `minSdk`、`targetSdk` 决定设备兼容和平台行为。
 
-Windows 构建需要安装 Visual Studio，并启用“使用 C++ 的桌面开发”工作负载。Windows 开发建议使用 PowerShell 7。
-
-Windows 构建同时从仓库内固定的 [libwebp decoder 源码](../../third_party/libwebp/UPSTREAM.md)编译 `piliauroranext_image_worker.exe`，无需额外下载或动态库。Release 目录包含该 worker 与 `licenses/libwebp/` 的来源和许可，打包时随运行清单分发。区域后端夹具、独立原生构建和 Flutter 回归命令见[图片测试契约](../../test/common/widgets/image/CONTRACTS.md#区域后端和设备验收)。
-
-Windows 各构建模式使用官网推荐的 shinchiro 标准预编译包，无需安装 MSYS2。本地与 GitHub Windows CI 按固定 URL 获取并校验 SHA-256；版本、来源及更新流程见 [mpv 说明](../../third_party/media_kit_libs_windows_video/UPSTREAM.md)。
-
-Windows x64 另使用 [cnativeapi 预编译包](../../third_party/nativeapi/README.md)，内部 nativeapi 已静态链接。普通应用构建跳过这两个库的源码编译；更新源码后按该说明重建。WebView NuGet 依赖按固定版本保存在 `build/windows/x64/packages/`，Windows CI 缓存该目录及 Flutter/Pub 缓存。
+Windows 构建下载并校验 [mpv 预编译包](../../third_party/media_kit_libs_windows_video/UPSTREAM.md)，链接 [cnativeapi 预编译包](../../third_party/nativeapi/README.md)，并编译仓库中的 [libwebp 源码](../../third_party/libwebp/UPSTREAM.md)。生成的 `piliauroranext_image_worker.exe` 和 `licenses/libwebp/` 随 Release 分发。区域解码夹具和回归见[图片测试契约](../../test/common/widgets/image/CONTRACTS.md#区域后端和设备验收)。
 
 ## 安装依赖
 
+先用 FVM 安装仓库指定的 Flutter SDK。
+
 ```powershell
 fvm install
-fvm flutter pub get
+```
+
+如果要单独运行分析、测试或生成工具，先按锁文件解析应用依赖。直接构建时，下一节的脚本会执行这一步。
+
+```powershell
+fvm flutter pub get --enforce-lockfile
 ```
 
 ## 构建
 
-仓库入口默认构建 Release，自动准备依赖、应用框架补丁并装配已校验的预编译引擎。本地与发布 CI 使用同一套引擎和呈现策略，采用项及设备验收边界见[默认构建与策略](build-defaults.md)。
+`tool/build.ps1` 默认构建 Release，准备锁定依赖、应用框架补丁并装配已校验的预编译引擎。选一条命令运行。构建 Android Release 前先完成[签名配置](#android-签名配置)，并通过 `-AndroidSdk`、`ANDROID_HOME`、`ANDROID_SDK_ROOT` 或 `android/local.properties` 提供 SDK 路径，脚本按此顺序查找。
 
 ```powershell
 pwsh -NoProfile -File tool/build.ps1 -Platform windows
 pwsh -NoProfile -File tool/build.ps1 -Platform android
 ```
 
-Windows 输出到 `build/windows/x64/runner/Release/`。Android 默认在 `build/release-apks/` 生成三个分 ABI APK，各自携带对应引擎身份；用 `-Abi arm64-v8a`、`armeabi-v7a` 或 `x86_64` 只构建一个架构。Android SDK 从 `-AndroidSdk`、`ANDROID_HOME`、`ANDROID_SDK_ROOT` 或 `android/local.properties` 依次定位，构建工具版本为 `37.0.0`，Release 签名配置见 `android/key.properties`。
+Windows 在 `build/windows/x64/runner/Release/` 生成 `PiliAuroraNext.exe`，从该目录启动即可。Android 在 `build/release-apks/` 生成三个按 ABI 区分的 APK。只需要其中一个时，用 `-Abi` 指定 `arm64-v8a`、`armeabi-v7a` 或 `x86_64`，安装与设备架构匹配的 APK。引擎和产物约束见[默认构建与策略](build-defaults.md)。
 
-`-Verbose` 显示依赖与补丁详情。依赖和补丁已准备时可传 `-SkipPubGet`、`-SkipPatch`；依赖来源检查仍执行。构建自动生成呈现配置并核对引擎模式、架构、固定提交、补丁、二进制摘要及原生回归状态，校验失败则终止。
+`-Verbose` 显示依赖与补丁详情。工作区已按锁文件准备依赖时可传 `-SkipPubGet`。当前 SDK 已应用目标平台的补丁时可传 `-SkipPatch`。构建仍会执行依赖来源检查，并按[构建契约](build-defaults.md#构建契约)核对引擎身份。
 
 本地与 CI 共用 `lib/scripts/build.ps1` 生成版本元数据：版本名取自 `pubspec.yaml`，构建号取自 `git rev-list --count HEAD`，每次新增提交后自动增长。Windows 和 Android 统一使用 `版本名+构建号`，提交哈希单独记录在元数据中。入口将同一版本、提交和时间传入 Flutter 与应用，保持程序属性、关于页和更新检查一致。本地通过构建参数传递，不改写 `pubspec.yaml`；发布元数据通过 `-DartDefine` 传入时优先使用调用方的值。构建需要完整 Git 历史，浅克隆先运行 `git fetch --unshallow`；CI 已配置 `fetch-depth: 0`。
 
-需要断点或热重载时显式传 `-Mode debug`，使用 FVM SDK 的 Debug 引擎；引擎相关的画面、资源与性能验收使用默认 Release。Profile 引擎维护及原生重建见[引擎工具](../../tool/engine/README.md)，日常构建无需指定引擎路径。
+调试构建可传 `-Mode debug`，使用 FVM SDK 的 Debug 引擎。Windows Debug 产物在 `build/windows/x64/runner/Debug/`，Android Debug 产物在 `build/app/outputs/flutter-apk/`。画面、资源与性能验收使用默认 Release。Profile 引擎的构建和装配见[引擎工具](../../tool/engine/README.md)。
 
 独立包名的 Android 测试包使用 `tool/build-android-test.ps1`，同样自动装配 arm64 Release 引擎，可与正式应用并存。输入、输出和参数见[工具入口](../../tool/README.md#平台构建)。
 
 ### Android 签名配置
 
-本地已保留签名工具时，可在仓库根目录运行：
+Android Release 读取 `android/key.properties` 中的 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。新工作区可从本地备份恢复该文件及其引用的密钥，也可按 [Gradle 签名配置](../../android/app/build.gradle.kts)填写。若保留了本地签名工具，可在仓库根目录运行以下命令。
 
 ```powershell
 pwsh -NoProfile -File tool/setup-android-signing.ps1
@@ -64,7 +57,7 @@ pwsh -NoProfile -File tool/setup-android-signing.ps1
 
 脚本交互读取密码，默认使用 `android/app/piliauroranext-release.jks`，并写入 `android/key.properties`。已有密钥会复用，alias 默认沿用本地配置；新建密钥使用 `piliauroranext` alias 和 PiliAuroraNext 证书名称。可通过 `-KeyFile`、`-KeyAlias` 指定其他密钥和 alias。
 
-签名脚本、密钥及 `key.properties` 仅在本地保留，由 Git 忽略，需另行安全备份；新克隆的工作区需从本地备份恢复这些文件，或自行配置 `key.properties` 及其引用的密钥。
+签名脚本、密钥及 `key.properties` 由 Git 忽略，需另行安全备份。
 
 显式传入 `-ConfigureGitHub` 才会上传签名 Secrets，默认从 `origin` 确定仓库，也可通过 `-GitHubRepo wallpap/PiliAuroraNext` 指定目标。此操作需要已登录的 GitHub CLI。
 
@@ -77,10 +70,12 @@ pwsh -NoProfile -File tool/setup-android-signing.ps1
 - Android：`build/release-apks/PiliAuroraNext-android-<ABI>-release.apk`。每个 APK 旁都有引擎身份 JSON 和构建日志。只构建一个架构时，脚本还会将签名后的 APK 和身份 JSON 复制到 `build/app/outputs/flutter-apk/`，APK 名为 `app-release.apk`。
 - Windows：程序位于 `build/windows/x64/runner/Release/`。打包前会读取 `build/windows-engine-config.json`，核对编译时使用的引擎配置。
 
-迁移后从 `1.0.0` 建立独立版本序列，版本记录维护在[更新日志](../../CHANGELOG.md)。发布前同步 `pubspec.yaml` 与更新日志，将发布提交推送至远端，并创建指向同一提交的版本 tag。以首版为例，在签名 Secrets 已配置后运行以下命令，工作流从固定 tag 构建 Android 与 Windows，保留默认测试并上传正式 Release 附件：
+发布前同步 [`pubspec.yaml`](../../pubspec.yaml) 与[更新日志](../../CHANGELOG.md)，确认远端的版本 tag 指向发布提交。签名 Secrets 配置完成后，用该 tag 触发工作流。以下命令构建 Android 和 Windows，运行默认测试并发布正式版。
 
 ```powershell
-gh workflow run build.yml --repo wallpap/PiliAuroraNext --ref 1.0.0 -f tag=1.0.0 -f build_android=true -f build_win_x64=true -f skip_ci_tests=false -f draft_release=false -f prerelease=false
+$releaseTag = Read-Host '输入已推送到远端的发布 tag'
+if (-not $releaseTag) { throw '发布 tag 不能为空。' }
+gh workflow run build.yml --repo wallpap/PiliAuroraNext --ref $releaseTag -f "tag=$releaseTag" -f build_android=true -f build_win_x64=true -f skip_ci_tests=false -f draft_release=false -f prerelease=false
 ```
 
 手动运行 `.github/workflows/build.yml` 时，按需要设置以下参数：
@@ -119,7 +114,7 @@ fvm flutter test --no-pub test/utils/app_release_test.dart
 
 提交时记录实际执行的命令和结果。测试位置、共享夹具和异步用例约定见[测试目录](../../test/README.md#目录与夹具)。
 
-Windows 主机首次运行测试或从 Android 环境切回后，先执行 `pwsh -NoProfile -File lib/scripts/patch.ps1 windows -SkipPubGet`（依赖须已准备）。全量测试包含依赖 Windows Flutter 补丁的隐藏页面语义回收回归；直接使用 Android 补丁状态会导致这些用例失败。
+首次在 Windows 主机运行测试，或从 Android 补丁状态切回后，按[测试平台前提](../../test/README.md#平台前提)准备 Flutter 补丁。
 
 ```powershell
 fvm flutter analyze --no-pub lib test tool
@@ -144,15 +139,13 @@ pwsh -NoProfile -File tool/run-native-probes.ps1
 uv run --locked python tool/run_python_tests.py --suite android
 ```
 
-依赖已准备后，可用统一入口运行 GitHub Actions 当前选择的测试文件：
+用下面的命令预览当前主机默认选择的测试文件。准备好依赖和平台补丁后，去掉 `-List` 即可运行。
 
 ```powershell
-pwsh -NoProfile -File tool/run-ci-tests.ps1
+pwsh -NoProfile -File tool/run-ci-tests.ps1 -List
 ```
 
-`tool/run-ci-tests.ps1` 默认用 `fvm flutter test --no-pub` 运行自动发现的共享测试和当前主机的测试。用 `-List` 查看选中的文件；`-Concurrency 4` 一次运行最多四个测试文件。独立构建用默认范围，运行前先准备依赖、应用补丁并检查依赖来源。
-
-PR 的 Linux 任务运行共享测试和 Android 模拟通道测试。Windows 用 `-PlatformOnly` 运行 Windows 专用测试，并补测需要在两种主机上验证的行为。生成区域解码夹具后，再用 `-NativeImages` 跑原生图片测试。各套件的平台要求见 [`tool/test-platforms.json`](../../tool/test-platforms.json)。
+需要复现 Windows PR 分工时，按[本地 CI 测试](../../tool/README.md#本地-ci-测试)选择 `-PlatformOnly` 或 `-NativeImages`。同一命令也可用 `-Concurrency 4` 限制测试并发。各套件的平台要求见 [`tool/test-platforms.json`](../../tool/test-platforms.json)。
 
 Python 回归使用 `uv run --locked python tool/run_python_tests.py --jobs 4`，`--suite` 选择分组，`--native` 追加三项 C++ 主机探针。Linux PR 使用 `--ci --native`，排除两组离线实验但保留生产工具与主机探针。分组与平台条件见[工具说明](../../tool/README.md#python-回归与并行执行)。
 

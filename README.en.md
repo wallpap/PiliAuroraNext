@@ -37,11 +37,11 @@ On [GitHub Releases](https://github.com/wallpap/PiliAuroraNext/releases/latest),
 
 For the Windows portable version, extract the entire ZIP before running `PiliAuroraNext.exe`.
 
-The in-app update check compares stable release version numbers and opens your browser to download an installer. Download prereleases manually from the Releases page.
+Choose "Check for updates" in the app. When a stable update is available, select the download button to open it in your browser. Download prereleases manually from the Releases page.
 
-For a Windows installer update, close the main window and playback windows, then install to the existing directory. For a portable update, extract the ZIP into a new directory. Accounts and settings remain in the Windows user data directory. Check the version in About after updating. If a pinned taskbar shortcut points to the old folder, unpin it and pin the updated app.
+For a Windows installer update, close the main window and playback windows, then install to the existing directory. For a portable update, extract the entire ZIP into a new directory. Accounts and settings stay in the [Windows user data directory](doc/guides/data-security.md#本机数据). Launch the app and check the version in About. If a pinned taskbar shortcut still points to the old folder, unpin it and pin the updated app.
 
-PiliAuroraNext uses its own application identifier and data directory and can be installed alongside PiliPlus. Accounts, settings, caches, and offline files are stored separately. Release packages are available for Android and Windows x64.
+You can install PiliAuroraNext alongside PiliPlus. Each app uses its own identifier and data directory to store accounts, settings, caches, and offline files.
 
 ## Features
 
@@ -61,29 +61,22 @@ Availability depends on Bilibili APIs, account permissions, platform, and the me
 
 | Goal | How |
 | --- | --- |
-| Watch while browsing | On Windows, select the pop-out option in the player's playback-window menu. The new window takes over playback and sound when ready; you can open additional windows |
-| Reduce repeated danmaku | Enable merging in playback settings or the player's danmaku panel. It takes effect immediately and is off by default; see the [matching rules](doc/guides/playback.md#弹幕合并与帧率) |
-| Adjust video buffering | Select memory-saving, balanced, or smooth playback under video cache settings. Balanced is the default; changes apply on the next on-demand media load. Live streams use a separate policy |
-| Hide blocked authors | Enhanced blacklist filtering and collaboration-author checks are on by default under account and privacy settings. Collaboration checks add requests and loading time and can be disabled separately |
-| Filter comments by level | Set the minimum commenter level under content filtering, then refresh the comments. It is off by default; comments without user data remain visible |
-| Back up or move devices | Follow the [backup guide](doc/guides/data-security.md). Local credentials and the WebDAV password are encrypted; backups require no extra password, so keep exported files private |
+| Watch while browsing | Open the player's playback-window menu and [pop out a Windows playback window](doc/guides/playback.md#windows-播放窗口) |
+| Reduce repeated danmaku | [Enable merging](doc/guides/playback.md#弹幕合并与帧率) in playback settings or the player's danmaku panel |
+| Adjust video buffering | [Choose a video cache policy](doc/guides/playback.md#视频缓存) in playback settings |
+| Hide blocked authors | [Set up blacklist and collaboration author filtering](doc/guides/content.md#黑名单屏蔽) under account and privacy settings |
+| Filter comments by level | [Set the minimum commenter level](doc/guides/content.md#评论等级过滤) under content filtering, then refresh the comments |
+| Back up or move devices | [Export and restore accounts and settings](doc/guides/data-security.md#导入与导出) from About |
 
 When an action's result is uncertain, refresh the relevant page to check before retrying.
 
 ## User guides
 
-The detailed guides are in Chinese.
-
-- [Playback and danmaku](doc/guides/playback.md): windows, volume, buffering, merging, frame rates, and SponsorBlock.
-- [Content and interactions](doc/guides/content.md): blacklist filtering, commenter levels, likes, menus, and stickers.
-- [Accounts and backups](doc/guides/data-security.md): import, export, WebDAV, migration, and local data.
-- [Troubleshooting](doc/maintenance/troubleshooting.md): common failures and diagnostics.
+The [Chinese guide index](doc/README.md#使用指南) covers playback, QR codes, share cards, comments, stickers, WebDAV backups, and diagnostics.
 
 ## Screenshots
 
 ### Windows
-
-Pop out videos or live streams into separate windows while continuing to browse in the main window or watch other windows at the same time. The image shows several playback windows running side by side. Windows danmaku automatically follow the display refresh rate; their appearance can be adjusted in danmaku settings.
 
 <p align="center">
   <img src="assets/display/windows-multiwindow-showcase.png" alt="Windows multi-window playback" width="800">
@@ -100,7 +93,7 @@ Pop out videos or live streams into separate windows while continuing to browse 
 <p align="center">
   <img src="assets/display/windows-bangumi.png" alt="Windows series page" width="800">
   <br>
-  <em>Windows bangumi page</em>
+  <em>Windows series page</em>
 </p>
 
 ### Android
@@ -115,7 +108,7 @@ Pop out videos or live streams into separate windows while continuing to browse 
 
 ## Development and contributions
 
-To build from source or contribute, start with [Build and test](doc/development/build-and-test.md). Use the [feature map](doc/development/features.md) to find modules. The [documentation index](doc/README.md) links the remaining guides.
+To build from source, start with the [build prerequisites](doc/development/build-and-test.md#环境). Use the [feature map](doc/development/features.md) to find source files and tests. The [developer documentation index](doc/README.md#开发) lists guides by task.
 
 ## Support the project
 

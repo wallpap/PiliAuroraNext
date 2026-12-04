@@ -1,29 +1,28 @@
 # 项目文档
 
-下载与更新见[中文 README](../README.md#适配平台与下载)；另有 [English README](../README.en.md)。详细指南以中文提供。
-
-版本记录见[更新日志](../CHANGELOG.md)；`1.0.0` 为迁移至 PiliAuroraNext 后的首个版本。
+按设备选择安装包和更新方式，见[适配平台与下载](../README.md#适配平台与下载)或 [English README](../README.en.md#supported-platforms-and-downloads)。各版本的改动见[更新日志](../CHANGELOG.md)。详细指南以中文提供。
 
 ## 使用指南
 
 | 任务 | 文档 |
 | --- | --- |
-| 独立播放窗口、音量、弹幕、空降助手 | [播放与弹幕](guides/playback.md) |
-| 黑名单、评论等级、点赞、评论菜单、表情包 | [内容过滤与互动](guides/content.md) |
-| 账号与设置导入导出、WebDAV、本机数据 | [账号与设置备份](guides/data-security.md) |
+| 跳转到指定时间、弹出独立窗口、调整音量或缓存、配置弹幕或空降助手 | [播放与弹幕](guides/playback.md) |
+| 生成视频分享卡片、用 Android 扫码打开分享内容 | [生成分享卡片](guides/playback.md#视频分享卡片)、[扫码打开分享](guides/content.md#扫码打开分享内容) |
+| 设置黑名单或评论过滤、操作评论、点赞弹幕、管理表情包 | [内容过滤与互动](guides/content.md) |
+| 导出、恢复或迁移账号与设置，配置 WebDAV，查找本机数据 | [账号与设置备份](guides/data-security.md) |
 | 查找、复制或分享诊断记录 | [分享诊断记录](guides/data-security.md#分享诊断记录) |
 | 提交问题或性能记录 | [问题反馈](../README.md#问题反馈) |
 
 ## 开发
 
-首次开发先完成[环境配置与构建](development/build-and-test.md)，已有环境直接按任务查阅。Agent 遵循根目录 [AGENTS.md](../AGENTS.md)。
+首次构建从[环境配置](development/build-and-test.md#环境)开始。准备好环境后，按下表定位代码和验证入口。协作流程见 [AGENTS.md](../AGENTS.md)。
 
 | 任务 | 文档 |
 | --- | --- |
 | 定位功能、源码与测试入口 | [功能领域地图](development/features.md) |
 | 理解模块、平台边界和术语 | [架构](development/architecture.md)、[架构图](diagrams/README.md) |
 | 追踪启动、请求、播放、下载、消息 | [运行流程](development/runtime-flows.md) |
-| 修改账号、状态、分页或异步结果 | [状态管理](development/state-management.md)、[账号拦截器](../lib/features/account/data/account_manager/README.md) |
+| 修改账号、状态、分页或异步结果 | [状态与异步结果](development/state-management.md)、[账号拦截器](../lib/features/account/data/account_manager/README.md) |
 | 修改播放状态、原生输出与释放 | [播放状态模型](development/playback-model.md)、[Windows 视频输出](maintenance/windows-video-output.md) |
 | 修改播放器控件、手势、选集或截图 | [播放器展示模块](../lib/plugin/pl_player/view/README.md) |
 | 修改图片加载、交互预览与资源释放 | [图片模块](../lib/common/widgets/image/README.md)、[图片测试契约](../test/common/widgets/image/CONTRACTS.md) |
@@ -43,15 +42,15 @@
 
 ## 维护与历史
 
-- 可复用方法见[历史排障经验](diagnostic-notes/README.md)，当前采用项见[默认构建与策略](development/build-defaults.md)。本地 `doc/dev/` 保存调查摘要与按日期归档的证据。采集、生成及还原的工作副本放在 `build/`。整理和还原方式见[实验资料归档](../tool/experiments/README.md#实验资料归档)。
-- 依赖维护见[第三方依赖](../third_party/README.md)。来源、许可证与定制修订保留在登记和各包的 `UPSTREAM.md` 中。
+- 查旧故障的现象和复用方法，见[历史排障经验](diagnostic-notes/README.md)。还原原始材料按[实验资料归档](../tool/experiments/README.md#实验资料归档)操作。
+- 查本地定制包的来源、许可证和修订，见[第三方依赖](../third_party/README.md)与各包的 `UPSTREAM.md`。
 
 ## 维护文档
 
-公开文档保留用户操作、开发流程、模块边界、设计原因和行为约束。用户指南说明入口、生效时机与失败后的操作；开发指南提供源码入口和验证方法；agent 入口按任务链接所需上下文。
+应用行为变化时，更新说明该行为的原文。用户指南写操作入口、生效时机和失败后的处理。开发文档写模块边界、设计原因、源码入口和验证方法。模块契约随源码维护，协作入口按任务链接相关文档。
 
-版本、默认值、依赖清单和 CI 选中文件直接引用配置或脚本。具体用例查看测试源码，模块契约放在代码旁；索引只负责导航，避免重复维护实现细节。
+版本、默认值、依赖清单和 CI 选中文件以配置或脚本为准。具体用例链接测试源码，许可证、上游来源和兼容性要求随对应组件维护。
 
-迁移计划与进度、逐文件盘点、设计草稿、单次测试数字、性能对照和设备报告放在本地 `doc/dev/`，该目录由 Git 忽略。原始日志和可再生产物放在 `build/`。稳定结论提炼为约束或排查方法后再进入公开文档，并保留适用范围；许可证、上游来源和兼容性要求随源码维护。
+迁移计划、进度、设计草稿和单次验证报告放在 Git 忽略的 `doc/dev/`。原始日志和可再生产物放在 `build/`。能复用的结论写入对应的行为约束或排障步骤，并标明适用范围。
 
-公开导航只链接 Git 跟踪的资料。移动或合并文档时同步更新引用，检查相对链接和标题锚点。行为、接口或操作流程变化时更新对应文档，日常代码调整无需另写进度记录。
+公开导航链接 Git 跟踪的资料。移动页面或改标题时，更新仓库内引用，检查相对链接和锚点，并保留仍需兼容的旧入口。

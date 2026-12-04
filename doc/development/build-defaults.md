@@ -14,6 +14,8 @@
 
 Flutter 与引擎提交、模式、架构、补丁和 overlay、二进制摘要、原生回归状态均须匹配。身份校验失败终止构建。直接调用 Flutter 构建会绕过装配；引擎相关验收使用项目入口。引擎版本和许可证集中在[预编译引擎](../../third_party/flutter_engine/README.md)。
 
+预编译引擎的诊断通道名称和补丁材料须与二进制一致。修改标识时，按[引擎维护流程](../../tool/engine/README.md#修改引擎)重建并校验相应平台产物。
+
 Windows 安装器使用固实 LZMA2 压缩，运行文件按扩展名和名称排序，沿用原有解包字典大小。压缩参数见 [Inno Setup 模板](../../windows/packaging/exe/inno_setup.iss)。
 
 ## 策略入口
