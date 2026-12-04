@@ -7,6 +7,10 @@ import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/community/application/emote_management.dart';
 import 'package:pili_aurora_next/features/community/application/emote_panel.dart';
+import 'package:pili_aurora_next/features/community/application/live_emote_panel.dart';
+import 'package:pili_aurora_next/features/community/domain/emote/package.dart';
+import 'package:pili_aurora_next/features/community/domain/live_emote/datum.dart';
+import 'package:pili_aurora_next/features/content_discovery/application/discovery_listing.dart';
 import 'package:pili_aurora_next/features/community/domain/emote/emote.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
@@ -40,44 +44,130 @@ void main() {
     interceptor,
     localCache: cache,
   );
-  setUp(cache.data.clear);
+  setUp(() {
+    cache.data.clear();
+    requests.clear();
+  });
 
-  test('评论表情绑定主账号，凭据替换后拒绝旧结果并释放旧页签', () async {
-    final original = account('original');
-    Accounts.accountMode[AccountType.main.index] = original;
+  void accountBinding<T>(
+    String name, {
+    required String endpoint,
+    required NotifierProvider<
+      DiscoveryListing<T, void>,
+      DiscoveryListingState<T, void>
+    >
+    provider,
+    required Map<String, dynamic> Function(String) payload,
+    required String? Function(T) label,
+  }) {
+    test('$name绑定主账号，凭据替换后拒绝旧结果并释放查询', () async {
+      final original = account('original');
+      Accounts.accountMode[AccountType.main.index] = original;
+      final container = ProviderContainer();
+      final firstResult = Completer<String?>();
+      final subscription = container.listen(provider, (_, state) {
+        if (state.loading case Success(:final response)
+            when !firstResult.isCompleted) {
+          firstResult.complete(label(response.single));
+        }
+      });
+      addTearDown(container.dispose);
+      await interceptor.waitForRequests(1);
+      final replacement = account('replacement');
+      Accounts.replaceCredentials(replacement);
+      await interceptor.waitForRequests(2);
+      expect(requests.map((request) => request.options.path), [
+        endpoint,
+        endpoint,
+      ]);
+      expect(requests.map((request) => request.options.extra['account']), [
+        same(original),
+        same(replacement),
+      ]);
+
+      requests.last.reply.complete(payload('new'));
+      expect(
+        await firstResult.future.timeout(const Duration(seconds: 5)),
+        'new',
+      );
+      final refresh = container.read(provider.notifier).onRefresh();
+      await interceptor.waitForRequests(3);
+      requests.last.reply.complete(payload('refreshed'));
+      await refresh;
+      requests.first.reply.complete(payload('old'));
+      await Future<void>.delayed(Duration.zero);
+      expect(label(container.read(provider).loading.data.single), 'refreshed');
+
+      subscription.close();
+      await container.pump();
+      Accounts.replaceCredentials(account('after-close'));
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, hasLength(3));
+    });
+  }
+
+  accountBinding<Package>(
+    '评论表情',
+    endpoint: Api.myEmote,
+    provider: emotePackagesProvider(Object()),
+    payload: emotes,
+    label: (item) => item.text,
+  );
+  Map<String, dynamic> liveEmotes(String cover) => {
+    'code': 0,
+    'data': {
+      'data': [
+        {'current_cover': cover},
+      ],
+    },
+  };
+  accountBinding<LiveEmoteDatum>(
+    '直播表情',
+    endpoint: Api.getLiveEmoticons,
+    provider: liveEmotePackagesProvider((owner: Object(), roomId: 12)),
+    payload: liveEmotes,
+    label: (item) => item.currentCover,
+  );
+
+  test('同房间两个面板与另一房间查询互相隔离，失败可重试原房间', () async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
-    final provider = emotePackagesProvider(Object());
-    container.listen(provider, (_, _) {});
-    final controller = container.read(provider.notifier);
-    await interceptor.waitForRequests(1);
-    expect(requests.single.options.path, Api.myEmote);
-    expect(requests.single.options.extra['account'], same(original));
-    final replacement = account('replacement');
-    Accounts.replaceCredentials(replacement);
-    await interceptor.waitForRequests(2);
-    expect(requests.last.options.extra['account'], same(replacement));
-    requests.last.reply.complete(emotes('new'));
-    await Future<void>.delayed(Duration.zero);
-    final refresh = controller.onRefresh();
+    final providers = [
+      for (final room in [12, 12, 34])
+        liveEmotePackagesProvider((owner: Object(), roomId: room)),
+    ];
+    final subscriptions = [
+      for (final provider in providers) container.listen(provider, (_, _) {}),
+    ];
     await interceptor.waitForRequests(3);
-    expect(container.read(provider).loading.data.single.text, 'new');
-    requests.last.reply.complete(emotes('refreshed'));
-    await refresh;
-    requests.first.reply.complete(emotes('old'));
+    expect(requests.map((r) => r.options.queryParameters['room_id']), [
+      12,
+      12,
+      34,
+    ]);
+    requests[0].reply.complete({'code': -403});
+    requests[1].reply.complete(liveEmotes('second'));
+    requests[2].reply.complete(liveEmotes('third'));
     await Future<void>.delayed(Duration.zero);
+    expect(container.read(providers[0]).loading, isA<Error>());
+    final retry = container.read(providers[0].notifier).retry();
+    await interceptor.waitForRequests(4);
+    expect(requests.last.options.queryParameters['room_id'], 12);
+    subscriptions[0].close();
+    await container.pump();
+    requests.last.reply.complete(liveEmotes('retired'));
+    await retry;
     expect(
-      container.read(provider).loading.data.single.text,
-      'refreshed',
+      container.read(providers[1]).loading.data.single.currentCover,
+      'second',
     );
-    expect(container.read(provider).loading, isA<Success>());
-    container.dispose();
-    Accounts.replaceCredentials(account('after-close'));
-    expect(requests, hasLength(3));
+    expect(
+      container.read(providers[2]).loading.data.single.currentCover,
+      'third',
+    );
   });
 
   test('表情管理切换凭据后丢弃旧写入并停止旧分类翻页', () async {
-    requests.clear();
     Accounts.accountMode[AccountType.main.index] = account('old');
     final container = ProviderContainer();
     addTearDown(container.dispose);
@@ -137,7 +227,6 @@ void main() {
     ],
   ]) {
     test('损坏历史缓存不阻止表情查询：$history', () async {
-      requests.clear();
       cache.data[LocalCacheKey.recentEmotes] = history;
       final container = ProviderContainer();
       final provider = emotePackagesProvider(Object());
