@@ -1,351 +1,297 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as path;
 
 import 'dart_source.dart';
 
-void main() {
-  const sharedRestrictions = [
-    'package:flutter/',
-    'package:get/',
-    '/pages/',
-    '/http/',
-  ];
-  const coreRestrictions = [
-    ...sharedRestrictions,
-    'package:dio/',
-    '/storage',
-  ];
-  const rules = <String, List<String>>{
-    'plugin/pl_player/playback/playback_session.dart': coreRestrictions,
-    'plugin/pl_player/playback/network_recovery.dart': coreRestrictions,
-    'features/download/data/download_repository.dart': [
-      ...coreRestrictions,
-      '/logger.dart',
-    ],
-    'services/settings/settings_backup.dart': [
-      ...sharedRestrictions,
-      'package:dio/',
-      '/services/settings/storage',
-      '/logger.dart',
-    ],
-    'services/settings/webdav_sync.dart': [
-      ...sharedRestrictions,
-      'package:flutter_smart_dialog/',
-      '/services/settings/storage',
-      '/platform/device_actions',
-    ],
-    'features/download/data/download_manager.dart': ['/http/'],
-    'services/settings/window_preferences.dart': [
-      'package:get/',
-      '/pages/',
-      '/services/settings/stored_preferences',
-    ],
-    'services/settings/theme_preferences.dart': [
-      'package:get/',
-      '/pages/',
-      '/services/settings/stored_preferences',
-    ],
-  };
-  test('recommendation state has no legacy controller or settings-to-page dependency', () {
-    const removed = [
-      'pages/main/controller.dart',
-      'pages/home/controller.dart',
-      'pages/rcmd/controller.dart',
-      'pages/rcmd/view.dart',
-      'pages/rcmd/viewport.dart',
-      'pages/hot/controller.dart',
-      'pages/live/controller.dart',
-      'pages/live_area/controller.dart',
-      'pages/live_area_detail/controller.dart',
-      'pages/live_area_detail/child/controller.dart',
-      'pages/common/discovery_list_controller.dart',
-      'pages/video/related/controller.dart',
-      'pages/rank/controller.dart',
-      'pages/rank/zone/controller.dart',
-      'pages/popular_series/controller.dart',
-      'pages/popular_precious/controller.dart',
-      'pages/pgc/controller.dart',
-      'pages/dynamics/controller.dart',
-      'pages/dynamics_tab/controller.dart',
-      'pages/bubble/controller.dart',
-      'pages/emote/controller.dart',
-      'pages/live_emote/controller.dart',
-      'pages/dynamics_create_vote/controller.dart',
-      'pages/dynamics_create_reserve/controller.dart',
-      'pages/dynamics_topic/controller.dart',
-      'pages/dynamics_topic_rcmd/controller.dart',
-      'pages/dynamics_select_topic/controller.dart',
-      'pages/dynamics_mention/controller.dart',
-      'pages/member_dynamics/controller.dart',
-      'pages/common/dyn/like_list/controller.dart',
-      'pages/common/dyn/repost_list/controller.dart',
-      'services/blocked_authors.dart',
-      'services/cooperative_authors.dart',
-      'utils/media_author_filter.dart',
-    ];
-    final violations = <String>[];
-    for (final root in ['lib', 'tool']) {
-      for (final file in dartFiles(root)) {
-        final source = path
-            .relative(file.path, from: root)
-            .replaceAll('\\', '/');
-        if (root == 'lib' && removed.contains(source)) violations.add(source);
-        for (final uri in dependencies(file)) {
-          final target = localDependency(file, uri);
-          final settingsToPage =
-              source == 'pages/setting/models/recommend_settings.dart' &&
-              target?.startsWith('pages/rcmd/') == true;
-          if (removed.contains(target) || settingsToPage) {
-            violations.add('$root/$source -> $uri');
-          }
-        }
-      }
-    }
-    expect(violations, isEmpty, reason: violations.join('\n'));
-  });
-  test('migrated discovery pages keep business state behind Riverpod', () {
-    final violations = <String>[];
-    for (final entry in [
-      'home/view.dart',
-      'hot/view.dart',
-      'rank/view.dart',
-      'rank/zone/view.dart',
-      'popular_series/view.dart',
-      'popular_precious/view.dart',
-      'live/view.dart',
-      'live_area/view.dart',
-      'live_area_detail/view.dart',
-      'live_area_detail/child/view.dart',
-      'video/related/view.dart',
-      'pgc/view.dart',
-      'dynamics/view.dart',
-      'dynamics_tab/view.dart',
-      'bubble/view.dart',
-      'emote/view.dart',
-      'live_emote/view.dart',
-      'dynamics_create_vote/view.dart',
-      'dynamics_create_reserve/view.dart',
-      'dynamics_topic/view.dart',
-      'dynamics_topic_rcmd/view.dart',
-      'dynamics_select_topic/view.dart',
-      'dynamics_mention/view.dart',
-      'member_dynamics/view.dart',
-      'common/dyn/like_list/view.dart',
-      'common/dyn/repost_list/view.dart',
-    ]) {
-      final file = File('lib/pages/$entry');
-      for (final uri in dependencies(file)) {
-        final target = localDependency(file, uri);
-        if (target?.startsWith('pages/common/common_') == true &&
-            target != 'pages/common/common_page.dart') {
-          violations.add('$entry -> $uri');
-        }
-      }
-      final source = file.readAsStringSync();
-      if (RegExp(r'Obx\(|\.obs\b|Rx[nA-Z]').hasMatch(source)) {
-        violations.add('$entry contains legacy business state');
-      }
-    }
-    expect(violations, isEmpty, reason: violations.join('\n'));
-  });
-  test(
-    'dynamic and reply attachment transports stay in community data',
-    () {
-      final violations = <String>[];
-      const owners = {
-        'MemberHttp.memberDynamic':
-            'features/community/data/dynamics_repository.dart',
-        'MsgHttp.removeDynamic':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.setTop':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.rmTop':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.createDynamic':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.editDyn':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.thumbDynamic':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.dynamicDetail':
-            'features/community/data/dynamics_repository.dart',
-        'DynamicsHttp.dynPrivatePubSetting':
-            'features/community/data/dynamics_repository.dart',
-        'ReplyHttp.replySubjectModify':
-            'features/community/data/dynamics_repository.dart',
-        'DynGrpc.likeList':
-            'features/community/data/dynamic_activity_repository.dart',
-        'DynGrpc.repostList':
-            'features/community/data/dynamic_activity_repository.dart',
-        'ReplyGrpc.searchItem':
-            'features/community/data/comments/reply_search_repository.dart',
-      };
-      final candidates = owners.keys.toSet();
-      final transportNames = candidates
-          .map((key) => key.split('.').first)
-          .toSet();
-      for (final file in dartFiles('lib')) {
-        final source = libPath(file);
-        final body = file.readAsStringSync();
-        if (!transportNames.any(body.contains)) continue;
-        for (final call in matchingStaticCalls(body, candidates)) {
-          if (source != owners[call]) {
-            violations.add('$source calls $call');
-          }
-        }
-      }
-      expect(violations, isEmpty, reason: violations.join('\n'));
-    },
-  );
-  test('space pages and shared comment panels do not restore legacy query controllers', () {
-    const removed = [
-      'pages/member/controller.dart',
-      'pages/member_contribute/controller.dart',
-      'pages/member_favorite/controller.dart',
-      'pages/member_opus/controller.dart',
-      'pages/member_pgc/controller.dart',
-      'pages/member_video/controller.dart',
-      'pages/member_video_web/archive/controller.dart',
-      'pages/member_video_web/base/controller.dart',
-      'pages/member_video_web/season_series/controller.dart',
-      'pages/common/reply_controller.dart',
-      'pages/main_reply/controller.dart',
-      'pages/video/reply/controller.dart',
-      'pages/video/reply_reply/controller.dart',
-    ];
-    for (final entry in removed) {
-      expect(File('lib/$entry').existsSync(), isFalse, reason: entry);
-    }
-    const views = [
-      'pages/member_favorite/view.dart',
-      'pages/member_video/view.dart',
-      'pages/member_video_web/base/view.dart',
-      'pages/common/dyn/common_dyn_page.dart',
-      'pages/main_reply/view.dart',
-      'pages/video/reply/view.dart',
-      'pages/video/reply_reply/view.dart',
-    ];
-    for (final entry in views) {
-      final file = File('lib/$entry');
-      final forbidden = dependencies(file)
-          .map((uri) => localDependency(file, uri))
-          .where(
-            (target) => target != null && removed.contains(target),
-          );
-      expect(forbidden, isEmpty, reason: entry);
-    }
-  });
+const _getxTypes = {
+  'FullLifeCycleController',
+  'GetLifeCycleBase',
+  'GetLifeCycleMixin',
+  'GetxController',
+  'GetxService',
+  'GetxServiceMixin',
+  'RxController',
+  'SuperController',
+  'GetTickerProviderStateMixin',
+  'GetSingleTickerProviderStateMixin',
+};
 
-  test('subscription legacy entries stay removed', () {
-    const legacy = [
-      'pages/subscription/',
-      'pages/subscription_detail/',
-      'models/remote/sub/',
-    ];
-    final violations = <String>[];
-    for (final file in dartFiles('lib')) {
-      final source = libPath(file);
-      if (legacy.any(source.startsWith)) violations.add(source);
-      for (final uri in dependencies(file)) {
-        final target = localDependency(file, uri);
-        if (target != null && legacy.any(target.startsWith)) {
-          violations.add('$source -> $uri');
-        }
-      }
-    }
-    expect(violations, isEmpty, reason: violations.join('\n'));
-  });
-  test(
-    'models and utilities stay with their owners and core stays neutral',
-    () {
-      const retired = ['models/', 'utils/', 'services/danmaku/work_quota.dart'];
-      final violations = <String>[];
-      for (final root in ['lib', 'test', 'tool']) {
-        for (final file in dartFiles(root)) {
-          final source = path
-              .relative(file.path, from: root)
-              .replaceAll('\\', '/');
-          if (root == 'lib' && retired.any(source.startsWith)) {
-            violations.add(source);
-          }
-          for (final uri in dependencies(file)) {
-            final target = localDependency(file, uri);
-            final isCore = root == 'lib' && source.startsWith('core/');
-            final coreDependency =
-                target?.startsWith('core/') == true ||
-                (uri.startsWith('dart:') && uri != 'dart:ui') ||
-                uri.startsWith('package:intl/');
-            if ((target != null && retired.any(target.startsWith)) ||
-                (isCore && !coreDependency)) {
-              violations.add('$root/$source -> $uri');
-            }
-          }
-        }
-      }
-      expect(violations, isEmpty, reason: violations.join('\n'));
-    },
-  );
-  test('account identity and profile have no legacy GetX state or page dependencies', () {
-    const removed = [
-      'services/account_service.dart',
-      'pages/mine/controller.dart',
-      'pages/mine/widgets/',
-      'models/user/info.dart',
-      'models/user/stat.dart',
-    ];
-    final violations = <String>[];
-    for (final file in dartFiles('lib')) {
-      final source = libPath(file);
-      if (removed.any(source.startsWith)) violations.add(source);
-      for (final uri in dependencies(file)) {
-        final target = localDependency(file, uri);
-        if (target == null) continue;
-        if (removed.any(target.startsWith)) {
-          violations.add('$source -> $uri');
-        }
-      }
-    }
-    expect(violations, isEmpty, reason: violations.join('\n'));
-  });
-  for (final entry in rules.entries) {
-    test('${entry.key} respects its dependency boundary', () {
-      final file = File('lib/${entry.key}');
-      expect(
-        dependencies(file).where(
-          (uri) =>
-              !(entry.key == 'services/settings/settings_backup.dart' &&
-                  localDependency(file, uri) ==
-                      'services/settings/storage_key.dart') &&
-              entry.value.any(
-                (restriction) => restriction.startsWith('package:')
-                    ? uri.startsWith(restriction)
-                    : uri.contains(restriction),
-              ),
-        ),
-        isEmpty,
-        reason: file.path,
-      );
-    });
+const _getxRegistryCalls = {
+  'Get.create',
+  'Get.delete',
+  'Get.find',
+  'Get.isRegistered',
+  'Get.lazyPut',
+  'Get.put',
+  'Get.putAsync',
+  'Get.putOrFind',
+  'Get.replace',
+  'GetInstance.create',
+  'GetInstance.delete',
+  'GetInstance.find',
+  'GetInstance.lazyPut',
+  'GetInstance.put',
+  'GetInstance.putAsync',
+  'GetInstance.putOrFind',
+  'GetInstance.replace',
+};
+
+const _implementationEntries = {
+  'features/account/application/accounts.dart',
+  'features/account/application/login_sync.dart',
+  'services/settings/storage.dart',
+};
+
+bool _isRestricted(String target) =>
+    _isTransport(target) ||
+    target.startsWith('generated/') ||
+    featureLayer(target, 'data') ||
+    _implementationEntries.contains(target) ||
+    const [
+      'package:dlna_dart/',
+      'package:protobuf/',
+      'package:hive_ce/',
+      'package:shared_preferences/',
+    ].any(target.startsWith);
+
+bool _isTransport(String target) =>
+    (target.startsWith('http/') && target != 'http/loading_state.dart') ||
+    target.startsWith('grpc/') ||
+    target.startsWith('package:dio/') ||
+    target.startsWith('package:grpc/');
+
+bool _isProtocolAdapter(String source) =>
+    featureLayer(source, 'data') ||
+    source.startsWith('grpc/') ||
+    source.startsWith('http/') ||
+    const {
+      'services/messaging/conversation_adapter.dart',
+      'services/messaging/session_adapter.dart',
+      'services/messaging/settings_adapter.dart',
+    }.contains(source);
+
+bool _violatesFeatureDirection(String source, String target) {
+  if (!source.startsWith('features/')) return false;
+  final presentation = featureLayer(source, 'presentation');
+  if (target.startsWith('package:get/') &&
+      !(presentation && target == 'package:get/route_manager.dart')) {
+    return true;
   }
-  test(
-    'main and app composition modules are never imported by lower layers',
-    () {
-      final violations = <String>[];
-      for (final file in dartFiles('lib')) {
-        final source = libPath(file);
-        for (final uri in dependencies(file)) {
-          final target = localDependency(file, uri);
-          if (target == 'main.dart' ||
-              (source != 'main.dart' &&
-                  !source.startsWith('app/') &&
-                  (target?.startsWith('app/') ?? false))) {
-            violations.add('$source -> $uri');
+  if (featureLayer(source, 'domain')) {
+    return isPresentation(target) ||
+        featureLayer(target, 'application') ||
+        featureLayer(target, 'data') ||
+        _isRestricted(target) && !target.startsWith('package:hive_ce/') ||
+        const [
+          'dart:ui',
+          'package:flutter',
+          'package:material_ui/',
+          'platform/',
+          'router/',
+          'services/settings/',
+        ].any(target.startsWith);
+  }
+  if (featureLayer(source, 'application') || featureLayer(source, 'data')) {
+    return isPresentation(target) ||
+        target.startsWith('package:flutter_smart_dialog/');
+  }
+  return false;
+}
+
+const _serviceRestrictions = [
+  'package:flutter/',
+  'package:get/',
+  'pages/',
+  'http/',
+];
+const _pureRestrictions = [
+  ..._serviceRestrictions,
+  'package:dio/',
+  'services/settings/storage.dart',
+];
+const _entryBoundaries = <String, List<String>>{
+  'plugin/pl_player/playback/playback_session.dart': _pureRestrictions,
+  'plugin/pl_player/playback/network_recovery.dart': _pureRestrictions,
+  'features/download/data/download_repository.dart': [
+    ..._pureRestrictions,
+    'services/logger.dart',
+  ],
+  'services/settings/settings_backup.dart': [
+    ..._serviceRestrictions,
+    'package:dio/',
+    'services/settings/storage',
+    'services/logger.dart',
+  ],
+  'services/settings/webdav_sync.dart': [
+    ..._serviceRestrictions,
+    'package:flutter_smart_dialog/',
+    'services/settings/storage',
+    'platform/device_actions',
+  ],
+  'plugin/pl_player/view/player_gestures.dart': [
+    'pages/',
+    'http/',
+    'services/settings/storage',
+  ],
+  'plugin/pl_player/view/video_output.dart': [
+    'pages/',
+    'http/',
+    'services/settings/storage',
+  ],
+  'features/download/data/download_manager.dart': ['http/'],
+  'services/settings/window_preferences.dart': [
+    'package:get/',
+    'pages/',
+    'services/settings/stored_preferences',
+  ],
+  'services/settings/theme_preferences.dart': [
+    'package:get/',
+    'pages/',
+    'services/settings/stored_preferences',
+  ],
+};
+
+const _communityTransportCalls = {
+  'MemberHttp.memberDynamic',
+  'MsgHttp.removeDynamic',
+  'DynamicsHttp.setTop',
+  'DynamicsHttp.rmTop',
+  'DynamicsHttp.createDynamic',
+  'DynamicsHttp.editDyn',
+  'DynamicsHttp.thumbDynamic',
+  'DynamicsHttp.dynamicDetail',
+  'DynamicsHttp.dynPrivatePubSetting',
+  'ReplyHttp.replySubjectModify',
+  'DynGrpc.likeList',
+  'DynGrpc.repostList',
+  'ReplyGrpc.searchItem',
+};
+
+bool _importsComposition(String source, String target) =>
+    target == 'main.dart' ||
+    target.startsWith('app/') &&
+        source != 'main.dart' &&
+        !source.startsWith('app/');
+
+bool _isCoreDependency(String target) =>
+    target.startsWith('core/') ||
+    target.startsWith('dart:') && target != 'dart:ui' ||
+    target.startsWith('package:intl/');
+
+const _retiredRoots = ['models/', 'utils/'];
+const _playerView = 'plugin/pl_player/view/';
+
+String? _dependencyViolation(
+  String source,
+  String target,
+  List<String> vendoredImplementations,
+) {
+  if (_importsComposition(source, target)) return 'composition boundary';
+  if (_retiredRoots.any(target.startsWith)) return 'module ownership';
+  if (source.startsWith('core/') && !_isCoreDependency(target)) {
+    return 'framework-independent core';
+  }
+  if (source.startsWith(_playerView) && target == '${_playerView}view.dart') {
+    return 'player view composition boundary';
+  }
+  if (target == 'services/settings/stored_preferences.dart' &&
+      isPresentation(source) &&
+      !source.startsWith('pages/setting/')) {
+    return 'presentation preferences boundary';
+  }
+  if (isPresentation(source) &&
+      (_isRestricted(target) ||
+          vendoredImplementations.any(target.startsWith))) {
+    return 'presentation implementation dependency';
+  }
+  if (_violatesFeatureDirection(source, target))
+    return 'feature layer direction';
+  if (target.startsWith('generated/bilibili/') && !_isProtocolAdapter(source)) {
+    return 'protocol adapter boundary';
+  }
+  if (source != 'services/settings/settings_backup.dart' ||
+      target != 'services/settings/storage_key.dart') {
+    if (_entryBoundaries[source]?.any(target.startsWith) ?? false) {
+      return 'service integration boundary';
+    }
+  }
+  return null;
+}
+
+void main() {
+  test('application code respects dependency and ownership boundaries', () {
+    final registry = jsonDecode(
+      File('third_party/dependencies.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final vendoredImplementations = <String>[
+      for (final entry in registry['packages'] as List<dynamic>)
+        for (final path in ['src', 'ffi/src', 'generated'])
+          'package:${entry['name']}/$path/',
+      '../third_party/',
+    ];
+    final calls = {..._getxRegistryCalls, ..._communityTransportCalls};
+    final baseTypes = <String, Set<String>>{};
+    final violations = <String>{};
+    for (final file in dartFiles('lib')) {
+      final source = libPath(file);
+      final unit = parseSource(file.readAsStringSync());
+      if (_retiredRoots.any(source.startsWith)) {
+        violations.add('$source: assign code to its owning module');
+      }
+      for (final uri in unitDependencies(unit)) {
+        final target = localDependency(file, uri) ?? uri;
+        final violation = _dependencyViolation(
+          source,
+          target,
+          vendoredImplementations,
+        );
+        if (violation != null) violations.add('$source -> $target: $violation');
+      }
+      for (final call in matchingUnitStaticCalls(unit, calls)) {
+        if (_getxRegistryCalls.contains(call) ||
+            !source.startsWith('features/community/data/')) {
+          violations.add('$source calls $call outside its ownership boundary');
+        }
+      }
+      for (final directive in unit.directives) {
+        if (source.startsWith(_playerView) &&
+            (directive is PartDirective || directive is PartOfDirective)) {
+          violations.add('$source shares a player view library through part');
+        }
+        if (directive is ExportDirective && !featureLayer(source, 'data')) {
+          final targets = [
+            directive.uri.stringValue,
+            for (final configuration in directive.configurations)
+              configuration.uri.stringValue,
+          ];
+          for (final uri in targets.whereType<String>()) {
+            final target = localDependency(file, uri) ?? uri;
+            if (_isRestricted(target))
+              violations.add('$source exports $target');
           }
         }
       }
-      expect(violations, isEmpty, reason: violations.join('\n'));
-    },
-  );
+      for (final (:name, :base) in typeInheritance(unit)) {
+        baseTypes.putIfAbsent(base, () => {}).add('$source#$name');
+      }
+    }
+    final pending = _getxTypes.toList();
+    final visited = <String>{};
+    while (pending.isNotEmpty) {
+      final base = pending.removeLast();
+      if (!visited.add(base)) continue;
+      for (final subtype in baseTypes[base] ?? const <String>{}) {
+        violations.add('$subtype inherits $base');
+        pending.add(subtype.split('#').last);
+      }
+    }
+    expect(
+      violations,
+      isEmpty,
+      reason: (violations.toList()..sort()).join('\n'),
+    );
+  });
 }

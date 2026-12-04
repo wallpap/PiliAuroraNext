@@ -5,8 +5,6 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:path/path.dart' as path;
 
-final _dependenciesByPath = <String, List<String>>{};
-
 Iterable<File> dartFiles(String root) sync* {
   for (final entry in Directory(root).listSync(followLinks: false)) {
     if (entry is Directory) {
@@ -98,11 +96,6 @@ Iterable<({String name, String base})> typeInheritance(
     }
   }
 }
-
-Iterable<String> dependencies(File file) => _dependenciesByPath.putIfAbsent(
-  file.path,
-  () => sourceDependencies(file.readAsStringSync()).toList(),
-);
 
 String? localDependency(File file, String uri) {
   const prefix = 'package:pili_aurora_next/';
