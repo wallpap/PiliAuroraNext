@@ -9,8 +9,6 @@ import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/services/live_stream/live_packet.dart';
 import 'package:pili_aurora_next/services/live_stream/live_packet_decoder.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:web_socket_channel/web_socket_channel.dart';
-import 'package:web_socket_channel/io.dart';
 
 export 'package:pili_aurora_next/services/live_stream/live_packet.dart'
     show PackageHeader, PackageHeaderRes;
@@ -160,7 +158,7 @@ class LiveMessageStream {
   final _authentication = Completer<LiveMessageConnectionResult>();
   LiveMessageConnectionResult? _failure;
   HttpClient? _connectingClient;
-  WebSocketChannel? _channel;
+  WebSocket? _socket;
   StreamSubscription? _socketSubscription;
   Timer? _timer;
   static const String logTag = "LiveStreamService";
@@ -170,7 +168,7 @@ class LiveMessageStream {
   /// 重入共用初始化；仅收到成功认证回执才返回 connected，关闭与失败均返回明确结果。
   Future<LiveMessageConnectionResult> init() => _initializing ??= _init();
 
-  Future<WebSocketChannel?> _connect() async {
+  Future<WebSocket?> _connect() async {
     Object? lastError;
     StackTrace? lastStack;
     for (final server in servers) {
@@ -188,12 +186,10 @@ class LiveMessageStream {
             return socket;
           },
         );
-        final socket = await Future.any<WebSocket?>([
+        return await Future.any<WebSocket?>([
           connecting,
           _closed.future.then((_) => null),
         ]).timeout(connectionTimeout);
-        if (socket == null) return null;
-        return IOWebSocketChannel(socket);
       } catch (error, stackTrace) {
         if (!_active) return null;
         lastError = error;
@@ -236,20 +232,20 @@ class LiveMessageStream {
     );
 
     try {
-      final channel = await _connect();
-      if (channel == null) {
+      final socket = await _connect();
+      if (socket == null) {
         return _failure ?? const LiveMessageConnectionResult.closed();
       }
       if (!_active) {
         if (kDebugMode) logger.i("$logTag init inactive $hashCode");
-        await channel.sink.close();
+        await socket.close();
         return _failure ?? const LiveMessageConnectionResult.closed();
       }
-      _channel = channel;
+      _socket = socket;
       // logger
       //   ..d('$logTag ===> TCP连接建立')
       //   ..d('$logTag ===> 发送认证包');
-      _socketSubscription = channel.stream
+      _socketSubscription = socket
           .map((data) => (data, Timeline.now))
           .asyncMap((event) => onData(event.$1, receivedAtUs: event.$2))
           .listen(
@@ -265,7 +261,7 @@ class LiveMessageStream {
               ),
             ),
           );
-      _channel?.sink.add(authPackage.marshal());
+      socket.add(authPackage.marshal());
       final result = await _authentication.future.timeout(
         authenticationTimeout,
         onTimeout: () => LiveMessageConnectionResult.failed(
@@ -326,7 +322,7 @@ class LiveMessageStream {
         ),
       );
       try {
-        _channel?.sink.add(package.marshal());
+        _socket?.add(package.marshal());
       } catch (error, stack) {
         _fail(
           LiveMessageConnectionResult.failed(
@@ -424,9 +420,9 @@ class LiveMessageStream {
     final cancelling = _socketSubscription?.cancel();
     _socketSubscription = null;
     if (cancelling != null) _release(cancelling);
-    final channel = _channel;
-    _channel = null;
-    if (channel != null) _release(channel.sink.close());
+    final socket = _socket;
+    _socket = null;
+    if (socket != null) _release(socket.close());
   }
 
   void _release(Future<dynamic> operation) {

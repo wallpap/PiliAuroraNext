@@ -102,7 +102,6 @@ dependencies:
   vector_math: 2.4.3
   wakelock_plus: 1.8.0
   waterfall_flow: 3.1.1
-  web_socket_channel: 3.0.3
   win32: 6.4.0
   window_manager: 0.5.2
 
