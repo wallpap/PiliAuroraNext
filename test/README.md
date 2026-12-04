@@ -33,9 +33,9 @@ pwsh -NoProfile -File tool/run-ci-tests.ps1
 
 用例以 `_test.dart` 结尾，具体覆盖直接查看文件中的测试名称。功能与测试入口见[功能地图](../doc/development/features.md)，领域约束见各模块 README。
 
-领域专用 fixture 与调用者放在同一目录。Hive 内存读写可复用 `support/memory_box.dart`；挂起 HTTP 响应可复用 `support/controlled_http_adapter.dart`、`support/controlled_interceptor.dart`，等待真实请求到达后再提交响应。
+领域专用夹具与调用者放在同一目录。Hive 内存读写使用 `support/memory_box.dart`。通过应用请求入口测试时，使用 `support/controlled_request.dart` 初始化请求和内存设置，再通过 `support/controlled_interceptor.dart` 等待请求并提交响应。直接测试 HTTP 客户端时可使用 `support/controlled_http_adapter.dart`。
 
-合并或替换用例时保留账号隔离、确认写入、分页重试和资源释放等边界，预期结果须独立于被测实现。异步用例优先等待请求或完成事件，计时边界使用模拟时钟。`testWidgets` 中持续创建 Timer 的对象须在用例体结束前释放，外层 `tearDown` 晚于测试绑定的计时器检查。
+合并或替换用例时保留账号隔离、确认写入、分页重试和资源释放等边界，预期结果须独立于被测实现。异步用例优先等待请求或完成事件，计时边界使用模拟时钟。`support/widget_test_lifecycle.dart` 提供可见条件等待与提示收尾。`testWidgets` 中持续创建 Timer 的对象须在用例体结束前释放，外层 `tearDown` 晚于测试绑定的计时器检查。
 
 行为测试从页面操作或模块公开入口驱动，用可见内容、返回值、外部请求和资源释放验证结果。不要遍历控件树找内部回调，也不要用对象身份或重建次数代替行为断言。协议字段、账号归属和依赖边界本身是约束，继续在对应边界测试；性能用专项探针测量。
 
