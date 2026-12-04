@@ -213,82 +213,44 @@ void main() {
     await dismissScreenshotToasts(f);
   });
 
-  _recoveryTest('截图：取消保存保留预览，重试成功后关闭并释放', (f) async {
-    final previousPicker = FilePickerPlatform.instance;
-    final picker = _ScreenshotPicker();
-    FilePickerPlatform.instance = picker;
-    addTearDown(() => FilePickerPlatform.instance = previousPicker);
-    await mountScreenshot(f);
-    await f.load();
-    final image = await screenshotImage(f);
-    f.runtime.player.capture = () async => image;
-    final capture = f.controller.takeScreenshot();
-    await f.tester.pumpAndSettle();
-    final preview = f.tester.widget<GestureDetector>(
-      find
-          .ancestor(
-            of: find.byType(RawImage),
-            matching: find.byType(GestureDetector),
-          )
-          .first,
-    );
-    preview.onTap!();
-    await f.tester.runAsync(() => image.toByteData(format: .png));
-    await f.tester.pump();
-    expect(picker.requested.isCompleted, isTrue);
-    expect(find.byType(RawImage), findsOneWidget);
-    expect(image.debugDisposed, isFalse);
-    expect(picker.bytes, isNotEmpty);
-    picker
-      ..requested = Completer<void>()
-      ..target = Uri.file('E:/screenshot.png');
-    preview.onTap!();
-    await f.tester.runAsync(() => image.toByteData(format: .png));
-    await f.tester.pumpAndSettle();
-    expect(picker.requested.isCompleted, isTrue);
-    expect(find.byType(RawImage), findsNothing);
-    await capture;
-    expect(image.debugDisposed, isTrue);
-    await dismissScreenshotToasts(f);
-  });
+  for (final saveFails in [false, true]) {
+    _recoveryTest('截图：保存${saveFails ? '失败' : '取消'}保留预览，重试成功后关闭并释放', (f) async {
+      final previousPicker = FilePickerPlatform.instance;
+      final picker = _ScreenshotPicker()
+        ..error = saveFails ? StateError('private-path-secret') : null;
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = previousPicker);
+      await mountScreenshot(f);
+      await f.load();
+      final image = await screenshotImage(f);
+      f.runtime.player.capture = () async => image;
+      final capture = f.controller.takeScreenshot();
+      await f.tester.pumpAndSettle();
+      final preview = find.byType(RawImage);
 
-  _recoveryTest('截图：保存异常保留预览，重试成功后释放', (f) async {
-    final previousPicker = FilePickerPlatform.instance;
-    final picker = _ScreenshotPicker()
-      ..error = StateError('private-path-secret');
-    FilePickerPlatform.instance = picker;
-    addTearDown(() => FilePickerPlatform.instance = previousPicker);
-    await mountScreenshot(f);
-    await f.load();
-    final image = await screenshotImage(f);
-    f.runtime.player.capture = () async => image;
-    final capture = f.controller.takeScreenshot();
-    await f.tester.pumpAndSettle();
-    final preview = f.tester.widget<GestureDetector>(
-      find
-          .ancestor(
-            of: find.byType(RawImage),
-            matching: find.byType(GestureDetector),
-          )
-          .first,
-    );
-    preview.onTap!();
-    await f.tester.runAsync(() => image.toByteData(format: .png));
-    await f.tester.pumpAndSettle();
-    expect(find.byType(RawImage), findsOneWidget);
-    expect(image.debugDisposed, isFalse);
-    expect(find.textContaining('private-path-secret'), findsNothing);
-    picker
-      ..error = null
-      ..requested = Completer<void>()
-      ..target = Uri.file('E:/screenshot.png');
-    preview.onTap!();
-    await f.tester.runAsync(() => image.toByteData(format: .png));
-    await f.tester.pumpAndSettle();
-    await capture;
-    expect(image.debugDisposed, isTrue);
-    await dismissScreenshotToasts(f);
-  });
+      await f.tester.tap(preview);
+      await f.tester.runAsync(() => image.toByteData(format: .png));
+      await f.tester.pumpAndSettle();
+      expect(picker.calls, 1);
+      expect(picker.bytes, isNotEmpty);
+      expect(preview, findsOneWidget);
+      expect(image.debugDisposed, isFalse);
+      expect(find.textContaining('private-path-secret'), findsNothing);
+
+      picker
+        ..error = null
+        ..requested = Completer<void>()
+        ..target = Uri.file('E:/screenshot.png');
+      await f.tester.tap(preview);
+      await f.tester.runAsync(() => image.toByteData(format: .png));
+      await f.tester.pumpAndSettle();
+      expect(picker.calls, 2);
+      expect(preview, findsNothing);
+      await capture;
+      expect(image.debugDisposed, isTrue);
+      await dismissScreenshotToasts(f);
+    });
+  }
 
   _recoveryTest('截图：关闭预览后等待在途保存完成才释放图片', (f) async {
     final previousPicker = FilePickerPlatform.instance;
@@ -302,16 +264,9 @@ void main() {
     f.runtime.player.capture = () async => image;
     final capture = f.controller.takeScreenshot();
     await f.tester.pumpAndSettle();
-    final preview = f.tester.widget<GestureDetector>(
-      find
-          .ancestor(
-            of: find.byType(RawImage),
-            matching: find.byType(GestureDetector),
-          )
-          .first,
-    );
-    preview.onTap!();
-    preview.onTap!();
+    final preview = find.byType(RawImage);
+    await f.tester.tap(preview);
+    await f.tester.tap(preview);
     await f.tester.runAsync(() => image.toByteData(format: .png));
     await f.tester.pump();
     expect(picker.calls, 1);
