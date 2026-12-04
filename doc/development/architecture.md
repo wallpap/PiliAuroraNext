@@ -117,6 +117,9 @@ flowchart LR
     Owner --> Session[PlaybackSession]
     Session --> Runtime[NativePlaybackRuntime]
     Runtime --> Output[media_kit_video<br/>Android Surface / Windows 纹理]
+    Runtime --> Worker[按 Player 复用的媒体时钟采样 isolate]
+    Worker -. 原生属性采样 .-> Runtime
+    Runtime -. 当前加载的媒体锚点 .-> Session
     Session -. PlaybackSnapshot .-> Controller[PlPlayerController]
     Controller --> UI[播放器控件]
     Page --> Controller
@@ -208,7 +211,11 @@ CI 统一分析 `lib test tool`，分析配置显式排除生成协议、生成�
 
 来源解码和合并共用进程级 `DanmakuWorkQuota`，运行任务实际退出后归还额度。解析前检查单条编码与字段数量，后续处理沿同一预留核对批次、合并上下文、规则和结果占用；原始缓存与处理结果缓存分别限制字节。数量、字节或桶满额时通过有界优先索引替换较低权重项。文件来源保留有界候选供范围读取，显示层按自身预算再次选择。范围覆盖区分未加载、加载中、失败、失效及已加载。
 
-在线分段和本地文件由 `features/danmaku/data/` 解码，在处理租约内转成 `DanmakuElement` 交给点播来源。下载导出使用原始回复。本地文件通过外部稳定排序和持续合并游标处理，排序保留原始元素字节和未知字段，内存缓存保留当前所需分段。排序产物由来源持有，范围与规则变化复用它。原文件路径、长度或文件时间变化时重建，来源释放等待当前读取退出后清理。显示实例持有表情源图引用，源图、栅格、候选及在途图片预留共用实例工作集，图片按共享 backing 计账。
+在线分段和本地文件由 `features/danmaku/data/` 解码，在处理租约内转成 `DanmakuElement` 交给点播来源。下载导出使用原始回复。
+
+本地文件由 [`DanmakuFileStore`](../../lib/features/danmaku/data/danmaku_file_store.dart) 分批读取并使用有界写缓冲做外部稳定归并。同时间戳按来源顺序输出，保留原始元素字节和未知字段。来源持有排序产物，范围或规则变化时复用它，内存缓存保留当前所需分段。原文件路径、长度或修改时间变化时重建，释放来源时等待读取退出后清理。批量边界、稳定顺序和范围复用见[文件回归](../../test/pages/danmaku/file_store_test.dart)。
+
+显示实例持有表情源图引用，源图、栅格、候选及在途图片预留共用实例工作集，图片按共享 backing 计账。
 
 ## 平台边界
 

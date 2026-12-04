@@ -62,6 +62,8 @@ Availability depends on Bilibili APIs, account permissions, platform, and the me
 | Goal | How |
 | --- | --- |
 | Watch while browsing | Open the player's playback-window menu and [pop out a Windows playback window](doc/guides/playback.md#windows-播放窗口) |
+| Seek to a specific time | [Enter a timestamp or undo a large seek](doc/guides/playback.md#输入时间跳转) |
+| Open shared content | [Scan a QR code on Android](doc/guides/content.md#扫码打开分享内容) |
 | Reduce repeated danmaku | [Enable merging](doc/guides/playback.md#弹幕合并与帧率) in playback settings or the player's danmaku panel |
 | Adjust video buffering | [Choose a video cache policy](doc/guides/playback.md#视频缓存) in playback settings |
 | Hide blocked authors | [Set up blacklist and collaboration author filtering](doc/guides/content.md#黑名单屏蔽) under account and privacy settings |

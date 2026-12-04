@@ -62,6 +62,8 @@ PiliAuroraNext 可以与 PiliPlus 并存。两款应用使用各自的应用标�
 | 想要的效果 | 操作指南 |
 | --- | --- |
 | 一边看一边浏览 | [在 Windows 弹出独立播放窗口](doc/guides/playback.md#windows-播放窗口) |
+| 跳到某个播放时间 | [输入时间或撤销大幅跳转](doc/guides/playback.md#输入时间跳转) |
+| 打开别人分享的内容 | [在 Android 扫描二维码](doc/guides/content.md#扫码打开分享内容) |
 | 减少重复弹幕 | [开启弹幕合并](doc/guides/playback.md#弹幕合并与帧率) |
 | 调整视频预读 | [选择视频缓存策略](doc/guides/playback.md#视频缓存) |
 | 屏蔽不想看的作者 | [设置黑名单和合作作者检查](doc/guides/content.md#黑名单屏蔽) |

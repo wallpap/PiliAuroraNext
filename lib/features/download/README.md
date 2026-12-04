@@ -13,7 +13,7 @@
 
 `app/app.dart` 在根 `ProviderScope` 注入仓库、下载客户端、后台提示和播放进度存储。`downloadServiceProvider` 按需创建服务并初始化，应用级保活；页面关闭只释放 Riverpod 订阅，根作用域释放时才关闭传输并保存暂停进度。下载记录属于当前本地目录，不随账号切换清空。
 
-`downloadLibraryProvider` 是所有下载页面的规范状态入口。初始化失败交付错误，不把保留的旧记录当作成功列表。首页分组、详情和搜索均从同一快照派生，详情可独立打开。任务快照复制记录及嵌套媒体信息，`toEntry()` 返回独立副本；页面选择按目录标识保存在 Widget 中，不写回记录。
+`downloadLibraryProvider` 是所有下载页面的规范状态入口。初始化失败交付错误，不把保留的旧记录当作成功列表。首页分组、详情和搜索均从同一快照派生，详情可独立打开。[任务快照](domain/download_snapshot.dart)直接复制记录及可变的嵌套媒体字段，`toEntry()` 同样返回独立副本。页面选择按目录标识保存在 Widget 中，不写回记录。独立性与字段保留由[快照回归](../../../test/features/download/download_snapshot_test.dart)验证。
 
 列表快照与字节进度分开发布。`downloadCurrentTaskProvider` 只发布任务身份、目录代次、状态和字节数，由当前任务行的进度控件订阅；传输进度不复制任务元数据，也不重建封面与列表。两个 provider 随最后一个订阅释放，应用级服务继续保活。
 

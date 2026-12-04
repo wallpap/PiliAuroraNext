@@ -20,6 +20,7 @@ sequenceDiagram
     Boot->>Local: 初始化应用支持目录
     Boot->>Boot: 准备诊断存储与 MediaKit
     Boot->>Local: 初始化 GStorage
+    Note over Local: 读取设置后按需打开评论库，与其他本地库并行
     alt GStorage 初始化失败
         Local-->>Boot: 抛出错误
         Boot->>Boot: 记录错误并退出
@@ -33,16 +34,17 @@ sequenceDiagram
         Boot->>Boot: lazy 注册 AccountService、DownloadService
         Boot->>Net: 安装全局 HTTP overrides
         Boot->>Platform: 初始化平台服务
-        Note over Platform: Windows 登记 WebView 目录；Android 准备方向与服务定位
+        Note over Platform: Windows 登记 WebView 目录；Android 的 Cookie 留到首次打开内置网页时准备
         Boot->>Net: 创建 Request、初始化账号与历史状态
         Boot->>Platform: 初始化系统 UI 或桌面窗口
+        Note over Platform: Android 只在显式保存显示模式时查询并恢复
         Boot->>Boot: 按设置读取动态颜色
         Boot->>App: 安装异常处理并创建根 Widget
     end
     App->>App: 创建主题、GetMaterialApp 与路由表
 ```
 
-`GStorage` 初始化失败时，应用记录错误后退出。下载路径、临时目录、缓存和字体并行准备，`AccountService` 与 `DownloadService` 通过 `lazyPut` 延迟创建。实现见 [`bootstrap.dart`](../../lib/app/bootstrap.dart)、[`platform_setup.dart`](../../lib/app/platform_setup.dart) 和 [`app.dart`](../../lib/app/app.dart)。
+`GStorage` 初始化失败时，应用记录错误后退出。已启用保存评论时，[`storage.dart`](../../lib/services/settings/storage.dart) 读取设置后打开评论库，与其余本地库并行。下载路径、临时目录、缓存和字体并行准备，`AccountService` 与 `DownloadService` 通过 `lazyPut` 延迟创建。实现见 [`bootstrap.dart`](../../lib/app/bootstrap.dart)、[`platform_setup.dart`](../../lib/app/platform_setup.dart) 和 [`app.dart`](../../lib/app/app.dart)。Android 显示模式的恢复条件见[设置生效时机](settings-behavior.md)。
 
 Windows 独立播放窗口使用同一可执行文件的子进程入口，先连接主窗口获取播放请求和存储快照，再以 `GStorage.init(memorySnapshot: ...)` 初始化。它跳过主窗口的平台服务、WebView Cookie 同步和历史同步，使用独立缓存目录。生命周期见 [`desktop_playback_windows.dart`](../../lib/services/desktop_playback_windows.dart) 与[播放窗口说明](../guides/playback.md#windows-播放窗口)。
 
@@ -136,13 +138,13 @@ sequenceDiagram
 
 ### 媒体时钟与跳转确认
 
-点播弹幕使用独立的只读媒体时钟。原生位置、播放状态等通知触发后台属性采样，运行时确认采样仍属于当前媒体后发布锚点。显示端按锚点的单调时间和实际速率求值；暂停、缓冲或播放状态变化时冻结或重新建立锚点，倍速切换保留运动连续性。采样合并及在途结果失效由 `NativeMediaClockSampling` 管理，原生句柄销毁前等待读取完成。
+点播弹幕使用独立的只读媒体时钟。原生位置、播放状态等通知触发后台属性采样，运行时确认采样仍属于当前媒体后发布锚点。显示端按锚点的单调时间和实际速率求值。暂停、缓冲或播放状态变化时冻结或重新建立锚点，倍速切换保留运动连续性。`NativeMediaClockSampling` 合并触发通知，同一 Player 复用一个采样 isolate。销毁原生句柄前先撤销采样结果，等待在途读取排空并确认 isolate 退出。
 
 seek 命令携带 `seekSequence`，经运行时传给 media_kit 的 `observationId`。提交后暂停发布普通媒体锚点，等待与当前 Player、加载绑定和跳转序号匹配的原生完成通知，再更新连续性并恢复采样。下一次 seek 的就绪等待在会话命令执行器之外进行，使暂停、切源和关闭仍可推进；新请求或所有者失效会取消旧等待。
 
-[`media_clock.dart`](../../lib/plugin/pl_player/playback/media_clock.dart) 定义媒体时钟，[`native_media_clock_sampling.dart`](../../lib/plugin/pl_player/playback/native_media_clock_sampling.dart) 管理采样；media_kit 在 [`seek_observation.dart`](../../third_party/media_kit/lib/src/player/native/player/seek_observation.dart) 处理跳转确认。
+[`media_clock.dart`](../../lib/plugin/pl_player/playback/media_clock.dart) 定义媒体时钟，[`native_media_clock_worker.dart`](../../lib/plugin/pl_player/playback/native_media_clock_worker.dart) 读取原生属性，media_kit 在 [`seek_observation.dart`](../../third_party/media_kit/lib/src/player/native/player/seek_observation.dart) 处理跳转确认。
 
-回归在 `test/plugin/pl_player/playback/` 下：`media_clock_test.dart`、`native_media_clock_test.dart`、`native_media_clock_sampling_test.dart`、`native_seek_observation_test.dart` 和 `session_media_clock_test.dart`。
+时钟、采样、跳转确认及会话交接的回归在 `test/plugin/pl_player/playback/`。其中 [`native_media_clock_worker_test.dart`](../../test/plugin/pl_player/playback/native_media_clock_worker_test.dart) 检查采样失败后退出及拒绝后续读取。
 
 ### 网络错误恢复
 
@@ -224,11 +226,13 @@ sequenceDiagram
     S->>R: 保存 index.json
     par 写入媒体文件
         S->>V: 使用 Range 请求恢复或开始视频
-        V->>Disk: 流式写入并回报进度
+        V->>Disk: 首块直写，后续小块批量写入
+        V-->>S: 按收到的字节回报进度
     and
         S->>A: DASH 存在音轨时并发下载
-        A->>Disk: 流式写入音频
+        A->>Disk: 使用相同的写入规则
     end
+    Note over V,Disk: 结束或源流异常时先写完尾批，再等待文件关闭
     V-->>S: 完成 / 暂停 / 错误
     A-->>S: 完成 / 暂停 / 错误
     alt 所需媒体流全部完成

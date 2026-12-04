@@ -9,8 +9,8 @@
     :root { color-scheme:light; --paper:#f5f5f5; --ink:#2d3142; --muted:#4f5d75; --soft:#5a6580; --accent:#bf4520; --accent-tint:rgba(191,69,32,.08); --link:#2e5aa8; }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--paper); color:var(--ink); font-family:'Geist','Noto Sans SC',system-ui,sans-serif; }
-    main { min-width:1920px; max-width:1984px; margin:0 auto; padding:36px 0; }
-    header, .explanation, footer { max-width:1200px; margin:0 32px; }
+    main { max-width:1984px; margin:0 auto; padding:36px 0; }
+    header, .explanation, footer { max-width:1200px; margin:0 clamp(16px, 4vw, 32px); }
     h1 { margin:16px 0 12px; font:400 36px/1.3 'Instrument Serif','Noto Serif SC',serif; }
     h2 { margin:28px 0 12px; font-size:22px; font-weight:600; }
     p, td, th, li { font-size:16px; line-height:1.8; }
@@ -21,9 +21,11 @@
     .kicker { color:var(--muted); font:500 12px/1.6 'Geist Mono',monospace; letter-spacing:.08em; }
     figcaption, footer { color:var(--muted); font-size:14px; line-height:1.8; }
     figure { margin:24px 0 0; }
-    .diagram { width:100%; }
-    svg { display:block; width:100%; height:auto; }
-    figcaption { max-width:1200px; margin:16px 32px; }
+    .scroll-hint { display:none; }
+    .diagram { overflow-x:auto; }
+    .diagram:focus-visible { outline:2px solid var(--link); outline-offset:-2px; }
+    svg { display:block; width:100%; min-width:1920px; height:auto; }
+    figcaption { max-width:1200px; margin:16px clamp(16px, 4vw, 32px); }
     table { width:100%; border-collapse:collapse; table-layout:fixed; }
     th, td { padding:12px 16px; text-align:left; vertical-align:top; border-bottom:1px solid rgba(45,49,66,.16); overflow-wrap:anywhere; }
     th { font-weight:600; }
@@ -54,6 +56,16 @@
     .frame-tab { fill:var(--paper); stroke:rgba(45,49,66,.24); stroke-width:1; rx:2; }
     .frame-tag { fill:var(--muted); font:500 11px 'Geist Mono',monospace; }
     .guard { fill:var(--muted); font:400 14px 'Geist','Noto Sans SC',sans-serif; }
+    @media (min-width:1920px) { svg { min-width:0; } }
+    @media (max-width:1919px) {
+      .scroll-hint { display:block; margin:0 clamp(16px, 4vw, 32px); color:var(--muted); font-size:14px; }
+    }
+    @media (max-width:600px) {
+      h1 { font-size:28px; }
+      th, td { padding:8px; font-size:14px; line-height:1.6; }
+      th:first-child { width:24%; }
+      th:nth-child(2) { width:32%; }
+    }
   </style>
 </head>
 <body>
@@ -68,7 +80,8 @@
     <p>上方是点播和本地文件的时间范围处理，下方是直播消息路径。两条路径共享显示工作集，同时保留各自的时间和来源生命周期。</p>
   </header>
   <figure>
-    <div class="diagram">
+    <p class="scroll-hint">横向滚动可查看完整画布。</p>
+    <div class="diagram" role="region" aria-label="架构图画布，可横向滚动" tabindex="0">
       <svg viewBox="0 0 1920 1280" role="img" aria-labelledby="danmaku-architecture-title danmaku-architecture-desc">
         <title id="danmaku-architecture-title">弹幕架构：数据准备、时间基准与显示工作集</title>
         <desc id="danmaku-architecture-desc">八个职责节点区分点播来源、有界规则处理、范围窗口、直播输入与候选队列、帧调度、双时间基准和显示工作集。</desc>
@@ -111,9 +124,10 @@
         <rect class="tag" x="88" y="196" width="104" height="20"/>
         <text class="tag-text" x="140" y="210" text-anchor="middle">VOD / FILE</text>
         <text class="name" x="88" y="244">点播与本地来源</text>
-        <text class="body" x="88" y="280">网络分段/本地文件</text>
-        <text class="body" x="88" y="306">来源持有缓存和临时产物</text>
-        <text class="body" x="88" y="332">替换或释放时结束旧来源</text>
+        <text class="body" x="88" y="280">在线分段或本地文件</text>
+        <text class="body" x="88" y="306">本地文件分批读写、稳定归并</text>
+        <text class="body" x="88" y="332">来源持有缓存与排序产物</text>
+        <text class="body" x="88" y="358">读完在途数据后释放产物</text>
         </g>
 <g class="node store" data-node-id="bounded-work">
         <rect class="bounds" x="460" y="180" width="360" height="208"/>
@@ -129,7 +143,7 @@
         <rect class="tag" x="956" y="196" width="72" height="20"/>
         <text class="tag-text" x="992" y="210" text-anchor="middle">WINDOW</text>
         <text class="name" x="956" y="244">时间范围与候选窗口</text>
-        <text class="body" x="956" y="280">维护范围覆盖和规则版本</text>
+        <text class="body" x="956" y="280">覆盖状态和候选分开查询</text>
         <text class="body" x="956" y="306">自己发送的候选优先</text>
         <text class="body" x="956" y="332">其余按权重、原始次序选择</text>
         <text class="body" x="956" y="358">保留候选的原始媒体时间</text>
@@ -207,7 +221,8 @@
     <h2>协议与边界</h2>
     <table>
       <thead><tr><th scope="col">边界</th><th scope="col">交换的信息</th><th scope="col">处理规则</th></tr></thead>
-      <tbody><tr><td>范围与覆盖</td><td>当前所需时间范围、加载覆盖、规则版本、候选原始时间和优先级。</td><td>未加载、加载中、失败、失效与已加载分别记录。候选权重决定新轨迹的分配顺序，已显示轨迹保持稳定。</td></tr>
+      <tbody><tr><td>本地文件</td><td>原始元素、时间戳和来源顺序。</td><td>分批读写做外部稳定归并。同时间戳保留原顺序，元素字节和未知字段保留。</td></tr>
+<tr><td>范围与覆盖</td><td>半开时间区间、加载覆盖、规则版本和候选优先级。</td><td>用 <code>readCoverage</code> 核对加载状态，用 <code>readRange</code> 读取绘制候选。候选权重决定新轨迹的分配顺序，已显示轨迹保持稳定。</td></tr>
 <tr><td>点播时钟</td><td>媒体位置与单调时刻锚点，附带速率、连续性和可信外推区间。</td><td>按帧目标时间求位置，跳转或来源切换重置连续性；过期锚点停在可信区间末端。</td></tr>
 <tr><td>直播时间</td><td>消息接收年龄、累计显示运行时间、候选与资源期限。</td><td>暂停显示可冻结运动，单调年龄继续推进。恢复时按当前年龄淘汰过期消息。</td></tr>
 <tr><td>显示失效</td><td>来源变化、规则影响范围、配置准备结果及交互选择状态。</td><td>局部失效只撤回受影响条目；来源替换、跳转和卸载结束旧选择。显示配置准备完成后整帧切换。</td></tr></tbody>

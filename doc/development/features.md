@@ -1,6 +1,6 @@
 # 功能领域地图
 
-页面路径相对 `lib/pages/`，API 路径相对 `lib/http/`。从 `lib/router/app_pages.dart` 找路由，沿页面的 import 追踪服务和模型。模块边界见[架构](architecture.md)，异步结果见[状态管理](state-management.md)，时序见[运行流程](runtime-flows.md)。
+页面路径相对 `lib/pages/`，API 路径相对 `lib/http/`。从[路由表](../../lib/router/app_pages.dart)沿页面的 import 追踪服务和模型。模块边界见[架构](architecture.md)，异步结果见[状态与异步结果](state-management.md)，时序见[运行流程](runtime-flows.md)。按版本查改动见[更新日志](../../CHANGELOG.md)。
 
 ## 代码与测试入口
 
@@ -51,6 +51,8 @@ Android 首页的[扫一扫](../../lib/pages/qr_scan/view.dart)使用相机或�
 
 [`TabActivity`](../../lib/common/widgets/tab_activity.dart) 通过 `TickerMode` 标记可见的保活标签。拖动时允许相邻页同时活动，程序化切换时保留起点和终点；父级停用时，两端也会停用。活动状态不变时，动画推进不会重建这层包装。隐藏页停用动画并卸载 `CachedImage`，数据和滚动位置留在页面实例中。
 
+主壳的[底部导航](../../lib/pages/main/view.dart)在子树中读取 `MediaQuery` 的边距，键盘动画由相关子树响应。搜索框输入和 UID 跳转见[搜索模块](../../lib/features/search/README.md)。横竖版视频卡片共用[骨架绘制](../../lib/common/skeleton/video_card_placeholder.dart)，占位尺寸和动画由[骨架回归](../../test/common/widgets/card_skeleton_test.dart)覆盖。
+
 Windows 的 [`InactivePaintCleanup`](../../lib/common/widgets/inactive_paint_cleanup.dart) 在帧结束后按子层到父层的顺序释放旧绘制记录，并在下一帧再检查一次迟脱离的层。含播放器纹理、平台视图或合成回调的子树交给各自的资源所有者处理。重新显示时页面重绘，业务状态不重置。
 
 生效条件和释放行为分别由 [`tab_activity_test.dart`](../../test/common/widgets/tab_activity_test.dart) 与 [`retained_layer_release_test.dart`](../../test/common/widgets/image/retained_layer_release_test.dart) 验证。窗体可见时的耗时与内存用 [Windows 切页探针](../../tool/probes/README.md#windows-切页与播放卡顿对照) 测量。
@@ -67,6 +69,8 @@ Windows 的 [`InactivePaintCleanup`](../../lib/common/widgets/inactive_paint_cle
 
 点播重选入口在 `video/controller.dart`、`video/playback_source.dart`，直播切流在 `live_room/controller.dart`。`lib/features/playback/application/` 持有视频详情查询、视频互动与剧集收藏，以及独立音频的列表快照、排序和双向游标；音频控制与租约交接仍在 `audio/controller.dart`。选择确认、失败重试及迟到回执约定见[状态管理](state-management.md#http-与写入结果)，定向回归见[测试目录](../../test/README.md)。
 
+视频详情的布局和媒体操作分别在 [`detail_layout.dart`](../../lib/pages/video/detail_layout.dart) 与 [`detail_media_actions.dart`](../../lib/pages/video/detail_media_actions.dart)。输入时间、撤销跳转和进度曲线见[播放器展示模块](../../lib/plugin/pl_player/view/README.md)。
+
 直播房间的线路查询与首选线路、点赞批次、弹幕互动和屏蔽规则在 `lib/features/playback/application/live_room_*.dart` 与 `live_block_rules.dart`。贡献榜和舰长榜绑定页面、房间及主账号，最后一个订阅离开时释放；未确认的线路切换不覆盖当前线路或偏好。
 
 `lib/services/desktop_playback_windows.dart` 为每个小窗启动独立进程与播放器；主窗口管理排列、声音、设置快照和离线进度。Windows 超分重载、纹理释放与原生验证见[Windows 视频输出](../maintenance/windows-video-output.md)。Android 的 Surface 预挂载、旋转和 MediaCodec 恢复须单独验收。
@@ -81,15 +85,15 @@ Windows 的 [`InactivePaintCleanup`](../../lib/common/widgets/inactive_paint_cle
 
 视口、字号或显示区域变化时，活动弹幕按新轨道重新排布。固定弹幕在新视口居中，并以对应的顶部或底部为基准定位。滚动弹幕保留画面内的横向位置，以新视口的速度继续滚动。轨道缩减时优先安置已选中的弹幕，无可用轨道的条目退出显示。
 
-合并在 [`merge.dart`](../../lib/pages/danmaku/merge.dart)，过滤和后台结果由 `controller.dart` 接入。在线按分段处理，本地文件稳定排序并保留全文件合并锚点。普通文字池 0/3 参与合并；自己发送的弹幕、不同模式、字幕和特殊弹幕仍独立显示。后台结果在来源或页面失效后丢弃。
+合并在 [`merge.dart`](../../lib/pages/danmaku/merge.dart)，过滤和后台结果由 `controller.dart` 接入。在线按分段处理。本地文件按[批量归并流程](architecture.md#弹幕显示与来源)稳定排序，保留全文件合并锚点。普通文字池 0/3 参与合并，自己发送的弹幕、不同模式、字幕和特殊弹幕各自显示。后台结果在来源或页面失效后丢弃。
 
-合并先查规范化后的完全匹配，找不到才对 8～200 字符的文本检查近似匹配。近似匹配先核对数字和否定词，再跳过相同的前后缀，只尝试最多两次编辑。窗口内最多保留 2048 组，每条检查至多 64 个候选。功能参考 [PiliNara](https://github.com/Starfallan/PiliNara#改动说明未来计划)，本项目未引入拼音依赖。
+合并先查规范化后的完全匹配，找不到才对 8～200 字符的文本检查近似匹配。候选先通过数字、否定词与码点奇偶位检查，再跳过相同的前后缀，按最多两次编辑判断。窗口内最多保留 2048 组，每条检查至多 64 个候选。功能参考 [PiliNara](https://github.com/Starfallan/PiliNara#改动说明未来计划)，本项目未引入拼音依赖。
 
 [`priority.dart`](../../lib/pages/danmaku/priority.dart) 用固定容量的堆筛选超额候选。优先级相同时选来源靠前的条目，入选后按原顺序交付。[`cache.dart`](../../lib/pages/danmaku/cache.dart) 直接读取时间区间内的条目，超出每桶上限才筛选，无需先复制切片。缓存配额和显示上限不变。对照耗时和内存占用可运行[弹幕热路径基准](../../tool/experiments/README.md#弹幕-cpu-热路径)。
 
 帧调度依据所在视图刷新率及播放器实际显示同步状态决定合帧准入。Android 同频目标跟随 vsync，读数容差 0.5 Hz；低档位提前半周期安排唤醒并扣除更新耗时。连续六个稳定且周期匹配的视频间隔允许相位校准，不稳定或显示同步未确认时回到独立调度；设置在播放器初始化时应用，采样到来保留已安排唤醒。模拟刷新和唤醒计数只作调度对照，设备耗电另测。
 
-点播来源就绪仍核对修订，局部失效只撤回对应半开时间区间。弹幕菜单使用播放业务的 `VideoDanmakuInteractions`，操作绑定账号、弹幕及视频；点赞状态查询与重试不提交点赞操作，撤回只在确认成功后更新当前显示。旧渲染器仅作[实验基线](../../tool/experiments/README.md)，用户设置见[播放指南](../guides/playback.md#弹幕合并与帧率)。
+点播来源就绪时核对修订。覆盖状态通过 `readCoverage` 查询，绘制候选另由 `readRange` 读取。局部失效只撤回对应半开时间区间。弹幕菜单使用播放业务的 `VideoDanmakuInteractions`，操作绑定账号、弹幕及视频。点赞状态查询与重试只读取状态，撤回确认后才更新当前显示。旧渲染器仅作[实验基线](../../tool/experiments/README.md)，用户设置见[播放指南](../guides/playback.md#弹幕合并与帧率)。
 
 ## 通用菜单与选择字段
 

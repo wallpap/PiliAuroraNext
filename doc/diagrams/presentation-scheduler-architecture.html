@@ -9,8 +9,8 @@
     :root { color-scheme:light; --paper:#f5f5f5; --ink:#2d3142; --muted:#4f5d75; --soft:#5a6580; --accent:#bf4520; --accent-tint:rgba(191,69,32,.08); --link:#2e5aa8; }
     * { box-sizing:border-box; }
     body { margin:0; background:var(--paper); color:var(--ink); font-family:'Geist','Noto Sans SC',system-ui,sans-serif; }
-    main { min-width:1920px; max-width:1984px; margin:0 auto; padding:36px 0; }
-    header, .explanation, footer { max-width:1200px; margin:0 32px; }
+    main { max-width:1984px; margin:0 auto; padding:36px 0; }
+    header, .explanation, footer { max-width:1200px; margin:0 clamp(16px, 4vw, 32px); }
     h1 { margin:16px 0 12px; font:400 36px/1.3 'Instrument Serif','Noto Serif SC',serif; }
     h2 { margin:28px 0 12px; font-size:22px; font-weight:600; }
     p, td, th, li { font-size:16px; line-height:1.8; }
@@ -21,9 +21,11 @@
     .kicker { color:var(--muted); font:500 12px/1.6 'Geist Mono',monospace; letter-spacing:.08em; }
     figcaption, footer { color:var(--muted); font-size:14px; line-height:1.8; }
     figure { margin:24px 0 0; }
-    .diagram { width:100%; }
-    svg { display:block; width:100%; height:auto; }
-    figcaption { max-width:1200px; margin:16px 32px; }
+    .scroll-hint { display:none; }
+    .diagram { overflow-x:auto; }
+    .diagram:focus-visible { outline:2px solid var(--link); outline-offset:-2px; }
+    svg { display:block; width:100%; min-width:1920px; height:auto; }
+    figcaption { max-width:1200px; margin:16px clamp(16px, 4vw, 32px); }
     table { width:100%; border-collapse:collapse; table-layout:fixed; }
     th, td { padding:12px 16px; text-align:left; vertical-align:top; border-bottom:1px solid rgba(45,49,66,.16); overflow-wrap:anywhere; }
     th { font-weight:600; }
@@ -54,6 +56,16 @@
     .frame-tab { fill:var(--paper); stroke:rgba(45,49,66,.24); stroke-width:1; rx:2; }
     .frame-tag { fill:var(--muted); font:500 11px 'Geist Mono',monospace; }
     .guard { fill:var(--muted); font:400 14px 'Geist','Noto Sans SC',sans-serif; }
+    @media (min-width:1920px) { svg { min-width:0; } }
+    @media (max-width:1919px) {
+      .scroll-hint { display:block; margin:0 clamp(16px, 4vw, 32px); color:var(--muted); font-size:14px; }
+    }
+    @media (max-width:600px) {
+      h1 { font-size:28px; }
+      th, td { padding:8px; font-size:14px; line-height:1.6; }
+      th:first-child { width:24%; }
+      th:nth-child(2) { width:32%; }
+    }
   </style>
 </head>
 <body>
@@ -68,7 +80,8 @@
     <p>先看上方的构建身份与平台策略，再看下方的视频信号如何分流到调度和出画判断。媒体位置、帧目标和消费事实分别回答不同问题。</p>
   </header>
   <figure>
-    <div class="diagram">
+    <p class="scroll-hint">横向滚动可查看完整画布。</p>
+    <div class="diagram" role="region" aria-label="架构图画布，可横向滚动" tabindex="0">
       <svg viewBox="0 0 1920 1280" role="img" aria-labelledby="presentation-scheduler-architecture-title presentation-scheduler-architecture-desc">
         <title id="presentation-scheduler-architecture-title">帧调度架构：平台节奏、采样准入与出画证据</title>
         <desc id="presentation-scheduler-architecture-desc">九个抽象职责节点展示身份校验、平台策略、视频采样准入、视图调度、刷新节奏、框架时序和独立纹理消费证据。</desc>
@@ -152,6 +165,7 @@
         <text class="body" x="1444" y="306">Android：平台目标帧与显示时序</text>
         <text class="body" x="1444" y="332">Windows：桌面合成节奏</text>
         <text class="body" x="1444" y="358">异常时序回退到平台默认路径</text>
+        <text class="body" x="1444" y="384">Android 启动按显式偏好恢复显示模式</text>
         </g>
 <g class="node input" data-node-id="output-signals">
         <rect class="bounds" x="64" y="580" width="328" height="224"/>
@@ -222,7 +236,8 @@
     <h2>协议与边界</h2>
     <table>
       <thead><tr><th scope="col">边界</th><th scope="col">交换的信息</th><th scope="col">处理规则</th></tr></thead>
-      <tbody><tr><td>媒体时钟</td><td>媒体位置、单调采样时刻、实际速率和可信外推区间。</td><td>显示端按帧目标时间从媒体锚点求位置，界面快照和视频帧采样分别沿独立通道发布。</td></tr>
+      <tbody><tr><td>Android 显示模式</td><td>系统默认模式或用户此前保存的显式偏好。</td><td>默认启动直接沿用系统模式。只有显式偏好触发支持模式查询，原模式已不可用时回到自动。弹幕目标帧率由视图调度单独处理。</td></tr>
+<tr><td>媒体时钟</td><td>媒体位置、单调采样时刻、实际速率和可信外推区间。</td><td>显示端按帧目标时间从媒体锚点求位置，界面快照和视频帧采样分别沿独立通道发布。</td></tr>
 <tr><td>请求与帧目标</td><td>当前输出的视频刷新请求、采样代次、框架回调及目标时间。</td><td>Android 有效新鲜样本可维持屏幕唤帧；保留视频相位还要求定制目标帧路径及平台时序能力。实际相位使用继续核对样本稳定性、频率关系和新鲜度。</td></tr>
 <tr><td>消费与出画事实</td><td>当前输出被消费的纹理及其推进情况。</td><td>消费事实驱动首帧过渡，消费帧和媒体位置的推进情况共同参与播放健康判断。</td></tr>
 <tr><td>失效与恢复</td><td>输出身份、采样代次、批次序号、视图与显示条件。</td><td>暂停、缓冲、跳转、输出重配或显示条件改变时清理相关旧数据。恢复以新代次确认和新的有效样本为条件。</td></tr></tbody>

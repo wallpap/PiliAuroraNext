@@ -15,6 +15,7 @@
 | [video_output.dart](video_output.dart) | 输出尺寸订阅、诊断、保护帧和绘制屏障；借用运行时的 VideoController，不创建或销毁 Player |
 | [webp_capture.dart](webp_capture.dart) | 动态截图对话框、转码和保存流程；整次操作绑定页面、owner 和媒体代次 |
 | [video_progress.dart](video_progress.dart) | 控制条与精简进度条共用的进度、分段和高能轨道，保留各自的命中范围和显示偏好 |
+| [danmaku_chart.dart](danmaku_chart.dart) | 缓存弹幕曲线坐标和纵轴上限。趋势列表变化时重新计算，拖动进度条时复用独立绘制层 |
 | [seek_preview.dart](seek_preview.dart)、[video_time.dart](video_time.dart)、[player_indicators.dart](player_indicators.dart) | 预览图句柄、时间绘制与操作反馈；预览图按加载代次交付并延后释放旧图 |
 
 这些文件各自成库，依赖通过构造参数或窄回调传入。子模块不导入 `view.dart`。输入与输出协调器不直接读取业务页面、HTTP 或全局存储；点播菜单和截图保留现有页面适配，后续业务迁移从这两个入口继续。
