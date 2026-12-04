@@ -100,7 +100,7 @@ Android 用 `tool/build-android-test.ps1` 生成普通 dev 包，
 ## 调度回归
 
 ```powershell
-fvm flutter test --no-pub test/pages/danmaku/frame_rate_ticker_test.dart test/pages/danmaku/frame_cadence_test.dart test/pages/danmaku/frame_late_delivery_test.dart test/pages/danmaku/frame_deadline_replay_test.dart test/pages/danmaku/frame_plan_identity_test.dart test/pages/danmaku/video_presentation_cadence_test.dart test/pages/danmaku/window_screen_test.dart test/pages/danmaku/live_layer_test.dart tool/experiments/danmaku/frame_cadence_device_matrix_test.dart
+fvm flutter test --no-pub test/pages/danmaku/frame_rate_ticker_test.dart test/pages/danmaku/frame_cadence_test.dart test/pages/danmaku/frame_deadline_test.dart test/pages/danmaku/frame_plan_identity_test.dart test/pages/danmaku/video_presentation_cadence_test.dart test/pages/danmaku/window_screen_test.dart test/pages/danmaku/live_layer_test.dart tool/experiments/danmaku/frame_cadence_device_matrix_test.dart
 pwsh -NoProfile -File tool/run-native-probes.ps1
 ```
 

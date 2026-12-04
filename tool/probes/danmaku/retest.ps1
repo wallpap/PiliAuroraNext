@@ -36,7 +36,7 @@ try {
         & fvm flutter test --no-pub test/pages/danmaku/frame_rate_ticker_test.dart `
             test/pages/danmaku/native_video_frame_sync_test.dart test/pages/danmaku/frame_cadence_test.dart `
             test/pages/danmaku/frame_rate_diagnostics_test.dart test/pages/danmaku/frame_plan_identity_test.dart `
-            test/pages/danmaku/frame_deadline_replay_test.dart test/pages/danmaku/frame_late_delivery_test.dart `
+            test/pages/danmaku/frame_deadline_test.dart `
             test/pages/danmaku/video_presentation_cadence_test.dart test/pages/danmaku/window_screen_test.dart `
             test/pages/danmaku/live_layer_test.dart test/plugin/pl_player/android/raster_scheduling_test.dart `
             test/plugin/pl_player/playback/native_media_clock_sampling_test.dart `

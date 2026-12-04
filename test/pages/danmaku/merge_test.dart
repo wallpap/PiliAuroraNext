@@ -183,16 +183,6 @@ void main() {
     },
   );
 
-  test('repeated digits retain their numeric meaning', () {
-    final result = DanmakuMerger().merge([
-      _dm('现在已经有1000个人了', 0),
-      _dm('现在已经有100个人了', 10),
-      _dm('111', 20),
-      _dm('11', 30),
-    ]);
-    expect(result, hasLength(4));
-  });
-
   test(
     'dense windows evict matching state without dropping original messages',
     () {
@@ -228,7 +218,7 @@ void main() {
   });
 
   test(
-    'merges a small typo in long text, preserves short and opposite messages',
+    'merges a small typo in long text, preserves short, opposite and numerical messages',
     () {
       final result = DanmakuMerger().merge([
         _dm('这一段动画真的太精彩了', 0),
@@ -239,9 +229,22 @@ void main() {
         _dm('这个角色真的不好看', 50),
         _dm('现在已经有100个人了', 60),
         _dm('现在已经有101个人了', 70),
+        _dm('现在已经有1000个人了', 80),
+        _dm('111', 90),
+        _dm('11', 100),
       ]);
-      expect(result, hasLength(7));
-      expect(result.first.count, 2);
+      expect(result.map((entry) => (entry.content, entry.count)), [
+        ('这一段动画真的太精彩了', 2),
+        ('好看', 1),
+        ('不好看', 1),
+        ('这个角色真的很好看', 1),
+        ('这个角色真的不好看', 1),
+        ('现在已经有100个人了', 1),
+        ('现在已经有101个人了', 1),
+        ('现在已经有1000个人了', 1),
+        ('111', 1),
+        ('11', 1),
+      ]);
     },
   );
 

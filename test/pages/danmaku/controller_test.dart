@@ -507,23 +507,30 @@ void main() {
     },
   );
 
-  test(
-    'background processing filters before merging and caches only its segment',
-    () async {
-      final controller = PlDanmakuController(1, _Player(), false);
-      addTearDown(controller.dispose);
-      await controller.handleDanmaku([
-        _dm('相同的内容', 100),
-        _dm('相同的内容', 101),
-        _dm('相同的内容屏蔽', 102),
-        _dm('其他内容', 200),
-        _dm('下一段', 360000),
-      ], segmentIndex: 0);
-      final cached = controller.peekBufferedDanmaku(0, 360000).toList();
-      expect(cached.map((e) => e.content), ['相同的内容', '其他内容']);
-      expect(cached.map((e) => e.count), [2, 1]);
-    },
-  );
+  test('网络弹幕只发布当前分段，先过滤再合并并保留不同评分', () async {
+    final controller = PlDanmakuController(1, _Player(), false);
+    addTearDown(controller.dispose);
+    await controller.handleDanmaku([
+      _dm('相同的内容', 100),
+      _dm('相同的内容', 101),
+      _dm('相同的内容屏蔽', 102),
+      _dm('其他内容', 200),
+      _dm('5', 26600, pool: 3),
+      _dm('5', 27082, pool: 3),
+      _dm('1', 42600, pool: 3),
+      _dm('5', 42600, pool: 3),
+      _dm('1', 42796, pool: 3),
+      _dm('下一段', 360000),
+    ], segmentIndex: 0);
+    final range = controller.readRange(0, 360000000);
+    expect(range.isLoaded, isTrue);
+    expect(range.entries.map((entry) => (entry.content, entry.count)), [
+      ('相同的内容', 2),
+      ('其他内容', 1),
+      ('5', 3),
+      ('1', 2),
+    ]);
+  });
 
   test('dispose during background merge prevents late cache writes', () async {
     final controller = PlDanmakuController(1, _Player(), false);
@@ -535,24 +542,6 @@ void main() {
     await pending;
     expect(controller.peekBufferedDanmaku(0, 1000), isEmpty);
   });
-
-  test(
-    'background processing merges rating pool duplicates into cache',
-    () async {
-      final controller = PlDanmakuController(1, _Player(), false);
-      addTearDown(controller.dispose);
-      await controller.handleDanmaku([
-        _dm('5', 26600, pool: 3),
-        _dm('5', 27082, pool: 3),
-        _dm('1', 42600, pool: 3),
-        _dm('5', 42600, pool: 3),
-        _dm('1', 42796, pool: 3),
-      ], segmentIndex: 0);
-      final cached = controller.peekBufferedDanmaku(26000, 43000).toList();
-      expect(cached.map((e) => e.content), ['5', '1']);
-      expect(cached.map((e) => e.count), [3, 2]);
-    },
-  );
 
   test(
     'disabled merging retains individual messages and bucket limits',

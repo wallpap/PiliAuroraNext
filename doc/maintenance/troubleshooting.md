@@ -103,7 +103,7 @@ Android 点播的滚动弹幕与视频共用 Flutter 输出 Surface。存在新�
 
 弹幕调度快照另提供 `frameCallbacks`（收到的 Dart 帧回调）和 `deadlineSkips`（早于更新截止时间而略过的回调）。结合 `updates/frameRequests` 差分，区分引擎未交付回调与回调到达后未更新。`updateGapBuckets` 记录连续更新的系统帧时间间隔，桶互斥，上限分别为 10/20/30/40/60/100ms，最后一桶大于100ms；按相邻快照差分读取窗口分布。`maxUpdateGapUs` 为累计最大间隔，`longUpdateGaps` 统计超过目标档位正常屏幕槽位量化的间隔，例如120Hz上的60FPS超过约16.67ms、90FPS正常的1/2槽交替不计为长间隔。暂停、静音和切档中断连续统计；所有计数继续累计。这些是弹幕更新时序，最终呈现需对照 Android 的 SurfaceFlinger/Perfetto 或 Windows 的 PresentMon。
 
-帧调度矩阵覆盖约 5.7ms 以内的回调/批次迟到。`test/pages/danmaku/frame_late_delivery_test.dart` 另覆盖回调交付跨过帧目标后，按剩余时间请求仍可到达的下一更新槽位；20–31ms 的 Timer 迟到会按迟到量合并错过的更新。唤醒预算持续扣除交付延迟，超过目标时刻后也沿用同一时间基准。
+帧调度矩阵覆盖约 5.7ms 以内的回调/批次迟到。`test/pages/danmaku/frame_deadline_test.dart` 另覆盖回调交付跨过帧目标后，按剩余时间请求仍可到达的下一更新槽位；20–31ms 的 Timer 迟到会按迟到量合并错过的更新。唤醒预算持续扣除交付延迟，超过目标时刻后也沿用同一时间基准。
 
 Android `media.output.preloaded` 记录预挂载策略、证据和解码前 selected 值；mpv 在 on_preloaded 之后选轨，该阶段允许唯一候选尚未 selected，FILE_LOADED 继续核对实际选轨。`runtime.shutdown.*` 分段记录文件卸载、订阅清理、输出释放与 Player 释放；`player.disposed` 是诊断停止事件，不代表原生释放完成。Surface 释放先同步解除 VO/wid，再等待 JNI 删除回执。
 
