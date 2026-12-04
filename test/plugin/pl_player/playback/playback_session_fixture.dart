@@ -3,6 +3,14 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/data_source.dart';
 import 'package:pili_aurora_next/plugin/pl_player/playback/playback_contracts.dart';
+import 'package:pili_aurora_next/plugin/pl_player/playback/playback_session.dart';
+
+(FakeSessionRuntime, PlaybackSession, PlaybackOwner) attachTestSession() {
+  final runtime = FakeSessionRuntime();
+  final session = PlaybackSession(runtime: runtime);
+  addTearDown(session.shutdown);
+  return (runtime, session, session.attach());
+}
 
 PlaybackPlan sessionPlan(
   String key, {

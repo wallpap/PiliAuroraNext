@@ -474,10 +474,7 @@ void main() {
 
   for (final eofFirst in [false, true]) {
     test('当前加载的失败与完播按首个终态结算 EOF 先到=$eofFirst', () async {
-      final runtime = FakeSessionRuntime();
-      final session = PlaybackSession(runtime: runtime);
-      final owner = session.attach();
-      addTearDown(session.shutdown);
+      final (runtime, session, owner) = attachTestSession();
       final first = await owner.load(
         sessionPlan('terminal-order'),
         start: PlaybackStartPolicy.play,

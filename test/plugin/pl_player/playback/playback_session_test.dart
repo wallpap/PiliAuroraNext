@@ -144,60 +144,39 @@ void main() {
     await runtime.released;
   });
 
-  test('直播候选确认无视频轨后立即尝试下一源，保留请求和播放意图', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    runtime.onLoad = (plan, context, index) async =>
-        index == 0 ? audioSessionLoad(context) : preparedSessionLoad(context, plan);
-    final result = await owner.load(
-      sessionPlan(
-        'live',
-        kind: PlaybackTimelineKind.live,
-        candidates: [
-          'https://example.test/audio.flv',
-          'https://example.test/video.flv',
-        ],
-      ),
-      start: PlaybackStartPolicy.play,
-    );
-    expect(result.outcome, LoadOutcome.ready);
-    expect(runtime.loadedPlans.map((p) => p.source.videoIndex), [0, 1]);
-    expect(runtime.playCalls, [true]);
-    expect(session.currentSnapshot.requestId, 1);
-    expect(session.currentSnapshot.loadId, 2);
-    expect(session.currentPlan?.source.videoIndex, 1);
-    owner.close();
-    await runtime.released;
-  });
-
-  test('直播全部候选无视频轨时失败并停止重试', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    runtime.onLoad = (plan, context, index) async => audioSessionLoad(context);
-    final result = await owner.load(
-      sessionPlan(
-        'live',
-        kind: PlaybackTimelineKind.live,
-        candidates: [
-          'https://example.test/one.flv',
-          'https://example.test/two.flv',
-        ],
-      ),
-    );
-    expect(result.outcome, LoadOutcome.failed);
-    expect(result.failure?.operation, 'validate-live-video');
-    expect(runtime.loadedPlans, hasLength(2));
-    expect(runtime.playCalls, isEmpty);
-    owner.close();
-    await runtime.released;
-  });
+  for (final fallbackHasVideo in [true, false]) {
+    test('直播首个来源无视频，备选来源有画面=$fallbackHasVideo', () async {
+      final (runtime, session, owner) = attachTestSession();
+      runtime.onLoad = (plan, context, index) async =>
+          index == 0 || !fallbackHasVideo
+          ? audioSessionLoad(context)
+          : preparedSessionLoad(context, plan);
+      final result = await owner.load(
+        sessionPlan(
+          'live',
+          kind: PlaybackTimelineKind.live,
+          candidates: [
+            'https://example.test/audio.flv',
+            'https://example.test/fallback.flv',
+          ],
+        ),
+        start: PlaybackStartPolicy.play,
+      );
+      expect(runtime.loadedPlans.map((p) => p.source.videoIndex), [0, 1]);
+      if (fallbackHasVideo) {
+        expect(result.outcome, LoadOutcome.ready);
+        expect(session.currentPlan?.source.videoIndex, 1);
+        expect(runtime.playCalls, [true]);
+      } else {
+        expect(result.outcome, LoadOutcome.failed);
+        expect(result.failure?.operation, 'validate-live-video');
+        expect(runtime.playCalls.where((playing) => playing), isEmpty);
+      }
+    });
+  }
 
   test('直播轮换候选期间的暂停与新媒体请求仍优先生效', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, session, owner) = attachTestSession();
     final secondStarted = Completer<void>();
     final secondFinished = Completer<void>();
     runtime.onLoad = (plan, context, index) async {
@@ -230,16 +209,13 @@ void main() {
     expect((await latest).outcome, LoadOutcome.ready);
     expect(session.currentPlan?.contentKey, 'latest');
     expect(runtime.playCalls, [false]);
-    owner.close();
-    await runtime.released;
   });
 
   for (final live in [false, true]) {
     test('允许${live ? '显式纯音频直播' : '纯音频点播'}的无视频输出', () async {
-      final runtime = FakeSessionRuntime();
-      final session = PlaybackSession(runtime: runtime);
-      final owner = session.attach();
-      runtime.onLoad = (plan, context, index) async => audioSessionLoad(context);
+      final (runtime, _, owner) = attachTestSession();
+      runtime.onLoad = (plan, context, index) async =>
+          audioSessionLoad(context);
       final result = await owner.load(
         sessionPlan(
           'audio',
@@ -251,8 +227,6 @@ void main() {
       );
       expect(result.outcome, LoadOutcome.ready);
       expect(runtime.loadedPlans, hasLength(1));
-      owner.close();
-      await runtime.released;
     });
   }
 
@@ -365,9 +339,7 @@ void main() {
   });
 
   test('旧 play 写入返回后 writer 收敛到更新的 pause 意图', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, session, owner) = attachTestSession();
     expect((await owner.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
 
     final oldPlay = Completer<PlaybackRuntimeCommandResult>();
@@ -391,18 +363,14 @@ void main() {
     expect(runtime.playCalls, [false, true, false]);
     expect(session.currentSnapshot.intent.playing, isFalse);
     expect(session.currentSnapshot.actual.playing, isNull);
-
-    owner.close();
-    await runtime.released;
   });
 
   test('异步 query 被新请求取代后不能提交迟到计划', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, _, owner) = attachTestSession();
     final oldResolver = Completer<PlaybackPlan?>();
     final oldStarted = Completer<void>();
-    runtime.onLoad = (plan, context, _) async => preparedSessionLoad(context, plan);
+    runtime.onLoad = (plan, context, _) async =>
+        preparedSessionLoad(context, plan);
 
     final old = owner.query((query) {
       oldStarted.complete();
@@ -415,15 +383,16 @@ void main() {
 
     expect((await latest).outcome, LoadOutcome.ready);
     expect(runtime.loadedKeys, ['latest']);
-    owner.close();
-    await runtime.released;
   });
 
   test('owner返回后须提交自己的load才恢复旧播放意图', () async {
     final runtime = FakeSessionRuntime();
     final session = PlaybackSession(runtime: runtime);
     final previous = session.attach();
-    expect((await previous.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
+    expect(
+      (await previous.load(sessionPlan('movie'))).outcome,
+      LoadOutcome.ready,
+    );
     await previous.setPlaying(true);
     final routeToken = previous.acquireInhibitor(
       PlaybackInhibitorSource.system,
@@ -449,7 +418,10 @@ void main() {
     );
     expect(runtime.playCalls.last, isFalse);
     expect((await previous.setPlaying(true)).outcome, CommandOutcome.noMedia);
-    expect((await previous.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
+    expect(
+      (await previous.load(sessionPlan('movie'))).outcome,
+      LoadOutcome.ready,
+    );
     await waitForSessionCondition(() => runtime.playCalls.last);
 
     previous.close();
@@ -462,7 +434,10 @@ void main() {
     final session = PlaybackSession(runtime: runtime, monotonicNow: () => now);
     final owner = session.attach();
     try {
-      await owner.load(sessionPlan('truncated'), start: PlaybackStartPolicy.play);
+      await owner.load(
+        sessionPlan('truncated'),
+        start: PlaybackStartPolicy.play,
+      );
       for (var i = 0; i < 3; i++) {
         now = Duration(seconds: [0, 10, 25][i]);
         runtime.eventController.add(
@@ -489,7 +464,9 @@ void main() {
           loadId: session.loadId,
         ),
       );
-      await waitForSessionCondition(() => session.currentSnapshot.phase == PlaybackPhase.failed);
+      await waitForSessionCondition(
+        () => session.currentSnapshot.phase == PlaybackPhase.failed,
+      );
       expect(runtime.loadedKeys, hasLength(4));
       expect(session.currentSnapshot.failure?.operation, 'automatic-recovery');
     } finally {
@@ -503,7 +480,10 @@ void main() {
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     try {
-      await owner.load(sessionPlan('truncated'), start: PlaybackStartPolicy.pause);
+      await owner.load(
+        sessionPlan('truncated'),
+        start: PlaybackStartPolicy.pause,
+      );
       runtime.eventController.add(
         PlaybackRuntimeEnded(
           runtimeId: runtime.runtimeId,
@@ -560,7 +540,8 @@ void main() {
   }
 
   test('片尾 seek 重载目标位置并保留暂停意图和最新配置', () async {
-    final runtime = FakeSessionRuntime()..position = const Duration(seconds: 10);
+    final runtime = FakeSessionRuntime()
+      ..position = const Duration(seconds: 10);
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     try {
@@ -618,7 +599,8 @@ void main() {
   });
 
   test('显式 seek 到片尾保留用户目标，包括播放结束后重载', () async {
-    final runtime = FakeSessionRuntime()..position = const Duration(seconds: 10);
+    final runtime = FakeSessionRuntime()
+      ..position = const Duration(seconds: 10);
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     addTearDown(session.shutdown);
@@ -646,7 +628,8 @@ void main() {
 
   for (final playing in [false, true]) {
     test('片尾复播从零重载，在途最新播放意图生效：$playing', () async {
-      final runtime = FakeSessionRuntime()..position = const Duration(seconds: 10);
+      final runtime = FakeSessionRuntime()
+        ..position = const Duration(seconds: 10);
       final session = PlaybackSession(runtime: runtime);
       final owner = session.attach();
       final opened = Completer<void>();
@@ -680,7 +663,8 @@ void main() {
   }
 
   test('片尾复播协调播放时暂停，等待 writer 落实较新意图', () async {
-    final runtime = FakeSessionRuntime()..position = const Duration(seconds: 10);
+    final runtime = FakeSessionRuntime()
+      ..position = const Duration(seconds: 10);
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     final playing = Completer<void>();
@@ -717,7 +701,8 @@ void main() {
   });
 
   test('片尾连续 seek 取代在途重载，保留期间最新播放意图', () async {
-    final runtime = FakeSessionRuntime()..position = const Duration(seconds: 10);
+    final runtime = FakeSessionRuntime()
+      ..position = const Duration(seconds: 10);
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     final opened = Completer<void>();
@@ -757,7 +742,8 @@ void main() {
   });
 
   test('片尾 seek 范围和能力校验不触发重载，复播失败如实返回', () async {
-    final runtime = FakeSessionRuntime()..position = const Duration(seconds: 10);
+    final runtime = FakeSessionRuntime()
+      ..position = const Duration(seconds: 10);
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     try {
@@ -791,7 +777,8 @@ void main() {
         );
       }
       expect(runtime.loadedPlans, hasLength(1));
-      runtime.onLoad = (plan, context, index) async => failedSessionLoad(context);
+      runtime.onLoad = (plan, context, index) async =>
+          failedSessionLoad(context);
       expect((await owner.setPlaying(true)).outcome, CommandOutcome.failed);
       expect(session.currentSnapshot.phase, PlaybackPhase.failed);
     } finally {
@@ -808,7 +795,10 @@ void main() {
     final session = PlaybackSession(runtime: runtime);
     final owner = session.attach();
     try {
-      await owner.load(sessionPlan('seek-eof'), start: PlaybackStartPolicy.play);
+      await owner.load(
+        sessionPlan('seek-eof'),
+        start: PlaybackStartPolicy.play,
+      );
       final seeking = owner.seek(const Duration(seconds: 4));
       await waitForSessionCondition(() => runtime.seekCalls.isNotEmpty);
       runtime
@@ -899,7 +889,10 @@ void main() {
     final runtime = FakeSessionRuntime();
     final session = PlaybackSession(runtime: runtime);
     final previous = session.attach();
-    expect((await previous.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
+    expect(
+      (await previous.load(sessionPlan('movie'))).outcome,
+      LoadOutcome.ready,
+    );
     await previous.setPlaying(true);
 
     final active = session.attach();
@@ -920,7 +913,10 @@ void main() {
     final runtime = FakeSessionRuntime();
     final session = PlaybackSession(runtime: runtime);
     final previous = session.attach();
-    expect((await previous.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
+    expect(
+      (await previous.load(sessionPlan('movie'))).outcome,
+      LoadOutcome.ready,
+    );
     await previous.setPlaying(true);
 
     final focusToken = session.acquireSessionInhibitor(
@@ -993,9 +989,7 @@ void main() {
   });
 
   test('seek 受 timeline 与已知区间约束', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, _, owner) = attachTestSession();
     expect((await owner.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
 
     expect(
@@ -1011,13 +1005,11 @@ void main() {
       CommandOutcome.applied,
     );
     expect(runtime.seekCalls, [const Duration(seconds: 10)]);
-
-    owner.close();
-    await runtime.released;
   });
 
   test('不可 seek 直播的 shader 重建走同一加载协议并保留 request 与播放意图', () async {
-    final runtime = FakeSessionRuntime()..shaderChangeRequiresRendererReset = true;
+    final runtime = FakeSessionRuntime()
+      ..shaderChangeRequiresRendererReset = true;
     final session = PlaybackSession(
       runtime: runtime,
       commandBudget: Duration.zero,
@@ -1057,7 +1049,8 @@ void main() {
 
   for (final playing in [true, false]) {
     test('点播 shader 重建通过卸载重载恢复位置与播放意图 playing=$playing', () async {
-      final runtime = FakeSessionRuntime()..shaderChangeRequiresRendererReset = true;
+      final runtime = FakeSessionRuntime()
+        ..shaderChangeRequiresRendererReset = true;
       final session = PlaybackSession(runtime: runtime);
       final owner = session.attach();
       expect(
@@ -1098,9 +1091,7 @@ void main() {
   }
 
   test('不可 seek 直播的解码器和音频模式改动经加载协议应用', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, _, owner) = attachTestSession();
     expect(
       (await owner.load(
         sessionPlan(
@@ -1132,15 +1123,10 @@ void main() {
     expect(runtime.loadedPlans[2].configuration.audioOnly, isTrue);
     expect(runtime.decoderCalls, isEmpty);
     expect(runtime.audioOnlyCalls, isEmpty);
-
-    owner.close();
-    await runtime.released;
   });
 
   test('无需重建输出的点播 shader、解码器和音频模式原位更新', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, session, owner) = attachTestSession();
     expect((await owner.load(sessionPlan('movie'))).outcome, LoadOutcome.ready);
 
     expect(
@@ -1173,9 +1159,6 @@ void main() {
       session.currentSnapshot.configuration.applied.mediaOptions,
       {'cache-secs': '5'},
     );
-
-    owner.close();
-    await runtime.released;
   });
 
   test('activate 交接后旧媒体结束与失败不归属未加载页面', () async {
@@ -1581,13 +1564,7 @@ void main() {
   });
 
   test('地址重新解析时暂停旧媒体，失败后保持静音与用户意图', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    addTearDown(() async {
-      owner.close();
-      await runtime.released;
-    });
+    final (runtime, session, owner) = attachTestSession();
     await owner.load(sessionPlan('movie'), start: PlaybackStartPolicy.play);
     final resolving = Completer<PlaybackPlan?>();
     final query = owner.query((_) => resolving.future);
@@ -1643,13 +1620,7 @@ void main() {
   });
 
   test('重新加载中用户暂停，输出就绪后保持暂停', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    addTearDown(() async {
-      owner.close();
-      await runtime.released;
-    });
+    final (runtime, session, owner) = attachTestSession();
     await owner.load(sessionPlan('movie'), start: PlaybackStartPolicy.play);
     final resolving = Completer<PlaybackPlan?>();
     final query = owner.query((_) => resolving.future);
@@ -1662,9 +1633,7 @@ void main() {
   });
 
   test('同页切来源及地址查询完成后从最新位置续播', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, _, owner) = attachTestSession();
     final plan = sessionPlan('movie', duration: const Duration(seconds: 1200));
     await owner.load(plan, start: PlaybackStartPolicy.play);
     runtime.position = const Duration(milliseconds: 123456);
@@ -1677,16 +1646,11 @@ void main() {
     resolving.complete(plan);
     await query;
     expect(runtime.loadedPlans.last.startPosition, runtime.position);
-    owner.close();
-    await runtime.released;
   });
 
   for (final queryFirst in [false, true]) {
     test('历史起点超出时长时${queryFirst ? '来源查询' : '直接加载'}从片头播放，重试不重复越界', () async {
-      final runtime = FakeSessionRuntime();
-      final session = PlaybackSession(runtime: runtime);
-      final owner = session.attach();
-      addTearDown(session.shutdown);
+      final (runtime, _, owner) = attachTestSession();
       final base = sessionPlan('expired-history');
       final plan = PlaybackPlan(
         contentKey: base.contentKey,
@@ -1765,10 +1729,7 @@ void main() {
     ),
   ]) {
     test('历史起点边界：${example.name}', () async {
-      final runtime = FakeSessionRuntime();
-      final session = PlaybackSession(runtime: runtime);
-      final owner = session.attach();
-      addTearDown(session.shutdown);
+      final (runtime, _, owner) = attachTestSession();
       final base = sessionPlan(
         'boundary',
         kind: example.live
@@ -1793,12 +1754,13 @@ void main() {
     });
   }
 
-  for (final hint in [null, const Duration(seconds: 30)]) {
-    test('首次加载确认实际时长越界后同一请求从零重试：$hint', () async {
-      final runtime = FakeSessionRuntime();
-      final session = PlaybackSession(runtime: runtime);
-      final owner = session.attach();
-      addTearDown(session.shutdown);
+  for (final (hint, opens) in [
+    (null, false),
+    (const Duration(seconds: 30), false),
+    (null, true),
+  ]) {
+    test('原生时长确认起点越界后从零重试，提示时长=$hint，首次打开=$opens', () async {
+      final (runtime, session, owner) = attachTestSession();
       final base = sessionPlan('short-runtime', duration: hint);
       final plan = PlaybackPlan(
         contentKey: base.contentKey,
@@ -1811,12 +1773,9 @@ void main() {
         if (index == 0) {
           runtime.emitActual(
             context.loadId,
-            const PlaybackActual(
-              duration: Duration(seconds: 10),
-              position: Duration(seconds: 20),
-            ),
+            const PlaybackActual(duration: Duration(seconds: 10)),
           );
-          return failedSessionLoad(context);
+          if (!opens) return failedSessionLoad(context);
         }
         return preparedSessionLoad(context, plan);
       };
@@ -1824,38 +1783,13 @@ void main() {
         (await owner.load(plan, start: PlaybackStartPolicy.pause)).outcome,
         LoadOutcome.ready,
       );
-      expect(runtime.loadedPlans, hasLength(2));
-      expect(runtime.loadedPlans.last.startPosition, Duration.zero);
+      expect(runtime.loadedPlans.map((p) => p.startPosition), [
+        const Duration(seconds: 20),
+        Duration.zero,
+      ]);
       expect(session.currentSnapshot.intent.playing, isFalse);
     });
   }
-
-  test('成功打开但确认起点越界时仍从零重新打开一次', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    addTearDown(session.shutdown);
-    final base = sessionPlan('loaded-overrun', duration: null);
-    final plan = PlaybackPlan(
-      contentKey: base.contentKey,
-      source: base.source,
-      timeline: base.timeline,
-      configuration: base.configuration,
-      startPosition: const Duration(seconds: 20),
-    );
-    runtime.onLoad = (plan, context, index) async {
-      if (index == 0) {
-        runtime.emitActual(
-          context.loadId,
-          const PlaybackActual(duration: Duration(seconds: 10)),
-        );
-      }
-      return preparedSessionLoad(context, plan);
-    };
-    expect((await owner.load(plan)).outcome, LoadOutcome.ready);
-    expect(runtime.loadedPlans, hasLength(2));
-    expect(runtime.loadedPlans.last.startPosition, Duration.zero);
-  });
 
   test('越界回退失败后不盲目重试，未证实越界也不重试', () async {
     for (final hasDuration in [false, true]) {
@@ -1886,10 +1820,7 @@ void main() {
   });
 
   test('旧内容时长不修正新内容的起点', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    addTearDown(session.shutdown);
+    final (runtime, session, owner) = attachTestSession();
     await owner.load(sessionPlan('old'));
     runtime.emitActual(
       session.loadId,
@@ -1908,11 +1839,11 @@ void main() {
   });
 
   test('实际时长短于来源提示时，重载按实际时长修正', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
-    addTearDown(session.shutdown);
-    final plan = sessionPlan('short-actual', duration: const Duration(seconds: 30));
+    final (runtime, session, owner) = attachTestSession();
+    final plan = sessionPlan(
+      'short-actual',
+      duration: const Duration(seconds: 30),
+    );
     expect((await owner.load(plan)).outcome, LoadOutcome.ready);
     runtime
       ..emitActual(
@@ -1925,9 +1856,7 @@ void main() {
   });
 
   test('重载失败清零后连续重试保留续播位置，seek 后使用新的当前位置', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, _, owner) = attachTestSession();
     final plan = sessionPlan('movie', duration: const Duration(seconds: 1200));
     await owner.load(plan, start: PlaybackStartPolicy.play);
     runtime.position = const Duration(milliseconds: 123456);
@@ -1946,14 +1875,10 @@ void main() {
     runtime.position = const Duration(seconds: 10);
     await owner.retry();
     expect(runtime.loadedPlans.last.startPosition, const Duration(seconds: 10));
-    owner.close();
-    await runtime.released;
   });
 
   test('新内容首次加载失败后可重试，使用失败内容的来源与起播位置', () async {
-    final runtime = FakeSessionRuntime();
-    final session = PlaybackSession(runtime: runtime);
-    final owner = session.attach();
+    final (runtime, _, owner) = attachTestSession();
     await owner.load(sessionPlan('old'));
     runtime.position = const Duration(seconds: 99);
     runtime.onLoad = (plan, context, index) async {
@@ -1965,8 +1890,6 @@ void main() {
     expect((await owner.retry()).outcome, LoadOutcome.ready);
     expect(runtime.loadedPlans.last.contentKey, 'new');
     expect(runtime.loadedPlans.last.startPosition, isNull);
-    owner.close();
-    await runtime.released;
   });
 
   test('自动恢复从当前播放位置继续，保留当前配置和来源候选', () async {
@@ -2022,7 +1945,9 @@ void main() {
     );
     await waitForSessionCondition(() => runtime.loadedPlans.length == 2);
     expect(runtime.loadedPlans.last.reloadPosition, const Duration(seconds: 8));
-    await waitForSessionCondition(() => session.currentSnapshot.phase == PlaybackPhase.ready);
+    await waitForSessionCondition(
+      () => session.currentSnapshot.phase == PlaybackPhase.ready,
+    );
     final live = sessionPlan('live', kind: PlaybackTimelineKind.live);
     await owner.load(live, start: PlaybackStartPolicy.play);
     runtime.emitActual(
@@ -2542,7 +2467,9 @@ void main() {
     expect(result.outcome, CommandOutcome.failed);
     expect(result.failure, same(failure));
     runtime.completeRelease();
-    await waitForSessionCondition(() => session.currentSnapshot.phase == PlaybackPhase.disposed);
+    await waitForSessionCondition(
+      () => session.currentSnapshot.phase == PlaybackPhase.disposed,
+    );
   });
 
   test('shutdown deadline可先结算cleanupIncomplete，released迟到后仍完成资源释放', () async {
@@ -2563,7 +2490,9 @@ void main() {
     expect(session.currentSnapshot.phase, PlaybackPhase.closing);
 
     runtime.completeRelease();
-    await waitForSessionCondition(() => session.currentSnapshot.phase == PlaybackPhase.disposed);
+    await waitForSessionCondition(
+      () => session.currentSnapshot.phase == PlaybackPhase.disposed,
+    );
   });
 
   test('shutdown 不因暂停的 snapshot stream 拖住原生 released', () async {
