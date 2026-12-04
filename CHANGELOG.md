@@ -2,6 +2,21 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.4.3 — 2026-12-04
+
+### 图片浏览
+
+- 修复图片网格与详情页之间的开合转场，打开和返回时连续衔接缩略图与详情页画面。
+- 修复分块图片加载时已绘制区域意外丢失的问题，减少加载过程中的画面闪烁。
+- Windows 将大图纹理上传移出开场转场，减少动画期间的大图上传工作。
+
+### 下载版本
+
+- Android 按设备架构选择 `arm64-v8a.apk`、`armeabi-v7a.apk` 或 `x86_64.apk`。
+- Windows x64 可选择安装版 `x64_setup.exe` 或便携版 `x64_portable.zip`。使用便携版时先完整解压，再启动 `PiliAuroraNext.exe`。
+
+[查看 1.4.2 至 1.4.3 的提交](https://github.com/wallpap/PiliAuroraNext/compare/1.4.2...1.4.3)
+
 ## 1.4.2 — 2026-12-04
 
 - 修复从图片详情返回时，画面先跳到大图的局部放大区域、再缩回缩略图的问题。返回动画从详情页当前显示的整张图片开始，在接近缩略图时切换裁剪。
