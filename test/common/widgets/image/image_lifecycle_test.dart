@@ -125,15 +125,34 @@ class _TrackedCodec implements ui.Codec {
 }
 
 class _ImageBatch {
+  _ImageBatch(this.expectedImages);
+
+  final int expectedImages;
+  final _settled = Completer<void>();
   final gates = <Completer<void>>[];
   final streams = <(ImageStreamCompleter, ImageStreamListener)>[];
   final codecs = <_TrackedCodec>[];
   final errors = <Object>[];
   int delivered = 0;
 
+  void recordResult([Object? error]) {
+    if (error == null) {
+      delivered++;
+    } else {
+      errors.add(error);
+    }
+    if (delivered + errors.length == expectedImages) _settled.complete();
+  }
+
+  Future<void> waitForDelivery(WidgetTester tester) async {
+    await tester.runAsync(
+      () => _settled.future.timeout(const Duration(seconds: 5)),
+    );
+  }
+
   void release() {
     for (final gate in gates) {
-      gate.complete();
+      if (!gate.isCompleted) gate.complete();
     }
   }
 
@@ -151,8 +170,9 @@ Future<_ImageBatch> _prepareBatch(
   int count = 3,
   Completer<void>? creationGate,
 }) async {
-  final batch = _ImageBatch();
+  late final _ImageBatch batch;
   await tester.runAsync(() async {
+    batch = _ImageBatch(count);
     final ready = Completer<void>();
     var createdCount = 0;
     for (var index = 0; index < count; index++) {
@@ -174,8 +194,8 @@ Future<_ImageBatch> _prepareBatch(
       });
       final listener = ImageStreamListener((info, _) {
         info.dispose();
-        batch.delivered++;
-      }, onError: (error, _) => batch.errors.add(error));
+        batch.recordResult();
+      }, onError: (error, _) => batch.recordResult(error));
       batch.gates.add(gate);
       batch.streams.add((completer, listener));
       batch.codecs.add(codec);
@@ -587,14 +607,13 @@ void main() {
           2,
         );
         batch.release();
-        await _flushDecoding(tester);
+        await batch.waitForDelivery(tester);
         expect(batch.delivered, 12);
         expect(batch.errors, isEmpty);
       } finally {
-        batch.dispose();
-        for (final gate in batch.gates) {
-          if (!gate.isCompleted) gate.complete();
-        }
+        batch
+          ..dispose()
+          ..release();
         await _flushDecoding(tester);
         await tester.pumpAndSettle();
       }
@@ -711,10 +730,8 @@ void main() {
       await _flushDecoding(tester);
       expect(queued.decodedFrames, 1);
       expect(batch.errors, hasLength(1));
-      for (final gate in batch.gates) {
-        if (!gate.isCompleted) gate.complete();
-      }
-      await _flushDecoding(tester);
+      batch.release();
+      await batch.waitForDelivery(tester);
       expect(batch.delivered, 2);
     } finally {
       batch.dispose();
