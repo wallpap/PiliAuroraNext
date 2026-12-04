@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart' show RenderCustomPaint;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/common/widgets/image/image_resources.dart';
@@ -364,7 +365,7 @@ void main() {
   );
 
   testWidgets(
-    'retired details remain charged until the current surface can repaint',
+    'retired details stay charged across repaint while a frame retains them',
     (tester) async {
       final resources = ImageResources(maximumRegionBytes: 24 << 10);
       final decoder = _Decoder();
@@ -393,6 +394,10 @@ void main() {
       });
       await tester.pump();
       final oldDetail = session.value.images.last.image;
+      final surface = tester.renderObject<RenderCustomPaint>(
+        find.byType(RegionImageSurface),
+      );
+      final frame = RegionImageSurface.captureFrame(surface)!;
       decoder.regionGate = Completer<void>();
       await tester.runAsync(() async {
         session.update(_demand(const Rect.fromLTWH(128, 128, 32, 32)));
@@ -401,7 +406,12 @@ void main() {
       expect(oldDetail.debugDisposed, isFalse);
       expect(resources.regionBytes, session.workingSetBytes);
       await tester.pump();
+      expect(oldDetail.debugDisposed, isFalse);
+      expect(resources.regionBytes, session.workingSetBytes);
+      final budgetBeforeRelease = resources.regionBytes;
+      frame.dispose();
       expect(oldDetail.debugDisposed, isTrue);
+      expect(resources.regionBytes, lessThan(budgetBeforeRelease));
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {
         decoder.regionGate!.complete();

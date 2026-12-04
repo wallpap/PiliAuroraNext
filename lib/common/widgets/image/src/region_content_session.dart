@@ -3,8 +3,9 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart' show RenderCustomPaint;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
 import 'package:pili_aurora_next/common/widgets/image/image_resources.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/content_demand.dart';
 import 'package:pili_aurora_next/common/widgets/image/src/image_source_store.dart';
@@ -114,6 +115,7 @@ class RegionContentSession extends ChangeNotifier implements ContentSession {
   final _details = <(int, int, int), RegionImage>{};
   final _allocations = <RegionImage, ImageMemoryReservation>{};
   final _retired = <RegionImage>{};
+  final _frameReferences = <RegionImage, int>{};
   final _drained = Completer<void>();
   RegionContentState _value = const RegionContentState();
   RegionImageDecoder? _decoder;
@@ -452,29 +454,57 @@ class RegionContentSession extends ChangeNotifier implements ContentSession {
 
   void _retire(RegionImage image) {
     _retired.add(image);
+    _retirement ??= Completer<void>();
     if (_surfaces == 0) {
       _releaseRetired();
-    } else {
-      _retirement ??= Completer<void>();
-      if (!_retirementScheduled) {
-        _retirementScheduled = true;
-        SchedulerBinding.instance.addPostFrameCallback((_) {
-          _retirementScheduled = false;
-          _releaseRetired();
-        });
-        SchedulerBinding.instance.ensureVisualUpdate();
-      }
+    } else if (!_retirementScheduled) {
+      _retirementScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _retirementScheduled = false;
+        _releaseRetired();
+      });
+      SchedulerBinding.instance.ensureVisualUpdate();
     }
   }
 
   void _releaseRetired() {
-    for (final image in _retired) {
+    _retired.removeWhere((image) {
+      if (_frameReferences.containsKey(image)) return false;
       image.dispose();
       _allocations.remove(image)?.dispose();
+      return true;
+    });
+    if (_retired.isEmpty) {
+      _retirement?.complete();
+      _retirement = null;
     }
-    _retired.clear();
-    _retirement?.complete();
-    _retirement = null;
+  }
+
+  // 保留最后绘制的图层及其原有预算，直到转场放弃该帧。
+  VoidCallback? _retainFrame(RegionContentState state) {
+    final images = state.images;
+    if (_disposed ||
+        images.isEmpty ||
+        !images.every(_allocations.containsKey)) {
+      return null;
+    }
+    for (final image in images) {
+      _frameReferences.update(image, (count) => count + 1, ifAbsent: () => 1);
+    }
+    var retained = true;
+    return () {
+      if (!retained) return;
+      retained = false;
+      for (final image in images) {
+        final count = _frameReferences[image]!;
+        if (count == 1) {
+          _frameReferences.remove(image);
+        } else {
+          _frameReferences[image] = count - 1;
+        }
+      }
+      if (!_retirementScheduled) _releaseRetired();
+    };
   }
 
   VoidCallback attachSurface() {
@@ -573,16 +603,28 @@ class RegionImageSurface extends StatefulWidget {
   final Color? color;
   final BlendMode? colorBlendMode;
 
+  static bool isRegionPaint(RenderCustomPaint render) =>
+      render.painter is _RegionPainter;
+
+  /// Retains the layers painted by this surface. The caller releases the frame.
+  static RegionImageFrame? captureFrame(RenderCustomPaint render) {
+    final painter = render.painter;
+    return painter is _RegionPainter ? painter.captureFrame() : null;
+  }
+
   @override
   State<RegionImageSurface> createState() => _RegionImageSurfaceState();
 }
 
 class _RegionImageSurfaceState extends State<RegionImageSurface> {
   late VoidCallback _detach;
+  late _RegionPainter _painter;
+
   @override
   void initState() {
     super.initState();
     _detach = widget.session.attachSurface();
+    _painter = _createPainter();
   }
 
   @override
@@ -592,7 +634,20 @@ class _RegionImageSurfaceState extends State<RegionImageSurface> {
       _detach();
       _detach = widget.session.attachSurface();
     }
+    if (oldWidget.session != widget.session ||
+        oldWidget.filterQuality != widget.filterQuality ||
+        oldWidget.color != widget.color ||
+        oldWidget.colorBlendMode != widget.colorBlendMode) {
+      _painter = _createPainter();
+    }
   }
+
+  _RegionPainter _createPainter() => _RegionPainter(
+    widget.session,
+    widget.filterQuality,
+    widget.color,
+    widget.colorBlendMode,
+  );
 
   @override
   void dispose() {
@@ -601,14 +656,7 @@ class _RegionImageSurfaceState extends State<RegionImageSurface> {
   }
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _RegionPainter(
-      widget.session,
-      widget.filterQuality,
-      widget.color,
-      widget.colorBlendMode,
-    ),
-  );
+  Widget build(BuildContext context) => CustomPaint(painter: _painter);
 }
 
 class _RegionPainter extends CustomPainter {
@@ -622,48 +670,27 @@ class _RegionPainter extends CustomPainter {
   final FilterQuality filterQuality;
   final Color? color;
   final BlendMode? colorBlendMode;
+  RegionContentState? _painted;
+
+  Paint _createPaint() => Paint()
+    ..filterQuality = filterQuality
+    ..colorFilter = color == null
+        ? null
+        : ColorFilter.mode(color!, colorBlendMode ?? BlendMode.srcIn);
+
+  RegionImageFrame? captureFrame() {
+    final state = _painted;
+    if (state == null) return null;
+    final release = session._retainFrame(state);
+    return release == null
+        ? null
+        : RegionImageFrame._(state, _createPaint(), release);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final state = session.value;
-    final source = state.sourceSize;
-    if (source == null || source.isEmpty) return;
-    canvas
-      ..save()
-      ..scale(size.width / source.width, size.height / source.height);
-    for (var index = 0; index < state.images.length; index++) {
-      final layer = state.images[index];
-      canvas
-        ..save()
-        ..clipRect(layer.core, doAntiAlias: false);
-      // 同一来源的细节替换基础层；半透明像素不能多次 source-over 合成。
-      // 用互斥绘制区域避免为整张图另建离屏合成 surface。
-      for (var above = index + 1; above < state.images.length; above++) {
-        canvas.clipRect(
-          state.images[above].core,
-          clipOp: ui.ClipOp.difference,
-          doAntiAlias: false,
-        );
-      }
-      canvas
-        ..drawImageRect(
-          layer.image,
-          Rect.fromLTWH(
-            0,
-            0,
-            layer.image.width.toDouble(),
-            layer.image.height.toDouble(),
-          ),
-          layer.sourceRect,
-          Paint()
-            ..filterQuality = filterQuality
-            ..colorFilter = color == null
-                ? null
-                : ColorFilter.mode(color!, colorBlendMode ?? BlendMode.srcIn),
-        )
-        ..restore();
-    }
-    canvas.restore();
+    _painted = session.value;
+    _paintRegionLayers(canvas, Offset.zero & size, _painted!, _createPaint());
   }
 
   @override
@@ -672,4 +699,68 @@ class _RegionPainter extends CustomPainter {
       oldDelegate.filterQuality != filterQuality ||
       oldDelegate.color != color ||
       oldDelegate.colorBlendMode != colorBlendMode;
+}
+
+class RegionImageFrame {
+  const RegionImageFrame._(this._state, this._paint, this._release);
+
+  final RegionContentState _state;
+  final Paint _paint;
+  final VoidCallback _release;
+
+  void dispose() => _release();
+
+  void paint(Canvas canvas, Rect bounds, double opacity, BlendMode blendMode) {
+    _paintRegionLayers(
+      canvas,
+      bounds,
+      _state,
+      _paint
+        ..color = Color.from(alpha: opacity, red: 1, green: 1, blue: 1)
+        ..blendMode = blendMode,
+    );
+  }
+}
+
+void _paintRegionLayers(
+  Canvas canvas,
+  Rect bounds,
+  RegionContentState state,
+  Paint paint,
+) {
+  final source = state.sourceSize;
+  if (source == null || source.isEmpty || bounds.isEmpty) return;
+  canvas
+    ..save()
+    ..translate(bounds.left, bounds.top)
+    ..scale(bounds.width / source.width, bounds.height / source.height);
+  final images = state.images;
+  for (var index = 0; index < images.length; index++) {
+    final layer = images[index];
+    canvas
+      ..save()
+      ..clipRect(layer.core, doAntiAlias: false);
+    // 同一来源的细节替换基础层；半透明像素不能多次 source-over 合成。
+    for (var above = index + 1; above < images.length; above++) {
+      canvas.clipRect(
+        images[above].core,
+        clipOp: ui.ClipOp.difference,
+        doAntiAlias: false,
+      );
+    }
+    canvas
+      ..drawImageRect(
+        layer.image,
+        Rect.fromLTWH(
+          0,
+          0,
+          layer.image.width.toDouble(),
+          layer.image.height.toDouble(),
+        ),
+        layer.sourceRect,
+        paint,
+      )
+      ..restore();
+  }
+  canvas.restore();
 }
