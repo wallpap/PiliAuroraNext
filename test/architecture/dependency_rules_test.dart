@@ -207,8 +207,9 @@ String? _dependencyViolation(
           vendoredImplementations.any(target.startsWith))) {
     return 'presentation implementation dependency';
   }
-  if (_violatesFeatureDirection(source, target))
+  if (_violatesFeatureDirection(source, target)) {
     return 'feature layer direction';
+  }
   if (target.startsWith('generated/bilibili/') && !_isProtocolAdapter(source)) {
     return 'protocol adapter boundary';
   }
@@ -269,8 +270,9 @@ void main() {
           ];
           for (final uri in targets.whereType<String>()) {
             final target = localDependency(file, uri) ?? uri;
-            if (_isRestricted(target))
+            if (_isRestricted(target)) {
               violations.add('$source exports $target');
+            }
           }
         }
       }

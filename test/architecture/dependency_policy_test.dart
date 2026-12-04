@@ -90,10 +90,16 @@ void main() {
     fixture.directory.deleteSync(recursive: true);
   });
 
-  void expectIssue(String fragment) {
+  void expectIssues(List<String> fragments) {
     final issues = fixture.check();
-    expect(issues, contains(contains(fragment)), reason: issues.join('\n'));
+    expect(
+      issues,
+      containsAll(fragments.map(contains)),
+      reason: issues.join('\n'),
+    );
   }
+
+  void expectIssue(String fragment) => expectIssues([fragment]);
 
   test('valid fixture passes deterministically without modifying files', () {
     final file = File(path.join(fixture.directory.path, 'pubspec.yaml'));
@@ -103,22 +109,29 @@ void main() {
     expect(file.readAsStringSync(), before);
   });
 
-  test(
-    'rejects the previous project revision namespace even when synchronized',
-    () {
-      final legacyVersion = _version.replaceFirst(
-        'piliauroranext',
-        'piliaurora',
-      );
-      fixture.root['dependencies'] = {'local_package': legacyVersion};
-      fixture.local['version'] = legacyVersion;
-      fixture.record['version'] = legacyVersion;
-      fixture.locked['version'] = legacyVersion;
+  test('local versions carry a positive project revision', () {
+    const invalid = {
+      '1.2.3+piliaurora.1': [
+        '本地版本必须带 +piliauroranext.N',
+        '登记版本必须为 upstream_version 加 +piliauroranext.N',
+      ],
+      '1.2.3+piliauroranext.01': [
+        '登记版本必须为 upstream_version 加 +piliauroranext.N',
+      ],
+    };
+    for (final revision in ['1.2.3+piliauroranext.2', ...invalid.keys]) {
+      fixture.root['dependencies'] = {'local_package': revision};
+      fixture.local['version'] = revision;
+      fixture.record['version'] = revision;
+      fixture.locked['version'] = revision;
       fixture.save();
-      expectIssue('本地版本必须带 +piliauroranext.N');
-      expectIssue('登记版本必须为 upstream_version 加 +piliauroranext.N');
-    },
-  );
+      if (invalid[revision] case final issues?) {
+        expectIssues(issues);
+      } else {
+        expect(fixture.check(), isEmpty);
+      }
+    }
+  });
 
   Map<String, Object?> mergedSource() => {
     'name': 'merged_package',
@@ -154,26 +167,24 @@ void main() {
     expectIssue('完整 40 位');
   });
 
-  test('rejects merged source path escaping its owner', () {
-    saveMerged(mergedSource()..['path'] = '../other_package');
-    expectIssue('merged_sources[0] path：路径越界');
-  });
-
-  test('rejects missing merged implementation directory', () {
-    saveMerged(mergedSource()..['path'] = 'lib/missing');
-    expectIssue('合并源码目录缺失');
-  });
-
-  test('rejects missing merged source license', () {
-    saveMerged(mergedSource()..['licenses'] = ['missing-license']);
-    expectIssue('许可证');
-  });
-
-  test('rejects merged license not registered in owner', () {
-    saveMerged(mergedSource()..['licenses'] = ['MERGED_LICENSE']);
-    fixture.write('third_party/local_package/MERGED_LICENSE', 'Merged license');
-    expectIssue('许可证未登记到主包');
-  });
+  test(
+    'merged source must exist under its owner with a registered license',
+    () {
+      for (final (field, value, issue) in [
+        ('path', '../other_package', 'merged_sources[0] path：路径越界'),
+        ('path', 'lib/missing', '合并源码目录缺失'),
+        ('licenses', ['missing-license'], '许可证'),
+        ('licenses', ['MERGED_LICENSE'], '许可证未登记到主包'),
+      ]) {
+        saveMerged(mergedSource()..[field] = value);
+        fixture.write(
+          'third_party/local_package/MERGED_LICENSE',
+          'Merged license',
+        );
+        expectIssue(issue);
+      }
+    },
+  );
 
   test('rejects empty or malformed merged source list', () {
     for (final value in [null, 'invalid', <Object?>[]]) {
@@ -192,36 +203,6 @@ void main() {
     saveMerged(merged..['name'] = 'local_package');
     expectIssue('来源名称重复');
   });
-
-  test(
-    'local revisions accept positive integers and reject leading zeroes',
-    () {
-      for (final suffix in ['2', '01']) {
-        final revision = '1.2.3+piliauroranext.$suffix';
-        fixture.root['dependencies'] = {'local_package': revision};
-        fixture.local['version'] = revision;
-        fixture.record['version'] = revision;
-        fixture.locked['version'] = revision;
-        fixture.save();
-        if (suffix == '2') {
-          expect(fixture.check(), isEmpty);
-        } else {
-          expectIssue('登记版本必须为 upstream_version 加 +piliauroranext.N');
-        }
-      }
-    },
-  );
-
-  test(
-    'rejects caret and range constraints even when local versions match',
-    () {
-      for (final constraint in ['^1.2.3', '>=1.2.3 <2.0.0']) {
-        fixture.root['dependencies'] = {'local_package': constraint};
-        fixture.save();
-        expectIssue('版本约束必须精确固定');
-      }
-    },
-  );
 
   test(
     'registered transitive local package need not be a direct dependency',
@@ -268,8 +249,10 @@ void main() {
         },
       }),
     );
-    expectIssue('nested/pubspec.yaml dependencies.git_package：禁止 Git');
-    expectIssue('nested_package：实际 third_party 包未登记');
+    expectIssues([
+      'nested/pubspec.yaml dependencies.git_package：禁止 Git',
+      'nested_package：实际 third_party 包未登记',
+    ]);
   });
 
   test('rejects transitive Git lock entry not mentioned in pubspec', () {
@@ -319,34 +302,31 @@ void main() {
     expectIssue('pubspec.lock local_package path：路径越界');
   });
 
-  test('rejects local pubspec version mismatch', () {
+  test('local manifest, registry and lock must agree on versions', () {
     fixture.local['version'] = '1.2.4+piliauroranext.1';
-    fixture.save();
-    expectIssue('本地 pubspec version 与登记版本不一致');
-  });
-
-  test('rejects upstream version mismatch', () {
     fixture.record['upstream_version'] = '1.2.4';
-    fixture.save();
-    expectIssue('登记版本必须为 upstream_version 加 +piliauroranext.N');
-  });
-
-  test('rejects lock version mismatch', () {
     fixture.locked['version'] = '1.2.4+piliauroranext.1';
     fixture.save();
-    expectIssue('lock version 与登记版本不一致');
+    expectIssues([
+      '本地 pubspec version 与登记版本不一致',
+      '登记版本必须为 upstream_version 加 +piliauroranext.N',
+      'lock version 与登记版本不一致',
+    ]);
   });
 
-  test(
-    'rejects mismatched direct version constraints and unpatched exact version',
-    () {
-      for (final constraint in ['^2.0.0', '1.2.3', 'any']) {
-        fixture.root['dependencies'] = {'local_package': constraint};
-        fixture.save();
-        expectIssue('根 dependencies 版本约束');
-      }
-    },
-  );
+  test('root must pin the exact local revision', () {
+    for (final constraint in [
+      '^1.2.3',
+      '>=1.2.3 <2.0.0',
+      '^2.0.0',
+      '1.2.3',
+      'any',
+    ]) {
+      fixture.root['dependencies'] = {'local_package': constraint};
+      fixture.save();
+      expectIssue('根 dependencies 版本约束');
+    }
+  });
 
   test('checks local direct dev dependency constraints', () {
     fixture.root['dependencies'] = <String, Object?>{};
@@ -387,24 +367,16 @@ void main() {
     );
   }
 
-  test('accepts hosted mapping including prerelease and build version', () {
+  test('accepts pinned SDK and hosted dependencies with full versions', () {
     fixture.root['dependencies'] = {
       'local_package': _version,
       'hosted_package': {
         'hosted': 'https://example.com',
         'version': '2.0.0-beta.1+build.2',
       },
-    };
-    fixture.hosted['version'] = '2.0.0-beta.1+build.2';
-    fixture.save();
-    expect(fixture.check(), isEmpty);
-  });
-
-  test('SDK dependencies are managed by the pinned Flutter SDK', () {
-    fixture.root['dependencies'] = {
-      'local_package': _version,
       'flutter': {'sdk': 'flutter'},
     };
+    fixture.hosted['version'] = '2.0.0-beta.1+build.2';
     fixture.save();
     expect(fixture.check(), isEmpty);
   });
@@ -437,15 +409,16 @@ void main() {
     fixture.local['version'] = '1.2.3';
     fixture.local.remove('publish_to');
     fixture.save();
-    expectIssue('本地版本必须带 +piliauroranext.N');
-    expectIssue('本地包 publish_to 必须为 none');
+    expectIssues(['本地版本必须带 +piliauroranext.N', '本地包 publish_to 必须为 none']);
   });
 
   test('rejects local pubspec name mismatch', () {
     fixture.local['name'] = 'wrong_name';
     fixture.save();
-    expectIssue('local_package：登记包缺少实际 third_party pubspec');
-    expectIssue('wrong_name：实际 third_party 包未登记');
+    expectIssues([
+      'local_package：登记包缺少实际 third_party pubspec',
+      'wrong_name：实际 third_party 包未登记',
+    ]);
   });
 
   test('rejects missing registry entry', () {
@@ -453,8 +426,10 @@ void main() {
       'third_party/dependencies.json',
       jsonEncode({'schema_version': 1, 'packages': []}),
     );
-    expectIssue('local_package：path override 未登记');
-    expectIssue('local_package：实际 third_party 包未登记');
+    expectIssues([
+      'local_package：path override 未登记',
+      'local_package：实际 third_party 包未登记',
+    ]);
   });
 
   test('rejects missing override for registered package', () {
@@ -480,8 +455,7 @@ void main() {
       'relative': true,
     };
     fixture.save();
-    expectIssue('override 路径与登记路径不一致');
-    expectIssue('lock path 与登记路径不一致');
+    expectIssues(['override 路径与登记路径不一致', 'lock path 与登记路径不一致']);
   });
 
   test('rejects missing and empty licenses', () {
@@ -506,9 +480,11 @@ void main() {
     fixture.record['source'] = {'url': '', 'commit': 'main', 'path': '.'};
     fixture.record['reason'] = '';
     fixture.save();
-    expectIssue('source.url：必须是非空字符串');
-    expectIssue('source.commit 必须为完整 40 位十六进制 SHA');
-    expectIssue('reason：必须是非空字符串');
+    expectIssues([
+      'source.url：必须是非空字符串',
+      'source.commit 必须为完整 40 位十六进制 SHA',
+      'reason：必须是非空字符串',
+    ]);
   });
 
   test('rejects duplicate registry names and unsupported schema', () {
@@ -519,16 +495,14 @@ void main() {
         'packages': [fixture.record, fixture.record],
       }),
     );
-    expectIssue('schema_version 必须为 1');
-    expectIssue('local_package 重复登记');
+    expectIssues(['schema_version 必须为 1', 'local_package 重复登记']);
   });
 
   test('reports malformed files instead of throwing', () {
     fixture
       ..write('pubspec.yaml', 'dependencies: [')
       ..write('third_party/dependencies.json', '{');
-    expectIssue('pubspec.yaml：YAML 格式无效');
-    expectIssue('dependencies.json：JSON 格式');
+    expectIssues(['pubspec.yaml：YAML 格式无效', 'dependencies.json：JSON 格式']);
   });
 
   test('reports missing workspace files instead of throwing', () {
@@ -536,8 +510,10 @@ void main() {
     File(path.join(fixture.directory.path, 'pubspec.lock')).deleteSync();
     File(path.join(fixture.directory.path, 'third_party/dependencies.json'))
         .deleteSync();
-    expectIssue('pubspec.yaml：文件缺失');
-    expectIssue('pubspec.lock：文件缺失');
-    expectIssue('dependencies.json：登记文件缺失');
+    expectIssues([
+      'pubspec.yaml：文件缺失',
+      'pubspec.lock：文件缺失',
+      'dependencies.json：登记文件缺失',
+    ]);
   });
 }
