@@ -79,7 +79,6 @@ void main() {
   });
 
   testWidgets('富文本投票损坏ID点击后提示，不抛出解析错误', (tester) async {
-    late TextSpan span;
     await mount(tester, (context) {
       final item = DynamicItemModel.fromJson({
         'modules': {
@@ -96,30 +95,18 @@ void main() {
           },
         },
       });
-      span = richNode(
-        context,
-        theme: Theme.of(context),
-        floor: 1,
-        isDetail: false,
-        isSave: false,
-        item: item,
-      )!;
-      return Text.rich(span);
+      return Text.rich(
+        richNode(
+          context,
+          theme: Theme.of(context),
+          floor: 1,
+          isDetail: false,
+          isSave: false,
+          item: item,
+        )!,
+      );
     });
-    final spans = <TextSpan>[];
-    void visit(InlineSpan span) {
-      if (span is TextSpan) {
-        spans.add(span);
-        for (final child in span.children ?? <InlineSpan>[]) {
-          visit(child);
-        }
-      }
-    }
-
-    visit(span);
-    (spans.firstWhere((span) => span.recognizer != null).recognizer
-            as TapGestureRecognizer)
-        .onTap!();
+    await tester.tapOnText(find.textRange.ofSubstring('测试'));
     await tester.pump();
     expect(find.text('投票卡片信息无效'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -13,8 +13,11 @@ extension WidgetTestLifecycle on WidgetTester {
   }
 
   Future<void> dismissToastsAndUnmount() async {
-    final dismissal = SmartDialog.dismiss(status: .allToast);
-    await pumpAndSettle();
+    var dismissed = false;
+    final dismissal = SmartDialog.dismiss(
+      status: .allToast,
+    ).whenComplete(() => dismissed = true);
+    await pumpUntil(() => dismissed);
     await dismissal;
     await pumpWidget(const SizedBox());
     await pumpAndSettle();

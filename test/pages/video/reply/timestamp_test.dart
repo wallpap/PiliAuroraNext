@@ -1,5 +1,3 @@
-import 'package:flutter/gestures.dart';
-import 'package:pili_aurora_next/common/widgets/text_more/text_more.dart';
 import 'package:pili_aurora_next/features/community/data/comments/comment_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -65,56 +63,48 @@ void main() {
       share: (_) => null,
     );
 
-    Future<TextSpan> render(String message) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          builder: FlutterSmartDialog.init(),
-          home: Scaffold(
-            body: ReplyItemGrpc(
-              replyItem: commentFromProtocol(
-                ReplyInfo(
-                  content: Content(message: message),
-                  member: Member(name: '测试'),
-                ),
+    Future<void> render(String message) => tester.pumpWidget(
+      MaterialApp(
+        builder: FlutterSmartDialog.init(),
+        home: Scaffold(
+          body: ReplyItemGrpc(
+            replyItem: commentFromProtocol(
+              ReplyInfo(
+                content: Content(message: message),
+                member: Member(name: '测试'),
               ),
-              replyLevel: 0,
-              videoTools: tools,
             ),
+            replyLevel: 0,
+            videoTools: tools,
           ),
         ),
-      );
-      TextSpan? found;
-      for (final rich in tester.widgetList<TextMore>(find.byType(TextMore))) {
-        void visit(InlineSpan span) {
-          if (span is TextSpan) {
-            if (span.text?.contains(message) == true) found = span;
-            for (final child in span.children ?? <InlineSpan>[]) {
-              visit(child);
-            }
-          }
-        }
+      ),
+    );
+    Future<void> tap(String timestamp) => tester.tapOnText(
+      find.textRange.ofSubstring(
+        timestamp,
+        descendentOf: find.byType(ReplyItemGrpc),
+      ),
+    );
 
-        if (rich.textSpan != null) visit(rich.textSpan!);
-      }
-      expect(found, isNotNull);
-      return found!;
+    await render('03:12');
+    await tap('03:12');
+    expect(seeks, [const Duration(seconds: 192)]);
+    for (final (available, text) in [
+      (200000, '999999999999999999999999:00'),
+      (1000, '03:12'),
+      (null, '03:12'),
+    ]) {
+      duration = available;
+      await render(text);
+      await tap(text);
+      expect(seeks, hasLength(1));
     }
 
-    final valid = await render('03:12');
-    expect(valid.recognizer, isA<TapGestureRecognizer>());
-    (valid.recognizer! as TapGestureRecognizer).onTap!();
-    expect(seeks, [const Duration(seconds: 192)]);
-    final huge = await render('999999999999999999999999:00');
-    expect(huge.recognizer, isNull);
-    expect(tester.takeException(), isNull);
-    duration = 1000;
-    expect((await render('03:12')).recognizer, isNull);
-    duration = null;
-    expect((await render('03:12')).recognizer, isNull);
     duration = 200000;
-    final beforeClose = await render('03:12');
+    await render('03:12');
     duration = null;
-    (beforeClose.recognizer! as TapGestureRecognizer).onTap!();
+    await tap('03:12');
     expect(seeks, hasLength(1));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
