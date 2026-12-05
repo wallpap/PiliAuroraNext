@@ -73,6 +73,37 @@ void main() {
     expect(entry.hasDashAudio, isFalse);
   });
 
+  test('下载请求选择实际的音轨，按优先级回退并保留同画质首项', () async {
+    for (final (available, preferred, expectedIndex) in [
+      ([30280, 30251, 30251, 30216], 30251, 1),
+      ([30216, 30232, 30280], 30251, 1),
+      ([30251, 30280], 30216, 1),
+      ([30251, 30232], 30216, 0),
+    ]) {
+      wire.body = {
+        'code': 0,
+        'data': {
+          'dash': {
+            'video': [_video(80)],
+            'audio': [
+              for (final (index, id) in available.indexed)
+                {'id': id, 'base_url': 'https://example.test/audio/$index'},
+            ],
+          },
+        },
+      };
+      final result = await DownloadHttp.getVideoUrl(
+        entry: downloadEntry(),
+        preferredAudioQuality: preferred,
+      ) as Type2;
+      expect(
+        result.audio!.single.baseUrl,
+        'https://example.test/audio/$expectedIndex',
+        reason: 'available=$available, preferred=$preferred',
+      );
+    }
+  });
+
   test('成功响应未提供媒体时抛出明确的格式异常', () async {
     for (final data in <Map<String, dynamic>>[
       {},

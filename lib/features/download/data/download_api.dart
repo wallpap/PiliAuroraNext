@@ -17,17 +17,19 @@ abstract final class DownloadHttp {
   static const String referer = "https://www.bilibili.com/";
   static const String userAgent = "Bilibili Freedoooooom/MarkII";
 
-  static int selectAudioQuality(List<int> audioIds, int preferredAudioQuality) {
-    int closestNumber = audioIds.contains(preferredAudioQuality)
-        ? preferredAudioQuality
-        : audioIds.findClosestTarget(
-            (e) => e <= preferredAudioQuality,
-            (a, b) => a > b ? a : b,
-          );
-    if (audioIds.every((e) => e > preferredAudioQuality)) {
-      closestNumber = AudioQuality.k192.code;
+  static AudioItem _selectAudio(List<AudioItem> tracks, int preferredQuality) {
+    AudioItem? closest;
+    AudioItem? fallback192;
+    for (final track in tracks) {
+      final quality = track.id;
+      if (quality == preferredQuality) return track;
+      if (quality < preferredQuality &&
+          (closest == null || quality > closest.id)) {
+        closest = track;
+      }
+      if (quality == AudioQuality.k192.code) fallback192 ??= track;
     }
-    return audioIds.contains(closestNumber) ? closestNumber : audioIds.first;
+    return closest ?? fallback192 ?? tracks.first;
   }
 
   /// 请求失败抛出保留业务码的 [Error]；响应缺少可下载媒体时抛出 [FormatException]。
@@ -117,13 +119,9 @@ abstract final class DownloadHttp {
         List<Type2File>? audioFileList;
         final List<AudioItem>? audioDashList = dash.audio;
         if (audioDashList != null && audioDashList.isNotEmpty) {
-          final preferAudioQa = preferredAudioQuality ?? Pref.defaultAudioQa;
-          final List<int> audioIds = audioDashList
-              .map((map) => map.id)
-              .toList();
-          final closestNumber = selectAudioQuality(audioIds, preferAudioQa);
-          final AudioItem audioDash = audioDashList.firstWhere(
-            (e) => e.id == closestNumber,
+          final audioDash = _selectAudio(
+            audioDashList,
+            preferredAudioQuality ?? Pref.defaultAudioQa,
           );
           if (audioDash.playUrls.isEmpty) {
             throw const FormatException('下载响应缺少音频地址');
