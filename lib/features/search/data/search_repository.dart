@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:pili_aurora_next/http/api.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
@@ -44,6 +45,7 @@ class SearchRepository {
     required int page,
     required Map<String, dynamic> filters,
     String? verificationToken,
+    CancelToken? cancelToken,
   }) => SearchHttp.searchByType<SearchNumData>(
     account: account,
     searchType: type,
@@ -58,6 +60,7 @@ class SearchRepository {
     pubBegin: filters['pubBegin'],
     pubEnd: filters['pubEnd'],
     gaiaVtoken: verificationToken,
+    cancelToken: cancelToken,
   );
 
   Future<LoadingState<GaiaChallenge>> registerChallenge(

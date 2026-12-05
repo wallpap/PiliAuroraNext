@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/content_discovery/application/cooperative_authors.dart';
 import 'package:pili_aurora_next/features/content_discovery/application/discovery_filter.dart';
@@ -92,12 +93,15 @@ class SearchResultsState {
 class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
   SearchResultsNotifier(this.query);
   final SearchResultsQuery query;
+  late CancelToken _cancel;
   String? _token;
   Set<Object> _hidden = {};
   @override
   Future<SearchResultsState> build() {
     final account = ref.watch(recommendAccountProvider);
     final main = ref.watch(mainAccountProvider);
+    final cancel = _cancel = CancelToken();
+    ref.onDispose(() => cancel.cancel('search results invalidated'));
     _token = null;
     _hidden = {};
     final initial = Completer<SearchResultsState>();
@@ -113,10 +117,10 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       ? ('pgc', item.seasonId ?? item.mediaId ?? item)
       : MediaAuthorFilter.contentKey(item) ?? item as Object;
   Future<SearchResultsState> _page(
-    Ref owner,
     Account account,
-    Account main,
     SearchResultsState? before,
+    CancelToken cancel,
+    bool Function() isCurrent,
     void Function(SearchResultsState) publish,
   ) async {
     final hidden = _hidden;
@@ -141,7 +145,6 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       for (final item in items) _identity(item),
     };
     final startLength = items.length;
-    bool isCurrent() => _current(owner, account, main);
     bool isBlocked(Object? item) =>
         filtering &&
         authorFilter.blocks(item, checkCoauthors: includeCoauthors);
@@ -161,23 +164,34 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
           emptyPages: emptyPages,
           loadingMore: loadingMore,
         );
-    for (var attempt = 0; attempt < 5; attempt++) {
+    Future<LoadingState<SearchNumData>> readPage(int page) {
       final type =
           query.type == SearchType.all &&
               (page > 1 || filters['filtered'] == true)
           ? SearchType.video
           : query.type;
-      final result = await const SearchRepository().results(
+      return const SearchRepository().results(
         account: account,
         type: type,
         keyword: query.keyword,
         page: page,
         filters: filters,
         verificationToken: _token,
+        cancelToken: cancel,
       );
-      if (attempt == 0 && blacklist != null) await blacklist;
+    }
+
+    Future<LoadingState<SearchNumData>>? nextRequest;
+    const maxPages = 5;
+    for (var attempt = 0; attempt < maxPages; attempt++) {
+      final result = await (nextRequest ?? readPage(page));
+      nextRequest = null;
       if (!isCurrent()) throw const Error('查询已更新');
       final data = result.data;
+      if (attempt == 0 && blacklist != null) {
+        await blacklist;
+        if (!isCurrent()) throw const Error('查询已更新');
+      }
       final rows = data.list ?? <dynamic>[];
       if (page == 1) {
         total = data.numResults;
@@ -205,9 +219,16 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
           rows.isNotEmpty &&
           (total == null ? rows.length >= 20 : page * 20 < total);
       page++;
+      bool needsSupplement(int consecutiveEmptyPages) =>
+          more &&
+          filtering &&
+          attempt + 1 < maxPages &&
+          consecutiveEmptyPages < 5 &&
+          items.length - startLength < 20;
+
       if (pending.isNotEmpty) {
         publish(snapshot(loadingMore: true));
-        await CooperativeAuthors.shared.prepare(
+        final checks = CooperativeAuthors.shared.prepare(
           pending.keys.toList(),
           isCurrent: isCurrent,
           onChecked: (video) {
@@ -219,16 +240,19 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
             if (pending.isNotEmpty) publish(snapshot(loadingMore: true));
           },
         );
+        // 即使待核验项全部保留也要补位，并且全部移除也不会触发空页上限。
+        final possibleEmptyPages = items.length - pending.length > oldLength
+            ? 0
+            : emptyPages + 1;
+        if (isCurrent() && needsSupplement(possibleEmptyPages)) {
+          nextRequest = readPage(page);
+        }
+        await checks;
         if (!isCurrent()) throw const Error('查询已更新');
       }
       emptyPages = items.length == oldLength ? emptyPages + 1 : 0;
       more = more && emptyPages < 5 && (filtering || items.length > oldLength);
-      if (!more ||
-          !filtering ||
-          items.length - startLength >= 20 ||
-          attempt == 4) {
-        break;
-      }
+      if (!needsSupplement(emptyPages)) break;
       publish(snapshot(loadingMore: true));
     }
     return snapshot();
@@ -241,6 +265,8 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
     SearchResultsState? before, {
     Completer<SearchResultsState>? initial,
   }) async {
+    final cancel = _cancel;
+    bool isCurrent() => !cancel.isCancelled && _current(owner, account, main);
     if (initial == null) {
       state = before == null
           ? const AsyncLoading()
@@ -251,17 +277,17 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       latest = snapshot;
       if (initial != null && !initial.isCompleted) {
         initial.complete(snapshot);
-      } else if (_current(owner, account, main)) {
+      } else if (isCurrent()) {
         state = AsyncData(snapshot);
       }
     }
 
     try {
-      publish(await _page(owner, account, main, before, publish));
+      publish(await _page(account, before, cancel, isCurrent, publish));
     } catch (error, stack) {
       if (initial != null && !initial.isCompleted) {
         initial.completeError(error, stack);
-      } else if (_current(owner, account, main)) {
+      } else if (isCurrent()) {
         state = latest == null
             ? AsyncError(error, stack)
             : AsyncData(state.requireValue.operation(error: error));

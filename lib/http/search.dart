@@ -60,6 +60,7 @@ abstract final class SearchHttp {
     int? pubBegin,
     int? pubEnd,
     String? gaiaVtoken,
+    CancelToken? cancelToken,
   }) async {
     try {
       final params = await WbiSign.makSign({
@@ -93,6 +94,7 @@ abstract final class SearchHttp {
                 'https://search.bilibili.com/${searchType.name}?keyword=${Uri.encodeFull(keyword)}',
           },
         ),
+        cancelToken: cancelToken,
       );
       if (result is Error) return result;
       final data = result.data;

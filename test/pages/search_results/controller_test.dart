@@ -56,6 +56,7 @@ void main() {
     'mid': mid,
     'author': 'user$mid',
     'duration': '1:00',
+    'pubdate': 1700000000,
   };
   Map<String, dynamic> page(
     List<int> ids, {
@@ -149,7 +150,28 @@ void main() {
     expect((await container.read(provider.future)).items.single.aid, 1);
   });
 
-  test('普通结果先发布，合作卡片保持原位并在核验后移除', () async {
+  test('搜索失败立即交付，黑名单同步可继续完成', () async {
+    GStorage.setting.put(SettingBoxKey.filterBlockedAuthors, true);
+    final provider = searchResultsProvider(query());
+    container.listen(provider, (_, _) {});
+    final result = container.read(provider.future);
+    await dispatched(2);
+    final blacklist = requests.singleWhere(
+      (r) => r.options.path == Api.blackLst,
+    );
+    final search = requests.singleWhere(
+      (r) => r.options.path == Api.searchByType,
+    );
+    search.reply.complete({'code': -403, 'message': '搜索暂不可用'});
+
+    await expectLater(
+      result.timeout(const Duration(seconds: 2)),
+      throwsA(isA<Error>().having((error) => error.code, 'code', -403)),
+    );
+    expect(blacklist.reply.isCompleted, isFalse);
+  });
+
+  test('普通结果先发布，凑足一页时等合作核验后再决定是否补页', () async {
     Accounts.accountMode[AccountType.main.index] = AnonymousAccount();
     GStorage.setting.put(SettingBoxKey.filterBlockedAuthors, true);
     GStorage.setting.put(SettingBoxKey.checkCooperativeAuthors, true);
@@ -165,18 +187,21 @@ void main() {
     requests.single.reply.complete({
       'code': 0,
       'data': {
-        'numResults': 3,
+        'numResults': 40,
         'result': [
           video(40),
           {...video(41), 'is_union_video': 1},
           video(42),
+          for (final id in range(43, 17)) video(id),
         ],
       },
     });
     await dispatched(2);
     final first = await container.read(provider.future);
-    expect(first.items.map((item) => item.aid), [40, 41, 42]);
+    expect(first.items, hasLength(20));
+    expect(first.items.take(3).map((item) => item.aid), [40, 41, 42]);
     expect((first.pendingItems.single as SearchVideoItemModel).aid, 41);
+    expect(requests, hasLength(2));
     expect(requests.last.options.path, Api.videoIntro);
     requests.last.reply.complete({
       'code': 0,
@@ -186,9 +211,67 @@ void main() {
         ],
       },
     });
+    await dispatched(3);
+    expect(requests.last.options.queryParameters['page'], 2);
+    requests.last.reply.complete(page([60], total: 40));
     final finalPage = await settled.future;
-    expect(finalPage.items.map((item) => item.aid), [40, 42]);
+    expect(finalPage.items.map((item) => item.aid), [40, ...range(42, 19)]);
     expect(finalPage.pendingItems, isEmpty);
+  });
+
+  test('确定需要补页时与合作核验并行，按页交付已过滤的结果', () async {
+    Accounts.accountMode[AccountType.main.index] = AnonymousAccount();
+    GStorage.setting.put(SettingBoxKey.filterBlockedAuthors, true);
+    GStorage.setting.put(SettingBoxKey.checkCooperativeAuthors, true);
+    BlockedAuthors.setBlocked(500, true);
+    final provider = searchResultsProvider(query());
+    final settled = Completer<SearchResultsState>();
+    container.listen(provider, (_, next) {
+      if (next.value case final data? when !data.loadingMore) {
+        settled.complete(data);
+      }
+    });
+    await dispatched(1);
+    requests.single.reply.complete({
+      'code': 0,
+      'data': {
+        'numResults': 40,
+        'result': [
+          video(100),
+          {...video(101), 'is_union_video': 1},
+        ],
+      },
+    });
+
+    await dispatched(3);
+    final check = requests.singleWhere((r) => r.options.path == Api.videoIntro);
+    final nextPage = requests.singleWhere(
+      (r) =>
+          r.options.path == Api.searchByType &&
+          r.options.queryParameters['page'] == 2,
+    );
+    final first = await container.read(provider.future);
+    expect(first.items.map((item) => item.aid), [100, 101]);
+    expect((first.pendingItems.single as SearchVideoItemModel).aid, 101);
+    nextPage.reply.complete(page([102, 103], total: 40));
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      container.read(provider).requireValue.items.map((item) => item.aid),
+      [100, 101],
+    );
+    check.reply.complete({
+      'code': 0,
+      'data': {
+        'staff': [
+          {'mid': 500},
+        ],
+      },
+    });
+
+    final data = await settled.future;
+    expect(data.items.map((item) => item.aid), [100, 102, 103]);
+    expect(data.pendingItems, isEmpty);
+    expect(data.nextPage, 3);
   });
 
   test('分类、关键词、页面与筛选快照隔离，请求固定推荐账号', () async {
@@ -359,6 +442,7 @@ void main() {
     await Accounts.refresh();
     await container.pump();
     await dispatched(3);
+    expect(requests[1].options.cancelToken!.isCancelled, isTrue);
     requests.last.reply.complete(page([99], total: 1));
     await container.read(provider.future);
     requests[1].reply.complete(page(range(21, 20)));
@@ -539,12 +623,13 @@ void main() {
     await dispatched(1);
     sub.close();
     await container.pump();
+    expect(requests.single.options.cancelToken?.isCancelled, isTrue);
     requests.single.reply.complete(page([1]));
     await Future<void>.delayed(Duration.zero);
     expect(requests, hasLength(1));
   });
 
-  testWidgets('切换分类和视频排序后，只显示当前查询的计数', (tester) async {
+  testWidgets('切换分类和视频排序后，只显示当前查询的计数和卡片', (tester) async {
     Future<void> waitForSearch(int requestCount) async {
       for (var frame = 0; frame < 60; frame++) {
         if (requests.length >= requestCount) break;
@@ -557,13 +642,14 @@ void main() {
       int requestCount, {
       required String type,
       required int total,
+      List<int> videos = const [],
       String? order,
     }) async {
       await waitForSearch(requestCount);
       final request = requests.last;
       expect(request.options.queryParameters['search_type'], type);
       expect(request.options.queryParameters['order'], order);
-      request.reply.complete(page([], total: total));
+      request.reply.complete(page(videos, total: total));
       await tester.pumpAndSettle();
       expect(requests, hasLength(requestCount));
     }
@@ -593,15 +679,25 @@ void main() {
     await reply(1, type: 'all', total: 3);
     expect(find.text('综合 3'), findsOneWidget);
     await tester.tap(find.text('视频'));
-    await reply(2, type: 'video', total: 120);
+    await reply(2, type: 'video', total: 120, videos: range(10, 20));
     expect(selected.last, SearchType.video.index);
     expect(find.text('视频 99+'), findsOneWidget);
+    final original = find.text('video10', findRichText: true);
+    expect(original, findsOneWidget);
 
     await tester.tap(find.text('播放多'));
     await waitForSearch(3);
     expect(find.text('视频 99+'), findsNothing);
-    await reply(3, type: 'video', order: 'click', total: 125);
+    expect(original, findsNothing);
+    await reply(
+      3,
+      type: 'video',
+      order: 'click',
+      total: 125,
+      videos: range(110, 20),
+    );
     expect(find.text('视频 99+'), findsOneWidget);
+    expect(find.text('video110', findRichText: true), findsOneWidget);
 
     await tester.tap(find.text('新发布'));
     await waitForSearch(4);
