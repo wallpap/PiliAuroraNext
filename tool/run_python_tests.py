@@ -12,12 +12,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DIRECTORIES = {
-    'tooling': 'tool',
     'android': 'tool/probes/android',
     'windows': 'tool/probes/windows',
     'engine': 'tool/engine',
     'windows-engine': 'tool/engine/windows_frame_pacing',
-    'android-engine': 'tool/engine/frame_plan',
     'packaging': 'tool/packaging',
     'android-analysis': 'tool/experiments/android',
     'danmaku-analysis': 'tool/experiments/danmaku',

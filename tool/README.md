@@ -101,11 +101,11 @@ uv sync --locked
 ```powershell
 uv run --locked python tool/run_python_tests.py --list
 uv run --locked python tool/run_python_tests.py --jobs 4
-uv run --locked python tool/run_python_tests.py --suite engine --suite android-engine --jobs 2
+uv run --locked python tool/run_python_tests.py --suite engine --suite windows-engine --jobs 2
 uv run --locked python tool/run_python_tests.py --ci --native --jobs 4
 ```
 
-默认运行工具入口、Android/Windows 探针、引擎身份、两端引擎构建、打包，以及 Android/弹幕离线分析器共 9 组回归；`--suite` 可重复选择，`--jobs` 默认不超过 4。各组使用当前 Python 解释器启动独立进程，避免同名模块串用，日志按组输出。所有选定组完成后汇总，任一失败返回非零退出码。
+默认运行 Android/Windows 探针、引擎身份、Windows 引擎构建、打包，以及 Android/弹幕离线分析器共 7 组回归。`--suite` 可重复选择，`--jobs` 默认不超过 4。各组使用当前 Python 解释器启动独立进程，避免同名模块串用，日志按组输出。所有选定组完成后汇总，任一失败返回非零退出码。
 
 `--ci` 排除 Android 和弹幕离线分析器两组实验测试；本地默认仍运行它们，也可用 `--suite` 单独选取。`--native` 追加帧采样、ANGLE 回滚及 renderer 释放三项 C++17 主机探针，需要 g++。依赖平台、编译器、Inno Setup 或图片 worker 的用例保留原跳过条件，需核对日志中的 skipped。图片原生用例先按[图片测试契约](../test/common/widgets/image/CONTRACTS.md#区域后端和设备验收)准备夹具。
 

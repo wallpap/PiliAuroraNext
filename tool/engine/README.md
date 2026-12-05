@@ -23,10 +23,10 @@ Debug 使用 FVM 调试引擎与 `standard` 配置，构建后核对输出并移
 
 APK 复用核对入口、应用与本地依赖源码、ticker、引擎身份、编译参数和 APK 摘要。缺少身份或参数登记的旧包须重建。APK 装配不改写 SDK 引擎缓存，构建结束恢复 `android/local.properties` 和 `.dart_tool/package_config.json`。
 
-两端构建、装配与身份回归使用统一测试分组：
+引擎身份与 Windows 引擎构建回归使用以下分组。
 
 ```powershell
-uv run --locked python tool/run_python_tests.py --suite engine --suite windows-engine --suite android-engine --jobs 3
+uv run --locked python tool/run_python_tests.py --suite engine --suite windows-engine --jobs 2
 ```
 
 采集命令和设备副作用见[平台探针](../probes/README.md)。Windows 内存诊断引擎位于 [windows_memory/](windows_memory/README.md)，仅用于归属和回收实验，不参与默认 Release。
