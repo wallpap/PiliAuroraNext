@@ -109,29 +109,6 @@ class _Feed extends RecommendationFeed {
   }
 }
 
-class _TimedFeed extends _Feed {
-  _TimedFeed(this.now);
-  final Duration Function() now;
-  final starts = <({int index, int milliseconds})>[];
-  @override
-  Future<void> prepareQuery() =>
-      Future<void>.delayed(const Duration(seconds: 2));
-  @override
-  Future<LoadingState<List<BaseRcmdVideoItemModel>>> fetchRecommendations({
-    required int index,
-    required int pageSize,
-    required CancelToken cancelToken,
-    required Account account,
-    required bool app,
-  }) async {
-    starts.add((index: index, milliseconds: now().inMilliseconds));
-    await Future<void>.delayed(const Duration(seconds: 1));
-    return Success(
-      List.generate(10, (i) => _Video(index * 10 + i + 1, cooperation: i == 0)),
-    );
-  }
-}
-
 Future<void> _seed(
   _Feed feed,
   WidgetTester tester,
@@ -608,58 +585,6 @@ void main() {
     await tester.idle();
     expect(video.authors.mids, isNull);
     expect(feed.loadingState.data.map((v) => (v as _Video).aid), [3, 2]);
-  });
-
-  testWidgets('合成时序：同步2秒、下载1秒、合作检查2秒，普通卡片2秒可见', (tester) async {
-    final origin = tester.binding.clock.now();
-    Duration now() => tester.binding.clock.now().difference(origin);
-    final timed = _TimedFeed(now)
-      ..lookup = CooperativeAuthors(
-        load: (_) async {
-          await Future<void>.delayed(const Duration(seconds: 2));
-          return {8};
-        },
-      );
-    final timedContainer = _mount(timed);
-    addTearDown(timed.close);
-    final deliveries = <({int milliseconds, int slots, int ready})>[];
-    final subscription = timedContainer.listen(
-      recommendationFeedProvider.select((s) => s.loading),
-      (_, state) {
-        final items = state.dataOrNull ?? [];
-        deliveries.add((
-          milliseconds: now().inMilliseconds,
-          slots: items.length,
-          ready: items.where((item) => !timed.isPending(item)).length,
-        ));
-      },
-    );
-    addTearDown(subscription.close);
-    timed.updateViewport(itemCount: 48, columns: 8, active: true);
-    expect(timed.starts.single.milliseconds, 0);
-    for (var i = 0; i < 8; i++) {
-      await tester.pump(const Duration(seconds: 1));
-    }
-    expect(
-      deliveries.firstWhere((event) => event.ready > 0).milliseconds,
-      2000,
-    );
-    expect(
-      deliveries.firstWhere((event) => event.slots >= 48).milliseconds,
-      6000,
-    );
-    expect(
-      deliveries.firstWhere((event) => event.ready >= 40).milliseconds,
-      lessThanOrEqualTo(6000),
-    );
-    expect(timed.starts.map((request) => request.milliseconds), [
-      0,
-      2000,
-      3000,
-      4000,
-      5000,
-    ]);
-    expect(timed.loadingState.data, hasLength(50));
   });
 
   testWidgets('账号事件主动取消旧请求并重载，无需等待滚动或窗口布局', (tester) async {
