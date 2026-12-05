@@ -252,6 +252,36 @@ extension type AndroidHelper._(jni$_.JObject _$this) implements jni$_.JObject {
     return _sdkInt(_$$classRef.pointer, _id_sdkInt.pointer).integer;
   }
 
+  static final _id_readBatteryLevel = _class.staticMethodId(
+    r'readBatteryLevel',
+    r'()I',
+  );
+
+  static final _readBatteryLevel =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+              )
+            >
+          >('globalEnv_CallStaticIntMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+            )
+          >();
+
+  /// from: `static public int readBatteryLevel()`
+  static core$_.int readBatteryLevel() {
+    final _$$classRef = _class.reference;
+    return _readBatteryLevel(
+      _$$classRef.pointer,
+      _id_readBatteryLevel.pointer,
+    ).integer;
+  }
+
   static final _id_back = _class.staticMethodId(
     r'back',
     r'()V',

@@ -25,12 +25,12 @@ import 'package:pili_aurora_next/plugin/pl_player/widgets/desktop_playback_menu.
 import 'package:pili_aurora_next/plugin/pl_player/widgets/desktop_window_controls.dart';
 import 'package:pili_aurora_next/platform/android/bindings.g.dart';
 import 'package:pili_aurora_next/common/layout/num_ext.dart';
+import 'package:pili_aurora_next/platform/device_actions.dart';
 import 'package:pili_aurora_next/platform/platform_info.dart';
 import 'package:pili_aurora_next/services/settings/display_preferences.dart';
 import 'package:pili_aurora_next/common/widgets/dialog/export_import.dart';
 import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:pili_aurora_next/core/async/rate_limiter.dart';
-import 'package:battery_plus/battery_plus.dart';
 import 'package:collection/collection.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -98,7 +98,6 @@ mixin TimeBatteryMixin<T extends StatefulWidget> on State<T> {
     }
   }
 
-  late final _battery = Battery();
   final _batteryLevel = ValueNotifier<int?>(null);
   late final _showBatteryLevel = DisplayPreferences.showBatteryLevel;
   void getBatteryLevelIfNeeded() {
@@ -106,9 +105,9 @@ mixin TimeBatteryMixin<T extends StatefulWidget> on State<T> {
     ActionThrottle.run(
       'getBatteryLevel$hashCode',
       const Duration(seconds: 30),
-      () async {
+      () {
         try {
-          final level = await _battery.batteryLevel;
+          final level = DeviceUtils.readBatteryLevel();
           if (mounted) _batteryLevel.value = level;
         } catch (_) {}
       },

@@ -10,6 +10,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -21,6 +22,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
 import android.media.session.PlaybackState;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.provider.MediaStore;
 import android.provider.Settings;
@@ -64,6 +66,20 @@ public final class AndroidHelper {
 
     public static int sdkInt() {
         return Build.VERSION.SDK_INT;
+    }
+
+    public static int readBatteryLevel() {
+        Intent status = getContext().registerReceiver(
+                null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (status == null || !status.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false)) {
+            return -1;
+        }
+        int level = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, 0);
+        if (scale <= 0 || level < 0 || level > scale) {
+            return -1;
+        }
+        return (int) (level * 100L / scale);
     }
 
     public static void back() {

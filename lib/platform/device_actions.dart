@@ -1,5 +1,7 @@
+import 'dart:ffi' show AllocatorAlloc, StructPointer;
 import 'dart:io' show OSError, Platform, exit;
 
+import 'package:ffi/ffi.dart' show using;
 import 'package:pili_aurora_next/platform/android/bindings.g.dart';
 import 'package:pili_aurora_next/platform/platform_info.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding, Size;
@@ -17,6 +19,26 @@ abstract final class DeviceUtils {
   }
 
   static final int sdkInt = AndroidHelper.sdkInt();
+
+  static int? readBatteryLevel() {
+    final int level;
+    if (PlatformUtils.isMobile) {
+      level = AndroidHelper.readBatteryLevel();
+    } else if (PlatformUtils.isDesktop) {
+      level = using((arena) {
+        final status = arena<kernel32.SYSTEM_POWER_STATUS>();
+        if (!kernel32.GetSystemPowerStatus(status).value) return -1;
+        const noBatteryFlag = 128;
+        const unknownFlags = 255;
+        final flags = status.ref.BatteryFlag;
+        if (flags != unknownFlags && (flags & noBatteryFlag) != 0) return -1;
+        return status.ref.BatteryLifePercent;
+      });
+    } else {
+      return null;
+    }
+    return level >= 0 && level <= 100 ? level : null;
+  }
 
   static bool get isTablet {
     return size.shortestSide >= 600;

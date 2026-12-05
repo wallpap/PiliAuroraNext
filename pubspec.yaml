@@ -33,7 +33,6 @@ dependencies:
   archive: 4.3.0
   audio_service: 0.18.19+piliauroranext.1
   audio_session: 0.2.4
-  battery_plus: 7.1.2
   brotli: 0.6.0
   cached_network_image_ce: 4.6.4+piliauroranext.3
   canvas_danmaku: 0.2.6+piliauroranext.1
