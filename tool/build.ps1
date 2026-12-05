@@ -173,7 +173,7 @@ if (-not $SkipPatch) {
     $inheritedFlutterRoot = $env:FLUTTER_ROOT
     $inheritedPath = $env:PATH
     $env:FLUTTER_ROOT = $selectedFlutterRoot
-    $env:PATH = "$(Join-Path $selectedFlutterRoot 'bin');$inheritedPath"
+    $env:PATH = (Join-Path $selectedFlutterRoot 'bin') + [IO.Path]::PathSeparator + $inheritedPath
     try {
         [string[]]$patchOptions = if ($VerbosePreference -eq "Continue") { @("-Verbose") } else { @() }
         & pwsh -NoProfile -File $patchScript $Platform -SkipPubGet @patchOptions

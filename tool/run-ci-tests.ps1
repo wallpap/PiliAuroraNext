@@ -13,10 +13,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Workspace = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-Set-Location $Workspace
 
 $inventory = @(
-    Get-ChildItem -LiteralPath test -Recurse -File -Filter '*_test.dart' |
+    Get-ChildItem -LiteralPath (Join-Path $Workspace 'test') -Recurse -File -Filter '*_test.dart' |
         ForEach-Object { [IO.Path]::GetRelativePath($Workspace, $_.FullName).Replace('\', '/') } |
         Sort-Object
 )
@@ -24,15 +23,15 @@ $registry = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test-platforms.js
 $classifications = @{}
 foreach ($category in @('windows', 'androidHost', 'bothHosts', 'nativeImages')) {
     foreach ($path in $registry[$category]) {
-        $matches = if ($path.EndsWith('/')) {
+        $classifiedFiles = if ($path.EndsWith('/')) {
             @($inventory | Where-Object { $_.StartsWith($path, [StringComparison]::Ordinal) })
         } else {
             @($inventory | Where-Object { $_ -ceq $path })
         }
-        if (-not $matches) {
+        if (-not $classifiedFiles) {
             throw "Test classification matches no files: $category -> $path"
         }
-        foreach ($file in $matches) {
+        foreach ($file in $classifiedFiles) {
             if ($classifications.ContainsKey($file)) {
                 throw "Test has more than one platform classification: $file"
             }
@@ -59,9 +58,6 @@ if ($List) {
 }
 if (-not $ciTests) {
     throw 'No tests were selected for this host and scope.'
-}
-if ($NativeImages) {
-    $env:REGION_TEST_REQUIRED = '1'
 }
 Write-Information -InformationAction Continue "Running the CI test suite ($($ciTests.Count) paths)..."
 $testArguments = @('test', '--no-pub')
@@ -97,18 +93,33 @@ else {
 }
 
 $failedBatches = [System.Collections.Generic.List[string]]::new()
-for ($index = 0; $index -lt $batches.Count; $index++) {
-    $batch = [string[]]$batches[$index]
-    Write-Information -InformationAction Continue "Running CI test batch $($index + 1)/$($batches.Count) ($($batch.Count) paths)..."
-    if ($FlutterTool -eq "fvm") {
-        & fvm flutter @testArguments @batch
+# 各批次的退出码在全部运行后汇总，即使调用终端启用了原生命令错误转换。
+$PSNativeCommandUseErrorActionPreference = $false
+$previousRegionRequirement = $env:REGION_TEST_REQUIRED
+Push-Location -LiteralPath $Workspace
+try {
+    if ($NativeImages) {
+        $env:REGION_TEST_REQUIRED = '1'
     }
-    else {
-        & flutter @testArguments @batch
+    for ($index = 0; $index -lt $batches.Count; $index++) {
+        $batch = [string[]]$batches[$index]
+        Write-Information -InformationAction Continue "Running CI test batch $($index + 1)/$($batches.Count) ($($batch.Count) paths)..."
+        if ($FlutterTool -eq "fvm") {
+            & fvm flutter @testArguments @batch
+        }
+        else {
+            & flutter @testArguments @batch
+        }
+        if ($LASTEXITCODE -ne 0) {
+            $failedBatches.Add("$($index + 1) (exit $LASTEXITCODE)")
+        }
     }
-    if ($LASTEXITCODE -ne 0) {
-        $failedBatches.Add("$($index + 1) (exit $LASTEXITCODE)")
+}
+finally {
+    if ($NativeImages) {
+        $env:REGION_TEST_REQUIRED = $previousRegionRequirement
     }
+    Pop-Location
 }
 
 if ($failedBatches.Count -gt 0) {

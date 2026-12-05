@@ -2,9 +2,11 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
+from copy import copy
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -26,14 +28,30 @@ def validate_source_identity(identity, *, target, mode, package, apk_hash,
             application.get("dartDefines") != dart_defines):
         raise ValueError("Source APK identity differs from the requested build configuration")
 
-
-
 def restore_workspace_state(backup):
     for path, content in backup.items():
         if content is None:
             path.unlink(missing_ok=True)
         else:
             path.write_bytes(content)
+
+
+def assemble_apk(source, intermediate, *, abi, library, identity):
+    engine_path = f"lib/{abi}/libflutter.so"
+    identity_path = "assets/piliauroranext-engine-identity.json"
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(intermediate, "w") as dst:
+        for entry in src.infolist():
+            name = entry.filename
+            if name.startswith("META-INF/") or name in {engine_path, identity_path}:
+                continue
+            if name.startswith("lib/") and not name.startswith(f"lib/{abi}/"):
+                continue
+            if name.endswith(("/libpacing.so", "/wrap.sh")):
+                raise ValueError(f"Unexpected preload probe in input APK: {name}")
+            with src.open(entry) as original, dst.open(copy(entry), "w") as output:
+                shutil.copyfileobj(original, output)
+        dst.writestr(identity_path, json.dumps(identity, sort_keys=True))
+        dst.write(library, engine_path, compress_type=zipfile.ZIP_DEFLATED)
 
 
 def main():
@@ -65,6 +83,7 @@ def main():
         parser.error(str(error))
     repo = Path(__file__).resolve().parents[3]
     sdk = args.flutter_sdk.resolve()
+    android_sdk = args.android_sdk.resolve()
     mode = "profile" if args.mode == "profile" else "release"
     architecture, target_platform = {"arm64-v8a": ("arm64", "android-arm64"),
         "armeabi-v7a": ("arm", "android-arm"), "x86_64": ("x64", "android-x64")}[args.abi]
@@ -90,11 +109,14 @@ def main():
     manifest_path = output.with_suffix(".json")
     env = {**os.environ, "FLUTTER_ROOT": str(sdk),
            "PATH": str(sdk / "bin") + os.pathsep + os.environ["PATH"],
+           "ANDROID_HOME": str(android_sdk), "ANDROID_SDK_ROOT": str(android_sdk),
            "JAVA_OPTS": os.environ.get("JAVA_OPTS", "") + " --enable-native-access=ALL-UNNAMED",
            "PILIAURORANEXT_TEST_RELEASE": "true" if args.mode == "dev-release" else "false",
            "TEMP": str(repo / ".gradle-tmp"), "TMP": str(repo / ".gradle-tmp")}
     (repo / ".gradle-tmp").mkdir(exist_ok=True)
-    tracked_state = [repo / "android/local.properties", repo / ".dart_tool/package_config.json"]
+    tracked_state = [] if args.skip_build else [
+        repo / "android/local.properties", repo / ".dart_tool/package_config.json",
+    ]
     backup = {path: path.read_bytes() if path.exists() else None for path in tracked_state}
     source = (repo / args.source_apk).resolve() if args.source_apk else (
         repo / f"build/app/outputs/flutter-apk/app-{mode}.apk")
@@ -105,9 +127,6 @@ def main():
             apk_hash=engine_identity.sha256(source),
             ticker_hash=engine_identity.sha256(repo / "third_party/canvas_danmaku/lib/frame_rate_ticker.dart"),
             dart_defines=args.dart_define, engine_digest=engine_digest, source_hash=source_hash)
-    library = args.engine_library.resolve()
-    if not library.is_file():
-        raise FileNotFoundError(library)
     gn_args = library.parent.parent / "args.gn"
     if gn_args.is_file() and f'flutter_runtime_mode = "{mode}"' not in gn_args.read_text():
         raise ValueError(f"Engine runtime mode must be {mode}")
@@ -138,21 +157,9 @@ def main():
             if engine_identity.source_fingerprint(repo, args.target) != source_hash:
                 raise ValueError("Application sources changed during compilation")
             intermediate = output.with_suffix(".unsigned.apk")
-            with zipfile.ZipFile(source) as src, zipfile.ZipFile(intermediate, "w") as dst:
-                for entry in src.infolist():
-                    name = entry.filename
-                    if name.startswith("META-INF/") or name in {f"lib/{args.abi}/libflutter.so", "assets/piliauroranext-engine-identity.json"}:
-                        continue
-                    if name.startswith("lib/") and not name.startswith(f"lib/{args.abi}/"):
-                        continue
-                    if name.endswith(("/libpacing.so", "/wrap.sh")):
-                        raise ValueError(f"Unexpected preload probe in input APK: {name}")
-                    dst.writestr(entry, src.read(name))
-                dst.writestr("assets/piliauroranext-engine-identity.json", json.dumps({
-                    **engine, "identityDigest": engine_digest,
-                }, sort_keys=True))
-                dst.write(library, f"lib/{args.abi}/libflutter.so", compress_type=zipfile.ZIP_DEFLATED)
-            tools = args.android_sdk / "build-tools/37.0.0"
+            assemble_apk(source, intermediate, abi=args.abi, library=library,
+                         identity={**engine, "identityDigest": engine_digest})
+            tools = android_sdk / "build-tools/37.0.0"
             aligned = output.with_suffix(".aligned.apk")
             run([tools / ("zipalign.exe" if os.name == "nt" else "zipalign"), "-f", "-P", "16", "4", intermediate, aligned])
             if mode == "release":

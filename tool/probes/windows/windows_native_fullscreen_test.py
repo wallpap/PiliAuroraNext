@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 CPP = r"""
 #include <windows.h>
 
@@ -116,7 +115,7 @@ class WindowsNativeFullscreenTest(unittest.TestCase):
                 ],
                 check=True,
             )
-            result = subprocess.run([str(binary)], capture_output=True, text=True)
+            result = subprocess.run([str(binary)], check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

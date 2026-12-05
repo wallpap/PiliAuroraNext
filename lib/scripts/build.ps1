@@ -23,12 +23,12 @@ try {
     $shallow = git rev-parse --is-shallow-repository
     if ($LASTEXITCODE -ne 0) { throw '版本生成需要 Git 工作区。' }
     if ($shallow.Trim() -eq 'true') { throw '版本生成需要完整 Git 历史，请先运行 git fetch --unshallow。' }
-    $count = git rev-list --count HEAD
-    if ($LASTEXITCODE -ne 0) { throw '无法读取 Git 提交数。' }
-    $versionCode = [int]$count.Trim()
     $commitHash = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw '无法读取 Git 提交。' }
     $commitHash = $commitHash.Trim()
+    $count = git rev-list --count $commitHash
+    if ($LASTEXITCODE -ne 0) { throw '无法读取 Git 提交数。' }
+    $versionCode = [int]$count.Trim()
 
     $updatedContent = foreach ($line in (Get-Content -Path 'pubspec.yaml' -Encoding UTF8)) {
         if ($line -match "^\s*version:\s*($versionPattern)(?:\+\d+)?\s*`$") {

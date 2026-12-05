@@ -50,7 +50,8 @@ def run_suite(name):
     # 各目录有同名测试模块，用独立进程隔离；日志完成后按组输出，避免内容交错。
     with tempfile.TemporaryFile() as output:
         try:
-            process = subprocess.run(command_for(name), check=False, cwd=ROOT, stdout=output,
+            env = {**os.environ, 'PYTHONIOENCODING': 'utf-8'}
+            process = subprocess.run(command_for(name), check=False, cwd=ROOT, env=env, stdout=output,
                                      stderr=subprocess.STDOUT)
             returncode = process.returncode
         except OSError as error:
@@ -63,7 +64,7 @@ def run_suite(name):
 def run_suites(names, jobs):
     failed = []
     with ThreadPoolExecutor(max_workers=jobs) as executor:
-        pending = {executor.submit(run_suite, name): name for name in names}
+        pending = [executor.submit(run_suite, name) for name in names]
         for future in as_completed(pending):
             result = future.result()
             status = 'PASS' if result.returncode == 0 else 'FAIL'

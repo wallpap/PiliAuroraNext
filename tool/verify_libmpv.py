@@ -37,21 +37,27 @@ def verify(package: Path) -> Path:
     cache = package.resolve().parents[1] / 'build' / 'upstream-mpv'
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / f'{expected}.7z'
-    if not archive.exists():
-        temporary = archive.with_suffix('.part')
-        try:
+    if archive.exists():
+        verify_archive(archive, expected)
+    else:
+        # Each download has its own staging directory on the same filesystem as the cache.
+        with tempfile.TemporaryDirectory(prefix='download-', dir=cache) as directory:
+            temporary = Path(directory) / archive.name
             urllib.request.urlretrieve(metadata['url'], temporary)
-            with temporary.open('rb') as source:
-                if hashlib.file_digest(source, 'sha256').hexdigest() != expected:
-                    raise RuntimeError('Upstream libmpv archive SHA-256 mismatch')
-            temporary.replace(archive)
-        finally:
-            temporary.unlink(missing_ok=True)
+            verify_archive(temporary, expected)
+            try:
+                temporary.rename(archive)
+            except FileExistsError:
+                # Windows keeps the entry published by the other process.
+                verify_archive(archive, expected)
+    print(f'Verified upstream libmpv {metadata["version"]}: {archive}')
+    return archive
+
+
+def verify_archive(archive: Path, expected: str) -> None:
     with archive.open('rb') as source:
         if hashlib.file_digest(source, 'sha256').hexdigest() != expected:
             raise RuntimeError(f'Upstream libmpv archive SHA-256 mismatch: {archive}')
-    print(f'Verified upstream libmpv {metadata["version"]}: {archive}')
-    return archive
 
 
 if __name__ == '__main__':

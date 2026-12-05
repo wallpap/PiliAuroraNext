@@ -19,24 +19,27 @@ $platform = if ($IsWindows -and $architecture -eq 'X64') {
     throw "当前生成入口支持 Windows 和 Linux x64。当前架构为 $architecture。"
 }
 
-function Invoke-Dart {
-    if ($DartTool -eq 'path') { dart @args }
-    else { fvm dart @args }
-    if ($LASTEXITCODE -ne 0) { throw "Dart 命令失败，退出码 $LASTEXITCODE。" }
-}
+$dartExecutable = if ($DartTool -eq 'path') { 'dart' } else { 'fvm' }
+$dartPrefix = @(if ($DartTool -eq 'fvm') { 'dart' })
 
 $build = (New-Item -ItemType Directory -Path (Join-Path $workspace 'build') -Force).FullName
 $scratch = (New-Item -ItemType Directory -Path (Join-Path $build "protocol-$([Guid]::NewGuid())")).FullName
 try {
     $asset = "protoc-$version-$($platform.Name).zip"
     $archive = Join-Path $build $asset
-    if (-not (Test-Path -LiteralPath $archive)) {
+    if (Test-Path -LiteralPath $archive) {
+        if ((Get-FileHash -LiteralPath $archive).Hash -ne $platform.Sha256) { throw "$asset SHA-256 不匹配。" }
+    } else {
         $download = Join-Path $scratch $asset
         Invoke-WebRequest "https://github.com/protocolbuffers/protobuf/releases/download/v$version/$asset" -OutFile $download
         if ((Get-FileHash -LiteralPath $download).Hash -ne $platform.Sha256) { throw "$asset SHA-256 不匹配。" }
-        Copy-Item -LiteralPath $download -Destination $archive
+        try {
+            [IO.File]::Move($download, $archive)
+        } catch [IO.IOException] {
+            if (-not (Test-Path -LiteralPath $archive)) { throw }
+            if ((Get-FileHash -LiteralPath $archive).Hash -ne $platform.Sha256) { throw "$asset SHA-256 不匹配。" }
+        }
     }
-    if ((Get-FileHash -LiteralPath $archive).Hash -ne $platform.Sha256) { throw "$asset SHA-256 不匹配。" }
     $compiler = Join-Path $scratch 'protoc'
     Expand-Archive -LiteralPath $archive -DestinationPath $compiler
     $suffix = if ($IsWindows) { '.exe' } else { '' }
@@ -56,8 +59,10 @@ void main() => CodeGenerator(stdin, stdout).generate();
 '@
     Push-Location -LiteralPath $scratch
     try {
-        Invoke-Dart pub get --enforce-lockfile
-        Invoke-Dart compile exe generator.dart -o $plugin
+        & $dartExecutable @dartPrefix pub get --enforce-lockfile
+        if ($LASTEXITCODE -ne 0) { throw "协议工具依赖解析失败，退出码 $LASTEXITCODE。" }
+        & $dartExecutable @dartPrefix compile exe generator.dart -o $plugin
+        if ($LASTEXITCODE -ne 0) { throw "协议生成插件编译失败，退出码 $LASTEXITCODE。" }
     } finally {
         Pop-Location
     }
@@ -77,14 +82,11 @@ void main() => CodeGenerator(stdin, stdout).generate();
         [void]$paths.Add($relative)
         $target = Join-Path $generated $relative
         if ((Test-Path -LiteralPath $target) -and
-            ([IO.File]::ReadAllText($target).Replace("`r`n", "`n") -ceq [IO.File]::ReadAllText($file.FullName))) {
+            ([IO.File]::ReadAllText($target).Replace("`r`n", "`n") -ceq
+                [IO.File]::ReadAllText($file.FullName).Replace("`r`n", "`n"))) {
             continue
         }
         $changed.Add($relative)
-        if ($Write) {
-            New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($target)) -Force | Out-Null
-            Copy-Item -LiteralPath $file.FullName -Destination $target
-        }
     }
     $stale = @(Get-ChildItem -LiteralPath (Join-Path $generated 'bilibili') -File -Recurse |
         ForEach-Object { [IO.Path]::GetRelativePath($generated, $_.FullName) } |
@@ -95,7 +97,12 @@ void main() => CodeGenerator(stdin, stdout).generate();
     if ($changed.Count -gt 0 -and -not $Write) {
         throw "协议产物与定义不同。运行本脚本并传入 -Write： $($changed -join ', ')"
     }
-    Write-Host "协议产物共 $($paths.Count) 个，更新 $($changed.Count) 个。"
+    foreach ($relative in $changed) {
+        $target = Join-Path $generated $relative
+        New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($target)) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $output $relative) -Destination $target
+    }
+    Write-Information -InformationAction Continue "协议产物共 $($paths.Count) 个，更新 $($changed.Count) 个。"
 } finally {
     $resolvedScratch = (Resolve-Path -LiteralPath $scratch).Path
     if ([IO.Path]::GetDirectoryName($resolvedScratch) -eq (Resolve-Path -LiteralPath $build).Path) {

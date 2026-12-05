@@ -1,8 +1,8 @@
 """离线汇总 stutter_validation.dart 报告；按帧真实时刻归段，不读取对象正文。"""
 import argparse
-from bisect import bisect_left
 import csv
 import json
+from bisect import bisect_left
 from datetime import datetime
 from pathlib import Path
 
