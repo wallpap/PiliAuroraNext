@@ -23,7 +23,8 @@ void main() {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final accepted = Completer<WebSocket>();
     final auth = Completer<Map>();
-    final heartbeat = Completer<void>();
+    final heartbeat = Completer<List<PackageHeaderRes>>();
+    final heartbeatHeaders = <PackageHeaderRes>[];
     server.listen((request) async {
       final socket = await WebSocketTransformer.upgrade(request);
       accepted.complete(socket);
@@ -38,7 +39,12 @@ void main() {
           );
           socket.add(_packet('{"code":0}', version: 1, operation: 8));
         } else if (header.operationCode == 2 && !heartbeat.isCompleted) {
-          heartbeat.complete();
+          heartbeatHeaders.add(header);
+          if (heartbeatHeaders.length == 1) {
+            socket.add(_packet('{"code":0}', version: 1, operation: 8));
+          } else {
+            heartbeat.complete(heartbeatHeaders);
+          }
         }
       });
     });
@@ -72,7 +78,14 @@ void main() {
         'type': 2,
         'key': 'synthetic-test-token',
       });
-      await heartbeat.future.timeout(const Duration(seconds: 5));
+      final headers = await heartbeat.future.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(headers.map((header) => header.seq), [1, 2]);
+      for (final header in headers) {
+        expect(header.protocolVer, 1);
+        expect(header.totalSize, header.headerSize);
+      }
       final inner = Uint8List.fromList([
         ..._packet('{"cmd":"DANMU_MSG","id":1}'),
         ..._packet('{"cmd":"DANMU_MSG","id":2}'),

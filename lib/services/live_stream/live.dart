@@ -30,72 +30,6 @@ class LiveMessageBody extends MapBase<String, dynamic> {
   dynamic remove(Object? key) => _body.remove(key);
 }
 
-abstract class Message {
-  String toJsonStr();
-}
-
-class AuthMessage implements Message {
-  int roomid;
-  int uid;
-  int protover;
-  String platform;
-  int type;
-  String key;
-
-  AuthMessage({
-    required this.roomid,
-    required this.uid,
-    required this.protover,
-    required this.platform,
-    required this.type,
-    required this.key,
-  });
-
-  @override
-  String toJsonStr() {
-    final message = {
-      'roomid': roomid,
-      'uid': uid,
-      'protover': protover,
-      'platform': platform,
-      'type': type,
-      'key': key,
-    };
-    return jsonEncode(message);
-  }
-}
-
-abstract class AbstractPackage<T> {
-  PackageHeader header;
-  T body;
-  Uint8List marshal();
-  AbstractPackage({required this.header, required this.body});
-}
-
-//认证包
-class AuthPackage extends AbstractPackage<Message> {
-  AuthPackage({required super.header, required super.body});
-
-  @override
-  Uint8List marshal() {
-    final json = utf8.encode(body.toJsonStr());
-    final buffer = BytesBuilder()
-      ..add(header.toBytes(json.length))
-      ..add(json);
-    return buffer.toBytes();
-  }
-}
-
-//心跳包
-class HeartbeatPackage extends AbstractPackage<dynamic> {
-  HeartbeatPackage({required super.header, super.body});
-
-  @override
-  Uint8List marshal() {
-    return header.toBytes(0);
-  }
-}
-
 enum LiveMessageConnectionOutcome { connected, failed, closed }
 
 class LiveMessageConnectionResult {
@@ -152,18 +86,16 @@ class LiveMessageStream {
   final Duration authenticationTimeout;
   final _decoder = LivePacketDecoder();
 
-  bool _active = true;
-  final _closed = Completer<void>();
+  final _closed = Completer<LiveMessageConnectionResult>();
   Future<LiveMessageConnectionResult>? _initializing;
   final _authentication = Completer<LiveMessageConnectionResult>();
-  LiveMessageConnectionResult? _failure;
   HttpClient? _connectingClient;
   WebSocket? _socket;
   StreamSubscription? _socketSubscription;
   Timer? _timer;
   static const String logTag = "LiveStreamService";
 
-  bool get isActive => _active;
+  bool get isActive => !_closed.isCompleted;
 
   /// 重入共用初始化；仅收到成功认证回执才返回 connected，关闭与失败均返回明确结果。
   Future<LiveMessageConnectionResult> init() => _initializing ??= _init();
@@ -172,15 +104,15 @@ class LiveMessageStream {
     Object? lastError;
     StackTrace? lastStack;
     for (final server in servers) {
-      if (!_active) return null;
+      if (!isActive) return null;
       final client = HttpClient();
       _connectingClient = client;
       try {
         final connecting = WebSocket.connect(server, customClient: client).then(
           (socket) {
             // timeout/close 不会取消 Future，迟到的握手也必须释放。
-            if (!_active || !identical(_connectingClient, client)) {
-              unawaited(socket.close());
+            if (!isActive || !identical(_connectingClient, client)) {
+              _release(socket.close());
               return null;
             }
             return socket;
@@ -191,7 +123,7 @@ class LiveMessageStream {
           _closed.future.then((_) => null),
         ]).timeout(connectionTimeout);
       } catch (error, stackTrace) {
-        if (!_active) return null;
+        if (!isActive) return null;
         lastError = error;
         lastStack = stackTrace;
         final uri = Uri.tryParse(server);
@@ -214,37 +146,30 @@ class LiveMessageStream {
   }
 
   Future<LiveMessageConnectionResult> _init() async {
-    if (!_active) return _failure ?? const LiveMessageConnectionResult.closed();
-    final authPackage = AuthPackage(
-      header: const PackageHeader(
-        protocolVer: 1,
-        operationCode: 7,
-        seq: 1,
-      ),
-      body: AuthMessage(
-        roomid: roomId,
-        uid: uid,
-        protover: 3,
-        platform: 'web',
-        type: 2,
-        key: streamToken,
-      ),
+    if (!isActive) return _closed.future;
+    final authBody = utf8.encode(
+      jsonEncode({
+        'roomid': roomId,
+        'uid': uid,
+        'protover': 3,
+        'platform': 'web',
+        'type': 2,
+        'key': streamToken,
+      }),
     );
+    final authHeader = const PackageHeader(
+      protocolVer: 1,
+      operationCode: 7,
+      seq: 1,
+    ).toBytes(authBody.length);
 
     try {
       final socket = await _connect();
-      if (socket == null) {
-        return _failure ?? const LiveMessageConnectionResult.closed();
-      }
-      if (!_active) {
-        if (kDebugMode) logger.i("$logTag init inactive $hashCode");
-        await socket.close();
-        return _failure ?? const LiveMessageConnectionResult.closed();
+      if (socket == null || !isActive) {
+        if (socket != null) _release(socket.close());
+        return await _closed.future;
       }
       _socket = socket;
-      // logger
-      //   ..d('$logTag ===> TCP连接建立')
-      //   ..d('$logTag ===> 发送认证包');
       _socketSubscription = socket
           .map((data) => (data, Timeline.now))
           .asyncMap((event) => onData(event.$1, receivedAtUs: event.$2))
@@ -261,7 +186,12 @@ class LiveMessageStream {
               ),
             ),
           );
-      socket.add(authPackage.marshal());
+      socket.add(
+        (BytesBuilder(copy: false)
+              ..add(authHeader)
+              ..add(authBody))
+            .takeBytes(),
+      );
       final result = await _authentication.future.timeout(
         authenticationTimeout,
         onTimeout: () => LiveMessageConnectionResult.failed(
@@ -269,13 +199,11 @@ class LiveMessageStream {
           cause: TimeoutException('等待直播消息认证超时', authenticationTimeout),
         ),
       );
-      if (!_active) return _failure ?? const LiveMessageConnectionResult.closed();
+      if (!isActive) return await _closed.future;
       if (result.outcome == LiveMessageConnectionOutcome.failed) _fail(result);
       return result;
     } catch (error, stack) {
-      if (!_active) {
-        return _failure ?? const LiveMessageConnectionResult.closed();
-      }
+      if (!isActive) return _closed.future;
       final failure = LiveMessageConnectionResult.failed(
         '直播消息连接失败，请重试',
         cause: error,
@@ -287,42 +215,29 @@ class LiveMessageStream {
   }
 
   void _fail(LiveMessageConnectionResult failure) {
-    if (!_active) return;
-    _failure = failure;
+    if (!isActive) return;
     logger.w(
       '${failure.message}${failure.code == null ? '' : '（代码：${failure.code}）'}',
       error: failure.cause?.runtimeType,
       stackTrace: failure.stackTrace,
     );
-    close();
+    _close(failure);
   }
 
-  void _heartBeat() {
-    if (!_active) {
-      if (kDebugMode) logger.i("$logTag init heartBeat inactive $hashCode");
-      close();
-      return;
-    }
+  void _startHeartbeat() {
     if (kDebugMode) logger.i("$logTag 直播间信息流认证成功 $hashCode");
     // 认证响应到达后才启动周期心跳，避免未认证连接发送业务心跳。
-    int heartBeatCount = 1;
-    _timer ??= Timer.periodic(heartbeatInterval, (timer) {
-      if (!_active) {
-        if (kDebugMode) logger.i("$logTag heartBeat inactive $hashCode");
-        timer.cancel();
-        close();
-        return;
-      }
+    var sequence = 1;
+    _timer = Timer.periodic(heartbeatInterval, (_) {
       if (kDebugMode) logger.i("$logTag heartBeat $hashCode");
-      final package = HeartbeatPackage(
-        header: PackageHeader(
-          protocolVer: 1,
-          operationCode: 2,
-          seq: heartBeatCount,
-        ),
-      );
       try {
-        _socket?.add(package.marshal());
+        _socket?.add(
+          PackageHeader(
+            protocolVer: 1,
+            operationCode: 2,
+            seq: sequence++,
+          ).toBytes(0),
+        );
       } catch (error, stack) {
         _fail(
           LiveMessageConnectionResult.failed(
@@ -332,7 +247,6 @@ class LiveMessageStream {
           ),
         );
       }
-      heartBeatCount++;
     });
   }
 
@@ -343,16 +257,16 @@ class LiveMessageStream {
   @pragma('vm:notify-debugger-on-exception')
   Future<void> onData(dynamic data, {int? receivedAtUs}) async {
     final received = receivedAtUs ?? Timeline.now;
-    if (!_active || data is! List<int>) return;
+    if (!isActive || data is! List<int>) return;
     try {
       final packets = await _decoder.decode(
         data is Uint8List ? data : Uint8List.fromList(data),
       );
-      if (!_active) return;
+      if (!isActive) return;
       // 拍下本批监听器快照，监听器增删不会改变正在分发的消息集合。
       final listeners = List.of(_eventListeners);
       for (final packet in packets) {
-        if (!_active) break;
+        if (!isActive) break;
         if (packet.operationCode == 8) {
           final body = packet.body;
           final code = body is Map ? body['code'] : null;
@@ -369,12 +283,12 @@ class LiveMessageStream {
             _authentication.complete(
               const LiveMessageConnectionResult.connected(),
             );
+            _startHeartbeat();
           }
-          _heartBeat();
         }
         if (packet.body != null) {
           for (final listener in listeners) {
-            if (!_active) break;
+            if (!isActive) break;
             try {
               final body = packet.body;
               listener(
@@ -389,28 +303,23 @@ class LiveMessageStream {
         }
       }
     } catch (error, stack) {
-      if (_active) {
-        _fail(
-          LiveMessageConnectionResult.failed(
-            '直播消息解析失败，请重试',
-            cause: error,
-            stackTrace: stack,
-          ),
-        );
-      }
+      _fail(
+        LiveMessageConnectionResult.failed(
+          '直播消息解析失败，请重试',
+          cause: error,
+          stackTrace: stack,
+        ),
+      );
     }
   }
 
-  void close() {
-    if (!_active) return;
+  void close() => _close(const LiveMessageConnectionResult.closed());
+
+  void _close(LiveMessageConnectionResult result) {
+    if (!isActive) return;
     // 先标记失活；随后到达的异步解析结果会因此被丢弃。
-    _active = false;
-    if (!_authentication.isCompleted) {
-      _authentication.complete(
-        _failure ?? const LiveMessageConnectionResult.closed(),
-      );
-    }
-    _closed.complete();
+    _closed.complete(result);
+    if (!_authentication.isCompleted) _authentication.complete(result);
     _connectingClient?.close(force: true);
     _decoder.close();
     if (kDebugMode) logger.i("$logTag close $hashCode");
