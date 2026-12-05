@@ -8,7 +8,7 @@
 
 `application/search_results.dart` 按页面实例、已提交关键词和筛选隔离查询；推荐账号决定凭据，主账号决定屏蔽规则。`application/scoped_search.dart` 按同一原则分别从主账号读取空间、从推荐账号读取直播。数据层适配 HTTP/gRPC，空间投稿卡片不消费生成协议。验证由应用层固定账号并校验查询归属，展示层打开原验证窗口并交付提示。
 
-综合和视频的默认排序在每个服务端分页内优先显示标题命中，其次是标签或简介完整命中、标题部分命中、其余视频。同档保留原顺序，追加分页时保留已显示页的位置。年份、版本号和英文词按词边界匹配，中文沿用标题内的子串匹配。显式排序、数字及 AV/BV 查询沿用服务端顺序。[Web 搜索响应记录](https://gitea.s1f.ren/shiran/bilibili-API-collect/src/commit/adb8a54363a410d82d7888ed3794d8183c182baf/docs/search/search_response.md) · [OpenSearch 二阶段重排](https://docs.opensearch.org/latest/query-dsl/rescore/)
+综合和视频的默认排序在每个服务端分页内优先显示标题完整命中，其次是标签或简介完整命中、标题部分命中、其余视频。部分命中的标题含有按词边界匹配的检索词时，覆盖更多检索词的结果优先。同档保留原顺序，追加分页时保留已显示页的位置。年份、版本号和英文词按词边界匹配，中文沿用标题内的子串匹配。显式排序、数字及 AV/BV 查询沿用服务端顺序。[Web 搜索响应记录](https://gitea.s1f.ren/shiran/bilibili-API-collect/src/commit/adb8a54363a410d82d7888ed3794d8183c182baf/docs/search/search_response.md) · [OpenSearch 二阶段重排](https://docs.opensearch.org/latest/query-dsl/rescore/)
 
 BiliSearch Fixer 在官方 Android 客户端分别处理词面相关性和广告卡。Web 视频分组中明确标记为 `picture_ad_<数字>` 或 `video_ad_<数字>` 的卡片在解析时跳过。原始页长保留用于判断后续是否有页。[BiliSearch Fixer](https://github.com/xiaoancute/bili-search-fixer)
 

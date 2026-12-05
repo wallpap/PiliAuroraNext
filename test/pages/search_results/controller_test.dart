@@ -451,6 +451,52 @@ void main() {
     }
   });
 
+  test('稀少查询中标题覆盖更多词的近似结果优先，保留同档顺序和候选', () async {
+    final provider = searchResultsProvider(
+      query(keyword: 'REAPER JSFX MIDI 14bit'),
+    );
+    container.listen(provider, (_, _) {});
+    await dispatched(1);
+    requests.single.reply.complete({
+      'code': 0,
+      'data': {
+        'numResults': 6,
+        'result': [
+          {...video(1), 'title': 'MIDI 键盘选购'},
+          {...video(2), 'title': 'REAPER 系列：MIDI 基础'},
+          {...video(3), 'title': '录音软件教程'},
+          {...video(4), 'title': 'REAPER MIDI 预览效果器 JSFX'},
+          {...video(5), 'title': 'REAPER 的 MIDI 设置'},
+          {...video(6), 'title': 'Midi 控制器开箱'},
+        ],
+      },
+    });
+    final result = await container.read(provider.future);
+    expect(result.items.map((item) => item.aid), [4, 2, 5, 1, 6, 3]);
+    expect(result.total, 6);
+  });
+
+  test('中文查询的部分命中沿用上游顺序', () async {
+    final provider = searchResultsProvider(
+      query(keyword: '王者荣耀 上分 教程'),
+    );
+    container.listen(provider, (_, _) {});
+    await dispatched(1);
+    requests.single.reply.complete({
+      'code': 0,
+      'data': {
+        'numResults': 3,
+        'result': [
+          {...video(1), 'title': '王者荣耀萌新零基础入门'},
+          {...video(2), 'title': '王者荣耀代练 上分'},
+          {...video(3), 'title': '王者荣耀 上分 教程'},
+        ],
+      },
+    });
+    final result = await container.read(provider.future);
+    expect(result.items.map((item) => item.aid), [3, 1, 2]);
+  });
+
   test('标题过滤与显式排序共存，五页无匹配后继续查找保留原游标', () async {
     final provider = searchResultsProvider(
       query(keyword: 'C++教程', filters: '{"titleOnly":true,"order":"pubdate"}'),

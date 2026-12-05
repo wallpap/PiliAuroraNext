@@ -37,6 +37,9 @@ final class VideoSearchRelevance {
       .map(_bounded)
       .toSet()
       .toList(growable: false);
+  late final _boundedTerms = _distinctTerms
+      .where((term) => term.startsWith(' '))
+      .toList(growable: false);
   late final _hanPairs = {
     for (final term in _terms.where(_han.hasMatch))
       ..._adjacentPairs(term.runes.toList(growable: false)),
@@ -95,11 +98,16 @@ final class VideoSearchRelevance {
         return _matchesRules(title) && (!titleOnly || _matchesAll(title));
       });
     }
-    final buckets = List.generate(6, (_) => <SearchVideoItemModel>[]);
+    final fullMatch = List.generate(4, (_) => <SearchVideoItemModel>[]);
+    final partialMatch = List.generate(
+      _distinctTerms.length + 1,
+      (_) => <SearchVideoItemModel>[],
+    );
     for (final video in videos) {
       final title = _matchText(video.title);
       if (!_matchesRules(title)) continue;
-      final allInTitle = _matchesAll(title);
+      final titleMatches = _distinctTerms.where(title.contains).length;
+      final allInTitle = titleMatches == _distinctTerms.length;
       if (titleOnly && !allInTitle) continue;
       final bucket = switch (title) {
         _ when allInTitle && title.trim() == _phrase => 0,
@@ -109,14 +117,21 @@ final class VideoSearchRelevance {
             when _matchesAll(_matchText(video.tag ?? '')) ||
                 _matchesAll(_matchText(video.desc ?? '')) =>
           3,
-        _
-            when _distinctTerms.any(title.contains) ||
-                _hanPairs.where(title.contains).take(2).length == 2 =>
-          4,
-        _ => 5,
+        _ => null,
       };
-      buckets[bucket].add(video);
+      if (bucket != null) {
+        fullMatch[bucket].add(video);
+      } else {
+        final coverage = switch (titleMatches) {
+          0 => _hanPairs.where(title.contains).take(2).length == 2 ? 1 : 0,
+          > 1 when _boundedTerms.any(title.contains) => titleMatches,
+          _ => 1,
+        };
+        partialMatch[coverage].add(video);
+      }
     }
-    return buckets.expand((bucket) => bucket);
+    return fullMatch
+        .followedBy(partialMatch.reversed)
+        .expand((bucket) => bucket);
   }
 }
