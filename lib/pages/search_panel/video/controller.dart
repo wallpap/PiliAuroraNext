@@ -69,7 +69,7 @@ class SearchVideoController
   }
 
   ArchiveFilterType selectedType = ArchiveFilterType.totalrank;
-  late final supportsTitleMatch = VideoSearchRelevance(keyword).enabled;
+  late final relevance = VideoSearchRelevance(keyword);
   bool titleOnly = false;
 
   @override

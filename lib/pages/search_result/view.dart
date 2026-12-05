@@ -49,6 +49,14 @@ class _SearchResultPageState extends State<SearchResultPage>
 
   void listener() => _onIndexChanged?.call(_tabController.index);
 
+  void _editQuery() {
+    if (_isFromSearch) {
+      Get.back(result: true);
+    } else {
+      Get.offNamed('/search', parameters: {'text': _keyword});
+    }
+  }
+
   @override
   void dispose() {
     _tabController
@@ -72,24 +80,35 @@ class _SearchResultPageState extends State<SearchResultPage>
             width: 1,
           ),
         ),
-        title: GestureDetector(
-          onTap: () {
-            if (_isFromSearch) {
-              Get.back(result: true);
-            } else {
-              Get.offNamed(
-                '/search',
-                parameters: {'text': _keyword},
-              );
-            }
-          },
-          behavior: HitTestBehavior.opaque,
-          child: SizedBox(
-            width: double.infinity,
-            child: Text(
-              _keyword,
-              style: theme.textTheme.titleMedium,
-              maxLines: 1,
+        title: Tooltip(
+          message: '编辑关键词',
+          child: Material(
+            color: theme.colorScheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(22),
+            child: InkWell(
+              onTap: _editQuery,
+              borderRadius: BorderRadius.circular(22),
+              child: SizedBox(
+                height: 44,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 14),
+                    const Icon(Icons.search, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _keyword,
+                        style: theme.textTheme.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.edit_outlined, size: 16),
+                    const SizedBox(width: 14),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -159,7 +178,7 @@ class _SearchResultPageState extends State<SearchResultPage>
     final index = item.index;
     final toTop = _topSignals[index];
     void onCount(int? count) {
-      final visibleCount = count != null && count > _overflowCount
+      final visibleCount = count != null && count >= _overflowCount
           ? _overflowCount
           : count;
       if (!mounted || _visibleCounts[index] == visibleCount) return;

@@ -49,74 +49,107 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
 
   @override
   Widget buildHeader() {
+    final expression = controller.relevance.expression;
     return SliverFloatingHeaderWidget(
       backgroundColor: colorScheme.surface,
       child: Padding(
         padding: const .fromLTRB(12, 0, 12, 4),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: SingleChildScrollView(
+            _buildSortBar(),
+            if (expression.hasRules)
+              SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Wrap(
+                child: Row(
+                  spacing: 6,
                   children: [
-                    for (final e in ArchiveFilterType.values)
-                      Builder(
-                        builder: (_) => SearchText(
-                          fontSize: 13,
-                          text: e.desc,
-                          bgColor: Colors.transparent,
-                          textColor: controller.selectedType == e
-                              ? colorScheme.primary
-                              : colorScheme.outline,
-                          onTap: (_) => controller
-                            ..order = e == .totalrank ? '' : e.name
-                            ..selectedType = e
-                            ..onSortSearch(getBack: false),
-                        ),
-                      ),
+                    for (final phrase in expression.phrases)
+                      _queryCondition('包含「$phrase」'),
+                    for (final term in expression.excluded)
+                      _queryCondition('排除「$term」'),
                   ],
                 ),
               ),
-            ),
-            if (controller.supportsTitleMatch) ...[
-              const VerticalDivider(indent: 7, endIndent: 8),
-              Semantics(
-                selected: controller.titleOnly,
-                child: SearchText(
-                  text: '仅匹配标题',
-                  fontSize: 13,
-                  bgColor: controller.titleOnly
-                      ? colorScheme.secondaryContainer
-                      : Colors.transparent,
-                  onTap: (_) => controller
-                    ..titleOnly = !controller.titleOnly
-                    ..onSortSearch(getBack: false),
-                ),
-              ),
-              const SizedBox(width: 3),
-            ],
-            SizedBox(
-              width: 32,
-              height: 32,
-              child: IconButton(
-                tooltip: '筛选',
-                style: const ButtonStyle(
-                  padding: WidgetStatePropertyAll(EdgeInsets.zero),
-                ),
-                onPressed: () => controller.onShowFilterDialog(context),
-                icon: Icon(
-                  Icons.filter_list_outlined,
-                  size: 18,
-                  color: colorScheme.primary,
-                ),
-              ),
-            ),
           ],
         ),
       ),
     );
   }
+
+  Widget _buildSortBar() => Row(
+    children: [
+      Expanded(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Wrap(
+            children: [
+              for (final e in ArchiveFilterType.values)
+                Builder(
+                  builder: (_) => SearchText(
+                    fontSize: 13,
+                    text: e.desc,
+                    bgColor: Colors.transparent,
+                    textColor: controller.selectedType == e
+                        ? colorScheme.primary
+                        : colorScheme.outline,
+                    onTap: (_) {
+                      if (controller.selectedType == e) return;
+                      controller
+                        ..order = e == .totalrank ? '' : e.name
+                        ..selectedType = e
+                        ..onSortSearch(getBack: false);
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      if (controller.relevance.enabled) ...[
+        const VerticalDivider(indent: 7, endIndent: 8),
+        Semantics(
+          selected: controller.titleOnly,
+          child: SearchText(
+            text: '仅匹配标题',
+            fontSize: 13,
+            bgColor: controller.titleOnly
+                ? colorScheme.secondaryContainer
+                : Colors.transparent,
+            onTap: (_) => controller
+              ..titleOnly = !controller.titleOnly
+              ..onSortSearch(getBack: false),
+          ),
+        ),
+        const SizedBox(width: 3),
+      ],
+      SizedBox(
+        width: 32,
+        height: 32,
+        child: IconButton(
+          tooltip: '筛选',
+          style: const ButtonStyle(
+            padding: WidgetStatePropertyAll(EdgeInsets.zero),
+          ),
+          onPressed: () => controller.onShowFilterDialog(context),
+          icon: Icon(
+            Icons.filter_list_outlined,
+            size: 18,
+            color: colorScheme.primary,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _queryCondition(String text) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+    ),
+  );
 
   @override
   Widget buildList(List<SearchVideoItemModel> list) {

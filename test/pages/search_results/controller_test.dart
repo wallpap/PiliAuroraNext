@@ -966,4 +966,44 @@ void main() {
     expect(find.text('open'), findsOneWidget);
     expect(find.text('视频 5'), findsNothing);
   });
+
+  testWidgets('结果页展示标题条件，点关键词可回去编辑', (tester) async {
+    const keyword = 'AV1 “编码教程” -测评';
+    final edits = <Object?>[];
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: GetMaterialApp(
+          getPages: [
+            GetPage(name: '/results', page: () => const SearchResultPage()),
+          ],
+          home: Builder(
+            builder: (_) => TextButton(
+              onPressed: () async {
+                edits.add(
+                  await Get.toNamed(
+                    '/results',
+                    parameters: {'keyword': keyword},
+                    arguments: {'fromSearch': true},
+                  ),
+                );
+              },
+              child: const Text('打开结果'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开结果'));
+    await waitForSearch(tester, 1);
+    requests.last.reply.complete(page([], total: 0));
+    await tester.pumpAndSettle();
+    expect(find.text('包含「编码教程」'), findsOneWidget);
+    expect(find.text('排除「测评」'), findsOneWidget);
+    expect(find.text('暂未找到符合标题条件的视频'), findsOneWidget);
+    await tester.tap(find.text(keyword));
+    await tester.pumpAndSettle();
+    expect(edits, [true]);
+    expect(find.text('打开结果'), findsOneWidget);
+  });
 }
