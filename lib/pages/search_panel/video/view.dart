@@ -106,13 +106,23 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
   @override
   Widget buildList(List<SearchVideoItemModel> list) {
     final pending = controller.results?.pendingItems;
-    final indexes = {for (final (index, item) in list.indexed) item: index};
+    late final movedIndexes = Map<SearchVideoItemModel, int>.identity()
+      ..addEntries(list.indexed.map((entry) => MapEntry(entry.$2, entry.$1)));
+
+    int? findIndex(Key key) {
+      if (key is! _SearchVideoKey) return null;
+      final previous = key.index;
+      return previous < list.length && identical(list[previous], key.value)
+          ? previous
+          : movedIndexes[key.value];
+    }
+
     return SliverGrid.builder(
       gridDelegate: gridDelegate,
-      findChildIndexCallback: (key) => indexes[(key as ObjectKey).value],
+      findChildIndexCallback: findIndex,
       itemBuilder: (context, index) {
         final item = list[index];
-        final key = ObjectKey(item);
+        final key = _SearchVideoKey(item, index);
         return pending?.contains(item) == true
             ? VideoCardHSkeleton(key: key)
             : VideoCardH(
@@ -127,4 +137,10 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
 
   @override
   Widget get buildLoading => gridSkeleton;
+}
+
+class _SearchVideoKey extends ObjectKey {
+  const _SearchVideoKey(super.value, this.index);
+
+  final int index;
 }
