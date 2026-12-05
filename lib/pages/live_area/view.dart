@@ -25,6 +25,9 @@ enum _DraftPhase { editing, saving }
 
 class _LiveAreaDraft {
   _LiveAreaDraft(this.source, this.items, this.phase);
+  _LiveAreaDraft.edit(LiveAreaPreferences data)
+    : this(data.source, [...data.items], _DraftPhase.editing);
+
   final Object source;
   final List<AreaItem> items;
   final _DraftPhase phase;
@@ -32,24 +35,21 @@ class _LiveAreaDraft {
 
 class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
   _LiveAreaDraft? _draft;
-  bool _saving(LiveAreaPreferences? data) =>
-      _editing(data) && _draft!.phase == _DraftPhase.saving;
-  bool _editing(LiveAreaPreferences? data) =>
-      data != null && identical(_draft?.source, data.source);
+
+  _LiveAreaDraft? _draftFor(LiveAreaPreferences? data) =>
+      identical(_draft?.source, data?.source) ? _draft : null;
+
   Future<void> _edit(LiveAreaPreferences data) async {
-    if (_saving(data)) return;
-    if (!_editing(data)) {
-      setState(() {
-        _draft = _LiveAreaDraft(data.source, [
-          ...data.items,
-        ], _DraftPhase.editing);
-      });
+    final draft = _draftFor(data);
+    if (draft == null) {
+      setState(() => _draft = _LiveAreaDraft.edit(data));
       return;
     }
+    if (draft.phase == _DraftPhase.saving) return;
     final account = ref.read(mainAccountProvider);
     final saving = _LiveAreaDraft(
-      data.source,
-      _draft!.items,
+      draft.source,
+      draft.items,
       _DraftPhase.saving,
     );
     setState(() => _draft = saving);
@@ -79,7 +79,7 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
   }
 
   bool _canReorder(LiveAreaPreferences data) {
-    if (_saving(data) || data.saving) return false;
+    if (data.saving) return false;
     final current = ref.read(liveAreaPreferencesProvider);
     return !current.isLoading &&
         !current.hasError &&
@@ -87,17 +87,15 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
   }
 
   void _startReorder(LiveAreaPreferences data) {
-    if (!_canReorder(data) || _editing(data)) return;
-    setState(() {
-      _draft = _LiveAreaDraft(data.source, [
-        ...data.items,
-      ], _DraftPhase.editing);
-    });
+    if (_draftFor(data) != null || !_canReorder(data)) return;
+    setState(() => _draft = _LiveAreaDraft.edit(data));
   }
 
   void _reorder(LiveAreaPreferences data, AreaItem item, AreaItem target) {
-    if (!_canReorder(data) || !_editing(data)) return;
-    final items = _draft!.items;
+    final draft = _draftFor(data);
+    if (draft == null || draft.phase != _DraftPhase.editing) return;
+    if (!_canReorder(data)) return;
+    final items = draft.items;
     final from = items.indexOf(item);
     final to = items.indexOf(target);
     if (from < 0 || to < 0 || from == to) return;
@@ -121,8 +119,10 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
     final data = prefs != null && !prefs.isLoading && !prefs.hasError
         ? prefs.value
         : null;
-    final editing = _editing(data);
-    final items = editing ? _draft!.items : data?.items ?? <AreaItem>[];
+    final draft = _draftFor(data);
+    final editing = draft != null;
+    final saving = draft?.phase == _DraftPhase.saving;
+    final items = draft?.items ?? data?.items ?? const <AreaItem>[];
     final padding = MediaQuery.viewPaddingOf(context);
     final theme = Theme.of(context);
     return SimpleScaffold(
@@ -131,11 +131,9 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
         actions: [
           if (data != null)
             TextButton(
-              onPressed: _saving(data) || data.saving
-                  ? null
-                  : () => _edit(data),
+              onPressed: saving || data.saving ? null : () => _edit(data),
               child: Text(
-                _saving(data)
+                saving
                     ? '保存中'
                     : editing
                     ? '完成'
@@ -172,7 +170,7 @@ class _LiveAreaPageState extends ConsumerState<LiveAreaPage> {
                               key: ValueKey((data.source, item)),
                               item: item,
                               source: data.source,
-                              enabled: !_saving(data) && !data.saving,
+                              enabled: !saving && !data.saving,
                               onDragStarted: () => _startReorder(data),
                               onDrop: (dragged) =>
                                   _reorder(data, dragged, item),
