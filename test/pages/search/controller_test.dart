@@ -134,6 +134,23 @@ void main() {
     expect(container.read(provider).suggestions, isEmpty);
   });
 
+  test('编辑后立刻清除旧联想，过滤重复候选并跳过搜索语法联想', () async {
+    query('av1');
+    await dispatched(1);
+    requests.single.reply.complete(
+      suggestions(['AV1', '', ' AV1教程 ', 'av1教程', 'AV1编码']),
+    );
+    await flush();
+    expect(
+      container.read(provider).suggestions.map((item) => item.term),
+      [' AV1教程 ', 'AV1编码'],
+    );
+    getController().input('av1 “编码教程” -测评', immediate: true);
+    expect(container.read(provider).suggestions, isEmpty);
+    await flush();
+    expect(requests, hasLength(1));
+  });
+
   test('禁用搜索建议时不发起查询，也不访问未初始化的列表', () async {
     subscription.close();
     container.dispose();
@@ -240,11 +257,11 @@ void main() {
     container.invalidate(provider);
     query('new');
     await dispatched(2);
-    requests[1].reply.complete(suggestions(['new']));
+    requests[1].reply.complete(suggestions(['new-result']));
     await flush();
     requests[0].reply.complete(suggestions(['old']));
     await flush();
-    expect(container.read(provider).suggestions.single.term, 'new');
+    expect(container.read(provider).suggestions.single.term, 'new-result');
   });
 
   test('一个搜索页面释放不影响另一个页面', () async {
@@ -256,9 +273,12 @@ void main() {
     subscription.close();
     await container.pump();
     requests[0].reply.complete(suggestions(['old']));
-    requests[1].reply.complete(suggestions(['other']));
+    requests[1].reply.complete(suggestions(['other-result']));
     await flush();
-    expect(container.read(otherProvider).suggestions.single.term, 'other');
+    expect(
+      container.read(otherProvider).suggestions.single.term,
+      'other-result',
+    );
     other.close();
   });
 
@@ -388,6 +408,57 @@ void main() {
     Get.reset();
   });
 
+  testWidgets('输入后只展示匹配历史，快捷搜索直接打开选中的类别', (tester) async {
+    settings.data[SettingBoxKey.searchSuggestion] = false;
+    settings.data[SettingBoxKey.recordSearchHistory] = false;
+    final localHistory = GStorage.historyWord as _WatchingBox<dynamic>;
+    final previous = localHistory.data['cacheList'];
+    localHistory.data['cacheList'] = ['AV1 编码', '周末听歌'];
+    addTearDown(() => localHistory.data['cacheList'] = previous);
+    final results = <(String?, int)>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        child: GetMaterialApp(
+          initialRoute: '/search',
+          getPages: [
+            GetPage(name: '/search', page: () => const SearchPage()),
+            GetPage(
+              name: '/searchResult',
+              page: () => Scaffold(
+                body: TextButton(
+                  onPressed: () {
+                    final args = Get.arguments as Map;
+                    results.add((
+                      Get.parameters['keyword'],
+                      args['initIndex'] as int,
+                    ));
+                    Get.back<void>();
+                  },
+                  child: const Text('获取搜索条件'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('周末听歌'), findsOneWidget);
+    expect(find.byTooltip('视频搜索语法'), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), ' av1 ');
+    await tester.pump();
+    expect(find.text('AV1 编码'), findsOneWidget);
+    expect(find.text('周末听歌'), findsNothing);
+    await tester.tap(find.text('视频'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('获取搜索条件'));
+    await tester.pumpAndSettle();
+    expect(results, [('av1', 1)]);
+    expect(find.byType(EditableText), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    Get.reset();
+  });
+
   testWidgets('搜索结果返回后保留输入与分类', (tester) async {
     settings.data[SettingBoxKey.searchSuggestion] = false;
     settings.data[SettingBoxKey.recordSearchHistory] = false;
@@ -425,7 +496,10 @@ void main() {
     expect(indexes, [0]);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
-    expect(find.text('hello'), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      'hello',
+    );
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
     expect(indexes, [0, 2]);

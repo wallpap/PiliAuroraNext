@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/search/data/search_local_store.dart';
 import 'package:pili_aurora_next/features/search/data/search_repository.dart';
+import 'package:pili_aurora_next/features/search/domain/search_expression.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/search/domain/suggest.dart';
 import 'package:pili_aurora_next/features/search/domain/suggestions/search_rcmd/data.dart';
@@ -110,18 +111,19 @@ class SearchNotifier extends Notifier<SearchState> {
   void input(String text, {bool immediate = false}) {
     final version = ++_suggestVersion;
     _timer?.cancel();
-    if (!readSearchOptions().suggestions || text.isEmpty) {
-      if (state.suggestions.isNotEmpty) {
-        state = state.copyWith(suggestions: const []);
-      }
+    _hideSuggestions();
+    final term = text.trim();
+    if (!readSearchOptions().suggestions ||
+        term.isEmpty ||
+        SearchExpression(term).hasRules) {
       return;
     }
     if (immediate) {
-      unawaited(_suggest(text, version));
+      unawaited(_suggest(term, version));
     } else {
       _timer = Timer(
         const Duration(milliseconds: 200),
-        () => _suggest(text, version),
+        () => _suggest(term, version),
       );
     }
   }
@@ -129,7 +131,13 @@ class SearchNotifier extends Notifier<SearchState> {
   void clearSuggestions() {
     ++_suggestVersion;
     _timer?.cancel();
-    state = state.copyWith(suggestions: const []);
+    _hideSuggestions();
+  }
+
+  void _hideSuggestions() {
+    if (state.suggestions.isNotEmpty) {
+      state = state.copyWith(suggestions: const []);
+    }
   }
 
   Future<void> _suggest(String text, int version) async {
@@ -142,12 +150,19 @@ class SearchNotifier extends Notifier<SearchState> {
         return;
       }
       if (result case Success(:final response)) {
+        final seen = {text.toLowerCase()};
         state = state.copyWith(
-          suggestions: List.unmodifiable(response.tag ?? const []),
+          suggestions: List.unmodifiable([
+            for (final item in response.tag ?? const <SearchSuggestItem>[])
+              if (item.term case final term?
+                  when term.trim().isNotEmpty &&
+                      seen.add(term.trim().toLowerCase()))
+                item,
+          ]),
         );
       }
     } catch (_) {
-      // 联想失败时保留现有内容，不影响搜索提交。
+      // 联想失败时仍可提交当前输入。
     }
   }
 
