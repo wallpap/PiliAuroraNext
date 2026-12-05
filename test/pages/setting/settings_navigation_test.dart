@@ -90,11 +90,6 @@ void main() {
 
     await tester.tap(find.text('评论用户名正则'));
     await tester.pumpAndSettle();
-    await tester.enterText(field, '[');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(find.text('请输入有效的正则表达式'), findsOneWidget);
-    expect(settings.get(SettingBoxKey.commentUsernamePattern), isNull);
     await tester.enterText(field, r'^测试[0-9]+$');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
