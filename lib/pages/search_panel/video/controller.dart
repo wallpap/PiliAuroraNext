@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:pili_aurora_next/common/widgets/app_menu_theme.dart';
 import 'package:pili_aurora_next/features/search/domain/filters/video_search_type.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
 import 'package:pili_aurora_next/features/search/domain/video_search_relevance.dart';
@@ -100,6 +101,7 @@ class SearchVideoController
                 pubTimeType == null &&
                 (isFirst ? customPubBeginDate : customPubEndDate);
             return SearchText(
+              borderRadius: const .all(.circular(AppMenuTheme.itemRadius)),
               text: DateFormatUtils.longFormat.format(
                 isFirst ? pubBeginDate : pubEndDate,
               ),
@@ -177,6 +179,9 @@ class SearchVideoController
                       final isCurr = e == pubTimeType;
                       return SearchText(
                         text: e.label,
+                        borderRadius: const .all(
+                          .circular(AppMenuTheme.itemRadius),
+                        ),
                         onTap: (text) {
                           pubTimeType = e;
                           DateTime now = DateTime.now();
@@ -242,6 +247,9 @@ class SearchVideoController
                       final isCurr = e == videoDurationType;
                       return SearchText(
                         text: e.label,
+                        borderRadius: const .all(
+                          .circular(AppMenuTheme.itemRadius),
+                        ),
                         onTap: (_) {
                           videoDurationType = e;
                           onSortSearch(label: e.label);
@@ -267,6 +275,9 @@ class SearchVideoController
                       final isCurr = e == videoZoneType;
                       return SearchText(
                         text: e.label,
+                        borderRadius: const .all(
+                          .circular(AppMenuTheme.itemRadius),
+                        ),
                         onTap: (_) {
                           videoZoneType = e;
                           onSortSearch(label: e.label);

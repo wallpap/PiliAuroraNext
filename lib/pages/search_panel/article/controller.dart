@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:pili_aurora_next/common/widgets/app_menu_theme.dart';
 import 'package:pili_aurora_next/features/search/domain/filters/article_search_type.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
 import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
@@ -76,6 +77,9 @@ class SearchArticleController
                     final isCurr = e == articleOrderType;
                     return SearchText(
                       text: e.label,
+                      borderRadius: const .all(
+                        .circular(AppMenuTheme.itemRadius),
+                      ),
                       onTap: (_) {
                         articleOrderType = e;
                         order = e.order;
@@ -102,6 +106,9 @@ class SearchArticleController
                     final isCurr = e == articleZoneType!;
                     return SearchText(
                       text: e.label,
+                      borderRadius: const .all(
+                        .circular(AppMenuTheme.itemRadius),
+                      ),
                       onTap: (_) {
                         articleZoneType = e;
                         onSortSearch(label: e.label);
