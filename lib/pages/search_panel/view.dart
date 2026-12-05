@@ -178,9 +178,20 @@ abstract class CommonSearchPanelState<
                 loading: () => buildLoading,
                 error: (error, _) =>
                     HttpError(errMsg: error.toString(), onReload: _reload),
-                data: (data) => _buildBody(Success(data.items.cast<T>())),
+                data: _buildBody,
               ),
             ),
+            if (data?.canContinueSearch == true)
+              SliverToBoxAdapter(
+                child: Center(
+                  child: TextButton(
+                    onPressed: () => ref
+                        .read(provider.notifier)
+                        .loadMore(continueSearch: true),
+                    child: const Text('继续查找'),
+                  ),
+                ),
+              ),
             if (data?.error case final error?)
               SliverToBoxAdapter(
                 child: Center(
@@ -198,21 +209,26 @@ abstract class CommonSearchPanelState<
   }
 
   Widget get buildLoading;
-  Widget _buildBody(LoadingState<List<T>?> state) => switch (state) {
-    Loading() => buildLoading,
-    Success(:final response) =>
-      response != null &&
-              (response.isNotEmpty ||
-                  controller.results?.users.isNotEmpty == true ||
-                  controller.results?.media.isNotEmpty == true ||
-                  controller.results?.activities.isNotEmpty == true ||
-                  controller.results?.esports != null)
-          ? buildList(response)
-          : controller.results?.loadingMore == true
-          ? buildLoading
-          : HttpError(onReload: _reload),
-    Error(:final errMsg) => HttpError(errMsg: errMsg, onReload: _reload),
-  };
+  Widget _buildBody(SearchResultsState data) {
+    if (data.items.isNotEmpty ||
+        data.users.isNotEmpty ||
+        data.media.isNotEmpty ||
+        data.activities.isNotEmpty ||
+        data.esports != null) {
+      return buildList(data.items.cast<T>());
+    }
+    if (data.loadingMore) return buildLoading;
+    if (data.titleOnly && data.error == null) {
+      return const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Center(child: Text('暂未找到标题匹配的视频')),
+        ),
+      );
+    }
+    return HttpError(onReload: _reload);
+  }
+
   Widget? buildHeader() => null;
   Widget buildList(List<T> list);
 }

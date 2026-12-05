@@ -12,6 +12,7 @@ import 'package:pili_aurora_next/http/loading_state.dart' show Error;
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/features/search/application/search_results.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
+import 'package:pili_aurora_next/pages/search_panel/all/view.dart';
 import 'package:pili_aurora_next/pages/search_result/view.dart';
 import 'package:pili_aurora_next/features/search/domain/filters/search_type.dart';
 import 'package:pili_aurora_next/features/content_discovery/application/blocked_authors.dart';
@@ -84,6 +85,14 @@ void main() {
   };
   List<int> range(int start, int count) =>
       List.generate(count, (index) => start + index);
+
+  Future<void> waitForSearch(WidgetTester tester, int requestCount) async {
+    for (var frame = 0; frame < 60 && requests.length < requestCount; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(requests, hasLength(requestCount));
+  }
+
   setUpAll(() {
     GStorage.setting = MemoryBox<dynamic>();
     GStorage.localCache = MemoryBox<dynamic>();
@@ -728,15 +737,83 @@ void main() {
     expect(requests, hasLength(1));
   });
 
-  testWidgets('切换分类和视频排序后，只显示当前查询的计数和卡片', (tester) async {
-    Future<void> waitForSearch(int requestCount) async {
-      for (var frame = 0; frame < 60; frame++) {
-        if (requests.length >= requestCount) break;
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      expect(requests, hasLength(requestCount));
+  testWidgets('综合标题筛选保留用户卡片，可继续查找和恢复普通结果', (tester) async {
+    Map<String, dynamic> combinedPage({required int total}) => {
+      'code': 0,
+      'data': {
+        'numResults': total,
+        'result': [
+          {
+            'result_type': 'video',
+            'data': [video(1)],
+          },
+          {
+            'result_type': 'bili_user',
+            'data': [
+              {'mid': 2, 'uname': '用户卡片', 'level': 3, 'fans': 5, 'videos': 2},
+            ],
+          },
+        ],
+      },
+    };
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SearchAllPanel(
+              keyword: '编码 教程',
+              tag: 'search',
+              searchType: SearchType.all,
+            ),
+          ),
+        ),
+      ),
+    );
+    await waitForSearch(tester, 1);
+    requests.last.reply.complete(combinedPage(total: 1));
+    await tester.pumpAndSettle();
+    final looseResult = find.text('video1', findRichText: true);
+    final author = find.text('用户卡片');
+    final toggle = find.text('仅匹配标题');
+    expect(looseResult, findsOneWidget);
+    expect(author, findsOneWidget);
+    await tester.tap(toggle);
+    await waitForSearch(tester, 2);
+    expect(requests.last.options.path, Api.searchAll);
+    requests.last.reply.complete(combinedPage(total: 120));
+    for (var p = 2; p <= 5; p++) {
+      await waitForSearch(tester, p + 1);
+      expect(requests.last.options.queryParameters['page'], p);
+      requests.last.reply.complete(page([p], total: 120));
     }
+    await tester.pumpAndSettle();
+    expect(looseResult, findsNothing);
+    expect(author, findsOneWidget);
+    await tester.tap(find.text('继续查找'));
+    await waitForSearch(tester, 7);
+    expect(requests.last.options.queryParameters['page'], 6);
+    requests.last.reply.complete({
+      'code': 0,
+      'data': {
+        'numResults': 120,
+        'result': [
+          {...video(6), 'title': '视频编码教程'},
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('视频编码教程', findRichText: true), findsOneWidget);
+    expect(find.text('继续查找'), findsNothing);
 
+    await tester.tap(toggle);
+    await waitForSearch(tester, 8);
+    requests.last.reply.complete(combinedPage(total: 1));
+    await tester.pumpAndSettle();
+    expect(looseResult, findsOneWidget);
+  });
+
+  testWidgets('切换分类和视频排序后，只显示当前查询的计数和卡片', (tester) async {
     Future<void> reply(
       int requestCount, {
       required String type,
@@ -744,7 +821,7 @@ void main() {
       List<int> videos = const [],
       String? order,
     }) async {
-      await waitForSearch(requestCount);
+      await waitForSearch(tester, requestCount);
       final request = requests.last;
       expect(request.options.queryParameters['search_type'], type);
       expect(request.options.queryParameters['order'], order);
@@ -785,7 +862,7 @@ void main() {
     expect(original, findsOneWidget);
 
     await tester.tap(find.text('播放多'));
-    await waitForSearch(3);
+    await waitForSearch(tester, 3);
     expect(find.text('视频 99+'), findsNothing);
     expect(original, findsNothing);
     await reply(
@@ -799,14 +876,14 @@ void main() {
     expect(find.text('video110', findRichText: true), findsOneWidget);
 
     await tester.tap(find.text('新发布'));
-    await waitForSearch(4);
+    await waitForSearch(tester, 4);
     expect(find.text('视频'), findsOneWidget);
     await reply(4, type: 'video', order: 'pubdate', total: 99);
     expect(find.text('视频 99'), findsOneWidget);
     expect(find.text('综合 3'), findsOneWidget);
 
     await tester.tap(find.text('弹幕多'));
-    await waitForSearch(5);
+    await waitForSearch(tester, 5);
     await tester.tap(find.text('test'));
     await tester.pumpAndSettle();
     await reply(5, type: 'video', order: 'dm', total: 5);

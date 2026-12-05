@@ -79,8 +79,23 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
                 ),
               ),
             ),
-            const VerticalDivider(indent: 7, endIndent: 8),
-            const SizedBox(width: 3),
+            if (controller.supportsTitleMatch) ...[
+              const VerticalDivider(indent: 7, endIndent: 8),
+              Semantics(
+                selected: controller.titleOnly,
+                child: SearchText(
+                  text: '仅匹配标题',
+                  fontSize: 13,
+                  bgColor: controller.titleOnly
+                      ? colorScheme.secondaryContainer
+                      : Colors.transparent,
+                  onTap: (_) => controller
+                    ..titleOnly = !controller.titleOnly
+                    ..onSortSearch(getBack: false),
+                ),
+              ),
+              const SizedBox(width: 3),
+            ],
             SizedBox(
               width: 32,
               height: 32,

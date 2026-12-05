@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:pili_aurora_next/features/search/domain/filters/video_search_type.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
+import 'package:pili_aurora_next/features/search/domain/video_search_relevance.dart';
 import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
 import 'package:pili_aurora_next/pages/search_panel/filter_controller.dart';
 import 'package:pili_aurora_next/features/search/application/search_results.dart';
@@ -68,6 +69,15 @@ class SearchVideoController
   }
 
   ArchiveFilterType selectedType = ArchiveFilterType.totalrank;
+  late final supportsTitleMatch = VideoSearchRelevance(keyword).enabled;
+  bool titleOnly = false;
+
+  @override
+  Map<String, dynamic> get filters => {
+    ...super.filters,
+    if (titleOnly) 'titleOnly': true,
+  };
+
   VideoPubTimeType? pubTimeType = VideoPubTimeType.all;
   late DateTime pubBeginDate;
   late DateTime pubEndDate;
