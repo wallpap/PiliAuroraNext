@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comment_actions.dart';
+import 'package:pili_aurora_next/features/community/application/comments/comment_updates.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comments.dart';
 import 'package:pili_aurora_next/features/community/data/comments/comment_protocol.dart';
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
@@ -334,6 +335,161 @@ void main() {
     expect(container.read(provider).count, -1);
   });
 
+  test('楼中楼互动后，一级列表立即更新赞踩、回复预览和计数', () async {
+    final rootId = Int64(2);
+    ReplyInfo child(int id) => reply(id)..root = rootId;
+    final pendingPage = Completer<LoadingState<MainListReply>>();
+    final fixture = CommentFixture()
+      ..responses.addAll([
+        Success(
+          MainListReply(
+            upTop: reply(2, children: [child(3)])..count = Int64(2),
+            subjectControl: SubjectControl(count: Int64(4)),
+            cursor: CursorReply(next: Int64.ONE),
+          ),
+        ),
+        Success(
+          DetailListReply(
+            root: reply(2, children: [child(3), child(4)])..count = Int64(2),
+            cursor: CursorReply(isEnd: true),
+          ),
+        ),
+        pendingPage.future,
+      ]);
+    final container = commentContainer(fixture);
+    final main = commentsProvider(commentQuery());
+    final thread = commentsProvider(
+      commentQuery(
+        thread: (root: 2, reply: null, dialog: null, seedAuthor: null),
+      ),
+    );
+    container
+      ..listen(main, (_, _) {})
+      ..listen(thread, (_, _) {});
+    await flushComments();
+
+    CommentReply mainRoot() => container.read(main).loading.data.single;
+    final comments = container.read(thread.notifier);
+    final children = container.read(thread).loading.data;
+    final updates = container.read(commentUpdatesProvider);
+    final interceptor = ControlledInterceptor();
+    Request();
+    Request.dio.interceptors
+      ..clear()
+      ..add(interceptor);
+    addTearDown(() async {
+      Request.dio.interceptors.remove(interceptor);
+      await interceptor.close();
+    });
+    final paging = container.read(main.notifier).loadMore();
+    await flushComments();
+    Future<void> confirm<T>(Future<LoadingState<T>?> operation) async {
+      final next = interceptor.requests.length + 1;
+      await interceptor.waitForRequests(next);
+      interceptor.requests.last.reply.complete({'code': 0});
+      expect((await operation)?.isSuccess, isTrue);
+    }
+
+    final root = container.read(thread).root!;
+    await confirm(
+      CommentActions.react(
+        Accounts.main,
+        root,
+        updates: updates,
+        like: true,
+        isCurrent: () => true,
+      ),
+    );
+    expect(mainRoot().like, Int64.ONE);
+    expect(mainRoot().replyControl.action, Int64.ONE);
+    await confirm(
+      CommentActions.react(
+        Accounts.main,
+        root,
+        updates: updates,
+        like: false,
+        isCurrent: () => true,
+      ),
+    );
+    expect(mainRoot().like, Int64.ZERO);
+    expect(mainRoot().replyControl.action, Int64.TWO);
+
+    final added = commentFromProtocol(child(5)..parent = Int64(3));
+    comments.published(added, parent: children.first);
+    expect(mainRoot().replies.map((item) => item.id.toInt()), [3, 5]);
+    expect(mainRoot().count, Int64(3));
+    expect(mainRoot().replyControl.isUpTop, isTrue);
+    expect(container.read(main).count, 5);
+
+    final failed = CommentActions.delete(Accounts.main, children.last, updates);
+    await interceptor.waitForRequests(3);
+    interceptor.requests.last.reply.complete({
+      'code': 12022,
+      'message': '删除失败',
+    });
+    expect((await failed).isSuccess, isFalse);
+    expect(mainRoot().count, Int64(3));
+
+    await confirm(CommentActions.delete(Accounts.main, children.last, updates));
+    expect(mainRoot().replies.map((item) => item.id.toInt()), [3, 5]);
+    expect(mainRoot().count, Int64(2));
+    await confirm(
+      CommentActions.delete(Accounts.main, children.first, updates),
+    );
+    expect(mainRoot().replies.single.id, Int64(5));
+    expect(mainRoot().count, Int64.ONE);
+    expect(container.read(main).count, 3);
+
+    pendingPage.complete(
+      Success(
+        MainListReply(
+          replies: [reply(6)],
+          subjectControl: SubjectControl(count: Int64(3)),
+          cursor: CursorReply(isEnd: true),
+        ),
+      ),
+    );
+    await paging;
+    final snapshot = container.read(main);
+    expect(snapshot.loading.data.map((item) => item.id.toInt()), [2, 6]);
+    final retained = snapshot.loading.data.first;
+    expect(retained.replyControl.action, Int64.TWO);
+    expect(retained.replies.single.id, Int64(5));
+    expect(retained.count, Int64.ONE);
+    expect(snapshot.count, 3);
+    expect(fixture.reads, hasLength(3));
+  });
+
+  test('刷新回包已更新隐藏回复计数时，不会重复扣减', () async {
+    MainListReply page(int count) => MainListReply(
+      replies: [
+        reply(2, children: [reply(3)])..count = Int64(count),
+      ],
+      subjectControl: SubjectControl(count: Int64(count + 1)),
+      cursor: CursorReply(isEnd: true),
+    );
+    final pending = Completer<LoadingState<MainListReply>>();
+    final fixture = CommentFixture()
+      ..responses.addAll([Success(page(3)), pending.future]);
+    final container = commentContainer(fixture);
+    final main = commentsProvider(commentQuery());
+    container.listen(main, (_, _) {});
+    await flushComments();
+
+    final refresh = container.read(main.notifier).refresh();
+    final deleted = commentFromProtocol(reply(4)..root = Int64(2));
+    container
+        .read(commentUpdatesProvider)
+        .confirmed(
+          CommentDeleted(Accounts.main, deleted),
+        );
+    expect(container.read(main).loading.data.single.count, Int64(2));
+    pending.complete(Success(page(2)));
+    await refresh;
+    expect(container.read(main).loading.data.single.count, Int64(2));
+    expect(container.read(main).count, 3);
+  });
+
   test('换同 UID 的凭据淘汰在途回复与旧编辑器，释放后不再查询', () async {
     final slow = Completer<LoadingState<MainListReply>>();
     final fixture = CommentFixture()
@@ -348,6 +504,7 @@ void main() {
     final subscription = container.listen(provider, (_, _) {});
     final comments = container.read(provider.notifier);
     final ownsEditor = comments.capture();
+    final oldAccount = comments.accountIdentity;
     await flushComments();
     Accounts.replaceCredentials(account('new'));
     await container.pump();
@@ -356,6 +513,13 @@ void main() {
     await flushComments();
     expect(ownsEditor(), isFalse);
     expect(container.read(provider).loading.data.single.id.toInt(), 10);
+    final current = container.read(provider);
+    container
+        .read(commentUpdatesProvider)
+        .confirmed(
+          CommentReacted(oldAccount, current.loading.data.single, Int64.ONE),
+        );
+    expect(container.read(provider), same(current));
     subscription.close();
     await container.pump();
     Accounts.replaceCredentials(account('closed'));

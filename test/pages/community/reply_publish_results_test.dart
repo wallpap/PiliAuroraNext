@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
@@ -142,15 +143,17 @@ void main() {
   Future<BuildContext> mount(WidgetTester tester, [ReplyPage? panel]) async {
     late BuildContext owner;
     await tester.pumpWidget(
-      GetMaterialApp(
-        builder: FlutterSmartDialog.init(),
-        navigatorObservers: [routeObserver],
-        home: Scaffold(
-          body: Builder(
-            builder: (context) {
-              owner = context;
-              return const Text('原页面');
-            },
+      ProviderScope(
+        child: GetMaterialApp(
+          builder: FlutterSmartDialog.init(),
+          navigatorObservers: [routeObserver],
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                owner = context;
+                return const Text('原页面');
+              },
+            ),
           ),
         ),
       ),

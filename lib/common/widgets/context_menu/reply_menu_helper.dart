@@ -7,6 +7,10 @@ Future<void> showDeleteReplyDialog(
   required bool Function() isCurrent,
   required VoidCallback onDelete,
 }) {
+  final updates = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(commentUpdatesProvider);
   bool submitting = false;
   return showDialog(
     context: context,
@@ -39,7 +43,11 @@ Future<void> showDeleteReplyDialog(
                     final route = ModalRoute.of(context);
                     setState(() => submitting = true);
                     try {
-                      final result = await CommentActions.delete(account, item);
+                      final result = await CommentActions.delete(
+                        account,
+                        item,
+                        updates,
+                      );
                       if (!context.mounted ||
                           !isCurrent() ||
                           route?.isCurrent != true) {

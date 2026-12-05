@@ -48,7 +48,6 @@ class VideoReplyReplyPanel extends CommonSlidePage {
     required this.replyType,
     this.isNested = false,
     this.upMid,
-    this.onUpdate,
   });
   final CommentShareOrigin? musicShare;
   final CommentVideoTools? videoTools;
@@ -61,7 +60,6 @@ class VideoReplyReplyPanel extends CommonSlidePage {
   final int replyType;
   final bool isNested;
   final Int64? upMid;
-  final VoidCallback? onUpdate;
 
   @override
   State<VideoReplyReplyPanel> createState() => _VideoReplyReplyPanelState();
@@ -335,7 +333,6 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
             upMid: (_showSeed ? widget.upMid : null) ?? snapshot.upMid,
             onCheckReply: (item) =>
                 _interactions.check(comments, _source, item),
-            onUpdate: widget.onUpdate,
           ),
         ),
         SliverToBoxAdapter(

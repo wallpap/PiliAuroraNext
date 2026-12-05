@@ -24,6 +24,7 @@ import 'package:pili_aurora_next/features/community/domain/comment_share_origin.
 import 'package:pili_aurora_next/features/community/presentation/comment_video_tools.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comment_actions.dart';
+import 'package:pili_aurora_next/features/community/application/comments/comment_updates.dart';
 import 'package:pili_aurora_next/features/member_space/application/member_moderation.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/pages/dynamics/widgets/vote.dart';
@@ -54,6 +55,7 @@ import 'package:pili_aurora_next/common/feedback/clipboard_actions.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -76,7 +78,6 @@ class ReplyItemGrpc extends StatelessWidget {
     this.onCheckReply,
     this.onToggleTop,
     this.jumpToDialogue,
-    this.onUpdate,
     this.musicShare,
   });
   final CommentReply replyItem;
@@ -92,7 +93,6 @@ class ReplyItemGrpc extends StatelessWidget {
   final ValueChanged<CommentReply>? onCheckReply;
   final ValueChanged<CommentReply>? onToggleTop;
   final VoidCallback? jumpToDialogue;
-  final VoidCallback? onUpdate;
   final CommentShareOrigin? musicShare;
 
   static const _votePattern = r'\{vote:\d+?\}';
@@ -571,7 +571,7 @@ class ReplyItemGrpc extends StatelessWidget {
         ],
         ?dialogBtn,
         const Spacer(),
-        ZanButtonGrpc(replyItem: replyItem, onUpdate: onUpdate),
+        ZanButtonGrpc(replyItem: replyItem),
         const SizedBox(width: 5),
       ],
     );

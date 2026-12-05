@@ -364,7 +364,6 @@ mixin CommonDynPageMixin<T extends ConsumerStatefulWidget>
             musicShare: musicCommentShare,
             firstFloor: replyItem,
             upMid: commentSnapshot?.upMid,
-            onUpdate: commentUpdate(),
           ),
         );
         if (showBackBtn) {
@@ -406,16 +405,6 @@ mixin CommonDynPageMixin<T extends ConsumerStatefulWidget>
         }
       }
     });
-  }
-
-  VoidCallback? commentUpdate() {
-    final query = _commentQuery;
-    if (query == null) return null;
-    final comments = ref.read(commentsProvider(query).notifier);
-    final current = comments.capture();
-    return () {
-      if (mounted && query == _commentQuery && current()) comments.touch();
-    };
   }
 
   void _compose(

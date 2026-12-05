@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/community/application/comment_filter_settings.dart';
+import 'package:pili_aurora_next/features/community/application/comments/comment_updates.dart';
 import 'package:pili_aurora_next/features/community/data/comments/comments_repository.dart';
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
 import 'package:pili_aurora_next/features/community/domain/comment_filter.dart';
@@ -13,7 +14,8 @@ import 'package:pili_aurora_next/features/account/application/account.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comment_preferences.dart';
 import 'package:pili_aurora_next/features/content_discovery/application/blocked_authors.dart';
 
-typedef CommentTarget = ({int oid, int type});
+export 'comment_updates.dart' show CommentTarget;
+
 typedef CommentThread = ({int root, int? reply, int? dialog, int? seedAuthor});
 typedef CommentsQuery = ({
   Object owner,
@@ -63,6 +65,7 @@ class _Owner {
   String? offset;
   bool disposed = false;
   int? replyAnchor;
+  List<({CommentChange change, bool countAdjusted})>? pendingChanges;
 }
 
 class Comments extends Notifier<CommentsState> {
@@ -88,9 +91,16 @@ class Comments extends Notifier<CommentsState> {
         _applyBlock(change.mid);
       }
     });
+    final updates = ref.read(commentUpdatesProvider).changes.listen((change) {
+      final current = _owner;
+      if (_current(current) && identical(current.account, change.account)) {
+        _onChange(current, change);
+      }
+    });
     ref.onDispose(() {
       _owner.disposed = true;
       unawaited(blocks.cancel());
+      unawaited(updates.cancel());
     });
     scheduleMicrotask(() {
       if (_current(owner)) unawaited(_load(owner, replacing: true));
@@ -204,6 +214,7 @@ class Comments extends Notifier<CommentsState> {
 
   Future<void> _load(_Owner owner, {required bool replacing}) async {
     final before = state;
+    final changes = owner.pendingChanges = [];
     state = CommentsState(
       source: owner,
       loading: before.loading,
@@ -310,7 +321,8 @@ class Comments extends Notifier<CommentsState> {
       error = Error.fromException(cause, stack);
     }
     if (!_current(owner)) return;
-    state = CommentsState(
+    owner.pendingChanges = null;
+    var snapshot = CommentsState(
       source: owner,
       loading: replacing && !applied && error != null
           ? error
@@ -325,54 +337,270 @@ class Comments extends Notifier<CommentsState> {
       hasMore: hasMore,
       pageError: !replacing || applied ? error : null,
     );
+    // A response that started before a write can still carry the old replies.
+    final changedRoots = <Int64>{};
+    for (final entry in changes) {
+      snapshot = _applyChange(snapshot, entry.change);
+      if (!replacing) continue;
+      final root = switch (entry.change) {
+        CommentPublished(:final root) => root,
+        CommentDeleted(:final reply) => reply.rootId,
+        CommentReacted() => null,
+      };
+      if (root != null) changedRoots.add(root);
+    }
+    final countAdjusted = changes.any((entry) => entry.countAdjusted);
+    if (countAdjusted || changedRoots.isNotEmpty) {
+      // A replacement response may already count writes outside its preview.
+      final confirmed = state;
+      final counts = {
+        for (final row in [
+          if (query.thread == null) ...?confirmed.loading.dataOrNull,
+          ?confirmed.root,
+        ])
+          if (changedRoots.contains(row.id)) row.id: row.count,
+      };
+      CommentReply restoreCount(CommentReply row) {
+        final count = counts[row.id];
+        return count == null || count == row.count
+            ? row
+            : (row.copy(replies: row.replies)..count = count);
+      }
+
+      final rows = snapshot.loading.dataOrNull;
+      snapshot = _snapshot(
+        snapshot,
+        loading: counts.isEmpty || query.thread != null || rows == null
+            ? snapshot.loading
+            : Success(List.unmodifiable(_updateRows(rows, restoreCount))),
+        root: switch (snapshot.root) {
+          final root? => restoreCount(root),
+          null => null,
+        },
+        count: countAdjusted ? confirmed.count : snapshot.count,
+      );
+    }
+    state = snapshot;
   }
 
-  void touch() {
-    if (!_current(_owner)) return;
-    final items = state.loading.dataOrNull;
-    if (items != null) _replace(items, state.count);
+  bool _matchesTarget(CommentReply reply, CommentTarget target) =>
+      reply.oid.toInt() == target.oid && reply.type.toInt() == target.type;
+
+  void _onChange(_Owner owner, CommentChange change) {
+    final before = state;
+    if (change case CommentPublished(reply: null)) {
+      final thread = query.thread;
+      final root = before.loading.dataOrNull?.any(
+        (row) => row.id == change.root && _matchesTarget(row, change.target),
+      );
+      if ((change.target == query.target || root == true) &&
+          (thread == null || change.root?.toInt() == thread.root) &&
+          (thread?.dialog == null ||
+              change.dialog?.toInt() == thread?.dialog)) {
+        unawaited(refresh());
+      }
+      return;
+    }
+    final updated = _applyChange(before, change);
+    if (change.target == query.target || !identical(updated, before)) {
+      owner.pendingChanges?.add((
+        change: change,
+        countAdjusted: before.count != updated.count,
+      ));
+    }
+    if (!identical(updated, before)) state = updated;
+  }
+
+  CommentsState _applyChange(CommentsState before, CommentChange change) =>
+      switch (change) {
+        CommentReacted() => _applyReaction(before, change),
+        CommentPublished() => _applyPublished(before, change),
+        CommentDeleted() => _applyDeleted(before, change),
+      };
+
+  CommentsState _applyReaction(CommentsState before, CommentReacted change) {
+    CommentReply update(CommentReply reply) {
+      if (reply.id == change.id && _matchesTarget(reply, change.target)) {
+        final updated = reply.copy(replies: reply.replies);
+        return change.applyTo(updated) ? updated : reply;
+      }
+      final previews = _updateRows(reply.replies, update);
+      return identical(previews, reply.replies)
+          ? reply
+          : reply.copy(replies: previews);
+    }
+
+    final rows = before.loading.dataOrNull;
+    final updated = rows == null ? null : _updateRows(rows, update);
+    final root = before.root;
+    final updatedRoot = root == null ? null : update(root);
+    if (identical(rows, updated) && identical(root, updatedRoot)) return before;
+    return _snapshot(
+      before,
+      loading: identical(rows, updated)
+          ? before.loading
+          : Success(List.unmodifiable(updated!)),
+      root: updatedRoot,
+      count: before.count,
+    );
+  }
+
+  List<CommentReply> _updateRows(
+    List<CommentReply> rows,
+    CommentReply Function(CommentReply) update,
+  ) {
+    List<CommentReply>? updated;
+    for (var i = 0; i < rows.length; i++) {
+      final next = update(rows[i]);
+      if (!identical(next, rows[i])) (updated ??= [...rows])[i] = next;
+    }
+    return updated ?? rows;
   }
 
   void published(CommentReply? item, {CommentReply? parent}) {
     if (!_current(_owner)) return;
-    if ((item != null && isReplyBlocked(item)) ||
-        (parent != null && isReplyBlocked(parent))) {
+    if ((parent != null && isReplyBlocked(parent)) ||
+        (item != null && isReplyBlocked(item))) {
       return;
     }
-    final current = state.loading.dataOrNull;
-    if (item == null || current == null || state.busy) {
-      unawaited(refresh(clear: true));
-      return;
-    }
+    final thread = query.thread;
+    final root = switch ((thread, parent)) {
+      (final thread?, _) => Int64(thread.root),
+      (_, final parent?) => parent.root == Int64.ZERO ? parent.id : parent.root,
+      _ => null,
+    };
+    final dialog =
+        thread?.dialog ??
+        (parent != null && parent.dialog != Int64.ZERO
+            ? parent.dialog.toInt()
+            : null);
+    final rows = state.loading.dataOrNull;
+    final reload =
+        item != null &&
+        !state.busy &&
+        (rows == null ||
+            (parent != null &&
+                parent.id.toInt() != thread?.root &&
+                !rows.any((row) => row.id == parent.id)));
+    ref
+        .read(commentUpdatesProvider)
+        .confirmed(
+          CommentPublished(
+            _owner.account,
+            parent == null
+                ? query.target
+                : (oid: parent.oid.toInt(), type: parent.type.toInt()),
+            reply: item,
+            root: root,
+            parent: parent?.id,
+            dialog: item != null && item.dialog != Int64.ZERO
+                ? item.dialog
+                : dialog == null
+                ? null
+                : Int64(dialog),
+          ),
+        );
+    if (reload) unawaited(refresh());
+  }
+
+  CommentsState _applyPublished(CommentsState before, CommentPublished change) {
+    final item = change.reply!;
+    final current = before.loading.dataOrNull;
+    if (current == null || isReplyBlocked(item)) return before;
     final items = [...current];
+    var root = before.root;
     if (query.thread case final thread?) {
-      if (items.any((row) => row.id == item.id)) return;
-      final index = items.indexWhere((row) => row.id == parent?.id);
-      if (parent == null || (index < 0 && parent.id.toInt() != thread.root)) {
-        unawaited(refresh(clear: true));
-        return;
+      if (query.target != change.target ||
+          change.root?.toInt() != thread.root ||
+          (thread.dialog != null && change.dialog?.toInt() != thread.dialog) ||
+          items.any((row) => row.id == item.id)) {
+        return before;
       }
-      items.insert(index + 1, item);
-    } else if (parent == null) {
-      if (items.any((row) => row.id == item.id)) return;
+      final index = items.indexWhere((row) => row.id == change.parent);
+      items.insert(index + 1, item.copy());
+      if (root != null) root = _withNewReply(root, item);
+    } else if (change.root == null) {
+      if (query.target != change.target ||
+          items.any((row) => row.id == item.id)) {
+        return before;
+      }
       items.insert(
         items.firstOrNull?.replyControl.isUpTop == true ? 1 : 0,
-        item,
+        item.copy(),
       );
     } else {
-      final index = items.indexWhere((row) => row.id == parent.id);
-      if (index < 0) {
-        unawaited(refresh(clear: true));
-        return;
-      }
-      final match = items[index];
-      if (match.replies.any((row) => row.id == item.id)) return;
-      items[index] = match.copy()
-        ..count += Int64.ONE
-        ..replies.add(item);
+      final index = items.indexWhere(
+        (row) => row.id == change.root && _matchesTarget(row, change.target),
+      );
+      if (index < 0) return before;
+      final updated = _withNewReply(items[index], item);
+      if (identical(updated, items[index])) return before;
+      items[index] = updated;
     }
-    _replace(items, state.count < 0 ? -1 : state.count + 1);
+    return _snapshot(
+      before,
+      loading: Success(List.unmodifiable(items)),
+      root: root,
+      count: before.count < 0 ? before.count : before.count + 1,
+    );
   }
+
+  CommentReply _withNewReply(CommentReply root, CommentReply item) {
+    if (root.replies.any((row) => row.id == item.id)) return root;
+    return root.copy(replies: [...root.replies, item.copy()])
+      ..count += Int64.ONE;
+  }
+
+  CommentsState _applyDeleted(CommentsState before, CommentDeleted change) {
+    final item = change.reply;
+    final current = before.loading.dataOrNull;
+    if (current == null) return before;
+    final items = [...current];
+    var root = before.root;
+    final thread = query.thread;
+    final index = items.indexWhere(
+      (row) => row.id == item.id && _matchesTarget(row, change.target),
+    );
+    if (thread != null) {
+      if (query.target != change.target) return before;
+      if (item.id.toInt() == thread.root) {
+        return _snapshot(
+          before,
+          loading: const Success([]),
+          root: null,
+          count: 0,
+          hasMore: false,
+        );
+      }
+      if (index >= 0) {
+        items.removeAt(index);
+      } else if (thread.dialog != null || item.root.toInt() != thread.root) {
+        return before;
+      }
+      if (root != null) root = _withoutReply(root, item.id);
+    } else if (index >= 0) {
+      items.removeAt(index);
+    } else {
+      final parent = items.indexWhere(
+        (row) =>
+            _matchesTarget(row, change.target) &&
+            (row.id == item.root ||
+                row.replies.any((child) => child.id == item.id)),
+      );
+      if (parent < 0) return before;
+      items[parent] = _withoutReply(items[parent], item.id);
+    }
+    return _snapshot(
+      before,
+      loading: Success(List.unmodifiable(items)),
+      root: root,
+      count: before.count > 0 ? before.count - 1 : before.count,
+    );
+  }
+
+  CommentReply _withoutReply(CommentReply root, Int64 id) =>
+      root.copy(replies: root.replies.where((reply) => reply.id != id).toList())
+        ..count = root.count > Int64.ZERO ? root.count - Int64.ONE : root.count;
 
   void remove(CommentReply item, int? childIndex) {
     if (!_current(_owner)) return;
@@ -460,18 +688,24 @@ class Comments extends Notifier<CommentsState> {
     required LoadingState<List<CommentReply>> loading,
     required CommentReply? root,
     required int count,
-  }) {
-    state = CommentsState(
-      source: before.source,
-      loading: loading,
-      sort: before.sort,
-      count: count,
-      subject: before.subject,
-      vote: before.vote,
-      root: root,
-      hasMore: before.hasMore,
-      busy: before.busy,
-      pageError: before.pageError,
-    );
-  }
+  }) => state = _snapshot(before, loading: loading, root: root, count: count);
+
+  CommentsState _snapshot(
+    CommentsState before, {
+    required LoadingState<List<CommentReply>> loading,
+    required CommentReply? root,
+    required int count,
+    bool? hasMore,
+  }) => CommentsState(
+    source: before.source,
+    loading: loading,
+    sort: before.sort,
+    count: count,
+    subject: before.subject,
+    vote: before.vote,
+    root: root,
+    hasMore: hasMore ?? before.hasMore,
+    busy: before.busy,
+    pageError: before.pageError,
+  );
 }

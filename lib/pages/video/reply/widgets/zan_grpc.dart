@@ -1,11 +1,13 @@
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comment_actions.dart';
+import 'package:pili_aurora_next/features/community/application/comments/comment_updates.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/account/application/account_scope.dart';
 import 'package:pili_aurora_next/services/feedback/feed_back.dart';
 import 'package:pili_aurora_next/core/text/number_format.dart';
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,6 +43,10 @@ class _ZanButtonGrpcState extends State<ZanButtonGrpc> {
       final result = await CommentActions.react(
         account,
         item,
+        updates: ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(commentUpdatesProvider),
         like: like,
         isCurrent: () =>
             mounted && identity.isCurrent && identical(item, widget.replyItem),

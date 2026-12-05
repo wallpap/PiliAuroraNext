@@ -265,9 +265,6 @@ class _VideoReplyPanelState extends ConsumerState<VideoReplyPanel>
   // 展示二级回复
   void replyReply(CommentReply replyItem, int? id) {
     ActionThrottle.run('replyReply', const Duration(milliseconds: 500), () {
-      final comments = _comments;
-      final current = comments.capture();
-      final targetIsCurrent = widget.targetIsCurrent;
       final state = _snapshot;
       int oid = replyItem.oid.toInt();
       int rpid = replyItem.id.toInt();
@@ -283,9 +280,6 @@ class _VideoReplyPanelState extends ConsumerState<VideoReplyPanel>
           isVideoDetail: true,
           isNested: widget.isNested,
           upMid: state.upMid,
-          onUpdate: () {
-            if (mounted && targetIsCurrent() && current()) comments.touch();
-          },
         ),
       );
     });

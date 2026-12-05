@@ -244,8 +244,6 @@ class _MainReplyPageState extends ConsumerState<MainReplyPage>
     ColorScheme colorScheme,
   ) {
     ActionThrottle.run('replyReply', const Duration(milliseconds: 500), () {
-      final comments = _comments;
-      final current = comments.capture();
       final state = _snapshot;
       int oid = replyItem.oid.toInt();
       int rpid = replyItem.id.toInt();
@@ -269,9 +267,6 @@ class _MainReplyPageState extends ConsumerState<MainReplyPage>
               replyType: _query.target.type,
               firstFloor: replyItem,
               upMid: state.upMid,
-              onUpdate: () {
-                if (current()) comments.touch();
-              },
             ),
           ).constraintWidth(),
         ),
