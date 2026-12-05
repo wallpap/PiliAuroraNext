@@ -10,16 +10,14 @@ import 'package:material_ui/material_ui.dart';
 class SearchEsportsItem extends StatelessWidget {
   const SearchEsportsItem({
     super.key,
-    required this.item,
+    required this.contest,
   });
 
-  final SearchEsports item;
+  final EsportsContest contest;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
-    if (item.contest.isEmpty) return const SizedBox.shrink();
-    final contest = item.contest.first;
 
     Widget buildTeamWidget(EsportsTeam team) {
       return Column(

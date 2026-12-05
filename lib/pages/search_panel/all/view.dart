@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
-import 'package:pili_aurora_next/features/search/domain/search_esports.dart';
 import 'package:pili_aurora_next/pages/search_panel/all/controller.dart';
 import 'package:pili_aurora_next/pages/search_panel/all/widgets/activity.dart';
 import 'package:pili_aurora_next/pages/search_panel/all/widgets/esports.dart';
@@ -45,8 +44,9 @@ class _SearchAllPanelState
   Widget buildList(List<SearchVideoItemModel> list) {
     return SliverMainAxisGroup(
       slivers: [
-        if (controller.searchEsports != null) ...[
-          _buildEsports(controller.searchEsports!),
+        if (controller.searchEsports?.contest.firstOrNull
+            case final contest?) ...[
+          SliverToBoxAdapter(child: SearchEsportsItem(contest: contest)),
           SliverToBoxAdapter(
             child: Divider(
               height: 14,
@@ -76,10 +76,6 @@ class _SearchAllPanelState
         super.buildList(list),
       ],
     );
-  }
-
-  static Widget _buildEsports(SearchEsports item) {
-    return SliverToBoxAdapter(child: SearchEsportsItem(item: item));
   }
 
   static Widget _buildPgc(List<SearchPgcItemModel> list) {

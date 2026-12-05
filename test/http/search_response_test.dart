@@ -102,6 +102,57 @@ void main() {
     }
   });
 
+  test('综合搜索保留视频结果，仅展示含有效赛程的赛事卡片', () async {
+    for (final (contest, expectedId) in [
+      ('invalid', null),
+      (<Object>[], null),
+      (
+        [
+          {
+            'ID': 7,
+            'homeTeam': {'title': '主队', 'logoFull': ''},
+            'awayTeam': {'title': '客队', 'logoFull': ''},
+            'liveRoom': 42,
+          },
+        ],
+        7,
+      ),
+    ]) {
+      body = {
+        'code': 0,
+        'data': {
+          'numResults': 1,
+          'result': [
+            {
+              'result_type': 'esports',
+              'data': [
+                {'contest': contest},
+              ],
+            },
+            {
+              'result_type': 'video',
+              'data': [
+                {'aid': 12, 'title': '搜索视频'},
+              ],
+            },
+          ],
+        },
+      };
+      final result = await SearchHttp.searchByType<SearchVideoData>(
+        searchType: SearchType.all,
+        account: account,
+        keyword: 'test',
+        page: 1,
+      );
+      expect(result.data.list!.single.title, '搜索视频');
+      if (expectedId == null) {
+        expect(result.data.searchEsports, isNull);
+      } else {
+        expect(result.data.searchEsports!.contest.single.id, expectedId);
+      }
+    }
+  });
+
   test('联想解析失败不受调试模式影响，业务失败保留原因', () async {
     body = {
       'code': 0,

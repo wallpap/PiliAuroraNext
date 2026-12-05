@@ -73,7 +73,8 @@ class SearchVideoData extends SearchNumData<SearchVideoItemModel> {
           case 'esports':
             if (item['data'] case List esports when esports.isNotEmpty) {
               try {
-                searchEsports = SearchEsports.fromJson(esports.first);
+                final card = SearchEsports.fromJson(esports.first);
+                if (card.contest.isNotEmpty) searchEsports = card;
               } catch (error, stackTrace) {
                 logger.w(
                   '赛事卡片解析失败，保留其余搜索结果',
