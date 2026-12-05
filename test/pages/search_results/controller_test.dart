@@ -504,6 +504,45 @@ void main() {
     expect(last.canContinueSearch, isFalse);
   });
 
+  test('引号短语和排除词在标题应用，上游只检索正向词', () async {
+    const keyword = 'AV1 “编码 教程” -"性能 测试" -测评';
+    final provider = searchResultsProvider(
+      query(keyword: keyword, filters: '{"order":"pubdate"}'),
+    );
+    container.listen(provider, (_, _) {});
+    await dispatched(1);
+    expect(requests.last.options.queryParameters['keyword'], 'AV1 编码 教程');
+    expect(requests.last.options.queryParameters['order'], 'pubdate');
+    requests.last.reply.complete({
+      'code': 0,
+      'data': {
+        'numResults': 7,
+        'result': [
+          {...video(1), 'title': 'AV1 编码器入门教程'},
+          {...video(2), 'title': 'AV1 编码教程 性能测试'},
+          {...video(3), 'title': 'AV1 编码教程 实战'},
+          {...video(4), 'title': 'AV1 编码教程 测评'},
+          {...video(5), 'title': 'AV1 编码教程 性能优化步骤测试'},
+          {...video(6), 'description': 'AV1 编码教程 实战'},
+          {...video(7), 'title': 'AV1 编码教程'},
+        ],
+      },
+    });
+    final result = await container.read(provider.future);
+    expect(result.items.map((item) => item.aid), [3, 5, 7]);
+    expect(result.hasTitleRules, isTrue);
+
+    final onlyNegative = searchResultsProvider(query(keyword: '-测评'));
+    container.listen(onlyNegative, (_, _) {});
+    await dispatched(2);
+    expect(requests.last.options.queryParameters['keyword'], '-测评');
+    requests.last.reply.complete(page([5], total: 1));
+    expect(
+      (await container.read(onlyNegative.future)).items.single.aid,
+      5,
+    );
+  });
+
   test('综合跳过明确标记的广告卡，广告占满首屏仍沿原页码补位', () async {
     final provider = searchResultsProvider(query(type: SearchType.all));
     final settled = Completer<SearchResultsState>();

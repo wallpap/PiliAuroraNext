@@ -1,19 +1,16 @@
 import 'package:pili_aurora_next/features/media_catalog/domain/video_id.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
+import 'package:pili_aurora_next/features/search/domain/search_expression.dart';
 
 /// Uses the fields already returned by video search. Equal matches keep their
 /// server order, and each page is ranked independently.
 final class VideoSearchRelevance {
   VideoSearchRelevance(String keyword)
-    : _terms =
+    : expression = SearchExpression(keyword),
+      _direct =
           int.tryParse(keyword.trim()) != null ||
-              IdUtils.avRegexExact.hasMatch(keyword.trim()) ||
-              IdUtils.bvRegexExact.hasMatch(keyword.trim())
-          ? const []
-          : _words(keyword)
-                .split(' ')
-                .where((word) => word.isNotEmpty)
-                .toList();
+          IdUtils.avRegexExact.hasMatch(keyword.trim()) ||
+          IdUtils.bvRegexExact.hasMatch(keyword.trim());
 
   static final _fullWidth = RegExp(r'[\uFF01-\uFF5E]');
   static final _han = RegExp(r'\p{Script=Han}+', unicode: true);
@@ -26,7 +23,14 @@ final class VideoSearchRelevance {
     unicode: true,
   );
 
-  final List<String> _terms;
+  final SearchExpression expression;
+  final bool _direct;
+  late final _terms = _direct
+      ? const <String>[]
+      : _words(expression.keyword)
+            .split(' ')
+            .where((word) => word.isNotEmpty)
+            .toList();
   bool get enabled => _terms.isNotEmpty;
   late final _phrase = _terms.join(' ').replaceAll(_hanSpaces, '');
   late final _distinctTerms = _terms
@@ -66,21 +70,35 @@ final class VideoSearchRelevance {
   }
 
   late final _boundedPhrase = _bounded(_phrase);
+  late final _requiredPhrases = expression.phrases.map(_pattern).toList();
+  late final _excludedPhrases = expression.excluded.map(_pattern).toList();
+
+  static String _pattern(String text) => _bounded(_matchText(text));
 
   bool _matchesAll(String text) => _distinctTerms.every(text.contains);
+
+  bool _matchesRules(String text) =>
+      _requiredPhrases.every(text.contains) &&
+      !_excludedPhrases.any(text.contains);
 
   Iterable<SearchVideoItemModel> order(
     List<SearchVideoItemModel> videos, {
     required bool titleOnly,
     required bool rank,
   }) {
-    if (!enabled || (!titleOnly && !rank)) return videos;
+    if (!enabled || (!titleOnly && !rank && !expression.hasRules)) {
+      return videos;
+    }
     if (!rank) {
-      return videos.where((video) => _matchesAll(_matchText(video.title)));
+      return videos.where((video) {
+        final title = _matchText(video.title);
+        return _matchesRules(title) && (!titleOnly || _matchesAll(title));
+      });
     }
     final buckets = List.generate(6, (_) => <SearchVideoItemModel>[]);
     for (final video in videos) {
       final title = _matchText(video.title);
+      if (!_matchesRules(title)) continue;
       final allInTitle = _matchesAll(title);
       if (titleOnly && !allInTitle) continue;
       final bucket = switch (title) {

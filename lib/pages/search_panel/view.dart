@@ -210,24 +210,36 @@ abstract class CommonSearchPanelState<
 
   Widget get buildLoading;
   Widget _buildBody(SearchResultsState data) {
-    if (data.items.isNotEmpty ||
+    final hasSecondaryResults =
         data.users.isNotEmpty ||
         data.media.isNotEmpty ||
         data.activities.isNotEmpty ||
-        data.esports != null) {
+        data.esports != null;
+    if (data.items.isNotEmpty) {
       return buildList(data.items.cast<T>());
     }
-    if (data.loadingMore) return buildLoading;
-    if (data.titleOnly && data.error == null) {
-      return const SliverToBoxAdapter(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Center(child: Text('暂未找到标题匹配的视频')),
-        ),
+    if (hasSecondaryResults) {
+      return SliverMainAxisGroup(
+        slivers: [
+          buildList(const <Never>[]),
+          if (data.hasTitleRules && !data.loadingMore && data.error == null)
+            _emptyTitleMatches,
+        ],
       );
+    }
+    if (data.loadingMore) return buildLoading;
+    if (data.hasTitleRules && data.error == null) {
+      return _emptyTitleMatches;
     }
     return HttpError(onReload: _reload);
   }
+
+  static const _emptyTitleMatches = SliverToBoxAdapter(
+    child: Padding(
+      padding: EdgeInsets.all(24),
+      child: Center(child: Text('暂未找到符合标题条件的视频')),
+    ),
+  );
 
   Widget? buildHeader() => null;
   Widget buildList(List<T> list);

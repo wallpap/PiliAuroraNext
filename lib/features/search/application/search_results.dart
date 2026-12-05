@@ -13,6 +13,7 @@ import 'package:pili_aurora_next/features/search/domain/filters/search_type.dart
 import 'package:pili_aurora_next/features/media_catalog/domain/video_summary.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
 import 'package:pili_aurora_next/features/search/domain/search_esports.dart';
+import 'package:pili_aurora_next/features/search/domain/search_expression.dart';
 import 'package:pili_aurora_next/features/search/domain/video_search_relevance.dart';
 import 'package:pili_aurora_next/features/account/application/account_providers.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
@@ -43,7 +44,7 @@ class SearchResultsState {
     this.loadingMore = false,
     this.error,
     this.emptyPages = 0,
-    this.titleOnly = false,
+    this.hasTitleRules = false,
     this.firstAid,
     Iterable<Object> pendingItems = const [],
     Iterable<SearchUser> users = const [],
@@ -68,14 +69,14 @@ class SearchResultsState {
   final int? total;
   final bool hasMore;
   final int emptyPages;
-  final bool titleOnly;
+  final bool hasTitleRules;
   final bool loadingMore;
   final Object? error;
   final Object source;
   bool get canLoadMore =>
       hasMore && emptyPages < _maxSearchPages && !loadingMore && error == null;
   bool get canContinueSearch =>
-      titleOnly &&
+      hasTitleRules &&
       hasMore &&
       emptyPages >= _maxSearchPages &&
       !loadingMore &&
@@ -99,7 +100,7 @@ class SearchResultsState {
     loadingMore: loadingMore,
     error: error,
     emptyPages: emptyPages,
-    titleOnly: titleOnly,
+    hasTitleRules: hasTitleRules,
   );
 }
 
@@ -144,6 +145,9 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
     };
     final titleOnly =
         relevance?.enabled == true && filters['titleOnly'] == true;
+    final hasTitleRules = titleOnly || relevance?.expression.hasRules == true;
+    final keyword =
+        (relevance?.expression ?? SearchExpression(query.keyword)).keyword;
     final rank = const {null, '', 'totalrank'}.contains(filters['order']);
     const authorFilter = DiscoveryFilter();
     final filtering = authorFilter.enabled;
@@ -183,7 +187,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
           esports: esports,
           source: source,
           emptyPages: emptyPages,
-          titleOnly: titleOnly,
+          hasTitleRules: hasTitleRules,
           loadingMore: loadingMore,
         );
     Future<LoadingState<SearchNumData>> readPage(int page) {
@@ -195,7 +199,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       return const SearchRepository().results(
         account: account,
         type: type,
-        keyword: query.keyword,
+        keyword: keyword,
         page: page,
         filters: filters,
         verificationToken: _token,
@@ -254,7 +258,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       page++;
       bool needsSupplement(int consecutiveEmptyPages) =>
           more &&
-          (filtering || titleOnly || excludesAds) &&
+          (filtering || hasTitleRules || excludesAds) &&
           attempt + 1 < _maxSearchPages &&
           consecutiveEmptyPages < _maxSearchPages &&
           items.length - startLength < 20;
@@ -286,7 +290,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       emptyPages = items.length == oldLength ? emptyPages + 1 : 0;
       more =
           more &&
-          (titleOnly ||
+          (hasTitleRules ||
               (emptyPages < _maxSearchPages &&
                   (filtering || excludesAds || items.length > oldLength)));
       if (!needsSupplement(emptyPages)) break;
