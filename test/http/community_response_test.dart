@@ -294,7 +294,9 @@ void main() {
     expect(await emotes.packageDetail(main, 1), isA<Error>());
     body = {'code': 0, 'data': <String, dynamic>{}};
     expect((await emotes.packages(main)).data, isNull);
-    expect((await emotes.settingPanel(main)).data.allPackages, isEmpty);
+    final panel = (await emotes.settingPanel(main)).data;
+    expect(panel.userPanelPackages, isEmpty);
+    expect(panel.allPackages, isEmpty);
     expect(
       (await ReplyHttp.replySubjectModify(oid: 1, type: 1, action: 1)).data,
       isNull,
