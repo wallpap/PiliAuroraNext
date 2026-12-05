@@ -1,6 +1,6 @@
 # 搜索
 
-`application/search_home.dart` 持有联想、热搜、推荐和历史。页面持有输入、焦点及导航。编辑输入立即清空旧联想，防抖只延后新请求。普通输入展示可提交的当前词、匹配历史及去重联想。带有效标题规则的输入保留本地历史和分类快捷入口。`data/search_local_store.dart` 保留既有 Hive 键和历史格式。
+`application/search_home.dart` 持有联想、热搜、推荐和历史。页面持有输入、焦点及导航。编辑输入立即清空旧联想，防抖只延后新请求。普通输入展示可提交的当前词、匹配历史及去重联想。带有效标题规则的输入展示当前词与匹配历史。提交后可在结果页切换分类。`data/search_local_store.dart` 保留既有 Hive 键和历史格式。
 
 搜索框的 [UID 跳转入口](../../pages/search/view.dart)直接监听文本控制器。清空输入或关闭联想时，查询先取消防抖并使在途结果失效，列表有内容时才发布清空结果。键入和清空的页面回归见 [`controller_test.dart`](../../../test/pages/search/controller_test.dart)。
 

@@ -408,7 +408,7 @@ void main() {
     Get.reset();
   });
 
-  testWidgets('输入后只展示匹配历史，快捷搜索直接打开选中的类别', (tester) async {
+  testWidgets('输入后只展示匹配历史，点击当前词打开综合结果', (tester) async {
     settings.data[SettingBoxKey.searchSuggestion] = false;
     settings.data[SettingBoxKey.recordSearchHistory] = false;
     final localHistory = GStorage.historyWord as _WatchingBox<dynamic>;
@@ -449,11 +449,14 @@ void main() {
     await tester.pump();
     expect(find.text('AV1 编码'), findsOneWidget);
     expect(find.text('周末听歌'), findsNothing);
-    await tester.tap(find.text('视频'));
+    expect(find.text('视频'), findsNothing);
+    expect(find.text('用户'), findsNothing);
+    expect(find.text('直播间'), findsNothing);
+    await tester.tap(find.text('av1'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('获取搜索条件'));
     await tester.pumpAndSettle();
-    expect(results, [('av1', 1)]);
+    expect(results, [('av1', 0)]);
     expect(find.byType(EditableText), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     Get.reset();

@@ -3,6 +3,7 @@ import 'package:pili_aurora_next/common/widgets/scroll_physics.dart'
     show tabBarView;
 import 'package:pili_aurora_next/common/widgets/view_safe_area.dart';
 import 'package:pili_aurora_next/features/search/domain/filters/search_type.dart';
+import 'package:pili_aurora_next/pages/search/widgets/search_page_bar.dart';
 import 'package:pili_aurora_next/pages/search_panel/all/view.dart';
 import 'package:pili_aurora_next/pages/search_panel/article/view.dart';
 import 'package:pili_aurora_next/pages/search_panel/live/view.dart';
@@ -73,41 +74,35 @@ class _SearchResultPageState extends State<SearchResultPage>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SimpleScaffold(
-      appBar: AppBar(
-        shape: Border(
-          bottom: BorderSide(
-            color: theme.dividerColor.withValues(alpha: 0.08),
-            width: 1,
-          ),
-        ),
-        title: Tooltip(
+      appBar: SearchPageBar(
+        child: Tooltip(
           message: '编辑关键词',
-          child: Material(
-            color: theme.colorScheme.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(22),
-            child: InkWell(
-              onTap: _editQuery,
-              borderRadius: BorderRadius.circular(22),
-              child: SizedBox(
-                height: 44,
-                child: Row(
-                  children: [
-                    const SizedBox(width: 14),
-                    const Icon(Icons.search, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _keyword,
-                        style: theme.textTheme.titleMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+          child: InkWell(
+            onTap: _editQuery,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                spacing: 14,
+                children: [
+                  Icon(
+                    Icons.search,
+                    size: 20,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  Expanded(
+                    child: Text(
+                      _keyword,
+                      style: theme.textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.edit_outlined, size: 16),
-                    const SizedBox(width: 14),
-                  ],
-                ),
+                  ),
+                  Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ],
               ),
             ),
           ),
@@ -120,9 +115,7 @@ class _SearchResultPageState extends State<SearchResultPage>
             ValueListenableBuilder(
               valueListenable: _countsRevision,
               builder: (context, _, _) => TabBar(
-                overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-                splashFactory: NoSplash.splashFactory,
-                padding: const EdgeInsets.only(top: 4, left: 8, right: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 controller: _tabController,
                 tabs: [
                   for (final item in SearchType.values)
@@ -130,24 +123,18 @@ class _SearchResultPageState extends State<SearchResultPage>
                 ],
                 isScrollable: true,
                 indicatorWeight: 0,
-                indicatorPadding: const EdgeInsets.symmetric(
-                  horizontal: 3,
-                  vertical: 8,
-                ),
+                indicatorPadding: const EdgeInsets.symmetric(vertical: 8),
                 indicator: BoxDecoration(
                   color: theme.colorScheme.secondaryContainer,
                   borderRadius: const BorderRadius.all(Radius.circular(20)),
                 ),
                 indicatorSize: TabBarIndicatorSize.tab,
                 labelColor: theme.colorScheme.onSecondaryContainer,
-                labelStyle:
-                    TabBarTheme.of(
-                      context,
-                    ).labelStyle?.copyWith(fontSize: 13) ??
-                    const TextStyle(fontSize: 13),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 11),
+                labelStyle: theme.textTheme.labelLarge,
                 dividerColor: Colors.transparent,
                 dividerHeight: 0,
-                unselectedLabelColor: theme.colorScheme.outline,
+                unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
                 tabAlignment: TabAlignment.start,
                 onTap: (index) {
                   if (!_tabController.indexIsChanging) {

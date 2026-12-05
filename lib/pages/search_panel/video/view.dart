@@ -1,10 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pili_aurora_next/common/skeleton/video_card_h.dart';
+import 'package:pili_aurora_next/common/widgets/app_popup_menu_item.dart';
 import 'package:pili_aurora_next/common/widgets/sliver/sliver_floating_header.dart';
 import 'package:pili_aurora_next/common/widgets/video_card/video_card_h.dart';
 import 'package:pili_aurora_next/features/search/domain/filters/video_search_type.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
-import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
 import 'package:pili_aurora_next/pages/search_panel/video/controller.dart';
 import 'package:pili_aurora_next/pages/search_panel/view.dart';
 import 'package:pili_aurora_next/common/layout/grid.dart';
@@ -53,7 +53,7 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
     return SliverFloatingHeaderWidget(
       backgroundColor: colorScheme.surface,
       child: Padding(
-        padding: const .fromLTRB(12, 0, 12, 4),
+        padding: const .fromLTRB(12, 0, 12, 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -62,6 +62,7 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
             if (expression.hasRules)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(top: 2, bottom: 2),
                 child: Row(
                   spacing: 6,
                   children: [
@@ -78,76 +79,96 @@ mixin SearchVideoPanelMixin<S extends SearchVideoPanel>
     );
   }
 
-  Widget _buildSortBar() => Row(
+  Widget _buildSortBar() => OverflowBar(
+    alignment: MainAxisAlignment.spaceBetween,
+    spacing: 8,
     children: [
-      Expanded(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Wrap(
-            children: [
-              for (final e in ArchiveFilterType.values)
-                Builder(
-                  builder: (_) => SearchText(
-                    fontSize: 13,
-                    text: e.desc,
-                    bgColor: Colors.transparent,
-                    textColor: controller.selectedType == e
-                        ? colorScheme.primary
-                        : colorScheme.outline,
-                    onTap: (_) {
-                      if (controller.selectedType == e) return;
-                      controller
-                        ..order = e == .totalrank ? '' : e.name
-                        ..selectedType = e
-                        ..onSortSearch(getBack: false);
-                    },
+      PopupMenuButton<ArchiveFilterType>(
+        tooltip: '排序',
+        position: PopupMenuPosition.under,
+        onSelected: (order) {
+          if (controller.selectedType == order) return;
+          controller
+            ..order = order == .totalrank ? '' : order.name
+            ..selectedType = order
+            ..onSortSearch(getBack: false);
+        },
+        itemBuilder: (_) => [
+          for (final order in ArchiveFilterType.values)
+            AppPopupMenuItem(
+              value: order,
+              selected: controller.selectedType == order,
+              child: Text(order.desc),
+            ),
+        ],
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 4,
+              children: [
+                Flexible(
+                  child: Text(
+                    controller.selectedType.desc,
+                    style:
+                        Theme.of(
+                              context,
+                            ).textTheme.labelLarge
+                            ?.copyWith(color: colorScheme.primary),
                   ),
                 ),
-            ],
+                Icon(
+                  Icons.arrow_drop_down,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
+              ],
+            ),
           ),
         ),
       ),
-      if (controller.relevance.enabled) ...[
-        const VerticalDivider(indent: 7, endIndent: 8),
-        Semantics(
-          selected: controller.titleOnly,
-          child: SearchText(
-            text: '仅匹配标题',
-            fontSize: 13,
-            bgColor: controller.titleOnly
-                ? colorScheme.secondaryContainer
-                : Colors.transparent,
-            onTap: (_) => controller
-              ..titleOnly = !controller.titleOnly
-              ..onSortSearch(getBack: false),
+      Wrap(
+        spacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (controller.relevance.enabled)
+            FilterChip(
+              label: const Text('仅匹配标题'),
+              selected: controller.titleOnly,
+              side: BorderSide(color: colorScheme.outlineVariant),
+              onSelected: (enabled) => controller
+                ..titleOnly = enabled
+                ..onSortSearch(getBack: false),
+            ),
+          IconButton(
+            tooltip: '筛选',
+            onPressed: () => controller.onShowFilterDialog(context),
+            icon: Icon(
+              Icons.filter_list_outlined,
+              size: 20,
+              color: colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
-        const SizedBox(width: 3),
-      ],
-      SizedBox(
-        width: 32,
-        height: 32,
-        child: IconButton(
-          tooltip: '筛选',
-          style: const ButtonStyle(
-            padding: WidgetStatePropertyAll(EdgeInsets.zero),
-          ),
-          onPressed: () => controller.onShowFilterDialog(context),
-          icon: Icon(
-            Icons.filter_list_outlined,
-            size: 18,
-            color: colorScheme.primary,
-          ),
-        ),
+        ],
       ),
     ],
   );
 
-  Widget _queryCondition(String text) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-    child: Text(
-      text,
-      style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+  Widget _queryCondition(String text) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: colorScheme.surfaceContainer,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Text(
+        text,
+        style: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+      ),
     ),
   );
 

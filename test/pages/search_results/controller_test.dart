@@ -936,6 +936,17 @@ void main() {
   });
 
   testWidgets('切换分类和视频排序后，只显示当前查询的计数和卡片', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    Future<void> sortBy(String label) async {
+      await tester.tap(find.byTooltip('排序'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+    }
+
     Future<void> reply(
       int requestCount, {
       required String type,
@@ -983,7 +994,15 @@ void main() {
     final original = find.text('video10', findRichText: true);
     expect(original, findsOneWidget);
 
-    await tester.tap(find.text('播放多'));
+    expect(find.text('仅匹配标题').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('发布时间'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('发布时间'), findsNothing);
+
+    await sortBy('播放多');
     await waitForSearch(tester, 3);
     expect(find.text('视频 99+'), findsNothing);
     expect(original, findsNothing);
@@ -994,17 +1013,18 @@ void main() {
       total: 125,
       videos: range(110, 20),
     );
+    expect(find.text('播放多'), findsOneWidget);
     expect(find.text('视频 99+'), findsOneWidget);
     expect(find.text('video110', findRichText: true), findsOneWidget);
 
-    await tester.tap(find.text('新发布'));
+    await sortBy('新发布');
     await waitForSearch(tester, 4);
     expect(find.text('视频'), findsOneWidget);
     await reply(4, type: 'video', order: 'pubdate', total: 99);
     expect(find.text('视频 99'), findsOneWidget);
     expect(find.text('综合 3'), findsOneWidget);
 
-    await tester.tap(find.text('弹幕多'));
+    await sortBy('弹幕多');
     await waitForSearch(tester, 5);
     await tester.tap(find.text('test'));
     await tester.pumpAndSettle();

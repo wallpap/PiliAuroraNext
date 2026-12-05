@@ -18,6 +18,7 @@ import 'package:pili_aurora_next/features/search/domain/filters/search_type.dart
 import 'package:pili_aurora_next/features/search/domain/search_expression.dart';
 import 'package:pili_aurora_next/features/search/domain/suggest.dart';
 import 'package:pili_aurora_next/pages/search/widgets/hot_keyword.dart';
+import 'package:pili_aurora_next/pages/search/widgets/search_page_bar.dart';
 import 'package:pili_aurora_next/pages/search/widgets/search_text.dart';
 import 'package:pili_aurora_next/features/search/domain/highlighted_text.dart'
     show Em;
@@ -48,7 +49,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _focus.requestFocus();
   }
 
-  Future<void> _submit({SearchType? type}) async {
+  Future<void> _submit() async {
     if (_submitting) return;
     final input = _controller.text;
     final text = (input.isEmpty ? _hintText ?? '' : input).trim();
@@ -63,7 +64,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ref.read(searchHistoryProvider.notifier).add(text);
       }
       _focus.unfocus();
-      final initialType = type ?? SearchType.values[_initIndex];
+      final initialType = SearchType.values[_initIndex];
       final initialIndex =
           SearchExpression(text).hasRules &&
               initialType != SearchType.all &&
@@ -199,60 +200,56 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  PreferredSizeWidget get _buildAppBar => AppBar(
-    shape: Border(
-      bottom: BorderSide(
-        color: theme.dividerColor.withValues(alpha: 0.08),
-        width: 1,
-      ),
-    ),
-    actions: [
-      ValueListenableBuilder(
-        valueListenable: _controller,
-        builder: (_, input, button) =>
-            IdUtils.digitOnlyRegExp.hasMatch(input.text)
-            ? button!
-            : const SizedBox.shrink(),
-        child: IconButton(
-          tooltip: 'UID搜索用户',
-          icon: const Icon(Icons.person_outline, size: 22),
-          onPressed: () => Get.toNamed('/member?mid=${_controller.text}'),
+  Widget get _buildAppBar => SearchPageBar(
+    child: Row(
+      children: [
+        IconButton(
+          tooltip: '搜索',
+          onPressed: _submit,
+          icon: const Icon(Icons.search, size: 20),
         ),
-      ),
-      ValueListenableBuilder(
-        valueListenable: _controller,
-        builder: (_, input, clear) => input.text.isNotEmpty
-            ? clear!
-            : IconButton(
-                tooltip: '视频搜索语法',
-                icon: const Icon(Icons.help_outline, size: 22),
-                onPressed: _showSearchHelp,
-              ),
-        child: IconButton(
-          tooltip: '清空',
-          icon: const Icon(Icons.clear, size: 22),
-          onPressed: _clear,
+        Expanded(
+          child: TextField(
+            autofocus: true,
+            focusNode: _focus,
+            controller: _controller,
+            style: theme.textTheme.titleMedium,
+            textInputAction: TextInputAction.search,
+            onChanged: _input,
+            decoration: InputDecoration.collapsed(
+              hintText: _hintText ?? '搜索',
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
         ),
-      ),
-      IconButton(
-        tooltip: '搜索',
-        onPressed: _submit,
-        icon: const Icon(Icons.search, size: 22),
-      ),
-      const SizedBox(width: 10),
-    ],
-    title: TextField(
-      autofocus: true,
-      focusNode: _focus,
-      controller: _controller,
-      textInputAction: TextInputAction.search,
-      onChanged: _input,
-      decoration: InputDecoration(
-        visualDensity: .standard,
-        hintText: _hintText ?? '搜索',
-        border: InputBorder.none,
-      ),
-      onSubmitted: (_) => _submit(),
+        ValueListenableBuilder(
+          valueListenable: _controller,
+          builder: (_, input, button) =>
+              IdUtils.digitOnlyRegExp.hasMatch(input.text)
+              ? button!
+              : const SizedBox.shrink(),
+          child: IconButton(
+            tooltip: 'UID搜索用户',
+            icon: const Icon(Icons.person_outline, size: 20),
+            onPressed: () => Get.toNamed('/member?mid=${_controller.text}'),
+          ),
+        ),
+        ValueListenableBuilder(
+          valueListenable: _controller,
+          builder: (_, input, clear) => input.text.isNotEmpty
+              ? clear!
+              : IconButton(
+                  tooltip: '视频搜索语法',
+                  icon: const Icon(Icons.help_outline, size: 20),
+                  onPressed: _showSearchHelp,
+                ),
+          child: IconButton(
+            tooltip: '清空',
+            icon: const Icon(Icons.clear, size: 20),
+            onPressed: _clear,
+          ),
+        ),
+      ],
     ),
   );
 
@@ -284,7 +281,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     List<String> historyWords,
     List<SearchSuggestItem> remoteSuggestions,
   ) {
-    final expression = SearchExpression(text);
     final normalized = text.toLowerCase();
     final seen = {normalized};
     final history = historyWords
@@ -294,68 +290,87 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         })
         .take(5)
         .toList();
-    final suggestions = !expression.hasRules
+    final suggestions = !SearchExpression(text).hasRules
         ? remoteSuggestions
               .where((item) => seen.add(item.term!.trim().toLowerCase()))
               .toList()
         : const [];
-    return SliverList.list(
-      children: [
-        ListTile(
-          leading: const Icon(Icons.search),
-          title: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: const Text('搜索当前关键词'),
-          onTap: _submit,
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final type
-                  in expression.hasRules
-                      ? const [SearchType.all, SearchType.video]
-                      : const [
-                          SearchType.video,
-                          SearchType.bili_user,
-                          SearchType.live_room,
-                        ])
-                ActionChip(
-                  label: Text(type.label),
-                  onPressed: () => _submit(type: type),
-                ),
-            ],
-          ),
-        ),
-        for (final word in history)
-          ListTile(
-            leading: const Icon(Icons.history),
-            title: Text(word, maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => _clickKeyword(word),
-          ),
-        for (final item in suggestions)
-          ListTile(
-            leading: const Icon(Icons.search),
-            title: Text.rich(
-              TextSpan(
-                children: [
-                  for (final part in Em.regTitle(item.textRich))
-                    TextSpan(
-                      text: part.text,
-                      style: part.isEm
-                          ? TextStyle(
-                              fontWeight: .bold,
-                              color: theme.colorScheme.primary,
-                            )
-                          : null,
-                    ),
-                ],
-              ),
+    final colors = theme.colorScheme;
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      sliver: SliverList.list(
+        children: [
+          _suggestionRow(
+            icon: Icons.search,
+            title: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-            onTap: () => _clickKeyword(item.term!),
+            onTap: _submit,
+            submit: true,
           ),
-      ],
+          if (history.isNotEmpty || suggestions.isNotEmpty)
+            const SizedBox(height: 4),
+          for (final word in history)
+            _suggestionRow(
+              icon: Icons.history,
+              title: Text(word, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => _clickKeyword(word),
+            ),
+          for (final item in suggestions)
+            _suggestionRow(
+              icon: Icons.search,
+              title: Text.rich(
+                TextSpan(
+                  children: [
+                    for (final part in Em.regTitle(item.textRich))
+                      TextSpan(
+                        text: part.text,
+                        style: part.isEm
+                            ? TextStyle(
+                                fontWeight: .w600,
+                                color: colors.primary,
+                              )
+                            : null,
+                      ),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () => _clickKeyword(item.term!),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _suggestionRow({
+    required IconData icon,
+    required Widget title,
+    required VoidCallback onTap,
+    bool submit = false,
+  }) {
+    final colors = theme.colorScheme;
+    return ListTile(
+      minTileHeight: 48,
+      minVerticalPadding: 8,
+      minLeadingWidth: 20,
+      horizontalTitleGap: 12,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      visualDensity: VisualDensity.standard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      tileColor: submit ? colors.secondaryContainer : null,
+      iconColor: submit ? colors.onSecondaryContainer : colors.onSurfaceVariant,
+      textColor: submit ? colors.onSecondaryContainer : colors.onSurface,
+      titleTextStyle: theme.textTheme.bodyLarge,
+      leading: Icon(icon, size: 20),
+      trailing: submit
+          ? const Icon(Icons.arrow_forward_rounded, size: 18)
+          : null,
+      title: title,
+      onTap: onTap,
     );
   }
 
