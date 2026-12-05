@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/loading_widget/loading_widget.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/features/account/domain/account_type.dart';
+import 'package:pili_aurora_next/pages/music/heat_chart.dart';
 import 'package:pili_aurora_next/pages/music/view.dart';
 import 'package:pili_aurora_next/features/account/application/accounts.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
+import 'package:pili_aurora_next/features/playback/domain/music/bgm_detail.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
 
@@ -16,6 +18,9 @@ import '../../support/memory_box.dart';
 import '../../support/widget_test_lifecycle.dart';
 
 void main() {
+  int aprilDay(int day) =>
+      DateTime(2026, 4, day, 12).millisecondsSinceEpoch ~/ 1000;
+
   TestWidgetsFlutterBinding.ensureInitialized();
   final interceptor = ControlledInterceptor();
   final requests = interceptor.requests;
@@ -107,6 +112,72 @@ void main() {
     expect(find.byTooltip('评论'), findsNothing);
     expect(tester.takeException(), isNull);
     await finish(tester);
+  });
+
+  testWidgets('窄屏音乐详情按时间顺序显示热度日期和数值', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await mount(tester);
+    await tester.pumpUntil(() => requests.length == 1);
+    requests[0].reply.complete({
+      'code': 0,
+      'data': {
+        'music_title': 'sample',
+        'hot_song_heat': {
+          'song_heat': [
+            {'date': aprilDay(9), 'heat': 20},
+            {'date': aprilDay(2), 'heat': 40},
+            {'date': aprilDay(1), 'heat': 10},
+          ],
+        },
+      },
+    });
+    final title = find.text('近3日热度趋势');
+    await tester.pumpUntil(() => title.evaluate().isNotEmpty);
+    await tester.ensureVisible(title);
+    await tester.pump();
+    final first = tester.getCenter(find.text('04-01')).dx;
+    final middle = tester.getCenter(find.text('04-02')).dx;
+    final last = tester.getCenter(find.text('04-09')).dx;
+    expect(first, lessThan(middle));
+    expect(middle, lessThan(last));
+    expect(find.text('10'), findsOneWidget);
+    expect(find.text('40'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  testWidgets('放大文字时单点和等值热度保留可见日期与单一刻度', (tester) async {
+    Future<void> showHeat(List<SongHeat> heat) => tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          child: Center(
+            child: SizedBox(
+              width: 240,
+              height: 120,
+              child: MusicHeatChart(heat: heat),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await showHeat([SongHeat(date: aprilDay(1), heat: 32)]);
+    expect(find.text('04-01'), findsOneWidget);
+    expect(find.text('32'), findsOneWidget);
+
+    await showHeat([
+      SongHeat(date: aprilDay(1), heat: 20),
+      SongHeat(date: aprilDay(2), heat: 20),
+    ]);
+    expect(find.text('04-01'), findsOneWidget);
+    expect(find.text('04-02'), findsOneWidget);
+    expect(find.text('20'), findsOneWidget);
+    expect(find.text('32'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('点赞在途显示处理中并禁用按钮，待确认结果不伪造点赞状态', (tester) async {
