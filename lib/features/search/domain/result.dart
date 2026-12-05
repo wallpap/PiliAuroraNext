@@ -201,6 +201,7 @@ class SearchVideoItemModel extends HorizontalVideoModel {
     titleList = Em.regTitle(json['title']);
     title = titleList!.map((i) => i.text).join();
     desc = json['description'];
+    if (json['tag'] case final String value) tag = value;
     cover = (json['pic'] as String?)?.http2https;
     pubdate = json['pubdate'];
     ctime = json['senddate'];

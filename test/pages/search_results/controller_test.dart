@@ -396,6 +396,105 @@ void main() {
     );
   });
 
+  test('默认搜索按词面证据稳定重排，显式排序和数字跳转保留上游顺序', () async {
+    const keyword = 'ＡＶ１ 编码教程';
+    final rows = [
+      {...video(1), 'title': 'AV10 编码教程'},
+      {...video(2), 'title': '周末生活记录'},
+      {...video(3), 'title': '<em class="keyword">AV1</em> 性能测试'},
+      {...video(4), 'tag': '软件,AV1,编码教程'},
+      {...video(5), 'title': '编码教程：AV1'},
+      {...video(6), 'title': '新版 AV1 编码教程'},
+      {...video(7), 'title': 'AV1 编码：教程'},
+      {...video(8), 'description': 'AV1 编码教程实战'},
+      {...video(9), 'title': '编码基础与新手教程'},
+      {...video(10), 'title': 'AV1 编码教程实战'},
+      {...video(11), 'author': 'AV1 编码教程'},
+    ];
+    for (final (index, (type, term, filters, expected)) in [
+      (SearchType.video, keyword, '{}', [7, 6, 10, 5, 4, 8, 1, 3, 9, 2, 11]),
+      (SearchType.all, keyword, '{}', [7, 6, 10, 5, 4, 8, 1, 3, 9, 2, 11]),
+      (SearchType.video, keyword, '{"order":"click"}', range(1, 11)),
+      (SearchType.all, '1', '{}', range(1, 11)),
+    ].indexed) {
+      final provider = searchResultsProvider(
+        query(type: type, keyword: term, filters: filters),
+      );
+      final subscription = container.listen(provider, (_, _) {});
+      await dispatched(index + 1);
+      expect(requests.last.options.queryParameters['keyword'], term);
+      requests.last.reply.complete({
+        'code': 0,
+        'data': {
+          'numResults': rows.length,
+          'result': type == SearchType.all
+              ? [
+                  {'result_type': 'video', 'data': rows},
+                ]
+              : rows,
+        },
+      });
+      final result = await container.read(provider.future);
+      expect(result.items.map((item) => item.aid), expected);
+      expect(result.firstAid, 1);
+      expect(result.total, rows.length);
+      subscription.close();
+    }
+  });
+
+  test('标题过滤与显式排序共存，五页无匹配后继续查找保留原游标', () async {
+    final provider = searchResultsProvider(
+      query(keyword: 'C++教程', filters: '{"titleOnly":true,"order":"pubdate"}'),
+    );
+    final paused = Completer<SearchResultsState>();
+    container.listen(provider, (_, next) {
+      if (next.value case final data? when data.canContinueSearch) {
+        if (!paused.isCompleted) paused.complete(data);
+      }
+    });
+    for (var i = 1; i <= 5; i++) {
+      await dispatched(i);
+      expect(requests.last.options.queryParameters['page'], i);
+      expect(requests.last.options.queryParameters['order'], 'pubdate');
+      expect(requests.last.options.queryParameters['keyword'], 'C++教程');
+      requests.last.reply.complete({
+        'code': 0,
+        'data': {
+          'numResults': 120,
+          'result': [
+            {...video(i), 'title': 'C# 教程', 'tag': 'C++教程'},
+          ],
+        },
+      });
+    }
+    final first = await paused.future;
+    expect(first.items, isEmpty);
+    expect(first.canLoadMore, isFalse);
+    expect(first.nextPage, 6);
+    final notifier = container.read(provider.notifier);
+    await notifier.loadMore();
+    expect(requests, hasLength(5));
+    final continued = notifier.loadMore(continueSearch: true);
+    await dispatched(6);
+    expect(requests.last.options.queryParameters['page'], 6);
+    requests.last.reply.complete({
+      'code': 0,
+      'data': {
+        'numResults': 120,
+        'result': [
+          {...video(6), 'title': '教程：Ｃ＋＋ 进阶'},
+          {...video(7), 'title': 'C++教程'},
+          {...video(8), 'title': '使用 C++ 编写程序'},
+        ],
+      },
+    });
+    await continued;
+    final last = container.read(provider).requireValue;
+    expect(last.items.map((item) => item.aid), [6, 7]);
+    expect(last.hasMore, isFalse);
+    expect(last.canContinueSearch, isFalse);
+  });
+
   test('分页失败和重试保留请求期间移除的卡片', () async {
     final provider = searchResultsProvider(query());
     container.listen(provider, (_, _) {});

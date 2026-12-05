@@ -13,10 +13,13 @@ import 'package:pili_aurora_next/features/search/domain/filters/search_type.dart
 import 'package:pili_aurora_next/features/media_catalog/domain/video_summary.dart';
 import 'package:pili_aurora_next/features/search/domain/result.dart';
 import 'package:pili_aurora_next/features/search/domain/search_esports.dart';
+import 'package:pili_aurora_next/features/search/domain/video_search_relevance.dart';
 import 'package:pili_aurora_next/features/account/application/account_providers.dart';
 import 'package:pili_aurora_next/features/account/application/account.dart';
 
 export 'package:pili_aurora_next/features/search/application/search_verification_failure.dart';
+
+const _maxSearchPages = 5;
 
 typedef SearchResultsQuery = ({
   String keyword,
@@ -40,6 +43,7 @@ class SearchResultsState {
     this.loadingMore = false,
     this.error,
     this.emptyPages = 0,
+    this.titleOnly = false,
     this.firstAid,
     Iterable<Object> pendingItems = const [],
     Iterable<SearchUser> users = const [],
@@ -64,10 +68,18 @@ class SearchResultsState {
   final int? total;
   final bool hasMore;
   final int emptyPages;
+  final bool titleOnly;
   final bool loadingMore;
   final Object? error;
   final Object source;
-  bool get canLoadMore => hasMore && !loadingMore && error == null;
+  bool get canLoadMore =>
+      hasMore && emptyPages < _maxSearchPages && !loadingMore && error == null;
+  bool get canContinueSearch =>
+      titleOnly &&
+      hasMore &&
+      emptyPages >= _maxSearchPages &&
+      !loadingMore &&
+      error == null;
   SearchResultsState operation({
     bool loadingMore = false,
     Object? error,
@@ -87,6 +99,7 @@ class SearchResultsState {
     loadingMore: loadingMore,
     error: error,
     emptyPages: emptyPages,
+    titleOnly: titleOnly,
   );
 }
 
@@ -125,12 +138,20 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
   ) async {
     final hidden = _hidden;
     final filters = Map<String, dynamic>.from(jsonDecode(query.filters) as Map);
+    final relevance = switch (query.type) {
+      .all || .video => VideoSearchRelevance(query.keyword),
+      _ => null,
+    };
+    final titleOnly =
+        relevance?.enabled == true && filters['titleOnly'] == true;
+    final rank = const {null, '', 'totalrank'}.contains(filters['order']);
     const authorFilter = DiscoveryFilter();
     final filtering = authorFilter.enabled;
     final includeCoauthors = authorFilter.includeCoauthors;
     final blacklist = authorFilter.prepare();
     var page = before?.nextPage ?? 1;
     var emptyPages = before?.emptyPages ?? 0;
+    if (emptyPages >= _maxSearchPages) emptyPages = 0;
     var more = false;
     var total = before?.total;
     var firstAid = before?.firstAid;
@@ -162,6 +183,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
           esports: esports,
           source: source,
           emptyPages: emptyPages,
+          titleOnly: titleOnly,
           loadingMore: loadingMore,
         );
     Future<LoadingState<SearchNumData>> readPage(int page) {
@@ -182,8 +204,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
     }
 
     Future<LoadingState<SearchNumData>>? nextRequest;
-    const maxPages = 5;
-    for (var attempt = 0; attempt < maxPages; attempt++) {
+    for (var attempt = 0; attempt < _maxSearchPages; attempt++) {
       final result = await (nextRequest ?? readPage(page));
       nextRequest = null;
       if (!isCurrent()) throw const Error('查询已更新');
@@ -206,7 +227,15 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
         }
       }
       final oldLength = items.length;
-      for (final item in rows) {
+      final Iterable<dynamic> candidates =
+          relevance != null && data is SearchVideoData
+          ? relevance.order(
+              data.list ?? const [],
+              titleOnly: titleOnly,
+              rank: rank,
+            )
+          : rows;
+      for (final item in candidates) {
         if (isBlocked(item)) continue;
         final key = _identity(item);
         if (hidden.contains(key) || !seen.add(key)) continue;
@@ -221,9 +250,9 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
       page++;
       bool needsSupplement(int consecutiveEmptyPages) =>
           more &&
-          filtering &&
-          attempt + 1 < maxPages &&
-          consecutiveEmptyPages < 5 &&
+          (filtering || titleOnly) &&
+          attempt + 1 < _maxSearchPages &&
+          consecutiveEmptyPages < _maxSearchPages &&
           items.length - startLength < 20;
 
       if (pending.isNotEmpty) {
@@ -251,7 +280,11 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
         if (!isCurrent()) throw const Error('查询已更新');
       }
       emptyPages = items.length == oldLength ? emptyPages + 1 : 0;
-      more = more && emptyPages < 5 && (filtering || items.length > oldLength);
+      more =
+          more &&
+          (titleOnly ||
+              (emptyPages < _maxSearchPages &&
+                  (filtering || items.length > oldLength)));
       if (!needsSupplement(emptyPages)) break;
       publish(snapshot(loadingMore: true));
     }
@@ -312,13 +345,17 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
     await _readPages(owner, account, main, before);
   }
 
-  Future<void> loadMore({bool retry = false}) async {
+  Future<void> loadMore({
+    bool retry = false,
+    bool continueSearch = false,
+  }) async {
     final before = state.value;
     if (state.isLoading ||
         state.hasError ||
         before == null ||
         !before.hasMore ||
         before.loadingMore ||
+        (before.canContinueSearch && !continueSearch) ||
         (!retry && before.error != null)) {
       return;
     }
