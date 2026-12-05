@@ -110,6 +110,7 @@
                 <data android:host="bilibili.cn" />
                 <data android:host="bilibili.tv" />
                 <data android:host="b23.tv" />
+                <data android:host="bili2233.cn" />
                 <!--<data android:host="live.bilibili.com"/>-->
                 <!--<data android:host="www.bilibili.com"/>-->
                 <!--<data android:host="www.bilibili.tv"/>-->

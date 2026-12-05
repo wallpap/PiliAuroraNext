@@ -54,6 +54,29 @@ void main() {
     );
   });
 
+  test('Android accepts both Bilibili short-link hosts as browsable URLs', () {
+    final manifest = _read('android/app/src/main/AndroidManifest.xml');
+    final webLinkFilter =
+        RegExp(
+              r'<intent-filter\b[^>]*>[\s\S]*?</intent-filter>',
+            )
+            .allMatches(manifest)
+            .map((match) => match[0]!)
+            .singleWhere(
+              (filter) => filter.contains('android:host="b23.tv"'),
+            );
+    for (final attribute in [
+      'android:name="android.intent.action.VIEW"',
+      'android:name="android.intent.category.DEFAULT"',
+      'android:name="android.intent.category.BROWSABLE"',
+      'android:scheme="http"',
+      'android:scheme="https"',
+      'android:host="bili2233.cn"',
+    ]) {
+      expect(webLinkFilter, contains(attribute));
+    }
+  });
+
   test('JNI bindings resolve the Java classes in the source package', () {
     for (final language in ['java', 'kotlin']) {
       final directory = Directory(
