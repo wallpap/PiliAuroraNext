@@ -51,7 +51,7 @@ Android 首页的[扫一扫](../../lib/pages/qr_scan/view.dart)使用相机或�
 
 [`TabActivity`](../../lib/common/widgets/tab_activity.dart) 通过 `TickerMode` 标记可见的保活标签。拖动时允许相邻页同时活动，程序化切换时保留起点和终点；父级停用时，两端也会停用。活动状态不变时，动画推进不会重建这层包装。隐藏页停用动画并卸载 `CachedImage`，数据和滚动位置留在页面实例中。
 
-主壳的[底部导航](../../lib/pages/main/view.dart)在子树中读取 `MediaQuery` 的边距，键盘动画由相关子树响应。搜索框输入和 UID 跳转见[搜索模块](../../lib/features/search/README.md)。横竖版视频卡片共用[骨架绘制](../../lib/common/skeleton/video_card_placeholder.dart)，占位尺寸和动画由[骨架回归](../../test/common/widgets/card_skeleton_test.dart)覆盖。
+主壳的[底部导航](../../lib/pages/main/view.dart)在子树中读取 `MediaQuery` 的边距，键盘动画由相关子树响应。搜索框输入和 UID 跳转见[搜索模块](../../lib/features/search/README.md)。横竖版视频卡片共用[骨架绘制](../../lib/common/skeleton/video_card_placeholder.dart)，扫光效果和动画启停由[骨架回归](../../test/common/widgets/card_skeleton_test.dart)覆盖。
 
 Windows 的 [`InactivePaintCleanup`](../../lib/common/widgets/inactive_paint_cleanup.dart) 在帧结束后按子层到父层的顺序释放旧绘制记录，并在下一帧再检查一次迟脱离的层。含播放器纹理、平台视图或合成回调的子树交给各自的资源所有者处理。重新显示时页面重绘，业务状态不重置。
 

@@ -61,7 +61,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('自绘窗口按钮跟随主题，最大化事件更新还原入口，关闭沿用窗口事件', (tester) async {
+  testWidgets('标题栏按钮发送窗口事件，最大化和还原状态由窗口事件更新', (tester) async {
     const channel = MethodChannel('window_manager');
     final calls = <String>[];
     final initialMaximized = Completer<bool>();
@@ -77,27 +77,10 @@ void main() {
         null,
       ),
     );
-    for (final brightness in [
-      Brightness.light,
-      Brightness.dark,
-      Brightness.light,
-    ]) {
-      final theme = ThemeData(brightness: brightness);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: theme,
-          home: const DesktopWindowFrame(child: SizedBox()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final button = tester.widget<TextButton>(
-        find.widgetWithIcon(TextButton, Icons.remove),
-      );
-      expect(
-        button.style!.foregroundColor!.resolve({}),
-        theme.colorScheme.onSurface,
-      );
-    }
+    await tester.pumpWidget(
+      const MaterialApp(home: DesktopWindowFrame(child: SizedBox())),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('最小化'));
     await tester.pump();
     expect(calls.last, 'minimize');

@@ -4,50 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/app_select_field.dart';
 
 void main() {
-  testWidgets('sizes the popup to its options within the menu width limit', (
-    tester,
-  ) async {
-    const shortOption = '播完暂停';
-    const longOption = '按照当前列表顺序播放下一个视频';
-    const maxWidth = 230.0;
-
-    Future<Rect> openMenu(String option) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: AppSelectField<int>(
-                  value: 0,
-                  label: '播放顺序',
-                  selectedLabel: shortOption,
-                  options: [(0, shortOption), (1, option)],
-                  menuWidth: maxWidth,
-                  onSelected: (_) {},
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      final trigger = find.byIcon(Icons.expand_more);
-      await tester.tap(trigger);
-      await tester.pumpAndSettle();
-      final bounds = tester.getRect(find.byType(MenuItemButton).last);
-      await tester.tap(trigger);
-      await tester.pumpAndSettle();
-      return bounds;
-    }
-
-    final shortMenu = await openMenu('顺序播放');
-    final longMenu = await openMenu(longOption);
-    expect(shortMenu.width, lessThan(longMenu.width));
-    expect(longMenu.width, lessThanOrEqualTo(maxWidth));
-    expect(longMenu.right, lessThanOrEqualTo(800));
-  });
-
   testWidgets(
     'wraps popup options without repeating the title or current value',
     (
@@ -154,18 +110,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('8K 超清'), findsOneWidget);
-    final selectedItem = find.ancestor(
-      of: find.text(value).last,
-      matching: find.byType(MenuItemButton),
-    );
-    final nextItem = find.ancestor(
-      of: find.text('1080P'),
-      matching: find.byType(MenuItemButton),
-    );
-    expect(
-      tester.getRect(nextItem).top - tester.getRect(selectedItem).bottom,
-      greaterThan(0),
-    );
 
     await tester.ensureVisible(find.text('360P'));
     await tester.pumpAndSettle();

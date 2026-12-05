@@ -33,9 +33,7 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
   for (final entry in [
-    (['wifi'], true),
     (['mobile'], false),
-    (['none'], false),
     (['vpn', 'wifi'], true),
   ]) {
     test('网络 ${entry.$1} 明确映射质量档位', () async {

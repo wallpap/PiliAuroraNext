@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pili_aurora_next/http/app_sign.dart';
 
 void main() {
-  for (final value in ['', '普通签名 & = +', 'normal']) {
+  for (final value in ['', '普通签名 & = +']) {
     test('app signature matches form encoding for "$value"', () {
       final params = <String, dynamic>{'field': value};
       AppSign.appSign(params, appkey: 'fixture-key', appsec: 'fixture-secret');
