@@ -63,6 +63,7 @@ PiliAuroraNext 可以与 PiliPlus 并存。两款应用使用各自的应用标�
 
 | 想要的效果 | 操作指南 |
 | --- | --- |
+| 收紧视频搜索结果 | [使用标题短语、排除词和仅匹配标题](doc/guides/content.md#收紧视频搜索结果) |
 | 一边看一边浏览 | [在 Windows 弹出独立播放窗口](doc/guides/playback.md#windows-播放窗口) |
 | 跳到某个播放时间 | [输入时间](doc/guides/playback.md#输入时间跳转)。大幅跳转后可在 4 秒内撤销 |
 | 打开别人分享的内容 | [在 Android 扫描二维码](doc/guides/content.md#扫码打开分享内容) |

@@ -2,6 +2,28 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.4.4 — 2026-12-05
+
+### 搜索
+
+- 支持用引号指定标题短语，并用 `-关键词` 排除标题词。结果页保留完整条件，点搜索框可返回编辑。
+- 新增「仅匹配标题」筛选。连续五页无匹配结果后，可点击「继续查找」加载后续结果。
+- 综合和视频搜索默认优先显示标题完整命中的视频，然后是标签或简介命中、标题部分命中的结果。
+- 视频搜索会跳过网页返回的广告卡片。
+- 搜索页和结果页共用搜索栏，视频排序选项移入菜单。
+
+### 评论与直播
+
+- 楼中楼点赞、点踩和回复后，一级评论列表立即同步互动状态、回复预览和计数。
+- 直播分区常用标签支持跨行拖动排序。
+
+### 下载版本
+
+- Android 按设备架构提供 `arm64-v8a.apk`、`armeabi-v7a.apk` 和 `x86_64.apk`。
+- Windows x64 提供安装版 `x64_setup.exe` 和便携版 `x64_portable.zip`。便携版需先完整解压，再运行 `PiliAuroraNext.exe`。
+
+[查看 1.4.3 至 1.4.4 的提交](https://github.com/wallpap/PiliAuroraNext/compare/1.4.3...1.4.4)
+
 ## 1.4.3 — 2026-12-04
 
 ### 图片浏览

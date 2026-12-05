@@ -63,6 +63,7 @@ Availability depends on Bilibili APIs, account permissions, platform, and the me
 
 | Goal | How |
 | --- | --- |
+| Narrow video search results | [Use title phrases, exclusions, and title-only filtering](doc/guides/content.md#收紧视频搜索结果) |
 | Watch while browsing | Open the player's playback-window menu and [pop out a Windows playback window](doc/guides/playback.md#windows-播放窗口) |
 | Seek to a specific time | [Enter a timestamp](doc/guides/playback.md#输入时间跳转). You have 4 seconds to undo a large seek |
 | Open shared content | [Scan a QR code on Android](doc/guides/content.md#扫码打开分享内容) |
