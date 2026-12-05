@@ -3,8 +3,8 @@
 ## 开始工作
 
 1. 修改前检查工作区和暂存区，核对已暂存和未暂存的差异及未跟踪文件，保留已有改动。
-2. 从功能领域地图定位源码和测试，从路由表追踪页面入口。沿调用链核对实现与测试，在现有模块边界内修改。参见[功能领域地图](doc/development/features.md)、[路由表](lib/router/app_pages.dart)和 [CodeGraph CLI](#codegraph-cli)。
-3. 按改动范围选择并运行检查和测试。CodeGraph 返回的测试列表用于辅助选测，以项目的测试入口和平台要求为准。本地 Flutter 和 Dart 命令通过 `fvm` 执行。需要验证构建时，用 `tool/build.ps1` 指定目标平台。参见[静态检查与测试](doc/development/build-and-test.md#静态检查与测试)、[构建](doc/development/build-and-test.md#构建)。
+2. 涉及代码时，先用 CodeGraph 定位定义和调用链，再沿命中路径核对具体实现与测试。结合功能领域地图和路由表确认页面入口，在现有模块边界内修改。参见 [CodeGraph CLI](#codegraph-cli)、[功能领域地图](doc/development/features.md)和[路由表](lib/router/app_pages.dart)。
+3. 按改动范围选择并运行检查和测试。本地 Flutter 和 Dart 命令通过 `fvm` 执行。需要验证构建时，用 `tool/build.ps1` 指定目标平台。参见[静态检查与测试](doc/development/build-and-test.md#静态检查与测试)、[构建](doc/development/build-and-test.md#构建)。
 4. 交付时列出改动、实际执行的验证命令及结果，以及仍需验证的范围。
 
 ## 按改动查阅
@@ -23,20 +23,24 @@
 
 ## CodeGraph CLI
 
-从仓库根目录运行下面的命令，文件路径均相对仓库根目录。用 `codegraph --version` 确认 CLI 可用，用 `codegraph status` 查看本地索引状态。根目录已有 `.codegraph/` 时，优先用 CodeGraph 追踪代码。首次建索引由用户决定，确认后运行 `codegraph init`。CLI 或索引不可用，或者索引覆盖不足时，直接检索仓库并核对源码。
+从仓库根目录执行，使用仓库相对路径。
 
-下列示例都可以直接复制执行。用于其他任务时，把示例中的查询词、符号名或文件路径换成实际目标。符号指代码中的类、函数、方法等有名称的定义。
+1. **检查索引。** 用 `codegraph status` 查看现有 `.codegraph/` 索引。索引有待同步变更时，运行 `codegraph sync` 后再查询。CLI 或索引不可用时用 `rg` 和源码继续定位。首次建索引由用户决定，确认后运行 `codegraph init`。
+2. **先查定义和调用链。** 从功能名或入口出发，用 `codegraph explore "buildPanelContainer CommonPublishPage" --max-files 2` 找相关定义和调用。已知符号名时用 `query` 找定义，再用 `node` 查看定义源码，或用 `callers` 向上查入口、`callees` 向下查依赖。同名定义用 `--file` 指定定义文件。修改公共接口或共享实现前，用 `impact --depth 1` 查看直接影响，再按需加深。
+3. **按命中路径核对源码。** 优先读取图返回的源码片段，并补读缺失的上下文。按文件和调用行号归并重复命中，检查 `[references]` 对应的实际用法。查询缺失时核对符号名、定义路径和索引状态。回调、Dart 方法引用等关系覆盖不足时，用 `rg` 补查，并结合源码确认调用方式。
+4. **修改后查候选测试。** 同步索引后，把改动的源文件一起传给 `affected`。例如 `codegraph affected lib/pages/common/publish/common_publish_page.dart lib/pages/common/publish/publish_bottom_panel.dart --depth 1 --filter '*_test.dart' --quiet`。需要追踪间接调用时加深 `--depth`，需要追踪已索引的跨进程关系时加 `--cross-tier`。结合实际调用入口和目标平台选择并运行测试。
 
-| 要做什么 | 可直接运行的示例 | 怎么读结果 |
-| --- | --- | --- |
-| 从主题或几个名称追踪流程 | `codegraph explore "bootstrapApplication StartupFailure" --max-files 3` | 查看相关源码和调用路径。多词查询加引号，`--max-files` 限制附带源码的文件数。 |
-| 按名称查定义 | `codegraph query StartupFailure --kind class --limit 5` | 查看命中的定义、文件和行号。知道类型时用 `--kind` 筛选，用 `--limit` 限制条数。 |
-| 查看某个定义及其关系 | `codegraph node StartupFailure --file lib/app/startup.dart` | 查看定义的位置、成员和调用关系。同名符号用 `--file` 指定定义所在文件。 |
-| 查看文件片段 | `codegraph node --file lib/app/startup.dart --offset 30 --limit 30` | 省略符号名进入文件模式，从第 30 行起最多读取 30 行。 |
-| 查谁调用这个函数 | `codegraph callers bootstrapApplication --file lib/app/bootstrap.dart` | 向上找调用入口，例如 `lib/main.dart`。 |
-| 查这个函数调用谁 | `codegraph callees bootstrapApplication --file lib/app/bootstrap.dart` | 向下找函数内部调用的目标，也可能列出标有 `[references]` 的非调用引用。 |
-| 修改前查影响范围 | `codegraph impact StartupFailure --file lib/app/startup.dart --depth 1` | 查看与该定义相连的受影响符号，`--depth` 控制沿依赖关系追踪的层数。 |
-| 修改后查候选测试 | `codegraph affected lib/app/startup.dart lib/app/startup_failure.dart --filter "*_test.dart" --quiet` | 可传多个改过的源文件，用空格分隔。过滤 Dart 测试后，每行输出一个候选路径，例如 `test/app/startup_test.dart`。按项目验证要求选测并实际运行。 |
-| 为任务汇集上下文 | `codegraph context "bootstrapApplication StartupFailure"` | 获取可供脚本或交接使用的符号、关系和代码片段。交互式追踪调用链优先用 `explore`。 |
+可用的 RTK 封装优先用于精简供阅读的输出，例如 `rtk git status --short --branch`、`rtk rg` 和 `rtk test fvm flutter test`。CodeGraph 文本查询用 `--max-files`、`--limit` 或 `--quiet` 等子命令支持的参数控制输出。供脚本解析的 JSON 和路径列表保留原始输出。RTK 压缩结果缺少核对所需的细节时，用 `rtk bypass <命令>` 查看完整输出。
 
-结果缺失时，先核对符号名、定义路径和当前源码，再用 `codegraph status` 检查索引。已建索引需要更新时运行 `codegraph sync`，然后重跑查询。需要追踪已被索引的跨进程关系时，为 `affected` 加 `--cross-tier`。更多参数用 `codegraph <子命令> --help` 查看，例如 `codegraph affected --help`。
+查询和源码核对可以编排在同一批命令里。下面的 PowerShell 示例直接解析 CodeGraph 的 JSON，再用 `rtk rg` 查找实际用法。未安装 RTK 时直接用 `rg`。
+
+```powershell
+$callers = codegraph callers buildPanelContainer --file lib/pages/common/publish/common_publish_page.dart --json |
+  ConvertFrom-Json
+$paths = @($callers.callers | Select-Object -ExpandProperty filePath -Unique)
+if ($paths.Count) {
+  rtk rg -n -w -- buildPanelContainer $paths
+}
+```
+
+用 `codegraph <子命令> --help` 查看参数。
