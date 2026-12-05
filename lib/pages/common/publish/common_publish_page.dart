@@ -177,8 +177,6 @@ abstract class CommonPublishPageState<T extends CommonPublishPage>
       .more => buildMorePanel(height),
       _ => const SizedBox.shrink(),
     },
-    onKeyboardVisibilityChanged: (visible) =>
-        panelType.value = visible ? .keyboard : .none,
   );
 
   void onSubmitted(String value) {

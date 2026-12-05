@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' show max;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/features/community/presentation/publish_panel_type.dart';
 import 'package:pili_aurora_next/services/logger.dart';
@@ -15,15 +14,13 @@ class PublishBottomPanel extends StatefulWidget {
     required this.minimumPanelHeight,
     required this.color,
     required this.buildPanel,
-    required this.onKeyboardVisibilityChanged,
   });
 
   final FocusNode inputFocus;
-  final ValueListenable<PanelType> panelType;
+  final ValueNotifier<PanelType> panelType;
   final double minimumPanelHeight;
   final Color color;
   final Widget Function(PanelType type, double height) buildPanel;
-  final ValueChanged<bool> onKeyboardVisibilityChanged;
 
   @override
   State<PublishBottomPanel> createState() => _PublishBottomPanelState();
@@ -34,7 +31,6 @@ class _PublishBottomPanelState extends State<PublishBottomPanel> {
   bool? _landscape;
   double _uiScale = 1;
   double _inset = 0;
-  double _safeBottom = 0;
   double _knownHeight = 0;
   double _heldHeight = 0;
   Timer? _saveHeight;
@@ -62,14 +58,12 @@ class _PublishBottomPanelState extends State<PublishBottomPanel> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final scale =
         MediaQuery.devicePixelRatioOf(context) /
         View.of(context).devicePixelRatio;
     final landscape = MediaQuery.orientationOf(context) == .landscape;
     final resized = _landscape != landscape || scale != _uiScale;
     if (resized) {
-      _saveHeight?.cancel();
       _landscape = landscape;
       _uiScale = scale;
       _knownHeight =
@@ -92,7 +86,7 @@ class _PublishBottomPanelState extends State<PublishBottomPanel> {
             widget.inputFocus.hasFocus &&
             !_isCustomPanel &&
             (_inset > 0) == visible) {
-          widget.onKeyboardVisibilityChanged(visible);
+          widget.panelType.value = visible ? .keyboard : .none;
         }
       });
     }
@@ -146,10 +140,11 @@ class _PublishBottomPanelState extends State<PublishBottomPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
     final height = switch (_type) {
       .emoji || .more => _customHeight,
-      .keyboard => max(_safeBottom, max(_inset, _heldHeight)),
-      .none => _safeBottom,
+      .keyboard => max(safeBottom, max(_inset, _heldHeight)),
+      .none => safeBottom,
     };
     return AnimatedContainer(
       alignment: Alignment.topCenter,
