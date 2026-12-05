@@ -504,6 +504,43 @@ void main() {
     expect(last.canContinueSearch, isFalse);
   });
 
+  test('综合跳过明确标记的广告卡，广告占满首屏仍沿原页码补位', () async {
+    final provider = searchResultsProvider(query(type: SearchType.all));
+    final settled = Completer<SearchResultsState>();
+    container.listen(provider, (_, next) {
+      if (next.value case final data? when !data.loadingMore) {
+        if (!settled.isCompleted) settled.complete(data);
+      }
+    });
+    await dispatched(1);
+    requests.last.reply.complete({
+      'code': 0,
+      'data': {
+        'result': [
+          {
+            'result_type': 'video',
+            'data': [
+              for (var i = 0; i < 20; i++)
+                {'aid': i + 1, 'type': 'picture_ad_0'},
+            ],
+          },
+        ],
+      },
+    });
+    await dispatched(2);
+    expect(requests.last.options.path, Api.searchByType);
+    expect(requests.last.options.queryParameters['page'], 2);
+    final response = page([30, 31], total: 2);
+    response['data']['result'][0]['type'] = 'ketang';
+    requests.last.reply.complete(response);
+
+    final result = await settled.future;
+    expect(result.items.map((item) => item.aid), [30, 31]);
+    expect((result.items.first as SearchVideoItemModel).isPugv, isTrue);
+    expect(result.hasMore, isFalse);
+    expect(result.firstAid, isNull);
+  });
+
   test('分页失败和重试保留请求期间移除的卡片', () async {
     final provider = searchResultsProvider(query());
     container.listen(provider, (_, _) {});

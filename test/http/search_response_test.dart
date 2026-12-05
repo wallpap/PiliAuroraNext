@@ -102,6 +102,29 @@ void main() {
     }
   });
 
+  test('视频分类跳过 Web 广告卡并保留原始页长', () async {
+    body = {
+      'code': 0,
+      'data': {
+        'numResults': 80,
+        'result': [
+          {'type': 'video_ad_82', 'aid': 12},
+          {'type': 'picture_ad_0', 'aid': 13},
+          {'type': 'video', 'aid': 14, 'title': '搜索视频'},
+        ],
+      },
+    };
+    final result = await SearchHttp.searchByType<SearchVideoData>(
+      searchType: SearchType.video,
+      account: account,
+      keyword: 'test',
+      page: 1,
+    );
+    expect(result.data.list!.single.aid, 14);
+    expect(result.data.receivedRows, 3);
+    expect(result.data.numResults, 80);
+  });
+
   test('综合搜索保留视频结果，仅展示含有效赛程的赛事卡片', () async {
     for (final (contest, expectedId) in [
       ('invalid', null),

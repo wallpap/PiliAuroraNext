@@ -10,7 +10,7 @@
 
 综合和视频的默认排序在每个服务端分页内优先显示标题命中，其次是标签或简介完整命中、标题部分命中、其余视频。同档保留原顺序，追加分页时保留已显示页的位置。年份、版本号和英文词按词边界匹配，中文沿用标题内的子串匹配。显式排序、数字及 AV/BV 查询沿用服务端顺序。[Web 搜索响应记录](https://gitea.s1f.ren/shiran/bilibili-API-collect/src/commit/adb8a54363a410d82d7888ed3794d8183c182baf/docs/search/search_response.md) · [OpenSearch 二阶段重排](https://docs.opensearch.org/latest/query-dsl/rescore/)
 
-BiliSearch Fixer 在官方 Android 客户端分别处理词面相关性和广告卡。本项目从 Web 接口获得视频候选，只使用已确认可用于匹配的标题、标签和简介字段。[BiliSearch Fixer](https://github.com/xiaoancute/bili-search-fixer)
+BiliSearch Fixer 在官方 Android 客户端分别处理词面相关性和广告卡。Web 视频分组中明确标记为 `picture_ad_<数字>` 或 `video_ad_<数字>` 的卡片在解析时跳过。原始页长保留用于判断后续是否有页。[BiliSearch Fixer](https://github.com/xiaoancute/bili-search-fixer)
 
 `titleOnly` 由客户端对视频标题匹配全部检索词。分页使用原始响应的页码和总数，开启后单次最多读取五页。连续五页无可显示条目时，保留上游游标供手动继续。综合结果的用户、番剧、活动和赛事仍由综合接口提供。
 

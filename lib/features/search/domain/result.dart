@@ -29,8 +29,23 @@ class SearchVideoData extends SearchNumData<SearchVideoItemModel> {
 
   SearchVideoData.fromJson(Map<String, dynamic> json) {
     numResults = (json['numResults'] as num?)?.toInt();
-    list = (json['result'] as List?)
-        ?.map<SearchVideoItemModel>((e) => SearchVideoItemModel.fromJson(e))
+    _readVideos(json['result'] as List?);
+  }
+
+  static final _adType = RegExp(r'^(?:picture|video)_ad_\d+$');
+  int? _receivedRows;
+  int get receivedRows => _receivedRows ?? list?.length ?? 0;
+
+  void _readVideos(List? rows) {
+    _receivedRows = rows?.length;
+    list = rows
+        ?.where(
+          (row) => switch (row['type']) {
+            final String type => !_adType.hasMatch(type),
+            _ => true,
+          },
+        )
+        .map<SearchVideoItemModel>((row) => SearchVideoItemModel.fromJson(row))
         .toList();
   }
 
@@ -45,9 +60,7 @@ class SearchVideoData extends SearchNumData<SearchVideoItemModel> {
       for (final item in result) {
         switch (item['result_type']) {
           case 'video':
-            list = (item['data'] as List?)
-                ?.map((e) => SearchVideoItemModel.fromJson(e))
-                .toList();
+            _readVideos(item['data'] as List?);
           case 'bili_user':
             if (item['data'] case List users when users.isNotEmpty) {
               for (final e in users) {

@@ -214,6 +214,10 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
         if (!isCurrent()) throw const Error('查询已更新');
       }
       final rows = data.list ?? <dynamic>[];
+      final receivedRows = data is SearchVideoData
+          ? data.receivedRows
+          : rows.length;
+      final excludesAds = receivedRows > rows.length;
       if (page == 1) {
         total = data.numResults;
         if (data is SearchVideoData) {
@@ -245,12 +249,12 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
         }
       }
       more =
-          rows.isNotEmpty &&
-          (total == null ? rows.length >= 20 : page * 20 < total);
+          receivedRows > 0 &&
+          (total == null ? receivedRows >= 20 : page * 20 < total);
       page++;
       bool needsSupplement(int consecutiveEmptyPages) =>
           more &&
-          (filtering || titleOnly) &&
+          (filtering || titleOnly || excludesAds) &&
           attempt + 1 < _maxSearchPages &&
           consecutiveEmptyPages < _maxSearchPages &&
           items.length - startLength < 20;
@@ -284,7 +288,7 @@ class SearchResultsNotifier extends AsyncNotifier<SearchResultsState> {
           more &&
           (titleOnly ||
               (emptyPages < _maxSearchPages &&
-                  (filtering || items.length > oldLength)));
+                  (filtering || excludesAds || items.length > oldLength)));
       if (!needsSupplement(emptyPages)) break;
       publish(snapshot(loadingMore: true));
     }
