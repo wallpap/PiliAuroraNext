@@ -35,61 +35,71 @@ class SliverHotKeyword extends StatelessWidget {
         mainAxisSpacing: 5,
         crossAxisSpacing: 0.4,
         crossAxisCount: 2,
-        children: hotSearchList
-            .map(
-              (i) => Material(
-                type: .transparency,
+        children: hotSearchList.map(
+          (i) {
+            final hasIcon = !i.icon.isNullOrEmpty;
+            final showLiveIcon = i.showLiveIcon == true;
+            final reason = i.recommendReason;
+            return Material(
+              type: .transparency,
+              borderRadius: const .all(.circular(3)),
+              child: InkWell(
                 borderRadius: const .all(.circular(3)),
-                child: InkWell(
-                  borderRadius: const .all(.circular(3)),
-                  onTap: () => onClick?.call(i.keyword),
-                  child: Padding(
-                    padding: const .only(left: 2, right: 10),
-                    child: Tooltip(
-                      message: i.showName,
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Padding(
-                              padding: const .fromLTRB(6, 5, 0, 5),
-                              child: Text(
-                                i.showName,
-                                overflow: TextOverflow.ellipsis,
-                                maxLines: 1,
-                                style: const TextStyle(fontSize: 14),
+                onTap: () => onClick?.call(i.keyword),
+                child: Padding(
+                  padding: const .only(left: 2, right: 10),
+                  child: Tooltip(
+                    message: i.showName,
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Padding(
+                            padding: const .fromLTRB(6, 5, 0, 5),
+                            child: Text.rich(
+                              TextSpan(
+                                text: i.showName,
+                                children: [
+                                  if (!hasIcon &&
+                                      !showLiveIcon &&
+                                      reason != null &&
+                                      reason.isNotEmpty)
+                                    TextSpan(text: '  $reason', style: style),
+                                ],
                               ),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                              style: const TextStyle(fontSize: 14),
                             ),
                           ),
-                          if (!i.icon.isNullOrEmpty)
-                            Padding(
-                              padding: const .only(left: 4),
-                              child: CachedImage(
-                                height: 15,
-                                memCacheHeight: cacheHeight,
-                                imageUrl: ImageUtils.thumbnailUrl(i.icon!),
-                                placeholder: (_, _) => const SizedBox.shrink(),
-                              ),
-                            )
-                          else if (i.showLiveIcon == true)
-                            Padding(
-                              padding: const .only(left: 4),
-                              child: AnimatedAssetImage(
-                                Assets.livingRect,
-                                width: 48,
-                                height: 15,
-                                cacheHeight: cacheHeight,
-                              ),
-                            )
-                          else if (i.recommendReason?.isNotEmpty == true)
-                            Text(i.recommendReason!, style: style),
-                        ],
-                      ),
+                        ),
+                        if (hasIcon)
+                          Padding(
+                            padding: const .only(left: 4),
+                            child: CachedImage(
+                              height: 15,
+                              memCacheHeight: cacheHeight,
+                              imageUrl: ImageUtils.thumbnailUrl(i.icon!),
+                              placeholder: (_, _) => const SizedBox.shrink(),
+                            ),
+                          )
+                        else if (showLiveIcon)
+                          Padding(
+                            padding: const .only(left: 4),
+                            child: AnimatedAssetImage(
+                              Assets.livingRect,
+                              width: 48,
+                              height: 15,
+                              cacheHeight: cacheHeight,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
               ),
-            )
-            .toList(),
+            );
+          },
+        ).toList(),
       ),
     );
   }
