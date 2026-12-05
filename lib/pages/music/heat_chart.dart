@@ -33,15 +33,16 @@ class _MusicHeatChartState extends State<MusicHeatChart> {
   }
 
   void _readSamples() {
-    _values = [for (final sample in widget.heat) sample.heat.toDouble()];
-    _dates = [
-      for (final sample in widget.heat)
+    _values = [];
+    _dates = [];
+    _low = _high = widget.heat.isEmpty ? 0 : widget.heat.first.heat;
+    for (final sample in widget.heat) {
+      _values.add(sample.heat.toDouble());
+      _dates.add(
         DateFormatUtils.shortFormat.format(
           DateTime.fromMillisecondsSinceEpoch(sample.date * 1000),
         ),
-    ];
-    _low = _high = widget.heat.isEmpty ? 0 : widget.heat.first.heat;
-    for (final sample in widget.heat) {
+      );
       _low = min(_low, sample.heat);
       _high = max(_high, sample.heat);
     }
