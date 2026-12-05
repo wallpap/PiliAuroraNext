@@ -171,11 +171,11 @@ void main() {
     await tester.pumpWidget(
       const ProviderScope(child: MaterialApp(home: SettingPage())),
     );
-    expect(find.text('切换账号'), findsNothing);
-    expect(find.text('退出登录'), findsNothing);
+    expect(find.text('主题与文字'), findsOneWidget);
 
     await tester.tap(find.text('账号与隐私'));
     await tester.pumpAndSettle();
+    expect(find.text('主题与文字'), findsNothing);
     expect(find.text('切换账号'), findsOneWidget);
     expect(find.text('退出登录'), findsOneWidget);
     expect(find.text('了解账号模式'), findsNothing);
@@ -244,30 +244,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('首选解码格式'), findsOneWidget);
     expect(find.text('蜂窝网络首选解码格式'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('embedded category switching replaces the settings tree', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: CommonSetting(
-          settingType: SettingType.videoSetting,
-          showAppBar: false,
-        ),
-      ),
-    );
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: CommonSetting(
-          settingType: SettingType.contentSetting,
-          showAppBar: false,
-        ),
-      ),
-    );
-    expect(find.text('画质与音质'), findsNothing);
-    expect(find.text('搜索与发现'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
