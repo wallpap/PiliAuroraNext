@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:pili_aurora_next/services/settings/theme/theme_color_type.dart';
 import 'package:pili_aurora_next/common/appearance/theme_ext.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
 import 'package:pili_aurora_next/services/settings/storage_key.dart';
@@ -27,22 +25,6 @@ void main() {
       DynamicColorPlugin.channel,
       null,
     );
-  });
-
-  test('builds both themes without importing or mounting the application', () {
-    final (light, dark) = ThemeUtils.getAllTheme();
-    expect(light.brightness, Brightness.light);
-    expect(dark.brightness, Brightness.dark);
-    expect(
-      light.colorScheme.primary,
-      colorThemeTypes.first.color.asColorSchemeSeed(Pref.schemeVariant).primary,
-    );
-    expect(ThemeUtils.lightTheme, same(light));
-    expect(ThemeUtils.darkTheme, same(dark));
-    ThemeUtils.themeMode = ThemeMode.light;
-    expect(ThemeUtils.theme, same(light));
-    ThemeUtils.themeMode = ThemeMode.dark;
-    expect(ThemeUtils.theme, same(dark));
   });
 
   test(

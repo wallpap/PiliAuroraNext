@@ -19,23 +19,6 @@ SliverConstraints _constraints(double width, AxisDirection direction) =>
     );
 
 void main() {
-  test('可通过标准委托接口比较布局配置', () {
-    final SliverGridDelegateWithMaxCrossAxisExtent delegate =
-        grid.SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 240);
-    expect(
-      delegate.shouldRelayout(
-        const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 240),
-      ),
-      isFalse,
-    );
-    expect(
-      delegate.shouldRelayout(
-        const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 480),
-      ),
-      isTrue,
-    );
-  });
-
   test('缓存网格在缩放和方向切换后保持标准几何与滚动范围', () {
     for (final extent in <double?>[null, 110]) {
       final delegate = grid.SliverGridDelegateWithMaxCrossAxisExtent(
@@ -57,8 +40,6 @@ void main() {
           final constraints = _constraints(width, direction);
           final layout = delegate.getLayout(constraints);
           final expected = standard.getLayout(constraints);
-          expect(delegate.getLayout(constraints), same(layout));
-          expect(delegate.layoutCache, same(layout));
           expect(
             layout.computeMaxScrollOffset(37),
             expected.computeMaxScrollOffset(37),

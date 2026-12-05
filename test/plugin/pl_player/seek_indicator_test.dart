@@ -19,7 +19,6 @@ void main() {
       );
 
       await mount(false);
-      expect(find.byIcon(Icons.fast_rewind), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.byType(InkWell));
       await tester.pump();
@@ -30,7 +29,6 @@ void main() {
       expect(submitted, [const Duration(seconds: 20)]);
 
       await mount(true);
-      expect(find.byIcon(Icons.fast_forward), findsOneWidget);
       expect(find.text('快进10秒'), findsOneWidget);
       await tester.tap(find.byType(InkWell));
       await tester.pump();

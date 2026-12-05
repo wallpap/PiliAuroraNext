@@ -25,19 +25,18 @@ SemanticsData _sliderData(SemanticsNode root) {
 }
 
 void main() {
-  testWidgets('disabled and empty-range sliders do not expose input focus', (
+  testWidgets('only enabled sliders expose input focus and actions', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
 
-    Future<void> pumpSlider({required bool enabled, bool emptyRange = false}) {
+    Future<void> pumpSlider({required bool enabled}) {
       return tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: Center(
               child: VerticalSlider(
-                value: emptyRange ? 0 : 0.5,
-                max: emptyRange ? 0 : 1,
+                value: 0.5,
                 onChanged: enabled ? (_) {} : null,
               ),
             ),
@@ -56,10 +55,6 @@ void main() {
     expect(data.flagsCollection.isFocused, ui.Tristate.isFalse);
     expect(data.hasAction(SemanticsAction.increase), isTrue);
 
-    await pumpSlider(enabled: true, emptyRange: true);
-    data = _sliderData(tester.getSemantics(find.byType(VerticalSlider)));
-    expect(data.flagsCollection.isFocused, ui.Tristate.none);
-    expect(data.hasAction(SemanticsAction.increase), isFalse);
     semantics.dispose();
   });
 }

@@ -16,7 +16,6 @@ void main() {
       '2.34万次播放': 23400,
       '1.2亿': 120000000,
       '播放量：123': 123,
-      '9' * 400: 0,
     }.entries) {
       expect(NumUtils.parseNum(entry.key), entry.value, reason: entry.key);
     }

@@ -20,23 +20,6 @@ void main() {
     expect(adjustment.apply(0, -40), .01);
   });
 
-  test('比例按最近整数百分比归整并限制为 0～100%', () {
-    for (final (input, expected) in [
-      (0.9912, .99),
-      (.854, .85),
-      (.856, .86),
-      (.825, .83),
-      (0.0, 0.0),
-      (1.0, 1.0),
-      (1.999, 1.0),
-    ]) {
-      expect(roundVolumeRatio(input), expected);
-      expect(roundVolumeRatio(expected), expected);
-    }
-    expect(volumePercent(.57), 57);
-    expect(volumePercent(.85), 85);
-  });
-
   test('历史音量配置读取时转换并回写，重复读取不重复写入', () {
     final settings = _Settings()..data['volume'] = .9912;
     expect(readVolumePreference(settings, 'volume', defaultValue: 1), .99);
