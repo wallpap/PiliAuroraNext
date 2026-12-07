@@ -31,6 +31,7 @@ import 'package:pili_aurora_next/http/api.dart';
 import 'package:pili_aurora_next/http/init.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/data_source.dart';
 import 'package:pili_aurora_next/plugin/pl_player/models/play_status.dart';
+import 'package:pili_aurora_next/plugin/pl_player/models/video_fit_type.dart';
 import 'package:pili_aurora_next/plugin/pl_player/playback/audio_recovery.dart';
 import 'package:pili_aurora_next/plugin/pl_player/playback/native_playback_runtime.dart';
 import 'package:pili_aurora_next/plugin/pl_player/playback/playback_contracts.dart';
@@ -100,6 +101,35 @@ void main() {
       );
     }
   });
+
+  for (final fit in [
+    VideoFitType.fill,
+    VideoFitType.ratio_4x3,
+    VideoFitType.ratio_16x9,
+    VideoFitType.cover,
+  ]) {
+    testWidgets('竖屏点播按画面比例加载，横屏恢复已保存的 ${fit.desc}', (tester) async {
+      final settings = GStorage.video;
+      await tester.runAsync(
+        () => settings.put(VideoBoxKey.cacheVideoFit, fit.index),
+      );
+      final fixture = _Fixture(tester);
+      try {
+        await fixture.load(key: 'portrait', isVertical: true);
+        expect(
+          fixture.controller.videoFit.value,
+          fit == VideoFitType.cover ? fit : VideoFitType.contain,
+        );
+        expect(settings.get(VideoBoxKey.cacheVideoFit), fit.index);
+
+        await fixture.load(key: 'landscape');
+        expect(fixture.controller.videoFit.value, fit);
+      } finally {
+        await fixture.dispose();
+        await tester.runAsync(() => settings.delete(VideoBoxKey.cacheVideoFit));
+      }
+    });
+  }
 
   _recoveryTest('缓存条：加载就绪时补发已经完成的预读，不等待下一次缓存事件', (f) async {
     await f.load();
@@ -2193,6 +2223,7 @@ class _Fixture {
   Future<void> load({
     String key = 'movie',
     PlaybackOwner? owner,
+    bool isVertical = false,
     bool shaderEligible = false,
     PlaybackMetadataHint? metadata,
     PlaybackConfiguration? configuration,
@@ -2245,6 +2276,7 @@ class _Fixture {
       plan: plan,
       start: start,
       live: false,
+      isVertical: isVertical,
     );
     expect(result.outcome, LoadOutcome.ready);
     await tester.pump();

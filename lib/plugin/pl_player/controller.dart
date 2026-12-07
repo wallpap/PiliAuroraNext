@@ -1677,7 +1677,7 @@ class PlPlayerController
   /// 读取fit
   var _prefFit = VideoFitType.values[Pref.cacheVideoFit];
   void _initVideoFit() {
-    if (_prefFit == .fill && _isVertical) {
+    if (_isVertical && (_prefFit == .fill || _prefFit.aspectRatio != null)) {
       videoFit.value = .contain;
     } else {
       videoFit.value = _prefFit;
