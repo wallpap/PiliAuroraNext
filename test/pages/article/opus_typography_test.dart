@@ -36,6 +36,30 @@ void main() {
     ),
   );
 
+  testWidgets('失效或未知链接卡片保留文章其余内容', (tester) async {
+    await mount(tester, [
+      for (final card in [
+        {'type': 'LINK_CARD_TYPE_UGC'},
+        {'type': 'LINK_CARD_TYPE_GOODS', 'goods': <String, dynamic>{}},
+        {'type': 'LINK_CARD_TYPE_UNKNOWN'},
+      ])
+        {
+          'para_type': 6,
+          'link_card': {'card': card},
+        },
+      {
+        'para_type': 1,
+        'text': {
+          'nodes': [word('后续正文')],
+        },
+      },
+    ]);
+
+    expect(find.text('链接卡片暂不可用'), findsNWidgets(3));
+    expect(find.text('后续正文'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final type in [1, 4, 99, 8]) {
     testWidgets(
       'Opus paragraph type $type respects right and center alignment',

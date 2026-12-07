@@ -368,18 +368,20 @@ class OpusContent extends StatelessWidget {
                 ),
               );
             case 6:
+              Widget unavailableLink() => Text(
+                '链接卡片暂不可用',
+                style: TextStyle(color: colorScheme.outline),
+              );
               final card = element.linkCard?.card;
               if (card == null) {
-                return Text(
-                  '链接卡片暂不可用',
-                  style: TextStyle(color: colorScheme.outline),
-                );
+                return unavailableLink();
               }
               final type = card.type;
               Widget child;
               switch (type) {
                 case 'LINK_CARD_TYPE_UGC':
-                  final ugc = card.ugc!;
+                  final ugc = card.ugc;
+                  if (ugc == null) return unavailableLink();
                   child = Row(
                     spacing: 10,
                     children: [
@@ -393,16 +395,17 @@ class OpusContent extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: .start,
                           children: [
-                            Text(ugc.title!),
-                            Text(
-                              ugc.descSecond!,
-                              maxLines: 2,
-                              overflow: .ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: colorScheme.outline,
+                            Text(ugc.title ?? '视频'),
+                            if (ugc.descSecond case final description?)
+                              Text(
+                                description,
+                                maxLines: 2,
+                                overflow: .ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: colorScheme.outline,
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ),
@@ -414,7 +417,8 @@ class OpusContent extends StatelessWidget {
                     ' ${itemNull?.text}: ${card.oid}',
                   );
                 case 'LINK_CARD_TYPE_COMMON':
-                  final common = card.common!;
+                  final common = card.common;
+                  if (common == null) return unavailableLink();
                   child = Row(
                     spacing: 10,
                     children: [
@@ -428,7 +432,7 @@ class OpusContent extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: .start,
                           children: [
-                            Text(common.title!),
+                            Text(common.title ?? '链接'),
                             if (common.desc1 != null)
                               Text(
                                 common.desc1!,
@@ -453,7 +457,8 @@ class OpusContent extends StatelessWidget {
                     ],
                   );
                 case 'LINK_CARD_TYPE_LIVE':
-                  final live = card.live!;
+                  final live = card.live;
+                  if (live == null) return unavailableLink();
                   child = Row(
                     spacing: 10,
                     children: [
@@ -467,7 +472,7 @@ class OpusContent extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: .start,
                           children: [
-                            Text(live.title!),
+                            Text(live.title ?? '直播'),
                             if (live.descFirst != null)
                               Text(
                                 live.descFirst!,
@@ -492,7 +497,8 @@ class OpusContent extends StatelessWidget {
                     ],
                   );
                 case 'LINK_CARD_TYPE_OPUS':
-                  final opus = card.opus!;
+                  final opus = card.opus;
+                  if (opus == null) return unavailableLink();
                   child = Row(
                     spacing: 10,
                     children: [
@@ -506,7 +512,7 @@ class OpusContent extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: .start,
                           children: [
-                            Text(opus.title!),
+                            Text(opus.title ?? '动态'),
                             Text(
                               '${opus.authorName} · ${opus.statView ?? 0}阅读',
                               style: TextStyle(
@@ -520,7 +526,8 @@ class OpusContent extends StatelessWidget {
                     ],
                   );
                 case 'LINK_CARD_TYPE_VOTE':
-                  final vote = card.vote!;
+                  final vote = card.vote;
+                  if (vote == null) return unavailableLink();
                   child = Row(
                     spacing: 10,
                     children: [
@@ -541,7 +548,7 @@ class OpusContent extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: .start,
                           children: [
-                            Text(vote.desc!),
+                            Text(vote.desc ?? '投票'),
                             Text(
                               '${vote.joinNum}人参与',
                               style: TextStyle(
@@ -555,7 +562,8 @@ class OpusContent extends StatelessWidget {
                     ],
                   );
                 case 'LINK_CARD_TYPE_MUSIC':
-                  final music = card.music!;
+                  final music = card.music;
+                  if (music == null) return unavailableLink();
                   child = Row(
                     spacing: 10,
                     children: [
@@ -569,7 +577,7 @@ class OpusContent extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: .start,
                           children: [
-                            Text(music.title!),
+                            Text(music.title ?? '音乐'),
                             if (music.label != null)
                               Text(
                                 music.label!,
@@ -586,9 +594,10 @@ class OpusContent extends StatelessWidget {
                     ],
                   );
                 case 'LINK_CARD_TYPE_GOODS':
-                  final goods = card.goods!;
+                  final items = card.goods?.items;
+                  if (items == null || items.isEmpty) return unavailableLink();
                   child = Column(
-                    children: goods.items!.map((e) {
+                    children: items.map((e) {
                       return GestureDetector(
                         onTap: () {
                           if (e.jumpUrl?.isNotEmpty == true) {
@@ -608,7 +617,7 @@ class OpusContent extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: .start,
                                 children: [
-                                  Text(e.name!),
+                                  Text(e.name ?? '商品'),
                                   if (e.brief?.isNotEmpty == true)
                                     Text(
                                       e.brief!,
@@ -634,9 +643,7 @@ class OpusContent extends StatelessWidget {
                     }).toList(),
                   );
                 default:
-                  throw UnimplementedError(
-                    '\nparaType: ${element.paraType},\ncard type: $type',
-                  );
+                  return unavailableLink();
               }
               return Material(
                 shape: const RoundedRectangleBorder(
