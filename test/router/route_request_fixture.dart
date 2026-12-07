@@ -69,6 +69,10 @@ class RouteRequestFixture {
           },
         ),
         GetPage(
+          name: '/liveRoom',
+          page: () => Scaffold(body: Text('直播间 ${Get.arguments}')),
+        ),
+        GetPage(
           name: '/other',
           page: () => const Scaffold(body: Text('其他页面')),
         ),

@@ -56,7 +56,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (text.isEmpty) return;
     _submitting = true;
     try {
-      if (await PiliScheme.routePushFromUrl(text, selfHandle: true)) return;
+      final link = PiliScheme.parseSharedLink(text);
+      if (link != null && await PiliScheme.routePush(link, selfHandle: true)) {
+        return;
+      }
       if (!mounted || _controller.text != input) return;
       if (input != text) _controller.text = text;
       _search.clearSuggestions();

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart' hide Transition;
 import 'package:pili_aurora_next/pages/search/view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -404,6 +405,50 @@ void main() {
     await tester.pumpAndSettle();
     expect(uidAction, findsNothing);
     expect(tester.widget<EditableText>(editor).controller.text, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    Get.reset();
+  });
+
+  testWidgets('搜索框提交分享文案打开对应视频', (tester) async {
+    settings.data[SettingBoxKey.searchSuggestion] = false;
+    settings.data[SettingBoxKey.recordSearchHistory] = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: GetMaterialApp(
+          builder: FlutterSmartDialog.init(),
+          navigatorObservers: [FlutterSmartDialog.observer],
+          initialRoute: '/search',
+          getPages: [
+            GetPage(name: '/search', page: () => const SearchPage()),
+            GetPage(
+              name: '/videoV',
+              page: () => const Scaffold(body: Text('视频详情')),
+            ),
+            GetPage(
+              name: '/searchResult',
+              page: () => const Scaffold(body: Text('搜索结果')),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(EditableText),
+      '【视频分享】 https://m.bilibili.com/video/BV1kuCMznEbB?p=1',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(requests.single.options.queryParameters['bvid'], 'BV1kuCMznEbB');
+    requests.single.reply.complete({
+      'code': 0,
+      'data': [
+        {'cid': 44213207675},
+      ],
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('视频详情'), findsOneWidget);
+    expect(find.text('搜索结果'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     Get.reset();
   });

@@ -19,11 +19,12 @@ class ControlledInterceptor extends Interceptor {
     final reply = Completer<dynamic>();
     requests.add((options: options, reply: reply));
     _arrivals.add(null);
+    final body = await reply.future;
     handler.resolve(
       Response(
         requestOptions: options,
-        data: await reply.future,
-        headers: headers,
+        data: body is Headers ? null : body,
+        headers: body is Headers ? body : headers,
       ),
     );
   }

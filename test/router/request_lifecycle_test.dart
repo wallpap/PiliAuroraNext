@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,198 @@ void main() {
     ],
   };
   const failed = {'code': -404, 'message': '迟到错误'};
+
+  const sharedBvid = 'BV1kuCMznEbB';
+  const sharedAid = 117737066076842;
+  const sharedCid = 44213207675;
+  const mobileShare =
+      'https://m.bilibili.com/video/$sharedBvid?'
+      'mid=redacted==&p=1&share_medium=android&unique_k=lFeMzNd';
+  const shortLink = 'https://b23.tv/lFeMzNd';
+
+  for (final (name, link, redirectTargets, part, progress) in [
+    ('移动端分享链接', mobileShare, <String>[], 1, null),
+    (
+      '桌面端分享链接',
+      '//www.bilibili.com/video/$sharedBvid/?p=2&start_progress=2500',
+      <String>[],
+      2,
+      2500,
+    ),
+    ('HTTPS 短链', shortLink, [mobileShare], 1, null),
+    ('带播放参数的短链', '$shortLink?p=2&t=2.5', [mobileShare], 2, 2500),
+    (
+      'HTTP 短链多跳',
+      'http://b23.tv/lFeMzNd',
+      [shortLink, mobileShare],
+      1,
+      null,
+    ),
+    (
+      '中间短链提供分 P 和进度',
+      'http://b23.tv/lFeMzNd',
+      ['$shortLink?p=2&t=2.5', mobileShare],
+      2,
+      2500,
+    ),
+    (
+      '外链播放器',
+      'https://player.bilibili.com/player.html?aid=$sharedAid&p=2&t=2.5',
+      <String>[],
+      2,
+      2500,
+    ),
+    (
+      '旧版 AV 地址',
+      'www.bilibili.com/av$sharedAid?p=2&t=2.5',
+      <String>[],
+      2,
+      2500,
+    ),
+    (
+      '旧版 AV 分页地址',
+      'www.bilibili.com/video/av$sharedAid/index_2.html?t=2.5',
+      <String>[],
+      2,
+      2500,
+    ),
+    (
+      '浏览器唤起链接',
+      Uri(
+        scheme: 'bilibili',
+        host: 'browser',
+        queryParameters: {'url': mobileShare, 'p': '2', 't': '2.5'},
+      ).toString(),
+      <String>[],
+      2,
+      2500,
+    ),
+    (
+      '客户端 AV 链接',
+      'bilibili://video/av$sharedAid?page=1&t=2.5',
+      <String>[],
+      2,
+      2500,
+    ),
+    (
+      '网页版合集视频',
+      'https://www.bilibili.com/list/3354995?oid=$sharedAid&bvid=$sharedBvid',
+      <String>[],
+      1,
+      null,
+    ),
+    (
+      '旧版收藏夹播放链接',
+      'https://www.bilibili.com/medialist/play/ml42?oid=$sharedAid',
+      <String>[],
+      1,
+      null,
+    ),
+  ]) {
+    testWidgets('$name进入正确的视频和分 P', (tester) async {
+      await fixture.mount(tester);
+      final operation = PiliScheme.routePushFromUrl(link, selfHandle: true);
+      for (final (index, target) in redirectTargets.indexed) {
+        await fixture.until(tester, () => requests.length > index);
+        final options = requests[index].options;
+        expect(options.method, 'HEAD');
+        expect(
+          options.uri.toString(),
+          index == 0 ? link : redirectTargets[index - 1],
+        );
+        requests[index].reply.complete(
+          Headers.fromMap({
+            'location': [target],
+          }),
+        );
+      }
+      final index = redirectTargets.length;
+      await fixture.until(tester, () => requests.length > index);
+      expect(requests[index].options.path, '/x/player/pagelist');
+      expect(requests[index].options.queryParameters['bvid'], sharedBvid);
+      await fixture.complete(tester, operation, index, {
+        'code': 0,
+        'data': [
+          {'cid': sharedCid},
+          {'cid': 42},
+        ],
+      });
+      expect(await operation, isTrue);
+      expect(openedVideos.single['aid'], sharedAid);
+      expect(openedVideos.single['bvid'], sharedBvid);
+      expect(openedVideos.single['cid'], part == 1 ? sharedCid : 42);
+      expect(openedVideos.single['progress'], progress);
+      await fixture.finish(tester);
+    });
+  }
+
+  testWidgets('外链播放器的 CID 优先于分 P', (tester) async {
+    await fixture.mount(tester);
+    expect(
+      await PiliScheme.routePushFromUrl(
+        'https://player.bilibili.com/player.html?bvid=$sharedBvid'
+        '&cid=$sharedCid&p=2&t=2.5',
+        selfHandle: true,
+      ),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    expect(openedVideos.single['cid'], sharedCid);
+    expect(openedVideos.single['progress'], 2500);
+    await fixture.finish(tester);
+  });
+
+  testWidgets('移动版和纯净版直播地址进入同一个直播间', (tester) async {
+    await fixture.mount(tester);
+    for (final path in ['/42', '/h5/42', '/blanc/42/']) {
+      expect(
+        await PiliScheme.routePushFromUrl('live.bilibili.com$path'),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('直播间 42'), findsOneWidget);
+      Get.back<void>();
+      await tester.pumpAndSettle();
+    }
+    await fixture.finish(tester);
+  });
+
+  testWidgets('视频路由拒绝错误路径和无效 ID', (tester) async {
+    await fixture.mount(tester);
+    for (final link in [
+      'https://www.bilibili.com/video/other/$sharedBvid',
+      'https://www.bilibili.com/video/${sharedBvid}extra',
+      'https://www.bilibili.com/video/BV1IOl000000',
+      'bilibili://user@video/av$sharedAid',
+    ]) {
+      expect(
+        await PiliScheme.routePushFromUrl(link, selfHandle: true),
+        isFalse,
+        reason: link,
+      );
+    }
+    expect(requests, isEmpty);
+    await fixture.finish(tester);
+  });
+
+  testWidgets('外链播放器的番剧集号优先于投稿 ID', (tester) async {
+    await fixture.mount(tester);
+    const onlineEpisodeId = 1802601;
+    expect(
+      await PiliScheme.routePushFromUrl(
+        'https://player.bilibili.com/player.html?episodeId=$onlineEpisodeId'
+        '&bvid=$sharedBvid',
+        selfHandle: true,
+      ),
+      isTrue,
+    );
+    await fixture.until(tester, () => requests.isNotEmpty);
+    expect(requests.single.options.path, '/pgc/view/web/season');
+    expect(requests.single.options.queryParameters['ep_id'], onlineEpisodeId);
+    await fixture.complete(tester, Future<void>.value(), 0, failed);
+    await fixture.finish(tester);
+  });
 
   final videoScheme = Uri.parse(
     'bilibili://video/2?page=1&start_progress=3000',
@@ -437,6 +630,24 @@ void main() {
     expect(requests, hasLength(1));
     expect(openedVideos, isEmpty);
     expect(find.text('其他页面'), findsOneWidget);
+    await fixture.finish(tester);
+  });
+
+  testWidgets('短链循环只查询一次且不打开视频', (tester) async {
+    await fixture.mount(tester);
+    final operation = PiliScheme.routePushFromUrl(shortLink, selfHandle: true);
+    await fixture.until(tester, () => requests.isNotEmpty);
+    await fixture.complete(
+      tester,
+      operation,
+      0,
+      Headers.fromMap({
+        'location': ['/lFeMzNd'],
+      }),
+    );
+    expect(await operation, isFalse);
+    expect(requests, hasLength(1));
+    expect(openedVideos, isEmpty);
     await fixture.finish(tester);
   });
 }

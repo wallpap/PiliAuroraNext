@@ -42,11 +42,34 @@ void main() {
     }
   });
 
+  test('分享文案提取站内链接，保留分 P 和时间', () {
+    const link = 'https://www.bilibili.com/video/BV1kuCMznEbB?p=2&t=2.5';
+    for (final text in [
+      '【视频标题】$link。',
+      '视频标题 ($link)',
+      '分享 https://example.org/video/av42 $link',
+      '链接：${link.substring('https://'.length)}。',
+      '[视频](${link.substring('https:'.length)})',
+    ]) {
+      expect(PiliScheme.parseSharedLink(text), Uri.parse(link), reason: text);
+    }
+    for (final input in [
+      '站外分享 https://b23.tv.example.org/lFeMzNd',
+      '站外分享 b23.tv.example.org/lFeMzNd',
+      '站外分享 https://example.org/?next=https://b23.tv/lFeMzNd',
+      '站外分享 example.org/?next=b23.tv/lFeMzNd',
+    ]) {
+      expect(PiliScheme.parseSharedLink(input), isNull, reason: input);
+    }
+  });
+
   for (final (query, expected) in <(String, int?)>[
     ('dm_progress=123000', 120000),
     ('dm_progress=2000', 0),
     ('start_progress=12000&dm_progress=30000', 12000),
     ('t=2.5', 2500),
+    ('t=NaN', null),
+    ('t=Infinity', null),
     ('dm_progress=invalid&t=2', null),
   ]) {
     testWidgets('视频链接进度 $query', (tester) async {
@@ -82,7 +105,6 @@ void main() {
       'https://space.bilibili.com/1/lists?sid=invalid&token=private-value',
       false,
     ),
-    ('bilibili://video/12345678?cid=42&t=NaN&token=private-value', false),
   ]) {
     testWidgets('畸形链接返回失败且不泄露查询内容 $url', (tester) async {
       await tester.pumpWidget(
