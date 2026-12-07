@@ -1,10 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:pili_aurora_next/features/community/data/comments/comments_repository.dart';
+import 'package:pili_aurora_next/http/loading_state.dart';
+import 'package:pili_aurora_next/pages/video/reply_reply/view.dart';
 import 'package:pili_aurora_next/router/app_scheme.dart';
+import 'package:pili_aurora_next/services/settings/storage.dart';
+
+import '../support/comment_fixture.dart';
+import '../support/memory_box.dart';
 
 void main() {
+  setUpAll(() {
+    GStorage.setting = MemoryBox();
+    GStorage.localCache = MemoryBox();
+  });
   tearDown(Get.reset);
 
   test('扫码接受站内内容、官方短链和无协议链接', () {
@@ -62,6 +74,39 @@ void main() {
       expect(PiliScheme.parseSharedLink(input), isNull, reason: input);
     }
   });
+
+  for (final (type, source) in [
+    (1, 'bilibili://video/170001'),
+    (17, 'bilibili://following/detail/170001'),
+    (47, null),
+  ]) {
+    testWidgets('H5 评论链接按内容类型定位来源 $type', (tester) async {
+      final comments = CommentFixture()..responses.add(const Error('测试评论响应'));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [commentsRepositoryProvider.overrideWithValue(comments)],
+          child: GetMaterialApp(
+            builder: FlutterSmartDialog.init(),
+            home: const Scaffold(),
+          ),
+        ),
+      );
+      final handled = await PiliScheme.routePushFromUrl(
+        'https://www.bilibili.com/h5/comment/sub?oid=170001&pageType=$type&root=42',
+        selfHandle: true,
+      );
+      await tester.pumpAndSettle();
+      expect(handled, isTrue);
+      final panel = tester.widget<VideoReplyReplyPanel>(
+        find.byType(VideoReplyReplyPanel),
+      );
+      expect(panel.oid, 170001);
+      expect(panel.rpid, 42);
+      expect(panel.replyType, type);
+      expect((Get.arguments as Map)['enterUri'], source);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   for (final (query, expected) in <(String, int?)>[
     ('dm_progress=123000', 120000),

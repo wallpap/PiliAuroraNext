@@ -449,22 +449,13 @@ abstract final class PiliScheme {
               // int subType = int.parse(queryParameters['subType'] ?? '0');
               // int extraIntentId =
               // int.parse(queryParameters['extraIntentId'] ?? '0');
-              final enterUri = queryParameters['enterUri'];
               VideoReplyReplyPanel.toReply(
                 oid: oid,
                 rootId: rootId,
                 rpIdStr:
                     queryParameters['anchor'] ?? pathSegments[3], // source_id
                 type: type,
-                uri: enterUri != null
-                    ? Uri.parse(enterUri)
-                    : const [11, 16, 17].contains(type)
-                    ? Uri(
-                        scheme: 'bilibili',
-                        host: 'following',
-                        path: 'detail/$oid',
-                      )
-                    : null,
+                uri: _commentSource(type, oid, queryParameters['enterUri']),
               );
               return true;
             }
@@ -1118,17 +1109,16 @@ abstract final class PiliScheme {
         return false;
       case 'comment':
         // https://www.bilibili.com/h5/comment/sub?oid=123456&pageType=1&root=87654321
-        final queryParameters = uri.queryParameters;
-        final oid = queryParameters['oid'];
-        final root = queryParameters['root'];
-        final pageType = queryParameters['pageType'];
+        final oid = _positiveId(queryParameters['oid']);
+        final root = _positiveId(queryParameters['root']);
+        final pageType = _positiveId(queryParameters['pageType']);
         if (oid != null && root != null && pageType != null) {
           VideoReplyReplyPanel.toReply(
-            oid: int.parse(oid),
-            rootId: int.parse(root),
+            oid: oid,
+            rootId: root,
             rpIdStr: queryParameters['comment_secondary_id'],
-            type: int.parse(pageType),
-            uri: Uri(scheme: 'bilibili', host: 'video', path: oid),
+            type: pageType,
+            uri: _commentSource(pageType, oid, queryParameters['enterUri']),
           );
           return true;
         }
@@ -1220,6 +1210,24 @@ abstract final class PiliScheme {
         : target.replace(
             queryParameters: {...target.queryParametersAll, ...parameters},
           );
+  }
+
+  static Uri? _commentSource(int type, int oid, String? enterUri) {
+    final target = Uri.tryParse(enterUri ?? '');
+    if (target != null &&
+        (_isNativeLink(target) || _isBilibiliWebLink(target))) {
+      return target;
+    }
+    return switch (type) {
+      1 => Uri(scheme: 'bilibili', host: 'video', path: '$oid'),
+      12 => Uri(scheme: 'bilibili', host: 'article', path: '$oid'),
+      11 || 16 || 17 => Uri(
+        scheme: 'bilibili',
+        host: 'following',
+        path: 'detail/$oid',
+      ),
+      _ => null,
+    };
   }
 
   static bool _pushQueryVideo(
