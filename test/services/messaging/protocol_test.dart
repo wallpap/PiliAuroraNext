@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:pili_aurora_next/generated/bilibili/im/interfaces/v1.pb.dart';
+import 'package:pili_aurora_next/generated/bilibili/im/type.pb.dart' show Msg;
 import 'package:pili_aurora_next/generated/bilibili/im/type.pbenum.dart';
 import 'package:pili_aurora_next/grpc/grpc_req.dart';
 import 'package:pili_aurora_next/grpc/im.dart';
@@ -92,6 +93,57 @@ void main() {
     expect(captured.extra['account'], same(session.account));
     expect(captured.extra['noRetry'], isTrue);
     expect((captured.data as Map)['csrf'], session.account.csrf);
+  });
+
+  test('无封面的专栏私信保留为可打开的卡片', () async {
+    final response = RspSessionMsg(
+      messages: [
+        for (final payload in [
+          {'rid': '42', 'title': '无图片字段'},
+          {'rid': '43', 'title': '无封面', 'image_urls': null},
+          {
+            'rid': '44',
+            'image_urls': [42],
+          },
+        ])
+          Msg(
+            msgType: MsgType.EN_MSG_TYPE_ARTICLE_CARD.value,
+            content: jsonEncode(payload),
+          ),
+      ],
+    );
+    Request.dio.interceptors
+      ..clear()
+      ..add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) => handler.resolve(
+            Response(
+              requestOptions: options,
+              headers: Headers.fromMap({
+                'grpc-status': ['0'],
+              }),
+              data: GrpcReq.compressProtobuf(response.writeToBuffer()),
+            ),
+          ),
+        ),
+      );
+
+    final result = await const GrpcConversationAdapter().latest(
+      session.account,
+      const ConversationTarget(talkerId: 456),
+    );
+    final contents = result.dataOrNull!.messages.map((msg) => msg.content);
+    expect(contents.map((content) => content.kind), [
+      MessageContentKind.articleCard,
+      MessageContentKind.articleCard,
+      MessageContentKind.unknown,
+    ]);
+    expect(
+      contents.whereType<StructuredMessageContent>().map(
+        (c) => c.payload['rid'],
+      ),
+      ['42', '43'],
+    );
   });
 
   for (final kind in [

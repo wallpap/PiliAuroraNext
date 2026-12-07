@@ -255,7 +255,7 @@ class ChatItem extends StatelessWidget {
   Widget msgTypeArticleCard_12(dynamic content) {
     return MessageContentCard(
       coverUrls: (content['image_urls'] as List?)?.cast<String>() ?? const [],
-      title: content['title'] ?? '',
+      title: content['title'] ?? '专栏',
       summary: content['summary'],
       onTap: () => Get.toNamed(
         '/articlePage',

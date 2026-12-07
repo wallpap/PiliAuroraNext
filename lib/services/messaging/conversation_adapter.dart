@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'package:fixnum/fixnum.dart';
 import 'package:pili_aurora_next/generated/bilibili/im/interfaces/v1.pb.dart'
     show EmotionInfo, RspSessionMsg;
-import 'package:pili_aurora_next/generated/bilibili/im/type.pb.dart' show Msg, MsgType;
+import 'package:pili_aurora_next/generated/bilibili/im/type.pb.dart'
+    show Msg, MsgType;
 import 'package:pili_aurora_next/grpc/im.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/msg.dart';
@@ -418,8 +419,11 @@ final class GrpcConversationAdapter implements ConversationAdapter {
         identifier(value['rid']) &&
             optionalString('title') &&
             optionalString('summary') &&
-            value['image_urls'] is List &&
-            (value['image_urls']! as List).every((url) => url is String),
+            (value['image_urls'] == null ||
+                value['image_urls'] is List &&
+                    (value['image_urls']! as List).every(
+                      (url) => url is String,
+                    )),
       MessageContentKind.commonShareCard =>
         value['source'] == '直播' &&
             identifier(value['sourceID']) &&
