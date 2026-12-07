@@ -54,7 +54,7 @@ void main() {
     );
   });
 
-  test('Android accepts both Bilibili short-link hosts as browsable URLs', () {
+  test('Android lists Bilibili content hosts for user link selection', () {
     final manifest = _read('android/app/src/main/AndroidManifest.xml');
     final webLinkFilter =
         RegExp(
@@ -65,6 +65,10 @@ void main() {
             .singleWhere(
               (filter) => filter.contains('android:host="b23.tv"'),
             );
+    final declarations = webLinkFilter.replaceAll(
+      RegExp(r'<!--[\s\S]*?-->'),
+      '',
+    );
     for (final attribute in [
       'android:name="android.intent.action.VIEW"',
       'android:name="android.intent.category.DEFAULT"',
@@ -72,9 +76,37 @@ void main() {
       'android:scheme="http"',
       'android:scheme="https"',
       'android:host="bili2233.cn"',
+      'android:host="m.bilibili.com"',
+      'android:host="www.bilibili.com"',
+      'android:host="live.bilibili.com"',
+      'android:host="space.bilibili.com"',
+      'android:host="t.bilibili.com"',
+      'android:host="player.bilibili.com"',
     ]) {
-      expect(webLinkFilter, contains(attribute));
+      expect(declarations, contains(attribute));
     }
+  });
+
+  test('Android routes Bilibili schemes with and without a path', () {
+    final manifest = _read('android/app/src/main/AndroidManifest.xml');
+    final deepLinkFilter =
+        RegExp(r'<intent-filter\b[^>]*>[\s\S]*?</intent-filter>')
+            .allMatches(manifest)
+            .map((match) => match[0]!)
+            .singleWhere(
+              (filter) => filter.contains('android:scheme="bilibili"'),
+            );
+    for (final host in [
+      'root',
+      'history',
+      'video',
+      'browser',
+      'album',
+      'medialist',
+    ]) {
+      expect(deepLinkFilter, contains('android:host="$host"'));
+    }
+    expect(deepLinkFilter, isNot(contains('android:path')));
   });
 
   test('JNI bindings resolve the Java classes in the source package', () {

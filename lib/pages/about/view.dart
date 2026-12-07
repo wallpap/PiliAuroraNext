@@ -160,6 +160,7 @@ Commit Hash: ${BuildConfig.commitHash}''',
               onTap: PiliAndroidHelper.openLinkVerifySettings,
               leading: const Icon(MdiIcons.linkBoxOutline),
               title: const Text('打开受支持的链接'),
+              subtitle: const Text('在系统设置中启用并选择要由本应用打开的 B 站域名'),
               trailing: Icon(Icons.arrow_forward, size: 16, color: outline),
             ),
           ListTile(
