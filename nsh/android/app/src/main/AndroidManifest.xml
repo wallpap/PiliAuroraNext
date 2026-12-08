@@ -22,6 +22,18 @@
                 <data android:host="www.bilibili.com" android:pathPrefix="/video/" />
                 <data android:host="m.bilibili.com" android:pathPrefix="/video/" />
                 <data android:host="bilibili.com" android:pathPrefix="/video/" />
+                <data android:host="www.bilibili.com" android:pathPrefix="/bangumi/play/" />
+                <data android:host="m.bilibili.com" android:pathPrefix="/bangumi/play/" />
+                <data android:host="bilibili.com" android:pathPrefix="/bangumi/play/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="live.bilibili.com" android:pathAdvancedPattern="/[0-9]+" />
+                <data android:pathAdvancedPattern="/[0-9]+/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

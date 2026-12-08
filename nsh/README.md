@@ -1,6 +1,6 @@
 # Native Shell 预览
 
-NSH 预览与 Flutter 应用可并存。应用标识为 `com.wallpap.piliauroranext.nshpreview`。当前预览覆盖点播、扫码登录、历史与收藏、账号与设置备份，以及旧下载索引。Windows 首发目标为 Windows 11 25H2 x64，Android 为 API 33 及以上 arm64-v8a。Android 预览使用本地测试签名。
+NSH 预览与 Flutter 应用可并存。应用标识为 `com.wallpap.piliauroranext.nshpreview`。当前预览提供普通视频和番剧点播、直播、评论、关注、内容库和旧下载离线播放，以及账号与设置备份。Windows 首发目标为 Windows 11 25H2 x64，Android 为 API 33 及以上 arm64-v8a。Android 预览使用本地测试签名。
 
 ## 构建
 
@@ -17,7 +17,7 @@ pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform android -Serial <adb-serial>
 
 ## 点播
 
-直接启动 Windows EXE 或 Android Release APK 进入推荐页。搜索框支持关键词、BV/av 号、视频长链接和 `b23.tv` 短链，长链接可用 `?p=` 指定分 P。Windows 还可传 `--open <视频链接或编号>`。详情页支持分 P、播放和暂停、拖动、全屏及错误重试。返回列表时释放播放器。
+直接启动 Windows EXE 或 Android Release APK 进入推荐页。搜索框支持关键词、BV/av 号、视频长链接和 `b23.tv` 短链，长链接可用 `?p=` 指定分 P。Android 注册视频、番剧和直播链接，Windows 可传 `--open <链接或编号>`。详情页支持分 P、播放和暂停、拖动、全屏及错误重试。返回列表时释放播放器。
 
 首页可切换推荐、热门和分区排行榜。热门可继续翻页，排行榜可切换全站与投稿分区。视频详情可展开相关推荐和投稿合集，合集内可按分组选择视频。
 
