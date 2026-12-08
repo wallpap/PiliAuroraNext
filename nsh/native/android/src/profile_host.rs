@@ -1,6 +1,6 @@
 use std::{
     ptr,
-    sync::{Arc, OnceLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 use jni::{
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 static PROFILE: OnceLock<Arc<Profile>> = OnceLock::new();
+pub(super) static DOWNLOADS: LazyLock<Arc<downloads::Library>> = LazyLock::new(Arc::default);
 
 struct Vault {
     vm: JavaVM,
@@ -180,19 +181,26 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_ProfileHost_in
             .iter()
             .filter_map(|item| {
                 downloads::entry(&item["record"], |_, required| {
-                    item["files"].as_array().is_some_and(|files| {
-                        required
-                            .iter()
-                            .all(|name| files.iter().any(|file| file.as_str() == Some(*name)))
-                    })
+                    let locate = |name: &str| {
+                        let path = item["files"][name].as_str()?;
+                        path.strip_prefix("content://")
+                            .filter(|rest| !rest.is_empty())
+                            .map(|_| path.to_owned())
+                    };
+                    let video = locate(required.get(1)?)?;
+                    let audio = match required.get(2) {
+                        Some(name) => Some(locate(name)?),
+                        None => None,
+                    };
+                    Some(downloads::Tracks { video, audio })
                 })
             })
             .collect();
-        Ok(json!({
-            "skipped": items.len() - entries.len(),
-            "entries": entries,
-            "truncated": data["truncated"],
-        }))
+        DOWNLOADS.replace(downloads::Index {
+            skipped: items.len() - entries.len(),
+            entries,
+            truncated: data["truncated"].as_bool().unwrap_or_default(),
+        })
     })();
     respond(&env, result)
 }

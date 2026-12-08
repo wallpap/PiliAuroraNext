@@ -7,13 +7,18 @@ use jni::{
     objects::{JClass, JString},
     sys::jstring,
 };
-use preview_contract::vod::{Catalog, USER_AGENT};
+use preview_contract::vod::{Catalog, MediaKind, USER_AGENT};
 use serde_json::{Value, json};
 
 static CATALOG: OnceLock<Catalog> = OnceLock::new();
 
 fn catalog() -> &'static Catalog {
-    CATALOG.get_or_init(|| Catalog::with_profile(profile_host::profile().ok().cloned()))
+    CATALOG.get_or_init(|| {
+        Catalog::with_profile(
+            profile_host::profile().ok().cloned(),
+            profile_host::DOWNLOADS.clone(),
+        )
+    })
 }
 
 // The JVM resolves this static method by name. This call neither reads nor owns
@@ -70,6 +75,8 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_MainActivity_t
         "cid": plan.cid,
         "video": plan.video,
         "audio": plan.audio,
+        "offline": plan.kind == MediaKind::Offline,
+        "live": plan.kind == MediaKind::Live,
         "referer": plan.referer(),
         "userAgent": USER_AGENT
     });

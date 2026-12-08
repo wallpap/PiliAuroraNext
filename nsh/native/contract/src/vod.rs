@@ -1,6 +1,7 @@
 mod discovery;
 mod library;
 mod live;
+mod offline;
 mod pgc;
 mod replies;
 mod social;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
 
+use crate::downloads;
 use crate::profile::{Credentials, Profile, Role, RoleAccount};
 
 pub const REFERER: &str = "https://www.bilibili.com/";
@@ -111,6 +113,10 @@ pub enum Query {
     LiveChat {
         room: String,
     },
+    OfflineIndex,
+    OfflineMedia {
+        id: String,
+    },
     Resume {
         bvid: String,
         cid: String,
@@ -187,6 +193,8 @@ struct Detail {
     is_season: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<live::Room>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offline: Option<String>,
     video: VideoCard,
     description: String,
     parts: Vec<Part>,
@@ -200,16 +208,22 @@ pub struct MediaPlan {
     pub cid: String,
     pub video: String,
     pub audio: Option<String>,
-    role: Role,
+    pub kind: MediaKind,
     role_revision: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    Vod,
+    Live,
+    Offline,
 }
 
 impl MediaPlan {
     pub fn referer(&self) -> &'static str {
-        if self.audio.is_some() {
-            REFERER
-        } else {
-            live::REFERER
+        match self.kind {
+            MediaKind::Live => live::REFERER,
+            MediaKind::Vod | MediaKind::Offline => REFERER,
         }
     }
 }
@@ -274,6 +288,7 @@ pub struct Catalog {
     next_ticket: AtomicU32,
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
     profile: Option<Arc<Profile>>,
+    downloads: Arc<downloads::Library>,
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
@@ -294,6 +309,7 @@ impl Default for Catalog {
             next_ticket: AtomicU32::new(1),
             plans: Mutex::new(VecDeque::new()),
             profile: None,
+            downloads: Arc::default(),
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
@@ -304,9 +320,10 @@ impl Default for Catalog {
 }
 
 impl Catalog {
-    pub fn with_profile(profile: Option<Arc<Profile>>) -> Self {
+    pub fn with_profile(profile: Option<Arc<Profile>>, downloads: Arc<downloads::Library>) -> Self {
         Self {
             profile,
+            downloads,
             ..Self::default()
         }
     }
@@ -354,6 +371,8 @@ impl Catalog {
             Query::LiveRooms { page } => return self.live_rooms(page),
             Query::LiveMedia { room } => serde_json::to_value(self.live_media(&room)?),
             Query::LiveChat { room } => return self.live_chat(&room),
+            Query::OfflineIndex => return self.downloads.snapshot(),
+            Query::OfflineMedia { id } => serde_json::to_value(self.offline_media(&id)?),
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
             Query::History { max, viewed } => return self.history(&max, &viewed),
             Query::Report {
@@ -394,7 +413,12 @@ impl Catalog {
         plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
         let index = plans.iter().position(|(_, plan)| plan.ticket == ticket)?;
         let (_, plan) = plans.remove(index)?;
-        self.check_role(plan.role, plan.role_revision).ok()?;
+        match plan.kind {
+            MediaKind::Vod => self.check_role(Role::Video, plan.role_revision).ok()?,
+            MediaKind::Live => self.check_role(Role::Heartbeat, plan.role_revision).ok()?,
+            MediaKind::Offline if self.downloads.revision() != plan.role_revision => return None,
+            MediaKind::Offline => {}
+        }
         Some(plan)
     }
 
@@ -456,6 +480,9 @@ impl Catalog {
     }
 
     fn detail(&self, input: &str) -> Result<Detail> {
+        if let Some(id) = input.strip_prefix("offline:") {
+            return self.offline_detail(id);
+        }
         let (id, requested) = match video_link(input)? {
             VideoLink::Video(id, part) => (id, part),
             VideoLink::Short(link, part) => {
@@ -518,6 +545,7 @@ impl Catalog {
             author_id: library::number_string(&data["owner"]["mid"]),
             is_season: false,
             live: None,
+            offline: None,
             video,
             description: data["desc"].as_str().unwrap_or_default().to_owned(),
             parts,
@@ -557,7 +585,7 @@ impl Catalog {
             cid,
             video,
             audio: Some(audio),
-            role: Role::Video,
+            kind: MediaKind::Vod,
             role_revision,
         })
     }

@@ -36,6 +36,7 @@ export function Player(props: {
   width: number;
   fixture?: boolean;
   live?: boolean;
+  offline?: boolean;
   plan?: LoadRequest;
   disabled?: boolean;
   fullScreen?: boolean;
@@ -75,7 +76,7 @@ export function Player(props: {
         (!props.fixture && data.generation !== props.plan?.ticket)) return;
     const becameReady = data.ready && (!player().ready || data.generation !== player().generation);
     player.set(data);
-    if (becameReady && !props.live && danmaku()) setDanmaku(true);
+    if (becameReady && !props.live && !props.offline && danmaku()) setDanmaku(true);
     props.onState?.(data);
   }));
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
@@ -126,7 +127,7 @@ export function Player(props: {
             fontVariant: ["tabular-nums"],
           }}>{`${timestamp(player().positionMs)} / ${timestamp(player().durationMs)}`}</Text>
         )}
-        {!props.fixture && !props.live && (
+        {!props.fixture && !props.live && !props.offline && (
           <View
             role="button"
             accessibilityLabel={danmaku() ? "关闭弹幕" : "开启弹幕"}

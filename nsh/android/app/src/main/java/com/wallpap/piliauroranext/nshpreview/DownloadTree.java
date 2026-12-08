@@ -47,14 +47,18 @@ final class DownloadTree {
                 }
                 String folder = record.optString("type_tag");
                 Node media = files.get(folder);
-                var present = new JSONArray();
+                var present = new JSONObject();
                 if (record.optBoolean("is_completed") && media != null && media.directory()) {
                     var tracks = children(media.id());
-                    if (firstRecord(tracks, "index.json") != null) present.put("index.json");
-                    for (String name : new String[]{"0.mp4", "video.m4s", "audio.m4s"}) {
-                        Node track = tracks.get(name);
-                        if (track != null && !track.directory() && track.size() != 0) {
-                            present.put(name);
+                    JSONObject index = firstRecord(tracks, "index.json");
+                    if (index != null) {
+                        JSONArray segments = index.optJSONArray("segment_list");
+                        for (String name : new String[]{"0.mp4", "video.m4s", "audio.m4s"}) {
+                            if (name.equals("0.mp4") && segments != null && segments.length() > 1) continue;
+                            Node track = tracks.get(name);
+                            if (track != null && !track.directory() && track.size() != 0) {
+                                present.put(name, DocumentsContract.buildDocumentUriUsingTree(tree, track.id()).toString());
+                            }
                         }
                     }
                 }

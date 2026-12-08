@@ -146,6 +146,7 @@ fn dpapi(bytes: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
 
 pub fn install(
     options: &nsh_platform_windows::AppOptions,
+    downloads: Arc<downloads::Library>,
 ) -> std::result::Result<Arc<Profile>, String> {
     let profile = ProfileFile::open().map(|file| Arc::new(Profile::new(file)));
     let state = profile.clone();
@@ -186,10 +187,11 @@ pub fn install(
         }
         let owner = current_owner();
         let worker_busy = busy.clone();
+        let downloads = downloads.clone();
         if thread::Builder::new()
             .name("legacy-downloads".into())
             .spawn(move || {
-                let result = inspect_downloads(owner);
+                let result = inspect_downloads(owner, &downloads);
                 worker_busy.store(false, Ordering::Release);
                 call.reply(result);
             })
@@ -333,7 +335,7 @@ unsafe fn show_dialog(dialog: &IFileDialog, owner: HWND) -> windows::core::Resul
     }
 }
 
-fn inspect_downloads(owner: isize) -> Result<Value> {
+fn inspect_downloads(owner: isize, library: &downloads::Library) -> Result<Value> {
     let path = with_file_dialog(|| {
         // SAFETY: the file picker runs in this thread's STA.
         unsafe {
@@ -381,21 +383,7 @@ fn inspect_downloads(owner: isize) -> Result<Value> {
                 .find_map(|name| {
                     let record = read_download_record(&directory.join(name))?;
                     downloads::entry(&record, |folder, required| {
-                        let folder = directory.join(folder);
-                        local_download_metadata(&folder).is_some_and(|info| info.is_dir())
-                            && required.iter().all(|file| {
-                                let path = folder.join(file);
-                                if *file == "index.json" {
-                                    return ["index.json", "index.json.bak", "index.json.tmp"]
-                                        .iter()
-                                        .any(|name| {
-                                            read_download_record(&folder.join(name))
-                                                .is_some_and(|data| data.is_object())
-                                        });
-                                }
-                                local_download_metadata(&path)
-                                    .is_some_and(|info| info.is_file() && info.len() > 0)
-                            })
+                        locate_download_tracks(&directory.join(folder), required)
                     })
                 });
             if let Some(record) = record {
@@ -405,7 +393,41 @@ fn inspect_downloads(owner: isize) -> Result<Value> {
             }
         }
     }
-    Ok(json!({ "entries": entries, "skipped": skipped, "truncated": truncated }))
+    library.replace(downloads::Index {
+        entries,
+        skipped,
+        truncated,
+    })
+}
+
+fn locate_download_tracks(folder: &Path, required: &[&str]) -> Option<downloads::Tracks> {
+    if !local_download_metadata(folder).is_some_and(|info| info.is_dir()) {
+        return None;
+    }
+    let index = ["index.json", "index.json.bak", "index.json.tmp"]
+        .iter()
+        .find_map(|name| read_download_record(&folder.join(name)).filter(Value::is_object))?;
+    let video_name = *required.get(1)?;
+    if video_name == "0.mp4"
+        && index["segment_list"]
+            .as_array()
+            .is_some_and(|list| list.len() > 1)
+    {
+        return None;
+    }
+    let locate = |name: &str| {
+        let path = folder.join(name);
+        local_download_metadata(&path).filter(|info| info.is_file() && info.len() > 0)?;
+        path.into_os_string().into_string().ok()
+    };
+    let audio = match required.get(2) {
+        Some(name) => Some(locate(name)?),
+        None => None,
+    };
+    Some(downloads::Tracks {
+        video: locate(video_name)?,
+        audio,
+    })
 }
 
 fn read_download_record(path: &Path) -> Option<Value> {

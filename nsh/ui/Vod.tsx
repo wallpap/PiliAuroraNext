@@ -39,6 +39,7 @@ type Detail = {
   aid: string | null; authorId: string | null; video: Video; description: string;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
   live?: { id: string; status: number | null };
+  offline?: string;
 };
 type Ticket = { ticket: number };
 type Resume = { cid: string | null; positionMs: number };
@@ -50,6 +51,7 @@ type Query =
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
   | { action: "liveMedia"; room: string }
+  | { action: "offlineMedia"; id: string }
   | { action: "episodeMedia"; id: string; cid: string }
   | { action: "media"; bvid: string; cid: string };
 
@@ -201,11 +203,12 @@ export function Vod() {
     playbackStatus.set("正在获取播放地址…");
     try {
       const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id }
-        : episodeId ? { action: "episodeMedia", id: episodeId, cid }
-          : { action: "media", bvid: video.video.bvid, cid });
+        : video.offline ? { action: "offlineMedia", id: video.offline }
+          : episodeId ? { action: "episodeMedia", id: episodeId, cid }
+            : { action: "media", bvid: video.video.bvid, cid });
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
-      if (!video.live && !episodeId && historyRevision !== undefined) {
+      if (!video.live && !video.offline && !episodeId && historyRevision !== undefined) {
         watched = {
           bvid: video.video.bvid, cid, revision: historyRevision, started: false,
           playing: false, seconds: 0, sent: null, sentAt: 0,
@@ -226,7 +229,7 @@ export function Vod() {
     watched = undefined;
     profileOpen.set(false);
     if (!keepLibrary) {
-      library.set(null);
+      library.set(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
     }
     creatorOpen.set(false);
@@ -369,6 +372,18 @@ export function Vod() {
     input.set("");
     void loadList("", true);
   };
+  const pageTitle = () => {
+    if (profileOpen()) return "账号与备份";
+    if (route()) {
+      if (detail()?.live) return "直播间";
+      if (detail()?.isSeason) return "剧集详情";
+      if (detail()?.offline) return "离线播放";
+      return "视频详情";
+    }
+    if (creator()) return "作者空间";
+    const page = library();
+    return page ? libraryTitles[page] : "PiliAurora";
+  };
 
   return (
     <View
@@ -390,8 +405,7 @@ export function Vod() {
       }}>
         {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
-          {profileOpen() ? "账号与备份" : route() ? detail()?.live ? "直播间" : detail()?.isSeason ? "剧集详情" : "视频详情" : creator() ? "作者空间"
-            : library() ? libraryTitles[library()!] : "PiliAurora"}
+          {pageTitle()}
         </Text>
         {!route() && !profileOpen() && !library() && (
           <View style={{ flex: 1, alignItems: "flex-end" }}>
@@ -403,7 +417,7 @@ export function Vod() {
         )}
       </View>
       {profileOpen() ? <Profile onChange={updateProfile} />
-        : !route() && library() === "downloads" ? <LegacyDownloads />
+        : !route() && library() === "downloads" ? <LegacyDownloads open={openFromLibrary} />
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
@@ -499,6 +513,7 @@ export function Vod() {
                 : playerWidth()}
               plan={plan()}
               live={!!detail()?.live}
+              offline={!!detail()?.offline}
               disabled={resolvingMedia()}
               fullScreen={fullScreen()}
               toggleFullscreen={() => setFullScreen(!fullScreen())}
@@ -573,7 +588,9 @@ export function Vod() {
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
               <View style={{ alignItems: "flex-start", gap: 8 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {!detail()?.isSeason && !detail()?.live && <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />}
+                  {!detail()?.isSeason && !detail()?.live && !detail()?.offline && (
+                    <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
+                  )}
                   {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
                   {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
                     commentsLoaded.set(true);

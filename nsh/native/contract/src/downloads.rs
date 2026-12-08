@@ -1,18 +1,74 @@
+use std::{collections::HashSet, sync::Mutex};
+
+use crate::profile::Result;
 use serde::Serialize;
 use serde_json::Value;
 
 pub const RECORD_LIMIT: usize = 256 * 1024;
 pub const DIRECTORY_LIMIT: usize = 4000;
 
-#[derive(Serialize)]
+#[derive(Clone)]
+pub struct Tracks {
+    pub video: String,
+    pub audio: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    id: String,
-    title: String,
-    part: Option<String>,
+    pub id: String,
+    pub title: String,
+    pub part: Option<String>,
     completed: bool,
     duration_ms: u64,
     updated_at: u64,
+    #[serde(skip)]
+    pub tracks: Option<Tracks>,
+}
+
+#[derive(Serialize)]
+pub struct Index {
+    pub entries: Vec<Entry>,
+    pub skipped: usize,
+    pub truncated: bool,
+}
+
+#[derive(Default)]
+pub struct Library {
+    current: Mutex<(u32, Option<Index>)>,
+}
+
+impl Library {
+    pub fn replace(&self, mut index: Index) -> Result<Value> {
+        index
+            .entries
+            .sort_by_key(|entry| (std::cmp::Reverse(entry.updated_at), !entry.completed));
+        let mut seen = HashSet::new();
+        index.entries.retain(|entry| seen.insert(entry.id.clone()));
+        let snapshot = serde_json::to_value(&index).map_err(|_| "无法读取下载索引")?;
+        let mut current = self.current.lock().map_err(|_| "无法保存下载索引")?;
+        *current = (current.0.wrapping_add(1), Some(index));
+        Ok(snapshot)
+    }
+
+    pub fn snapshot(&self) -> Result<Value> {
+        let current = self.current.lock().map_err(|_| "无法读取下载索引")?;
+        serde_json::to_value(&current.1).map_err(|_| "无法读取下载索引".into())
+    }
+
+    pub fn entry(&self, id: &str) -> Result<(u32, Entry)> {
+        let current = self.current.lock().map_err(|_| "无法读取下载索引")?;
+        let entry = current
+            .1
+            .as_ref()
+            .and_then(|index| index.entries.iter().find(|entry| entry.id == id))
+            .ok_or("请重新选择旧版下载目录并打开该条目")?;
+        Ok((current.0, entry.clone()))
+    }
+
+    pub fn revision(&self) -> Option<u32> {
+        self.current.lock().ok().map(|current| current.0)
+    }
 }
 
 pub fn track_folder(record: &Value) -> Option<&str> {
@@ -25,7 +81,10 @@ pub fn track_folder(record: &Value) -> Option<&str> {
     })
 }
 
-pub fn entry(record: &Value, tracks: impl FnOnce(&str, &[&str]) -> bool) -> Option<Entry> {
+pub fn entry(
+    record: &Value,
+    locate: impl FnOnce(&str, &[&str]) -> Option<Tracks>,
+) -> Option<Entry> {
     let title = record["title"].as_str()?.trim();
     if title.is_empty() || title.len() > 1024 {
         return None;
@@ -49,16 +108,20 @@ pub fn entry(record: &Value, tracks: impl FnOnce(&str, &[&str]) -> bool) -> Opti
         (Some(2), Some(false)) => &["index.json", "video.m4s"],
         _ => return None,
     };
-    let completed =
-        completed && track_folder(record).is_some_and(|folder| tracks(folder, required));
+    let tracks = if completed {
+        track_folder(record).and_then(|folder| locate(folder, required))
+    } else {
+        None
+    };
     Some(Entry {
         id,
         title: title.to_owned(),
         part: part
             .filter(|part| !part.is_empty() && part.len() <= 1024)
             .map(str::to_owned),
-        completed,
+        completed: tracks.is_some(),
         duration_ms: record["total_time_milli"].as_u64().unwrap_or_default(),
         updated_at: record["time_update_stamp"].as_u64().unwrap_or_default(),
+        tracks,
     })
 }

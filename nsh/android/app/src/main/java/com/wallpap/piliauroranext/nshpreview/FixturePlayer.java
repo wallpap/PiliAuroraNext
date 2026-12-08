@@ -91,6 +91,8 @@ final class FixturePlayer implements NshComponent {
     private String vodBvid;
     private String vodCid;
     private boolean live;
+    private boolean offline;
+    private boolean requiresAudio;
     private int generation;
     private String mediaId;
     private long startedMs;
@@ -183,7 +185,7 @@ final class FixturePlayer implements NshComponent {
                 }
                 boolean video = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO);
                 boolean audio = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
-                bothTracks = video && audio;
+                bothTracks = video && (audio || !requiresAudio);
                 Log.i(TAG, "fixture-tracks video=" + video + " audio=" + audio
                         + " generation=" + generation + " source=" + sourceId());
                 confirmReady();
@@ -237,6 +239,7 @@ final class FixturePlayer implements NshComponent {
         startPlaying = autoplay;
         error = null;
         rendered = false;
+        requiresAudio = audio != null || live;
         bothTracks = false;
         ready = false;
         comments = null;
@@ -255,7 +258,8 @@ final class FixturePlayer implements NshComponent {
         mainHandler.postDelayed(loadTimeout, LOAD_TIMEOUT_MS);
         var videoSource = mediaFactory.createMediaSource(videoItem);
         if (audio == null) {
-            player.setMediaSource(videoSource);
+            if (live) player.setMediaSource(videoSource);
+            else player.setMediaSource(videoSource, positionMs);
         } else {
             player.setMediaSource(new MergingMediaSource(true, true, videoSource,
                     mediaFactory.createMediaSource(MediaItem.fromUri(audio))), positionMs);
@@ -280,15 +284,18 @@ final class FixturePlayer implements NshComponent {
             JSONObject media = new JSONObject(plan);
             vodBvid = media.getString("bvid");
             vodCid = media.getString("cid");
-            live = media.isNull("audio");
+            live = media.getBoolean("live");
+            offline = media.getBoolean("offline");
             long position = request.get("positionMs") instanceof Number value
                     ? Math.max(0, value.longValue()) : 0;
-            var data = new DefaultHttpDataSource.Factory()
-                    .setUserAgent(media.getString("userAgent"))
-                    .setDefaultRequestProperties(Map.of("Referer", media.getString("referer")));
+            androidx.media3.datasource.DataSource.Factory data = offline
+                    ? new DefaultDataSource.Factory(context)
+                    : new DefaultHttpDataSource.Factory()
+                            .setUserAgent(media.getString("userAgent"))
+                            .setDefaultRequestProperties(Map.of("Referer", media.getString("referer")));
             float speed = request.get("speed") instanceof Number value ? value.floatValue() : 1f;
             player.setPlaybackSpeed(speed >= 0.25f && speed <= 4f ? speed : 1f);
-            load(Uri.parse(media.getString("video")), live ? null : Uri.parse(media.getString("audio")),
+            load(Uri.parse(media.getString("video")), media.isNull("audio") ? null : Uri.parse(media.getString("audio")),
                     data, position, Boolean.TRUE.equals(request.get("autoplay")));
         } catch (JSONException failure) {
             fail("无法读取播放地址，请重试");
@@ -359,7 +366,7 @@ final class FixturePlayer implements NshComponent {
     }
 
     private void updateDanmaku() {
-        if (released || !ready || live || !danmakuEnabled || vodCid == null) {
+        if (released || !ready || live || offline || !danmakuEnabled || vodCid == null) {
             comment.setVisibility(View.GONE);
             return;
         }

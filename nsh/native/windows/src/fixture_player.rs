@@ -33,7 +33,7 @@ use nsh_platform_windows::{
         core::{Interface, Result as WinResult},
     },
 };
-use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaPlan, USER_AGENT};
+use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaKind, MediaPlan, USER_AGENT};
 use serde_json::{Value, json};
 
 use crate::mpv::{
@@ -205,7 +205,7 @@ impl NativeComponent for FixtureSurface {
         let loading = match catalog.take_plan(ticket) {
             Some(media) => {
                 let mut load = Load::new(
-                    Source::Online(media),
+                    Source::Media(media),
                     u64::from(ticket),
                     request["positionMs"].as_u64().unwrap_or_default() as f64 / 1000.0,
                     request["autoplay"].as_bool().unwrap_or_default(),
@@ -484,10 +484,10 @@ impl DanmakuOverlay {
     }
 
     fn update(&mut self, mpv: &Mpv, load: &Load, catalog: &Arc<Catalog>, position_ms: u64) {
-        let Source::Online(media) = &load.source else {
+        let Source::Media(media) = &load.source else {
             return;
         };
-        if media.audio.is_none() {
+        if media.kind != MediaKind::Vod {
             return;
         }
         if self.generation != load.generation {
@@ -593,7 +593,7 @@ unsafe extern "C" fn wake_frame(context: *mut c_void) {
 
 enum Source {
     Fixture(PathBuf, bool),
-    Online(MediaPlan),
+    Media(MediaPlan),
 }
 
 impl Source {
@@ -601,19 +601,23 @@ impl Source {
         match self {
             Self::Fixture(_, false) => "primary".into(),
             Self::Fixture(_, true) => "alternate".into(),
-            Self::Online(media) => format!("{}:{}", media.bvid, media.cid),
+            Self::Media(media) => format!("{}:{}", media.bvid, media.cid),
         }
     }
 
     fn other(&self) -> Self {
         match self {
             Self::Fixture(input, alternate) => Self::Fixture(input.clone(), !alternate),
-            Self::Online(_) => unreachable!("only fixtures have an alternate"),
+            Self::Media(_) => unreachable!("only fixtures have an alternate"),
         }
     }
 
     fn live(&self) -> bool {
-        matches!(self, Self::Online(media) if media.audio.is_none())
+        matches!(self, Self::Media(media) if media.kind == MediaKind::Live)
+    }
+
+    fn local(&self) -> bool {
+        !matches!(self, Self::Media(media) if media.kind != MediaKind::Offline)
     }
 
     fn tracks(&self) -> Result<(String, Option<String>), String> {
@@ -639,7 +643,7 @@ impl Source {
                     ),
                 ))
             }
-            Self::Online(media) => Ok((media.video.clone(), media.audio.clone())),
+            Self::Media(media) => Ok((media.video.clone(), media.audio.clone())),
         }
     }
 }
@@ -687,13 +691,15 @@ impl Load {
         if let Some(audio) = audio {
             options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
         }
-        if let Source::Online(media) = &self.source {
-            options.push_str(&format!(
-                ",network-timeout=10,speed={},referrer={},user-agent=%{}%{USER_AGENT}",
-                self.speed,
-                media.referer(),
-                USER_AGENT.len()
-            ));
+        if let Source::Media(media) = &self.source {
+            options.push_str(&format!(",speed={}", self.speed));
+            if media.kind != MediaKind::Offline {
+                options.push_str(&format!(
+                    ",network-timeout=10,referrer={},user-agent=%{}%{USER_AGENT}",
+                    media.referer(),
+                    USER_AGENT.len()
+                ));
+            }
             if !self.source.live() {
                 options.push_str(&format!(",start={}", self.position));
             }
@@ -703,7 +709,7 @@ impl Load {
             self.generation,
             self.source.name()
         );
-        let message = if matches!(self.source, Source::Online(_)) {
+        let message = if matches!(self.source, Source::Media(_)) {
             "正在缓冲…"
         } else {
             "正在打开本地双轨样片…"
@@ -718,13 +724,19 @@ impl Load {
     fn check_tracks(&self, mpv: &Mpv) -> Result<(), String> {
         let (video, audio) = self.source.tracks()?;
         let matches = |property, expected: &str| {
-            mpv.string(property).is_some_and(|path| match self.source {
-                Source::Fixture(..) => Path::new(&path) == Path::new(expected),
-                Source::Online(_) => path == expected,
+            mpv.string(property).is_some_and(|path| {
+                if self.source.local() {
+                    Path::new(&path) == Path::new(expected)
+                } else {
+                    path == expected
+                }
             })
         };
         let audio_matches = audio.as_deref().map_or_else(
-            || mpv.string(c"current-tracks/audio/type").as_deref() == Some("audio"),
+            || {
+                !self.source.live()
+                    || mpv.string(c"current-tracks/audio/type").as_deref() == Some("audio")
+            },
             |audio| matches(c"current-tracks/audio/external-filename", audio),
         );
         if !matches(c"path", &video) || !audio_matches {
@@ -942,7 +954,7 @@ fn playback(
             eprintln!("fixture-playing=true");
         }
         if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_progress) {
-            let online = matches!(load.source, Source::Online(_));
+            let catalog_media = matches!(load.source, Source::Media(_));
             let duration = mpv.number(c"duration");
             let position = mpv.number(c"time-pos");
             if let Some(catalog) = catalog {
@@ -954,7 +966,11 @@ fn playback(
                 playing,
                 duration,
                 position,
-                if online { "" } else { "双轨样片已出画" },
+                if catalog_media {
+                    ""
+                } else {
+                    "双轨样片已出画"
+                },
                 false,
             );
             state["ended"] = Value::Bool(ended);

@@ -118,8 +118,9 @@ fn main() -> std::process::ExitCode {
         if let Some(start_video) = start_video {
             parameters.insert("startVideo".to_owned(), Value::String(start_video));
         }
-        let profile = profile_host::install(&options).ok();
-        let catalog = Arc::new(Catalog::with_profile(profile));
+        let downloads = Arc::new(preview_contract::downloads::Library::default());
+        let profile = profile_host::install(&options, downloads.clone()).ok();
+        let catalog = Arc::new(Catalog::with_profile(profile, downloads));
         let query_catalog = catalog.clone();
         let active = Arc::new(AtomicUsize::new(0));
         options.host.handle("vod.query", move |mut call| {

@@ -71,6 +71,7 @@ impl Catalog {
                 id: id.clone(),
                 status: room["live_status"].as_u64(),
             }),
+            offline: None,
             video: VideoCard {
                 bvid: format!("live{id}"),
                 title: title.to_owned(),
@@ -124,7 +125,7 @@ impl Catalog {
             cid: id.to_owned(),
             video,
             audio: None,
-            role: Role::Heartbeat,
+            kind: MediaKind::Live,
             role_revision: revision,
         })
     }
