@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::*;
 
-fn number_string(value: &Value) -> Option<String> {
+pub(super) fn number_string(value: &Value) -> Option<String> {
     value
         .as_u64()
         .filter(|value| *value > 0)
@@ -325,7 +325,7 @@ impl Catalog {
         }
     }
 
-    fn main_account(&self) -> Result<(u32, Arc<Credentials>)> {
+    pub(super) fn main_account(&self) -> Result<(u32, Arc<Credentials>)> {
         let session = self.role_account(Role::Main).ok_or("请先设置主账号")?;
         Ok((
             session.revision,
@@ -348,6 +348,15 @@ impl Catalog {
         parameters: &[(&str, &str)],
         account: &Credentials,
     ) -> std::result::Result<(), MutationError> {
+        self.post_data_for(path, parameters, account).map(|_| ())
+    }
+
+    pub(super) fn post_data_for(
+        &self,
+        path: &str,
+        parameters: &[(&str, &str)],
+        account: &Credentials,
+    ) -> std::result::Result<Value, MutationError> {
         // Encode the form and bind CSRF and Cookie to the same captured account.
         let mut response = self
             .agent
@@ -363,9 +372,9 @@ impl Catalog {
             .limit(RESPONSE_LIMIT)
             .read_to_vec()
             .map_err(|_| MutationError::Unknown)?;
-        let data: Value = serde_json::from_slice(&bytes).map_err(|_| MutationError::Unknown)?;
-        match data["code"].as_i64() {
-            Some(0) => Ok(()),
+        let mut response: Value = serde_json::from_slice(&bytes).map_err(|_| MutationError::Unknown)?;
+        match response["code"].as_i64() {
+            Some(0) => Ok(response["data"].take()),
             Some(code) => Err(MutationError::Rejected(format!(
                 "账号服务拒绝了操作（{code}）"
             ))),
@@ -374,7 +383,7 @@ impl Catalog {
     }
 }
 
-enum MutationError {
+pub(super) enum MutationError {
     Rejected(String),
     Unknown,
 }

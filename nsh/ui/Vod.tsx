@@ -1,6 +1,7 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { LegacyDownloads } from "./LegacyDownloads";
@@ -68,6 +69,8 @@ export function Vod() {
   const library = signal<LibraryPage | null>(null);
   const favoriteOpen = signal(false);
   const relatedOpen = signal(false);
+  const commentsOpen = signal(false);
+  const commentsLoaded = signal(false);
   const accountStatus = signal<AccountStatus | null>(null);
   let initialPartIndex = 0;
   let nextPage = 1;
@@ -203,6 +206,8 @@ export function Vod() {
     if (!keepLibrary) library.set(null);
     favoriteOpen.set(false);
     relatedOpen.set(false);
+    commentsOpen.set(false);
+    commentsLoaded.set(false);
     setFullScreen(false);
     const revision = ++routeRevision;
     ++playRevision;
@@ -264,6 +269,8 @@ export function Vod() {
     watched = undefined;
     favoriteOpen.set(false);
     relatedOpen.set(false);
+    commentsOpen.set(false);
+    commentsLoaded.set(false);
     ++routeRevision;
     ++playRevision;
     plan.set(undefined);
@@ -463,8 +470,7 @@ export function Vod() {
               const video = detail();
               if (video) void play(video, selectedPart(), attemptedPosition, attemptedAutoplay);
             }} />}
-            {!fullScreen() && (
-              <>
+            <View style={{ display: fullScreen() ? "none" : "flex", gap: 12 }}>
               <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
               <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>
               {detail()?.aid && accountStatus()?.roles[0] && (
@@ -509,11 +515,20 @@ export function Vod() {
               )}
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
               <View style={{ alignItems: "flex-start", gap: 8 }}>
-                <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
+                  {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
+                    commentsLoaded.set(true);
+                    commentsOpen.set(!commentsOpen());
+                  }} />}
+                </View>
+                {commentsLoaded() && detail()?.aid && (
+                  <Comments aid={detail()!.aid!} visible={commentsOpen()}
+                    revision={accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined} />
+                )}
                 {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
               </View>
-              </>
-            )}
+            </View>
           </Scroll>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>

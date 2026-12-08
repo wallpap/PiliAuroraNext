@@ -1,5 +1,6 @@
 mod discovery;
 mod library;
+mod replies;
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -52,6 +53,20 @@ pub enum Query {
     },
     Related {
         bvid: String,
+    },
+    Comments {
+        aid: String,
+        page: u32,
+        offset: String,
+        hot: bool,
+        root: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SendComment {
+        aid: String,
+        root: Option<String>,
+        message: String,
+        role_revision: u32,
     },
     Detail {
         input: String,
@@ -207,6 +222,7 @@ pub struct Catalog {
     profile: Option<Arc<Profile>>,
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
+    comment_write: Mutex<()>,
     history_write: Mutex<()>,
 }
 
@@ -225,6 +241,7 @@ impl Default for Catalog {
             profile: None,
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
+            comment_write: Mutex::new(()),
             history_write: Mutex::new(()),
         }
     }
@@ -245,6 +262,23 @@ impl Catalog {
             Query::Popular { page } => serde_json::to_value(self.popular(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
+            Query::Comments {
+                aid,
+                page,
+                offset,
+                hot,
+                root,
+            } => {
+                return self.comments(&aid, page, &offset, hot, root.as_deref());
+            }
+            Query::SendComment {
+                aid,
+                root,
+                message,
+                role_revision,
+            } => {
+                return self.send_comment(&aid, root.as_deref(), &message, role_revision);
+            }
             Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
             Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
@@ -570,10 +604,9 @@ impl Catalog {
         parameters: &[(&str, &str)],
         account: Option<&Credentials>,
     ) -> Result<Value> {
-        let query: String =
-            url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs(parameters.iter().copied())
-                .finish();
+        let query: String = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(parameters.iter().copied())
+            .finish();
         Self::decode_data(self.get_bytes_for(&format!("{path}?{query}"), account)?)
     }
 
