@@ -55,6 +55,7 @@ impl Catalog {
             aid: None,
             author_id: None,
             is_season: false,
+            season: None,
             live: None,
             offline: Some(entry.id.clone()),
             collection: None,

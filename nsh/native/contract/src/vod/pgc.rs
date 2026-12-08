@@ -1,6 +1,25 @@
 use serde_json::json;
 
-use super::{library::number_string, *};
+use super::{
+    library::{MutationError, number_string},
+    *,
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Season {
+    id: String,
+    kind: u64,
+    last_episode: Option<String>,
+    role_revision: Option<u32>,
+}
+
+#[derive(Deserialize)]
+pub struct EpisodeHistory {
+    pub(super) id: String,
+    pub(super) episode: String,
+    pub(super) kind: u64,
+}
 
 impl Catalog {
     pub(super) fn seasons(&self, cinema: bool, page: u32) -> Result<Value> {
@@ -39,25 +58,103 @@ impl Catalog {
             Some(Value::Null) => &[][..],
             _ => return Err("番剧目录响应缺少条目".into()),
         };
-        let items: Vec<_> = list
-            .iter()
-            .filter_map(|item| {
-                let id = number_string(&item["season_id"])?;
-                let title = item["title"].as_str()?;
-                let cover = item["cover"]
-                    .as_str()
-                    .and_then(|path| thumbnail(path, "224w_300h_1c"));
-                Some(json!({
-                    "id": id, "title": title, "cover": cover,
-                    "status": item["index_show"].as_str().unwrap_or_default(),
-                    "badge": item["badge"].as_str().unwrap_or_default(),
-                }))
-            })
-            .collect();
+        let items: Vec<_> = list.iter().filter_map(season_card).collect();
         let has_more = data["has_next"]
             .as_u64()
             .map_or(list.len() >= PAGE_SIZE, |value| value != 0);
         Ok(json!({ "items": items, "hasMore": !list.is_empty() && has_more }))
+    }
+
+    pub(super) fn followed_seasons(&self, cinema: bool, page: u32) -> Result<Value> {
+        let page = valid_page(page)?;
+        let (revision, account) = self.main_account()?;
+        let result = self.get_data_for(
+            "/x/space/bangumi/follow/list",
+            &[
+                ("vmid", account.uid()),
+                ("type", if cinema { "2" } else { "1" }),
+                ("pn", &page.to_string()),
+                ("ps", "20"),
+            ],
+            Some(&account),
+        );
+        self.check_role(Role::Main, Some(revision))?;
+        let data = result?;
+        let list = match data.get("list") {
+            Some(Value::Array(list)) => list.as_slice(),
+            Some(Value::Null) => &[],
+            _ => return Err("追番列表响应缺少条目".into()),
+        };
+        let items: Vec<_> = list.iter().filter_map(season_card).collect();
+        let has_more = !list.is_empty()
+            && data["total"]
+                .as_u64()
+                .map_or(list.len() == PAGE_SIZE, |total| {
+                    u64::from(page) * (PAGE_SIZE as u64) < total
+                });
+        Ok(json!({ "items": items, "hasMore": has_more }))
+    }
+
+    pub(super) fn season_follow(&self, id: &str) -> Result<Value> {
+        let (revision, account) = self.main_account()?;
+        let result = self.read_season_follow(id, &account);
+        self.check_role(Role::Main, Some(revision))?;
+        Ok(json!(result?))
+    }
+
+    fn read_season_follow(&self, id: &str, account: &Credentials) -> Result<bool> {
+        if !positive_id(id) {
+            return Err("剧集标识无效".into());
+        }
+        let response = self.get_bytes_for(
+            &format!("/pgc/view/web/season/user/status?season_id={id}"),
+            Some(account),
+        )?;
+        match decode_pgc(response)?["follow"].as_u64() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => Err("追番响应缺少关注状态".into()),
+        }
+    }
+
+    pub(super) fn set_season_follow(
+        &self,
+        id: &str,
+        selected: bool,
+        revision: u32,
+    ) -> Result<Value> {
+        if !positive_id(id) {
+            return Err("剧集标识无效".into());
+        }
+        let _write = self
+            .season_follow_write
+            .try_lock()
+            .map_err(|_| "正在更新追番状态")?;
+        let (owner, account) = self.main_account()?;
+        if owner != revision {
+            return Err("主账号已变更，请刷新追番状态".into());
+        }
+        let csrf = account.csrf().ok_or("主账号缺少凭据")?;
+        let path = if selected {
+            "/pgc/web/follow/add"
+        } else {
+            "/pgc/web/follow/del"
+        };
+        let result = self.post_for(path, &[("season_id", id), ("csrf", csrf)], &account);
+        self.check_role(Role::Main, Some(revision))?;
+        match result {
+            Ok(()) => Ok(json!(selected)),
+            Err(MutationError::Rejected(error)) => Err(error),
+            Err(MutationError::Unknown) => {
+                let state = self.read_season_follow(id, &account);
+                self.check_role(Role::Main, Some(revision))?;
+                if state.ok() == Some(selected) {
+                    Ok(json!(selected))
+                } else {
+                    Err("追番结果待确认，请刷新追番状态".into())
+                }
+            }
+        }
     }
 
     pub(super) fn season_detail(&self, id: &str) -> Result<Detail> {
@@ -128,6 +225,14 @@ impl Catalog {
             aid: None,
             author_id: None,
             is_season: true,
+            season: number_string(&data["season_id"])
+                .or_else(|| requested.is_none().then(|| value.to_owned()))
+                .map(|id| Season {
+                    id,
+                    kind: data["type"].as_u64().unwrap_or(1),
+                    last_episode: number_string(&data["user_status"]["progress"]["last_ep_id"]),
+                    role_revision: role_revision(&session),
+                }),
             live: None,
             offline: None,
             collection: None,
@@ -150,32 +255,74 @@ impl Catalog {
         cid: String,
         quality: Option<u64>,
     ) -> Result<MediaTicket> {
-        if !positive_id(id) || !positive_id(&cid) {
+        let session = self.role_account(Role::Video);
+        let data = self.episode_play_url(id, &cid, Role::Video, &session)?;
+        let video_info = &data["video_info"];
+        if video_info.is_null() {
+            return Err("此剧集没有当前账号与地区可用的播放源".into());
+        }
+        self.dash_ticket(
+            format!("ep{id}"),
+            cid,
+            video_info,
+            role_revision(&session),
+            quality,
+        )
+    }
+
+    pub(super) fn episode_resume(&self, id: &str, cid: &str) -> Result<Value> {
+        let session = self.role_account(Role::Main);
+        if credentials(&session).is_none() {
+            return Ok(Value::Null);
+        }
+        let data = self.episode_play_url(id, cid, Role::Main, &session)?;
+        let time = data["play_view_business_info"]["user_status"]["watch_progress"]["current_watch_progress"]
+            .as_u64().filter(|time| *time <= 604_800_000).unwrap_or_default();
+        Ok(json!(time))
+    }
+
+    fn episode_play_url(
+        &self,
+        id: &str,
+        cid: &str,
+        role: Role,
+        session: &Option<RoleAccount>,
+    ) -> Result<Value> {
+        if !positive_id(id) || !positive_id(cid) {
             return Err("剧集标识无效".into());
         }
-        let session = self.role_account(Role::Video);
-        let revision = role_revision(&session);
+        let revision = role_revision(session);
         let path = self.signed_path(
             "/pgc/player/web/v2/playurl",
             [
                 ("ep_id", id),
-                ("cid", &cid),
+                ("cid", cid),
                 ("qn", "120"),
                 ("fnval", "16"),
                 ("fnver", "0"),
                 ("fourk", "0"),
             ],
         )?;
-        self.check_role(Role::Video, revision)?;
-        let bytes = self.get_bytes_for(&path, credentials(&session));
-        self.check_role(Role::Video, revision)?;
-        let data = decode_pgc(bytes?)?;
-        let video_info = &data["video_info"];
-        if video_info.is_null() {
-            return Err("此剧集没有当前账号与地区可用的播放源".into());
-        }
-        self.dash_ticket(format!("ep{id}"), cid, video_info, revision, quality)
+        self.check_role(role, revision)?;
+        let bytes = self.get_bytes_for(&path, credentials(session));
+        self.check_role(role, revision)?;
+        decode_pgc(bytes?)
     }
+}
+
+fn season_card(item: &Value) -> Option<Value> {
+    let id = number_string(&item["season_id"])?;
+    let title = item["title"].as_str()?;
+    let cover = item["cover"]
+        .as_str()
+        .and_then(|path| thumbnail(path, "224w_300h_1c"));
+    let status = item["index_show"]
+        .as_str()
+        .or_else(|| item["new_ep"]["index_show"].as_str());
+    Some(json!({
+        "id": id, "title": title, "cover": cover,
+        "status": status.unwrap_or_default(), "badge": item["badge"].as_str().unwrap_or_default(),
+    }))
 }
 
 fn decode_pgc(bytes: Vec<u8>) -> Result<Value> {

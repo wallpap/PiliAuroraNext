@@ -105,6 +105,23 @@ pub enum Query {
         cinema: bool,
         page: u32,
     },
+    FollowedSeasons {
+        cinema: bool,
+        page: u32,
+    },
+    SeasonFollow {
+        id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetSeasonFollow {
+        id: String,
+        selected: bool,
+        role_revision: u32,
+    },
+    EpisodeResume {
+        id: String,
+        cid: String,
+    },
     EpisodeMedia {
         id: String,
         cid: String,
@@ -158,6 +175,7 @@ pub enum Query {
         cid: String,
         seconds: i64,
         role_revision: u32,
+        season: Option<pgc::EpisodeHistory>,
     },
     Folders {
         aid: Option<String>,
@@ -220,6 +238,8 @@ struct Detail {
     aid: Option<String>,
     author_id: Option<String>,
     is_season: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    season: Option<pgc::Season>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<live::Room>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -381,6 +401,7 @@ pub struct Catalog {
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
     following_write: Mutex<()>,
+    season_follow_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     history_write: Mutex<()>,
     subtitle_tracks: Mutex<VecDeque<subtitles::SubtitleSource>>,
@@ -405,6 +426,7 @@ impl Default for Catalog {
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
             following_write: Mutex::new(()),
+            season_follow_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
             history_write: Mutex::new(()),
             subtitle_tracks: Mutex::new(VecDeque::new()),
@@ -468,6 +490,16 @@ impl Catalog {
                 serde_json::to_value(self.media(bvid, cid, quality)?)
             }
             Query::Seasons { cinema, page } => return self.seasons(cinema, page),
+            Query::FollowedSeasons { cinema, page } => return self.followed_seasons(cinema, page),
+            Query::SeasonFollow { id } => return self.season_follow(&id),
+            Query::SetSeasonFollow {
+                id,
+                selected,
+                role_revision,
+            } => {
+                return self.set_season_follow(&id, selected, role_revision);
+            }
+            Query::EpisodeResume { id, cid } => return self.episode_resume(&id, &cid),
             Query::EpisodeMedia { id, cid, quality } => {
                 serde_json::to_value(self.episode_media(&id, cid, quality)?)
             }
@@ -498,9 +530,8 @@ impl Catalog {
                 cid,
                 seconds,
                 role_revision,
-            } => {
-                return self.report(&bvid, &cid, seconds, role_revision);
-            }
+                season,
+            } => return self.report(&bvid, &cid, seconds, role_revision, season.as_ref()),
             Query::Folders { aid } => return self.folders(aid.as_deref()),
             Query::Folder { id, page } => return self.folder(&id, page),
             Query::WatchLater {
@@ -669,6 +700,7 @@ impl Catalog {
                 .map(|aid| aid.to_string()),
             author_id: library::number_string(&data["owner"]["mid"]),
             is_season: false,
+            season: None,
             live: None,
             offline: None,
             collection: discovery::collection(&data["ugc_season"]),

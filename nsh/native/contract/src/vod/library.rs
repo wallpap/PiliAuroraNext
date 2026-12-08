@@ -85,6 +85,7 @@ impl Catalog {
         cid: &str,
         seconds: i64,
         revision: u32,
+        season: Option<&pgc::EpisodeHistory>,
     ) -> Result<Value> {
         if !valid_bvid(bvid) || !positive_id(cid) || !(-1..=604_800).contains(&seconds) {
             return Err("播放进度无效".into());
@@ -103,17 +104,31 @@ impl Catalog {
             return Ok(Value::Null);
         };
         let csrf = account.csrf().ok_or("观看记录账号缺少凭据")?;
-        self.post_for(
-            "/x/click-interface/web/heartbeat",
-            &[
-                ("bvid", bvid),
-                ("cid", cid),
-                ("type", "3"),
-                ("played_time", &seconds.to_string()),
-                ("csrf", csrf),
-            ],
-            &account,
-        )?;
+        let progress = seconds.to_string();
+        let kind = if season.is_some() { "4" } else { "3" };
+        let mut fields = vec![
+            ("bvid", bvid),
+            ("cid", cid),
+            ("type", kind),
+            ("played_time", &progress),
+            ("csrf", csrf),
+        ];
+        let subtype;
+        if let Some(season) = season {
+            if !positive_id(&season.id)
+                || !positive_id(&season.episode)
+                || !(1..=10).contains(&season.kind)
+            {
+                return Err("剧集观看进度无效".into());
+            }
+            subtype = season.kind.to_string();
+            fields.extend([
+                ("epid", season.episode.as_str()),
+                ("sid", season.id.as_str()),
+                ("sub_type", &subtype),
+            ]);
+        }
+        self.post_for("/x/click-interface/web/heartbeat", &fields, &account)?;
         Ok(Value::Null)
     }
 
@@ -231,7 +246,12 @@ impl Catalog {
         Ok(json!({ "items": items, "hasMore": has_more }))
     }
 
-    pub(super) fn save_watch_later(&self, aid: &str, selected: bool, revision: u32) -> Result<Value> {
+    pub(super) fn save_watch_later(
+        &self,
+        aid: &str,
+        selected: bool,
+        revision: u32,
+    ) -> Result<Value> {
         if !positive_id(aid) {
             return Err("视频标识无效".into());
         }
@@ -372,7 +392,8 @@ impl Catalog {
             .limit(RESPONSE_LIMIT)
             .read_to_vec()
             .map_err(|_| MutationError::Unknown)?;
-        let mut response: Value = serde_json::from_slice(&bytes).map_err(|_| MutationError::Unknown)?;
+        let mut response: Value =
+            serde_json::from_slice(&bytes).map_err(|_| MutationError::Unknown)?;
         match response["code"].as_i64() {
             Some(0) => Ok(response["data"].take()),
             Some(code) => Err(MutationError::Rejected(format!(

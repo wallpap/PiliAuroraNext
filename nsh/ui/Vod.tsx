@@ -10,7 +10,7 @@ import { LiveRooms, RecentLiveChat } from "./Live";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
-import { Seasons } from "./Seasons";
+import { FollowSeason, Seasons } from "./Seasons";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
@@ -44,6 +44,7 @@ type Detail = {
   live?: { id: string; status: number | null };
   offline?: string;
   collection?: Collection;
+  season?: { id: string; kind: number; lastEpisode: string | null; roleRevision: number | null };
 };
 type Ticket = { ticket: number; quality?: number; qualities?: number[] };
 type Resume = { cid: string | null; positionMs: number };
@@ -54,6 +55,7 @@ type Query =
   | { action: "search"; keyword: string; page: number }
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
+  | { action: "episodeResume"; id: string; cid: string }
   | { action: "liveMedia"; room: string }
   | { action: "offlineMedia"; id: string }
   | { action: "episodeMedia"; id: string; cid: string; quality?: number }
@@ -110,6 +112,7 @@ export function Vod() {
   let alive = true;
   let progressWrite = Promise.resolve();
   let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
+    season?: { id: string; kind: number; episode: string };
     seconds: number; sent: number | null; sentAt: number } | undefined;
 
   const subtitleTarget = (): SubtitleTarget | undefined => {
@@ -143,6 +146,7 @@ export function Vod() {
       if (last.revision !== accountStatus()?.roleRevisions[1]) return;
       await host.call("vod.query", {
         action: "report", bvid: last.bvid, cid: last.cid, seconds, roleRevision: last.revision,
+        season: last.season,
       });
     }).catch(() => {});
   };
@@ -242,9 +246,12 @@ export function Vod() {
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
       attemptedQuality = result.quality;
-      if (!changingQuality && !video.live && !video.offline && !episodeId && historyRevision !== undefined) {
+      const bvid = episodeId ? part.episodeBvid : video.video.bvid;
+      if (!changingQuality && !video.live && !video.offline && bvid &&
+          (!episodeId || video.season) && historyRevision !== undefined) {
         watched = {
-          bvid: video.video.bvid, cid, revision: historyRevision, started: false,
+          bvid, cid, revision: historyRevision, started: false,
+          season: episodeId && video.season ? { id: video.season.id, kind: video.season.kind, episode: episodeId } : undefined,
           playing: false, seconds: 0, sent: null, sentAt: 0,
         };
       }
@@ -302,7 +309,28 @@ export function Vod() {
       let selected = restored ? partKey(restored) : result.selected;
       let position = restore && !result.live ? restoredPosition : 0;
       const status = accountStatus();
-      if (!result.isSeason && !restore && !result.explicitPart && status?.roles[0]) {
+      if (result.season && !restore && status?.roles[0] &&
+          status.roleRevisions[0] === result.season.roleRevision) {
+        const recent = !result.explicitPart && (status.preferences.resumePart ?? true)
+          ? result.parts.find((part) => part.episodeId === result.season!.lastEpisode)
+          : undefined;
+        const episode = recent ?? result.parts.find((part) => partKey(part) === selected);
+        if (episode?.episodeId) {
+          try {
+            const resumed = await query<number | null>({ action: "episodeResume", id: episode.episodeId, cid: episode.cid });
+            if (revision !== routeRevision) return;
+            if (status.roleRevisions[0] === accountStatus()?.roleRevisions[0]) {
+              selected = episode.episodeId;
+              position = resumed ?? 0;
+            }
+          } catch {
+            if (revision !== routeRevision) return;
+            if (status.roleRevisions[0] === accountStatus()?.roleRevisions[0]) {
+              selected = episode.episodeId;
+            }
+          }
+        }
+      } else if (!result.isSeason && !result.live && !result.offline && !restore && !result.explicitPart && status?.roles[0]) {
         try {
           const resume = await query<Resume | null>({ action: "resume", bvid: result.video.bvid, cid: selected });
           if (revision !== routeRevision) return;
@@ -479,7 +507,12 @@ export function Vod() {
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
-        : !route() && library() === "seasons" ? <Seasons cinema={cinema()} select={(next) => cinema.set(next)} open={openFromLibrary} />
+        : !route() && library() === "seasons" ? (
+          <Each of={[mainRevision() ?? -1]}>
+            {(owner) => <Seasons open={openFromLibrary} cinema={cinema()} select={cinema.set}
+              revision={owner() < 0 ? undefined : owner()} />}
+          </Each>
+        )
         : !route() && library() === "live" ? <LiveRooms open={openFromLibrary} />
         : !route() && library() === "following" ? creator() ? (
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
@@ -655,6 +688,12 @@ export function Vod() {
               </List>
               )}
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+              {detail()?.season && mainRevision() !== undefined && (
+                <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
+                  {() => <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind}
+                    revision={mainRevision()!} />}
+                </Each>
+              )}
               {!detail()?.live && !detail()?.offline && <DownloadVideo job={downloadTarget()} />}
               <View style={{ alignItems: "flex-start", gap: 8 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

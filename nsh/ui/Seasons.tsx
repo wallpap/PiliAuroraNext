@@ -5,8 +5,11 @@ import { Action, color } from "./Controls";
 type Season = { id: string; title: string; cover: string | null; status: string; badge: string };
 type Page = { items: Season[]; hasMore: boolean };
 
-export function Seasons(props: { open: (id: string) => void; cinema: boolean; select: (cinema: boolean) => void }) {
+export function Seasons(props: {
+  open: (id: string) => void; cinema: boolean; select: (cinema: boolean) => void; revision?: number;
+}) {
   const items = signal<Season[]>([]);
+  const following = signal(false);
   const busy = signal(false);
   const more = signal(false);
   const error = signal("");
@@ -23,11 +26,13 @@ export function Seasons(props: { open: (id: string) => void; cinema: boolean; se
       more.set(false);
     }
     const current = generation;
+    const owner = props.revision;
+    const mine = following();
     busy.set(true);
     error.set("");
     try {
-      const result = await host.call<Page>("vod.query", { action: "seasons", cinema, page });
-      if (current !== generation) return;
+      const result = await host.call<Page>("vod.query", { action: mine ? "followedSeasons" : "seasons", cinema, page });
+      if (current !== generation || (mine && owner !== props.revision)) return;
       const merged = new Map(items().map((item) => [item.id, item]));
       for (const item of result.items) merged.set(item.id, item);
       items.set([...merged.values()]);
@@ -51,6 +56,11 @@ export function Seasons(props: { open: (id: string) => void; cinema: boolean; se
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Action label="番剧" primary={!props.cinema} run={() => select(false)} />
         <Action label="影视" primary={props.cinema} run={() => select(true)} />
+        {props.revision !== undefined &&
+          <Action label={following() ? "返回目录" : "我的追番追剧"} primary={following()} run={() => {
+            following.set(!following());
+            void load(props.cinema, true);
+          }} />}
         <Action label="刷新" disabled={busy()} run={() => void load(props.cinema, true)} />
       </View>
       <List each={items()} keyExtractor={(item) => item.id} estimatedItemSize={124} style={{ flex: 1 }}>
@@ -75,7 +85,45 @@ export function Seasons(props: { open: (id: string) => void; cinema: boolean; se
       {error() ? <Action label="重试" run={() => void load(props.cinema)} />
         : busy() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
         : more() ? <Action label="加载更多" run={() => void load(props.cinema)} />
-        : !items().length && <Text style={{ color: color.secondary }}>暂无剧集</Text>}
+        : !items().length && <Text style={{ color: color.secondary }}>{following() ? "暂无追更" : "暂无剧集"}</Text>}
+    </View>
+  );
+}
+
+export function FollowSeason(props: { id: string; kind: number; revision: number }) {
+  const following = signal<boolean | null>(null);
+  const busy = signal(false);
+  const error = signal("");
+  let alive = true;
+  cleanup(() => { alive = false; });
+  const request = async (selected?: boolean) => {
+    if (busy()) return;
+    const { id, revision } = props;
+    const owns = () => alive && props.id === id && props.revision === revision;
+    busy.set(true);
+    error.set("");
+    try {
+      const result = await host.call<boolean>("vod.query", selected === undefined
+        ? { action: "seasonFollow", id }
+        : { action: "setSeasonFollow", id, selected, roleRevision: revision });
+      if (owns()) following.set(result);
+    } catch (failure) {
+      if (owns()) {
+        following.set(null);
+        error.set(failure instanceof Error ? failure.message : "读取追番追剧状态失败");
+      }
+    } finally {
+      if (owns()) busy.set(false);
+    }
+  };
+  void request();
+  const verb = () => props.kind === 1 || props.kind === 4 ? "追番" : "追剧";
+  return (
+    <View style={{ gap: 6, alignItems: "flex-start" }}>
+      <Action label={busy() ? "正在更新…" : following() === null ? "刷新追更状态"
+        : following() ? `取消${verb()}` : verb()} primary={following() === false}
+        disabled={busy()} run={() => void request(following() === null ? undefined : !following())} />
+      {error() && <Text style={{ color: color.secondary }}>{error()}</Text>}
     </View>
   );
 }

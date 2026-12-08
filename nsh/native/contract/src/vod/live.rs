@@ -67,6 +67,7 @@ impl Catalog {
             aid: None,
             author_id: number_string(&room["uid"]),
             is_season: false,
+            season: None,
             live: Some(Room {
                 id: id.clone(),
                 status: room["live_status"].as_u64(),
