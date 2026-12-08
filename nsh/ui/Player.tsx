@@ -35,6 +35,7 @@ const VideoSurface = nativeComponent<{ plan?: LoadRequest }>(
 export function Player(props: {
   width: number;
   fixture?: boolean;
+  live?: boolean;
   plan?: LoadRequest;
   disabled?: boolean;
   fullScreen?: boolean;
@@ -54,6 +55,7 @@ export function Player(props: {
     failed: false,
   });
   const ready = computed(() => !props.disabled && player().ready &&
+    (!props.live || !player().ended) &&
     (props.fixture || player().generation === props.plan?.ticket));
   const seekGeneration = computed(() => ready() ? player().generation : undefined);
   const seekGenerations = computed(() => {
@@ -73,7 +75,7 @@ export function Player(props: {
         (!props.fixture && data.generation !== props.plan?.ticket)) return;
     const becameReady = data.ready && (!player().ready || data.generation !== player().generation);
     player.set(data);
-    if (becameReady && danmaku()) setDanmaku(true);
+    if (becameReady && !props.live && danmaku()) setDanmaku(true);
     props.onState?.(data);
   }));
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
@@ -110,20 +112,21 @@ export function Player(props: {
           role="button"
           accessibilityLabel={props.fixture
             ? (player().playing ? "暂停样片" : "播放样片")
-            : (player().playing ? "暂停视频" : "播放视频")}
+            : props.live ? (player().playing ? "暂停直播" : "播放直播")
+              : (player().playing ? "暂停视频" : "播放视频")}
           accessibilityState={{ disabled: !ready() }}
           onPress={() => command("toggle")}
           style={{ padding: 10, backgroundColor: ready() ? "#23536b" : "#39485d" }}
         >
           <Text style={{ color: "#ffffff" }}>{player().playing ? "暂停" : "播放"}</Text>
         </View>
-        {!props.fixture && ready() && (
+        {!props.fixture && !props.live && ready() && (
           <Text style={{
             alignSelf: "center", color: "#c8d2e4", fontSize: 13,
             fontVariant: ["tabular-nums"],
           }}>{`${timestamp(player().positionMs)} / ${timestamp(player().durationMs)}`}</Text>
         )}
-        {!props.fixture && (
+        {!props.fixture && !props.live && (
           <View
             role="button"
             accessibilityLabel={danmaku() ? "关闭弹幕" : "开启弹幕"}
@@ -166,7 +169,7 @@ export function Player(props: {
           </View>
         )}
       </View>
-      <View style={{ width: "100%", minHeight: 28 }}>
+      {!props.live && <View style={{ width: "100%", minHeight: 28 }}>
         <Each of={seekGenerations()}>
           {(item) => {
             // Replacing the slider ends any in-progress gesture on the previous load.
@@ -197,7 +200,7 @@ export function Player(props: {
             );
           }}
         </Each>
-      </View>
+      </View>}
       {props.fixture && (
         <Text style={{ color: "#c8d2e4" }}>
           {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}

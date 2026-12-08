@@ -90,6 +90,7 @@ final class FixturePlayer implements NshComponent {
     private Source source;
     private String vodBvid;
     private String vodCid;
+    private boolean live;
     private int generation;
     private String mediaId;
     private long startedMs;
@@ -252,9 +253,13 @@ final class FixturePlayer implements NshComponent {
                 .build();
         var mediaFactory = new ProgressiveMediaSource.Factory(data);
         mainHandler.postDelayed(loadTimeout, LOAD_TIMEOUT_MS);
-        player.setMediaSource(new MergingMediaSource(true, true,
-                mediaFactory.createMediaSource(videoItem),
-                mediaFactory.createMediaSource(MediaItem.fromUri(audio))), positionMs);
+        var videoSource = mediaFactory.createMediaSource(videoItem);
+        if (audio == null) {
+            player.setMediaSource(videoSource);
+        } else {
+            player.setMediaSource(new MergingMediaSource(true, true, videoSource,
+                    mediaFactory.createMediaSource(MediaItem.fromUri(audio))), positionMs);
+        }
         player.prepare();
     }
 
@@ -275,6 +280,7 @@ final class FixturePlayer implements NshComponent {
             JSONObject media = new JSONObject(plan);
             vodBvid = media.getString("bvid");
             vodCid = media.getString("cid");
+            live = media.isNull("audio");
             long position = request.get("positionMs") instanceof Number value
                     ? Math.max(0, value.longValue()) : 0;
             var data = new DefaultHttpDataSource.Factory()
@@ -282,7 +288,7 @@ final class FixturePlayer implements NshComponent {
                     .setDefaultRequestProperties(Map.of("Referer", media.getString("referer")));
             float speed = request.get("speed") instanceof Number value ? value.floatValue() : 1f;
             player.setPlaybackSpeed(speed >= 0.25f && speed <= 4f ? speed : 1f);
-            load(Uri.parse(media.getString("video")), Uri.parse(media.getString("audio")),
+            load(Uri.parse(media.getString("video")), live ? null : Uri.parse(media.getString("audio")),
                     data, position, Boolean.TRUE.equals(request.get("autoplay")));
         } catch (JSONException failure) {
             fail("无法读取播放地址，请重试");
@@ -353,7 +359,7 @@ final class FixturePlayer implements NshComponent {
     }
 
     private void updateDanmaku() {
-        if (released || !ready || !danmakuEnabled || vodCid == null) {
+        if (released || !ready || live || !danmakuEnabled || vodCid == null) {
             comment.setVisibility(View.GONE);
             return;
         }
@@ -460,6 +466,7 @@ final class FixturePlayer implements NshComponent {
         switch (name) {
             case "toggle" -> {
                 if (player.getPlaybackState() == Player.STATE_ENDED) {
+                    if (live) return;
                     player.seekTo(0);
                     player.play();
                 } else {
@@ -471,7 +478,7 @@ final class FixturePlayer implements NshComponent {
                 updateDanmaku();
             }
             case "seek" -> {
-                if (control.get("positionMs") instanceof Number position
+                if (!live && control.get("positionMs") instanceof Number position
                         && Double.isFinite(position.doubleValue()) && player.getDuration() > 0) {
                     player.seekTo(Math.max(0, Math.min(position.longValue(), player.getDuration())));
                 }

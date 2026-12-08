@@ -6,6 +6,7 @@ import { Action, color } from "./Controls";
 import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { LegacyDownloads } from "./LegacyDownloads";
+import { LiveRooms, RecentLiveChat } from "./Live";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
@@ -13,9 +14,10 @@ import { Seasons } from "./Seasons";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons";
+type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live";
 const libraryTitles: Record<LibraryPage, string> = {
-  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看", following: "关注", seasons: "番剧与影视",
+  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看",
+  following: "关注", seasons: "番剧与影视", live: "直播",
 };
 const feeds = [
   { id: "recommendations", label: "推荐" },
@@ -36,6 +38,7 @@ const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number}
 type Detail = {
   aid: string | null; authorId: string | null; video: Video; description: string;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
+  live?: { id: string; status: number | null };
 };
 type Ticket = { ticket: number };
 type Resume = { cid: string | null; positionMs: number };
@@ -46,6 +49,7 @@ type Query =
   | { action: "search"; keyword: string; page: number }
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
+  | { action: "liveMedia"; room: string }
   | { action: "episodeMedia"; id: string; cid: string }
   | { action: "media"; bvid: string; cid: string };
 
@@ -82,6 +86,7 @@ export function Vod() {
   const relatedOpen = signal(false);
   const commentsOpen = signal(false);
   const commentsLoaded = signal(false);
+  const chatOpen = signal(false);
   const accountStatus = signal<AccountStatus | null>(null);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   let initialPartIndex = 0;
@@ -186,7 +191,7 @@ export function Vod() {
     report();
     watched = undefined;
     const revision = ++playRevision;
-    const speed = accountStatus()?.preferences.speed ?? 1;
+    const speed = video.live ? 1 : accountStatus()?.preferences.speed ?? 1;
     const historyRevision = accountStatus()?.roles[1] ? accountStatus()?.roleRevisions[1] : undefined;
     selectedPart.set(selected);
     attemptedPosition = positionMs;
@@ -195,12 +200,12 @@ export function Vod() {
     playbackFailed.set(false);
     playbackStatus.set("正在获取播放地址…");
     try {
-      const result = await query<Ticket>(episodeId
-        ? { action: "episodeMedia", id: episodeId, cid }
-        : { action: "media", bvid: video.video.bvid, cid });
+      const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id }
+        : episodeId ? { action: "episodeMedia", id: episodeId, cid }
+          : { action: "media", bvid: video.video.bvid, cid });
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
-      if (!episodeId && historyRevision !== undefined) {
+      if (!video.live && !episodeId && historyRevision !== undefined) {
         watched = {
           bvid: video.video.bvid, cid, revision: historyRevision, started: false,
           playing: false, seconds: 0, sent: null, sentAt: 0,
@@ -229,6 +234,7 @@ export function Vod() {
     relatedOpen.set(false);
     commentsOpen.set(false);
     commentsLoaded.set(false);
+    chatOpen.set(false);
     setFullScreen(false);
     const revision = ++routeRevision;
     ++playRevision;
@@ -247,7 +253,7 @@ export function Vod() {
         part.cid === restoredCid && (!result.isSeason || !result.explicitPart || partKey(part) === result.selected));
       const restore = !!restored;
       let selected = restored ? partKey(restored) : result.selected;
-      let position = restore ? restoredPosition : 0;
+      let position = restore && !result.live ? restoredPosition : 0;
       const status = accountStatus();
       if (!result.isSeason && !restore && !result.explicitPart && status?.roles[0]) {
         try {
@@ -266,7 +272,7 @@ export function Vod() {
       initialPartIndex = Math.max(0, result.parts.findIndex((part) => partKey(part) === selected));
       detail.set(result);
       void play(result, selected, position,
-        restore ? false : accountStatus()?.preferences.autoplay ?? true);
+        restore ? false : !!result.live || (accountStatus()?.preferences.autoplay ?? true));
     } catch (error) {
       if (revision === routeRevision) detailError.set(errorText(error));
     }
@@ -298,6 +304,7 @@ export function Vod() {
     relatedOpen.set(false);
     commentsOpen.set(false);
     commentsLoaded.set(false);
+    chatOpen.set(false);
     ++routeRevision;
     ++playRevision;
     plan.set(undefined);
@@ -310,7 +317,7 @@ export function Vod() {
   const submit = (value: string) => {
     const text = value.trim();
     if (!text) return;
-    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep)[0-9]+$)/.test(text)) {
+    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live)[0-9]+$)/.test(text)) {
       void open(text);
     } else {
       void loadList(text, true);
@@ -383,7 +390,7 @@ export function Vod() {
       }}>
         {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
-          {profileOpen() ? "账号与备份" : route() ? detail()?.isSeason ? "剧集详情" : "视频详情" : creator() ? "作者空间"
+          {profileOpen() ? "账号与备份" : route() ? detail()?.live ? "直播间" : detail()?.isSeason ? "剧集详情" : "视频详情" : creator() ? "作者空间"
             : library() ? libraryTitles[library()!] : "PiliAurora"}
         </Text>
         {!route() && !profileOpen() && !library() && (
@@ -401,6 +408,7 @@ export function Vod() {
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
         : !route() && library() === "seasons" ? <Seasons cinema={cinema()} select={(next) => cinema.set(next)} open={openFromLibrary} />
+        : !route() && library() === "live" ? <LiveRooms open={openFromLibrary} />
         : !route() && library() === "following" ? creator() ? (
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
             <Creator mid={creator()!} revision={mainRevision()} open={openFromLibrary} />
@@ -433,6 +441,7 @@ export function Vod() {
               {accountStatus()?.roles[0] && <Action label="稍后再看" run={() => openLibrary("later")} />}
               {accountStatus()?.roles[0] && <Action label="关注" run={() => openLibrary("following")} />}
               <Action label="番剧与影视" run={() => openLibrary("seasons")} />
+              <Action label="直播" run={() => openLibrary("live")} />
               <Action label="旧版下载" run={() => openLibrary("downloads")} />
             </View>
             <View style={{
@@ -489,6 +498,7 @@ export function Vod() {
                 ? Math.max(1, Math.min(viewport().width - 32, (viewport().height - 136) * 16 / 9))
                 : playerWidth()}
               plan={plan()}
+              live={!!detail()?.live}
               disabled={resolvingMedia()}
               fullScreen={fullScreen()}
               toggleFullscreen={() => setFullScreen(!fullScreen())}
@@ -497,15 +507,16 @@ export function Vod() {
                 const part = current?.parts.find((part) => partKey(part) === selectedPart());
                 if (!current || !part) return;
                 const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
-                if (state.source && state.source !== source) return;
-                playbackStatus.set(state.message);
-                playbackFailed.set(state.failed);
+                if (state.source && state.source !== source && state.ready) return;
+                const streamEnded = !!current.live && state.ended === true;
+                playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
+                playbackFailed.set(state.failed || streamEnded);
                 observeProgress(state);
-                if (state.ready) attemptedPosition = Math.floor(state.positionMs);
+                if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
               }}
             />
             {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
-            {playbackFailed() && <Action label="重试播放" run={() => {
+            {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={() => {
               const video = detail();
               if (video) void play(video, selectedPart(), attemptedPosition, attemptedAutoplay);
             }} />}
@@ -562,7 +573,8 @@ export function Vod() {
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
               <View style={{ alignItems: "flex-start", gap: 8 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {!detail()?.isSeason && <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />}
+                  {!detail()?.isSeason && !detail()?.live && <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />}
+                  {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
                   {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
                     commentsLoaded.set(true);
                     commentsOpen.set(!commentsOpen());
@@ -572,6 +584,7 @@ export function Vod() {
                   <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
                 )}
                 {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+                {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
               </View>
             </View>
           </Scroll>

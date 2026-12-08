@@ -7,7 +7,7 @@ use jni::{
     objects::{JClass, JString},
     sys::jstring,
 };
-use preview_contract::vod::{Catalog, REFERER, USER_AGENT};
+use preview_contract::vod::{Catalog, USER_AGENT};
 use serde_json::{Value, json};
 
 static CATALOG: OnceLock<Catalog> = OnceLock::new();
@@ -70,7 +70,7 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_MainActivity_t
         "cid": plan.cid,
         "video": plan.video,
         "audio": plan.audio,
-        "referer": REFERER,
+        "referer": plan.referer(),
         "userAgent": USER_AGENT
     });
     env.new_string(response.to_string())

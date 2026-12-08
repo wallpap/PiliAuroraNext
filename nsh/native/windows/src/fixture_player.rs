@@ -33,7 +33,7 @@ use nsh_platform_windows::{
         core::{Interface, Result as WinResult},
     },
 };
-use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaPlan, REFERER, USER_AGENT};
+use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaPlan, USER_AGENT};
 use serde_json::{Value, json};
 
 use crate::mpv::{
@@ -487,6 +487,9 @@ impl DanmakuOverlay {
         let Source::Online(media) = &load.source else {
             return;
         };
+        if media.audio.is_none() {
+            return;
+        }
         if self.generation != load.generation {
             self.generation = load.generation;
             self.requested_segment = None;
@@ -609,7 +612,11 @@ impl Source {
         }
     }
 
-    fn tracks(&self) -> Result<(String, String), String> {
+    fn live(&self) -> bool {
+        matches!(self, Self::Online(media) if media.audio.is_none())
+    }
+
+    fn tracks(&self) -> Result<(String, Option<String>), String> {
         match self {
             Self::Fixture(input, alternate) => {
                 let directory = if *alternate {
@@ -623,11 +630,13 @@ impl Source {
                         .into_os_string()
                         .into_string()
                         .map_err(|_| "Invalid video path")?,
-                    directory
-                        .join("audio.m4a")
-                        .into_os_string()
-                        .into_string()
-                        .map_err(|_| "Invalid audio path")?,
+                    Some(
+                        directory
+                            .join("audio.m4a")
+                            .into_os_string()
+                            .into_string()
+                            .map_err(|_| "Invalid audio path")?,
+                    ),
                 ))
             }
             Self::Online(media) => Ok((media.video.clone(), media.audio.clone())),
@@ -674,22 +683,27 @@ impl Load {
         let (video, audio) = self.source.tracks()?;
         // loadfile restores these per-file options on unload. Fixed-length
         // quoting preserves commas, spaces, and Unicode in the filename.
-        let online = matches!(self.source, Source::Online(_));
-        let mut options = format!("pause=yes,audio-files-append=%{}%{audio}", audio.len());
-        if online {
+        let mut options = String::from("pause=yes");
+        if let Some(audio) = audio {
+            options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
+        }
+        if let Source::Online(media) = &self.source {
             options.push_str(&format!(
-                ",network-timeout=10,start={},speed={},referrer={REFERER},user-agent=%{}%{USER_AGENT}",
-                self.position,
+                ",network-timeout=10,speed={},referrer={},user-agent=%{}%{USER_AGENT}",
                 self.speed,
+                media.referer(),
                 USER_AGENT.len()
             ));
+            if !self.source.live() {
+                options.push_str(&format!(",start={}", self.position));
+            }
         }
         eprintln!(
             "fixture-source-loading generation={} source={}",
             self.generation,
             self.source.name()
         );
-        let message = if online {
+        let message = if matches!(self.source, Source::Online(_)) {
             "正在缓冲…"
         } else {
             "正在打开本地双轨样片…"
@@ -709,13 +723,18 @@ impl Load {
                 Source::Online(_) => path == expected,
             })
         };
-        if !matches(c"path", &video) || !matches(c"current-tracks/audio/external-filename", &audio)
-        {
+        let audio_matches = audio.as_deref().map_or_else(
+            || mpv.string(c"current-tracks/audio/type").as_deref() == Some("audio"),
+            |audio| matches(c"current-tracks/audio/external-filename", audio),
+        );
+        if !matches(c"path", &video) || !audio_matches {
             return Err(
                 "The selected video and external audio do not match the requested fixture".into(),
             );
         }
-        eprintln!("fixture-external-audio-added");
+        if audio.is_some() {
+            eprintln!("fixture-external-audio-added");
+        }
         Ok(())
     }
 
@@ -787,8 +806,10 @@ fn playback(
                 Command::Control { generation, action }
                     if generation == load.generation && load.ready() =>
                 {
-                    if !matches!(action, Action::SwitchSource) || has_alternate {
-                        controls.queue(action);
+                    match action {
+                        Action::SwitchSource if !has_alternate => {}
+                        Action::Seek(_) if load.source.live() => {}
+                        _ => controls.queue(action),
                     }
                 }
                 Command::Control { .. } => {}
@@ -800,7 +821,10 @@ fn playback(
             let generation = load.generation;
             controls.pending_reply = true;
             match action {
-                Action::Toggle if mpv.string(c"eof-reached").as_deref() == Some("yes") => {
+                Action::Toggle
+                    if !load.source.live()
+                        && mpv.string(c"eof-reached").as_deref() == Some("yes") =>
+                {
                     load.autoplay = true;
                     mpv.command(generation, &["seek", "0", "absolute+exact"])?;
                 }

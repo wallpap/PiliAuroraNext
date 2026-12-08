@@ -1,5 +1,6 @@
 mod discovery;
 mod library;
+mod live;
 mod pgc;
 mod replies;
 mod social;
@@ -101,6 +102,15 @@ pub enum Query {
         id: String,
         cid: String,
     },
+    LiveRooms {
+        page: u32,
+    },
+    LiveMedia {
+        room: String,
+    },
+    LiveChat {
+        room: String,
+    },
     Resume {
         bvid: String,
         cid: String,
@@ -175,6 +185,8 @@ struct Detail {
     aid: Option<String>,
     author_id: Option<String>,
     is_season: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live: Option<live::Room>,
     video: VideoCard,
     description: String,
     parts: Vec<Part>,
@@ -187,8 +199,19 @@ pub struct MediaPlan {
     pub bvid: String,
     pub cid: String,
     pub video: String,
-    pub audio: String,
+    pub audio: Option<String>,
+    role: Role,
     role_revision: Option<u32>,
+}
+
+impl MediaPlan {
+    pub fn referer(&self) -> &'static str {
+        if self.audio.is_some() {
+            REFERER
+        } else {
+            live::REFERER
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -328,6 +351,9 @@ impl Catalog {
             Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
             Query::Seasons { cinema, page } => return self.seasons(cinema, page),
             Query::EpisodeMedia { id, cid } => serde_json::to_value(self.episode_media(&id, cid)?),
+            Query::LiveRooms { page } => return self.live_rooms(page),
+            Query::LiveMedia { room } => serde_json::to_value(self.live_media(&room)?),
+            Query::LiveChat { room } => return self.live_chat(&room),
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
             Query::History { max, viewed } => return self.history(&max, &viewed),
             Query::Report {
@@ -368,7 +394,7 @@ impl Catalog {
         plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
         let index = plans.iter().position(|(_, plan)| plan.ticket == ticket)?;
         let (_, plan) = plans.remove(index)?;
-        self.check_role(Role::Video, plan.role_revision).ok()?;
+        self.check_role(plan.role, plan.role_revision).ok()?;
         Some(plan)
     }
 
@@ -448,10 +474,12 @@ impl Catalog {
                 match video_link(target.as_str())? {
                     VideoLink::Video(id, resolved_part) => (id, part.or(resolved_part)),
                     VideoLink::Season(id) => return self.season_detail(&id),
+                    VideoLink::Live(id) => return self.live_detail(&id),
                     VideoLink::Short(..) => return Err("短链接没有指向视频".into()),
                 }
             }
             VideoLink::Season(id) => return self.season_detail(&id),
+            VideoLink::Live(id) => return self.live_detail(&id),
         };
         let parameters = if let Some(aid) = id.strip_prefix("av") {
             [("aid", aid)]
@@ -489,6 +517,7 @@ impl Catalog {
                 .map(|aid| aid.to_string()),
             author_id: library::number_string(&data["owner"]["mid"]),
             is_season: false,
+            live: None,
             video,
             description: data["desc"].as_str().unwrap_or_default().to_owned(),
             parts,
@@ -522,23 +551,26 @@ impl Catalog {
             track["bandwidth"].as_u64().or_else(|| track["id"].as_u64())
         })
         .ok_or("此视频没有可用的 AAC 音频轨")?;
+        self.store_ticket(MediaPlan {
+            ticket: 0,
+            bvid,
+            cid,
+            video,
+            audio: Some(audio),
+            role: Role::Video,
+            role_revision,
+        })
+    }
+
+    fn store_ticket(&self, mut plan: MediaPlan) -> Result<MediaTicket> {
         let ticket = self.next_ticket.fetch_add(1, Ordering::Relaxed);
+        plan.ticket = ticket;
         let mut plans = self.plans.lock().map_err(|_| "无法创建播放会话")?;
         plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
         if plans.len() == 16 {
             plans.pop_front();
         }
-        plans.push_back((
-            Instant::now(),
-            MediaPlan {
-                ticket,
-                bvid,
-                cid,
-                video,
-                audio,
-                role_revision,
-            },
-        ));
+        plans.push_back((Instant::now(), plan));
         Ok(MediaTicket { ticket })
     }
 
@@ -672,11 +704,15 @@ impl Catalog {
     }
 
     fn get_bytes_for(&self, path: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
+        self.get_url(&format!("{}{path}", self.origin), REFERER, account)
+    }
+
+    fn get_url(&self, url: &str, referer: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
         let mut request = self
             .agent
-            .get(format!("{}{path}", self.origin))
+            .get(url)
             .header("user-agent", USER_AGENT)
-            .header("referer", REFERER);
+            .header("referer", referer);
         if let Some(account) = account {
             request = request.header("cookie", account.cookie_header().as_str());
         }
@@ -777,6 +813,7 @@ fn video_id(value: &str) -> bool {
 enum VideoLink {
     Video(String, Option<u32>),
     Season(String),
+    Live(String),
     Short(Url, Option<u32>),
 }
 
@@ -795,7 +832,10 @@ fn video_link(input: &str) -> Result<VideoLink> {
     if season_id(input) {
         return Ok(VideoLink::Season(input.to_owned()));
     }
-    let invalid = "请输入 B 站视频或番剧链接、BV 号、av 号、ss 号或 ep 号";
+    if let Some(room) = input.strip_prefix("live").filter(|id| positive_id(id)) {
+        return Ok(VideoLink::Live(room.to_owned()));
+    }
+    let invalid = "请输入 B 站视频、番剧或直播链接，或对应编号";
     if input.len() > 2048 {
         return Err(invalid.into());
     }
@@ -819,6 +859,17 @@ fn video_link(input: &str) -> Result<VideoLink> {
         })
         .transpose()?;
     match url.host_str() {
+        Some("live.bilibili.com") => {
+            let mut segments = url.path_segments().ok_or(invalid)?;
+            let id = segments
+                .next()
+                .filter(|id| positive_id(id))
+                .ok_or(invalid)?;
+            if segments.all(str::is_empty) {
+                return Ok(VideoLink::Live(id.to_owned()));
+            }
+            Err(invalid.into())
+        }
         Some("b23.tv") if url.path().len() > 1 => {
             url.set_scheme("https").map_err(|()| invalid)?;
             Ok(VideoLink::Short(url, page))
@@ -1104,7 +1155,10 @@ mod tests {
         let plan = catalog.take_plan(ticket).unwrap();
         assert_eq!(plan.cid, cid);
         assert_eq!(plan.video, "https://media.example/video.m4s");
-        assert_eq!(plan.audio, "https://media.example/audio.m4s");
+        assert_eq!(
+            plan.audio.as_deref(),
+            Some("https://media.example/audio.m4s")
+        );
         assert!(catalog.take_plan(ticket).is_none());
         let entries = catalog.danmaku(cid, 2).unwrap();
         assert_eq!(entries.len(), 1);

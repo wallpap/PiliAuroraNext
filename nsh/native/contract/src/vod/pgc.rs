@@ -123,6 +123,7 @@ impl Catalog {
             aid: None,
             author_id: None,
             is_season: true,
+            live: None,
             video: VideoCard {
                 bvid: String::new(),
                 title: title.to_owned(),
