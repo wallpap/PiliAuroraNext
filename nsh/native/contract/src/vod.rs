@@ -1,5 +1,6 @@
 mod discovery;
 mod library;
+mod pgc;
 mod replies;
 mod social;
 
@@ -92,6 +93,14 @@ pub enum Query {
         bvid: String,
         cid: String,
     },
+    Seasons {
+        cinema: bool,
+        page: u32,
+    },
+    EpisodeMedia {
+        id: String,
+        cid: String,
+    },
     Resume {
         bvid: String,
         cid: String,
@@ -151,10 +160,13 @@ struct VideoPage {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Part {
     cid: String,
     number: u32,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -162,6 +174,7 @@ struct Part {
 struct Detail {
     aid: Option<String>,
     author_id: Option<String>,
+    is_season: bool,
     video: VideoCard,
     description: String,
     parts: Vec<Part>,
@@ -313,6 +326,8 @@ impl Catalog {
             }
             Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
             Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
+            Query::Seasons { cinema, page } => return self.seasons(cinema, page),
+            Query::EpisodeMedia { id, cid } => serde_json::to_value(self.episode_media(&id, cid)?),
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
             Query::History { max, viewed } => return self.history(&max, &viewed),
             Query::Report {
@@ -432,9 +447,11 @@ impl Catalog {
                 let target = link.join(target).map_err(|_| "短链接没有指向视频")?;
                 match video_link(target.as_str())? {
                     VideoLink::Video(id, resolved_part) => (id, part.or(resolved_part)),
+                    VideoLink::Season(id) => return self.season_detail(&id),
                     VideoLink::Short(..) => return Err("短链接没有指向视频".into()),
                 }
             }
+            VideoLink::Season(id) => return self.season_detail(&id),
         };
         let parameters = if let Some(aid) = id.strip_prefix("av") {
             [("aid", aid)]
@@ -453,6 +470,7 @@ impl Catalog {
                     cid: value["cid"].as_u64().filter(|cid| *cid > 0)?.to_string(),
                     number,
                     title: value["part"].as_str().unwrap_or_default().to_owned(),
+                    episode_id: None,
                 })
             })
             .collect();
@@ -470,6 +488,7 @@ impl Catalog {
                 .filter(|aid| *aid > 0)
                 .map(|aid| aid.to_string()),
             author_id: library::number_string(&data["owner"]["mid"]),
+            is_season: false,
             video,
             description: data["desc"].as_str().unwrap_or_default().to_owned(),
             parts,
@@ -483,8 +502,17 @@ impl Catalog {
             return Err("视频或分 P 标识无效".into());
         }
         let session = self.role_account(Role::Video);
-        let role_revision = role_revision(&session);
         let data = self.play_url(&bvid, &cid, Role::Video, &session)?;
+        self.dash_ticket(bvid, cid, &data, role_revision(&session))
+    }
+
+    fn dash_ticket(
+        &self,
+        bvid: String,
+        cid: String,
+        data: &Value,
+        role_revision: Option<u32>,
+    ) -> Result<MediaTicket> {
         let dash = &data["dash"];
         let video = select_track(&dash["video"], "avc", |track| {
             track["id"].as_u64().filter(|quality| *quality <= 64)
@@ -748,7 +776,15 @@ fn video_id(value: &str) -> bool {
 
 enum VideoLink {
     Video(String, Option<u32>),
+    Season(String),
     Short(Url, Option<u32>),
+}
+
+fn season_id(value: &str) -> bool {
+    value
+        .strip_prefix("ss")
+        .or_else(|| value.strip_prefix("ep"))
+        .is_some_and(positive_id)
 }
 
 fn video_link(input: &str) -> Result<VideoLink> {
@@ -756,7 +792,10 @@ fn video_link(input: &str) -> Result<VideoLink> {
     if video_id(input) {
         return Ok(VideoLink::Video(input.to_owned(), None));
     }
-    let invalid = "请输入 B 站视频链接、BV 号或 av 号";
+    if season_id(input) {
+        return Ok(VideoLink::Season(input.to_owned()));
+    }
+    let invalid = "请输入 B 站视频或番剧链接、BV 号、av 号、ss 号或 ep 号";
     if input.len() > 2048 {
         return Err(invalid.into());
     }
@@ -787,6 +826,14 @@ fn video_link(input: &str) -> Result<VideoLink> {
         Some("www.bilibili.com" | "m.bilibili.com" | "bilibili.com") => {
             let mut segments = url.path_segments().ok_or(invalid)?;
             let section = segments.next();
+            if section == Some("bangumi") && segments.next() == Some("play") {
+                if let Some(id) = segments.next().filter(|id| season_id(id))
+                    && segments.all(str::is_empty)
+                {
+                    return Ok(VideoLink::Season(id.to_owned()));
+                }
+                return Err(invalid.into());
+            }
             let id = segments.next().filter(|id| video_id(id));
             if let (Some("video"), Some(id)) = (section, id)
                 && segments.all(str::is_empty)
@@ -824,22 +871,24 @@ fn card(value: &Value) -> Option<VideoCard> {
     let cover = value["pic"]
         .as_str()
         .or_else(|| value["cover"].as_str())
-        .and_then(|path| {
-            let url = Url::options()
-                .base_url(Url::parse(REFERER).ok().as_ref())
-                .parse(path)
-                .ok()?;
-            let host = url.host_str()?;
-            let path = url.path();
-            (host.ends_with(".hdslb.com") && !path.contains('@'))
-                .then(|| format!("https://{host}{path}@480w_270h_1c.webp"))
-        });
+        .and_then(|path| thumbnail(path, "480w_270h_1c"));
     Some(VideoCard {
         bvid: bvid.to_owned(),
         title,
         author: author.to_owned(),
         cover,
     })
+}
+
+fn thumbnail(path: &str, size: &str) -> Option<String> {
+    let url = Url::options()
+        .base_url(Url::parse(REFERER).ok().as_ref())
+        .parse(path)
+        .ok()?;
+    let host = url.host_str()?;
+    let path = url.path();
+    (host.ends_with(".hdslb.com") && !path.contains('@'))
+        .then(|| format!("https://{host}{path}@{size}.webp"))
 }
 
 fn select_track(

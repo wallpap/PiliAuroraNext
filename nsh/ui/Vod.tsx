@@ -9,12 +9,13 @@ import { LegacyDownloads } from "./LegacyDownloads";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
+import { Seasons } from "./Seasons";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later" | "following";
+type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons";
 const libraryTitles: Record<LibraryPage, string> = {
-  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看", following: "关注",
+  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看", following: "关注", seasons: "番剧与影视",
 };
 const feeds = [
   { id: "recommendations", label: "推荐" },
@@ -29,10 +30,12 @@ const categories = [
   { id: 1014, title: "时尚" }, { id: 1002, title: "娱乐" }, { id: 1001, title: "影视" },
 ];
 type Page = { items: Video[]; hasMore: boolean };
-type Part = { cid: string; number: number; title: string };
+type Part = { cid: string; number: number; title: string; episodeId?: string };
+const partKey = (part: Part) => part.episodeId ?? part.cid;
+const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number} ${part.title}`;
 type Detail = {
   aid: string | null; authorId: string | null; video: Video; description: string;
-  parts: Part[]; selected: string; explicitPart: boolean;
+  parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
 };
 type Ticket = { ticket: number };
 type Resume = { cid: string | null; positionMs: number };
@@ -43,6 +46,7 @@ type Query =
   | { action: "search"; keyword: string; page: number }
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
+  | { action: "episodeMedia"; id: string; cid: string }
   | { action: "media"; bvid: string; cid: string };
 
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
@@ -72,6 +76,7 @@ export function Vod() {
   const profileOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
   const creator = signal<string | null>(null);
+  const cinema = signal(false);
   const creatorOpen = signal(false);
   const favoriteOpen = signal(false);
   const relatedOpen = signal(false);
@@ -172,25 +177,30 @@ export function Vod() {
   };
 
   const play = async (
-    video: Detail, cid: string, positionMs = 0,
+    video: Detail, selected: string, positionMs = 0,
     autoplay = accountStatus()?.preferences.autoplay ?? true,
   ) => {
+    const part = video.parts.find((part) => partKey(part) === selected);
+    if (!part) return;
+    const { cid, episodeId } = part;
     report();
     watched = undefined;
     const revision = ++playRevision;
     const speed = accountStatus()?.preferences.speed ?? 1;
     const historyRevision = accountStatus()?.roles[1] ? accountStatus()?.roleRevisions[1] : undefined;
-    selectedPart.set(cid);
+    selectedPart.set(selected);
     attemptedPosition = positionMs;
     attemptedAutoplay = autoplay;
     resolvingMedia.set(true);
     playbackFailed.set(false);
     playbackStatus.set("正在获取播放地址…");
     try {
-      const result = await query<Ticket>({ action: "media", bvid: video.video.bvid, cid });
+      const result = await query<Ticket>(episodeId
+        ? { action: "episodeMedia", id: episodeId, cid }
+        : { action: "media", bvid: video.video.bvid, cid });
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
-      if (historyRevision !== undefined) {
+      if (!episodeId && historyRevision !== undefined) {
         watched = {
           bvid: video.video.bvid, cid, revision: historyRevision, started: false,
           playing: false, seconds: 0, sent: null, sentAt: 0,
@@ -233,27 +243,29 @@ export function Vod() {
     try {
       const result = await query<Detail>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
-      const restore = !!restoredCid && result.parts.some((part) => part.cid === restoredCid);
-      let cid = restore ? restoredCid! : result.selected;
+      const restored = restoredCid && result.parts.find((part) =>
+        part.cid === restoredCid && (!result.isSeason || !result.explicitPart || partKey(part) === result.selected));
+      const restore = !!restored;
+      let selected = restored ? partKey(restored) : result.selected;
       let position = restore ? restoredPosition : 0;
       const status = accountStatus();
-      if (!restore && !result.explicitPart && status?.roles[0]) {
+      if (!result.isSeason && !restore && !result.explicitPart && status?.roles[0]) {
         try {
-          const resume = await query<Resume | null>({ action: "resume", bvid: result.video.bvid, cid });
+          const resume = await query<Resume | null>({ action: "resume", bvid: result.video.bvid, cid: selected });
           if (revision !== routeRevision) return;
           if (resume?.cid && status.roleRevisions[0] === accountStatus()?.roleRevisions[0] &&
-              (resume.cid === cid || ((status.preferences.resumePart ?? true) &&
+              (resume.cid === selected || ((status.preferences.resumePart ?? true) &&
                 result.parts.some((part) => part.cid === resume.cid)))) {
-            cid = resume.cid;
+            selected = resume.cid;
             position = resume.positionMs;
           }
         } catch {
           if (revision !== routeRevision) return;
         }
       }
-      initialPartIndex = Math.max(0, result.parts.findIndex((part) => part.cid === cid));
+      initialPartIndex = Math.max(0, result.parts.findIndex((part) => partKey(part) === selected));
       detail.set(result);
-      void play(result, cid, position,
+      void play(result, selected, position,
         restore ? false : accountStatus()?.preferences.autoplay ?? true);
     } catch (error) {
       if (revision === routeRevision) detailError.set(errorText(error));
@@ -298,7 +310,7 @@ export function Vod() {
   const submit = (value: string) => {
     const text = value.trim();
     if (!text) return;
-    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|av[0-9]+$)/.test(text)) {
+    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep)[0-9]+$)/.test(text)) {
       void open(text);
     } else {
       void loadList(text, true);
@@ -371,7 +383,7 @@ export function Vod() {
       }}>
         {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
-          {profileOpen() ? "账号与备份" : route() ? "视频详情" : creator() ? "作者空间"
+          {profileOpen() ? "账号与备份" : route() ? detail()?.isSeason ? "剧集详情" : "视频详情" : creator() ? "作者空间"
             : library() ? libraryTitles[library()!] : "PiliAurora"}
         </Text>
         {!route() && !profileOpen() && !library() && (
@@ -388,6 +400,7 @@ export function Vod() {
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
+        : !route() && library() === "seasons" ? <Seasons cinema={cinema()} select={(next) => cinema.set(next)} open={openFromLibrary} />
         : !route() && library() === "following" ? creator() ? (
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
             <Creator mid={creator()!} revision={mainRevision()} open={openFromLibrary} />
@@ -419,6 +432,7 @@ export function Vod() {
               {accountStatus()?.roles[0] && <Action label="收藏" run={() => openLibrary("favorites")} />}
               {accountStatus()?.roles[0] && <Action label="稍后再看" run={() => openLibrary("later")} />}
               {accountStatus()?.roles[0] && <Action label="关注" run={() => openLibrary("following")} />}
+              <Action label="番剧与影视" run={() => openLibrary("seasons")} />
               <Action label="旧版下载" run={() => openLibrary("downloads")} />
             </View>
             <View style={{
@@ -480,7 +494,10 @@ export function Vod() {
               toggleFullscreen={() => setFullScreen(!fullScreen())}
               onState={(state) => {
                 const current = detail();
-                if (!current || (state.source && state.source !== `${current.video.bvid}:${selectedPart()}`)) return;
+                const part = current?.parts.find((part) => partKey(part) === selectedPart());
+                if (!current || !part) return;
+                const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
+                if (state.source && state.source !== source) return;
                 playbackStatus.set(state.message);
                 playbackFailed.set(state.failed);
                 observeProgress(state);
@@ -501,7 +518,7 @@ export function Vod() {
                   {creatorOpen() && <Creator mid={detail()!.authorId!} revision={mainRevision()} open={openFromLibrary}
                     currentVideo={detail()!.video.bvid} />}
                 </View>
-              ) : <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
+              ) : detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
               {detail()?.aid && accountStatus()?.roles[0] && (
                 <View style={{ gap: 8, alignItems: "flex-start" }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
@@ -515,28 +532,28 @@ export function Vod() {
               <List
                 each={detail()?.parts ?? []} horizontal estimatedItemSize={156}
                 initialScrollIndex={initialPartIndex}
-                keyExtractor={(part) => part.cid} style={{ height: 52 }}
+                keyExtractor={partKey} style={{ height: 52 }}
                 contentStyle={{ gap: 8 }}
               >
                   {(part) => (
                     <View style={{ width: 148, justifyContent: "center" }}>
                       <Button
                         testID={`vod-part-${part().number}`}
-                        accessibilityLabel={`P${part().number} ${part().title}`}
-                        accessibilityState={{ selected: part().cid === selectedPart() }}
+                        accessibilityLabel={partTitle(part())}
+                        accessibilityState={{ selected: partKey(part()) === selectedPart() }}
                         onPress={() => {
                           const video = detail();
-                          if (video && part().cid !== selectedPart()) void play(video, part().cid);
+                          if (video && partKey(part()) !== selectedPart()) void play(video, partKey(part()));
                         }}
                         style={{
                           minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 6,
-                          backgroundColor: part().cid === selectedPart() ? color.accent : color.surface,
+                          backgroundColor: partKey(part()) === selectedPart() ? color.accent : color.surface,
                         }}
                       >
                         <Text style={{
                           numberOfLines: 2, fontSize: 13,
-                          color: part().cid === selectedPart() ? color.background : color.text,
-                        }}>{`P${part().number} ${part().title}`}</Text>
+                          color: partKey(part()) === selectedPart() ? color.background : color.text,
+                        }}>{partTitle(part())}</Text>
                       </Button>
                     </View>
                   )}
@@ -545,7 +562,7 @@ export function Vod() {
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
               <View style={{ alignItems: "flex-start", gap: 8 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
+                  {!detail()?.isSeason && <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />}
                   {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
                     commentsLoaded.set(true);
                     commentsOpen.set(!commentsOpen());
