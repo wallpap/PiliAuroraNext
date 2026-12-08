@@ -2,13 +2,14 @@ import { cleanup, computed, host, nativeComponent, signal, Text, View, type Nati
 import { Slider } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 
-export type LoadRequest = { ticket: number; positionMs: number; autoplay: boolean };
+export type LoadRequest = { ticket: number; positionMs: number; autoplay: boolean; speed: number };
 
 export type PlayerState = {
   generation: number;
   source: string;
   ready: boolean;
   playing: boolean;
+  ended?: boolean;
   durationMs: number;
   positionMs: number;
   message: string;

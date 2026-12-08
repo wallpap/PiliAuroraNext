@@ -1,3 +1,5 @@
+pub mod downloads;
+pub mod profile;
 pub mod vod;
 
 const VERSION: u32 = 1;

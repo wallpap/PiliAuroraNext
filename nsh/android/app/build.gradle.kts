@@ -22,6 +22,8 @@ android {
     buildTypes.named("release") {
         // This independent preview is installed with a local testing key.
         signingConfig = signingConfigs.getByName("debug")
+        isMinifyEnabled = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 
     sourceSets.named("main") {

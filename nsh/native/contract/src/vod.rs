@@ -1,8 +1,10 @@
+mod library;
+
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fmt::Write as _,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -13,6 +15,8 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
+
+use crate::profile::{Credentials, Profile, Role, RoleAccount};
 
 pub const REFERER: &str = "https://www.bilibili.com/";
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
@@ -32,10 +36,49 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Query {
-    Recommendations { page: u32 },
-    Search { keyword: String, page: u32 },
-    Detail { input: String },
-    Media { bvid: String, cid: String },
+    Recommendations {
+        page: u32,
+    },
+    Search {
+        keyword: String,
+        page: u32,
+    },
+    Detail {
+        input: String,
+    },
+    Media {
+        bvid: String,
+        cid: String,
+    },
+    Resume {
+        bvid: String,
+        cid: String,
+    },
+    History {
+        max: String,
+        viewed: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Report {
+        bvid: String,
+        cid: String,
+        seconds: i64,
+        role_revision: u32,
+    },
+    Folders {
+        aid: Option<String>,
+    },
+    Folder {
+        id: String,
+        page: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    Favorite {
+        aid: String,
+        folder: String,
+        selected: bool,
+        role_revision: u32,
+    },
 }
 
 #[derive(Serialize)]
@@ -61,11 +104,14 @@ struct Part {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Detail {
+    aid: Option<String>,
     video: VideoCard,
     description: String,
     parts: Vec<Part>,
     selected: String,
+    explicit_part: bool,
 }
 
 pub struct MediaPlan {
@@ -74,6 +120,7 @@ pub struct MediaPlan {
     pub cid: String,
     pub video: String,
     pub audio: String,
+    role_revision: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -135,6 +182,9 @@ pub struct Catalog {
     signing_key: Mutex<Option<(Instant, String)>>,
     next_ticket: AtomicU32,
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
+    profile: Option<Arc<Profile>>,
+    favorite_write: Mutex<()>,
+    history_write: Mutex<()>,
 }
 
 impl Default for Catalog {
@@ -149,17 +199,47 @@ impl Default for Catalog {
             signing_key: Mutex::new(None),
             next_ticket: AtomicU32::new(1),
             plans: Mutex::new(VecDeque::new()),
+            profile: None,
+            favorite_write: Mutex::new(()),
+            history_write: Mutex::new(()),
         }
     }
 }
 
 impl Catalog {
+    pub fn with_profile(profile: Option<Arc<Profile>>) -> Self {
+        Self {
+            profile,
+            ..Self::default()
+        }
+    }
+
     pub fn query(&self, query: Query) -> Result<Value> {
         let response = match query {
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
             Query::Search { keyword, page } => serde_json::to_value(self.search(&keyword, page)?),
             Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
             Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
+            Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
+            Query::History { max, viewed } => return self.history(&max, &viewed),
+            Query::Report {
+                bvid,
+                cid,
+                seconds,
+                role_revision,
+            } => {
+                return self.report(&bvid, &cid, seconds, role_revision);
+            }
+            Query::Folders { aid } => return self.folders(aid.as_deref()),
+            Query::Folder { id, page } => return self.folder(&id, page),
+            Query::Favorite {
+                aid,
+                folder,
+                selected,
+                role_revision,
+            } => {
+                return self.favorite(&aid, &folder, selected, role_revision);
+            }
         };
         response.map_err(|_| "无法读取视频信息".into())
     }
@@ -168,18 +248,34 @@ impl Catalog {
         let mut plans = self.plans.lock().ok()?;
         plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
         let index = plans.iter().position(|(_, plan)| plan.ticket == ticket)?;
-        plans.remove(index).map(|(_, plan)| plan)
+        let (_, plan) = plans.remove(index)?;
+        self.check_role(Role::Video, plan.role_revision).ok()?;
+        Some(plan)
+    }
+
+    fn role_account(&self, role: Role) -> Option<RoleAccount> {
+        self.profile.as_ref()?.role_account(role).ok()
+    }
+
+    fn check_role(&self, role: Role, expected: Option<u32>) -> Result<()> {
+        if role_revision(&self.role_account(role)) != expected {
+            return Err("账号用途已变更，请重新加载".into());
+        }
+        Ok(())
     }
 
     fn recommendations(&self, page: u32) -> Result<VideoPage> {
         let page = valid_page(page)?;
-        let data = self.signed(
+        let session = self.role_account(Role::Recommend);
+        let data = self.signed_role(
             "/x/web-interface/wbi/index/top/feed/rcmd",
             [
                 ("fresh_idx", &page.to_string()),
                 ("ps", &PAGE_SIZE.to_string()),
                 ("y_num", "4"),
             ],
+            Role::Recommend,
+            &session,
         )?;
         let entries = data["item"].as_array().ok_or("推荐响应缺少视频列表")?;
         let items = cards(entries);
@@ -265,10 +361,15 @@ impl Catalog {
         .cid
         .clone();
         Ok(Detail {
+            aid: data["aid"]
+                .as_u64()
+                .filter(|aid| *aid > 0)
+                .map(|aid| aid.to_string()),
             video,
             description: data["desc"].as_str().unwrap_or_default().to_owned(),
             parts,
             selected,
+            explicit_part: requested.is_some(),
         })
     }
 
@@ -276,17 +377,9 @@ impl Catalog {
         if !valid_bvid(&bvid) || !positive_id(&cid) {
             return Err("视频或分 P 标识无效".into());
         }
-        let data = self.signed(
-            "/x/player/wbi/playurl",
-            [
-                ("bvid", &bvid),
-                ("cid", &cid),
-                ("qn", "64"),
-                ("fnval", "16"),
-                ("fnver", "0"),
-                ("fourk", "0"),
-            ],
-        )?;
+        let session = self.role_account(Role::Video);
+        let role_revision = role_revision(&session);
+        let data = self.play_url(&bvid, &cid, Role::Video, &session)?;
         let dash = &data["dash"];
         let video = select_track(&dash["video"], "avc", |track| {
             track["id"].as_u64().filter(|quality| *quality <= 64)
@@ -310,9 +403,32 @@ impl Catalog {
                 cid,
                 video,
                 audio,
+                role_revision,
             },
         ));
         Ok(MediaTicket { ticket })
+    }
+
+    fn play_url(
+        &self,
+        bvid: &str,
+        cid: &str,
+        role: Role,
+        session: &Option<RoleAccount>,
+    ) -> Result<Value> {
+        self.signed_role(
+            "/x/player/wbi/playurl",
+            [
+                ("bvid", bvid),
+                ("cid", cid),
+                ("qn", "64"),
+                ("fnval", "16"),
+                ("fnver", "0"),
+                ("fourk", "0"),
+            ],
+            role,
+            session,
+        )
     }
 
     pub fn danmaku(&self, cid: &str, segment: u32) -> Result<Vec<Danmaku>> {
@@ -339,24 +455,43 @@ impl Catalog {
     }
 
     fn signed<const N: usize>(&self, path: &str, parameters: [(&str, &str); N]) -> Result<Value> {
-        let bytes = self.signed_bytes(path, parameters)?;
+        let path = self.signed_path(path, parameters)?;
+        Self::decode_data(self.get_bytes(&path)?)
+    }
+
+    fn signed_role<const N: usize>(
+        &self,
+        path: &str,
+        parameters: [(&str, &str); N],
+        role: Role,
+        session: &Option<RoleAccount>,
+    ) -> Result<Value> {
+        let path = self.signed_path(path, parameters)?;
+        let revision = role_revision(session);
+        self.check_role(role, revision)?;
+        let result = self.get_bytes_for(&path, credentials(session));
+        self.check_role(role, revision)?;
+        Self::decode_data(result?)
+    }
+
+    fn decode_data(bytes: Vec<u8>) -> Result<Value> {
         let response =
             serde_json::from_slice(&bytes).map_err(|_| "视频服务返回了无法读取的响应")?;
         checked_data(response)
     }
 
-    fn signed_bytes<const N: usize>(
+    fn signed_path<const N: usize>(
         &self,
         path: &str,
         parameters: [(&str, &str); N],
-    ) -> Result<Vec<u8>> {
+    ) -> Result<String> {
         let key = self.signing_key()?;
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "系统时间无效")?
             .as_secs();
         let query = sign(parameters, &key, timestamp);
-        self.get_bytes(&format!("{path}?{query}"))
+        Ok(format!("{path}?{query}"))
     }
 
     fn signing_key(&self) -> Result<String> {
@@ -388,13 +523,19 @@ impl Catalog {
     }
 
     fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
-        let mut response = self
+        self.get_bytes_for(path, None)
+    }
+
+    fn get_bytes_for(&self, path: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
+        let mut request = self
             .agent
             .get(format!("{}{path}", self.origin))
             .header("user-agent", USER_AGENT)
-            .header("referer", REFERER)
-            .call()
-            .map_err(request_error)?;
+            .header("referer", REFERER);
+        if let Some(account) = account {
+            request = request.header("cookie", account.cookie_header().as_str());
+        }
+        let mut response = request.call().map_err(request_error)?;
         response
             .body_mut()
             .with_config()
@@ -402,6 +543,14 @@ impl Catalog {
             .read_to_vec()
             .map_err(|_| "读取视频服务响应失败".into())
     }
+}
+
+fn role_revision(session: &Option<RoleAccount>) -> Option<u32> {
+    session.as_ref().map(|session| session.revision)
+}
+
+fn credentials(session: &Option<RoleAccount>) -> Option<&Credentials> {
+    session.as_ref()?.credentials.as_deref()
 }
 
 fn request_error(error: ureq::Error) -> String {
@@ -551,18 +700,23 @@ fn card(value: &Value) -> Option<VideoCard> {
         .replace("</em>", "");
     let author = value["author"]
         .as_str()
+        .or_else(|| value["author_name"].as_str())
         .or_else(|| value["owner"]["name"].as_str())
+        .or_else(|| value["upper"]["name"].as_str())
         .unwrap_or_default();
-    let cover = value["pic"].as_str().and_then(|path| {
-        let url = Url::options()
-            .base_url(Url::parse(REFERER).ok().as_ref())
-            .parse(path)
-            .ok()?;
-        let host = url.host_str()?;
-        let path = url.path();
-        (host.ends_with(".hdslb.com") && !path.contains('@'))
-            .then(|| format!("https://{host}{path}@480w_270h_1c.webp"))
-    });
+    let cover = value["pic"]
+        .as_str()
+        .or_else(|| value["cover"].as_str())
+        .and_then(|path| {
+            let url = Url::options()
+                .base_url(Url::parse(REFERER).ok().as_ref())
+                .parse(path)
+                .ok()?;
+            let host = url.host_str()?;
+            let path = url.path();
+            (host.ends_with(".hdslb.com") && !path.contains('@'))
+                .then(|| format!("https://{host}{path}@480w_270h_1c.webp"))
+        });
     Some(VideoCard {
         bvid: bvid.to_owned(),
         title,

@@ -22,6 +22,36 @@ import '../../test/support/memory_box.dart';
 /// application's data directories or calls the Bilibili API.
 void main() {
   test('export synthetic migration fixtures', _exportFixtures);
+  const exports = String.fromEnvironment('NSH_BACKUP_EXPORTS');
+  if (exports.isNotEmpty) {
+    test('Flutter reads the NSH account and settings exports', () async {
+      for (final platform in ['windows', 'android']) {
+        final accountJson = await File(
+          path.join(exports, '$platform-accounts.json'),
+        ).readAsString();
+        final document = jsonDecode(accountJson) as Map<String, dynamic>;
+        expect(document.keys, ['10001'], reason: platform);
+        final account = LoginAccount.fromJson(document['10001'] as Map);
+        expect(account.mid, 10001, reason: platform);
+        expect(account.csrf, 'synthetic', reason: platform);
+        expect(account.type, {AccountType.video}, reason: platform);
+
+        final settingsJson = await File(
+          path.join(exports, '$platform-settings.json'),
+        ).readAsString();
+        final setting = _BackupBox({});
+        final video = _BackupBox({});
+        await SettingsBackup(
+          setting: setting,
+          video: video,
+        ).restoreJson(settingsJson);
+        expect(setting.data, isEmpty, reason: platform);
+        expect(video.data, {
+          VideoBoxKey.playSpeedDefault: 1.25,
+        }, reason: platform);
+      }
+    });
+  }
 }
 
 Future<void> _exportFixtures() async {

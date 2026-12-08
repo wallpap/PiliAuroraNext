@@ -1,18 +1,13 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
-import { Player, type LoadRequest } from "./Player";
+import { Action, color } from "./Controls";
+import { FavoriteEditor, Library, type LibraryMode } from "./Library";
+import { LegacyDownloads } from "./LegacyDownloads";
+import { Player, type LoadRequest, type PlayerState } from "./Player";
+import { Profile, profileStatus, type AccountStatus } from "./Profile";
 
-const color = {
-  background: "#121b25",
-  surface: "#202f3e",
-  divider: "#344658",
-  text: "#eef3f8",
-  secondary: "#abbfd1",
-  accent: "#a5ddf1",
-};
-
-type Video = {
+export type Video = {
   bvid: string;
   title: string;
   author: string;
@@ -20,34 +15,18 @@ type Video = {
 };
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string };
-type Detail = { video: Video; description: string; parts: Part[]; selected: string };
+type Detail = { aid: string | null; video: Video; description: string; parts: Part[]; selected: string; explicitPart: boolean };
 type Ticket = { ticket: number };
+type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "recommendations"; page: number }
   | { action: "search"; keyword: string; page: number }
   | { action: "detail"; input: string }
+  | { action: "resume"; bvid: string; cid: string }
   | { action: "media"; bvid: string; cid: string };
 
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
-
-function Action(props: { label: string; run: () => void; testID?: string; primary?: boolean; disabled?: boolean }) {
-  return (
-    <Button
-      testID={props.testID} accessibilityLabel={props.label} onPress={props.run}
-      disabled={props.disabled}
-      style={{
-        minHeight: 42, justifyContent: "center", alignItems: "center",
-        paddingHorizontal: 12, borderRadius: 6,
-        backgroundColor: props.primary ? color.accent : color.surface,
-      }}
-    >
-      <Text style={{ color: props.primary ? color.background : color.text, fontSize: 14 }}>
-        {props.label}
-      </Text>
-    </Button>
-  );
-}
 
 export function Vod() {
   const window = currentWindow();
@@ -68,6 +47,10 @@ export function Vod() {
   const playerWidth = signal(0);
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
+  const profileOpen = signal(false);
+  const library = signal<LibraryMode | "downloads" | null>(null);
+  const favoriteOpen = signal(false);
+  const accountStatus = signal<AccountStatus | null>(null);
   let initialPartIndex = 0;
   let nextPage = 1;
   let listRevision = 0;
@@ -75,6 +58,43 @@ export function Vod() {
   let playRevision = 0;
   let attemptedPosition = 0;
   let attemptedAutoplay = true;
+  let alive = true;
+  let progressWrite = Promise.resolve();
+  let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
+    seconds: number; sent: number | null; sentAt: number } | undefined;
+
+  const report = (finished = false) => {
+    const last = watched;
+    if (!last?.started || last.revision !== accountStatus()?.roleRevisions[1]) return;
+    const seconds = finished ? -1 : last.seconds;
+    if (last.sent === seconds || last.sent === -1) return;
+    last.sent = seconds;
+    last.sentAt = Date.now();
+    progressWrite = progressWrite.then(async () => {
+      if (last.revision !== accountStatus()?.roleRevisions[1]) return;
+      await host.call("vod.query", {
+        action: "report", bvid: last.bvid, cid: last.cid, seconds, roleRevision: last.revision,
+      });
+    }).catch(() => {});
+  };
+
+  const observeProgress = (state: PlayerState) => {
+    const last = watched;
+    if (!last || !state.ready) return;
+    const wasPlaying = last.playing;
+    last.playing = state.playing;
+    last.started ||= state.playing;
+    if (state.playing && last.sent === -1) {
+      last.sent = null;
+      last.sentAt = 0;
+    }
+    last.seconds = Math.floor(state.positionMs / 1000);
+    const finished = state.ended === true;
+    if (finished || (wasPlaying && !state.playing) ||
+        (state.playing && Date.now() - last.sentAt >= 15000)) {
+      report(finished);
+    }
+  };
 
   const setFullScreen = (enabled: boolean) => {
     if (fullScreen() === enabled) return;
@@ -117,8 +137,15 @@ export function Vod() {
     }
   };
 
-  const play = async (video: Detail, cid: string, positionMs = 0, autoplay = true) => {
+  const play = async (
+    video: Detail, cid: string, positionMs = 0,
+    autoplay = accountStatus()?.preferences.autoplay ?? true,
+  ) => {
+    report();
+    watched = undefined;
     const revision = ++playRevision;
+    const speed = accountStatus()?.preferences.speed ?? 1;
+    const historyRevision = accountStatus()?.roles[1] ? accountStatus()?.roleRevisions[1] : undefined;
     selectedPart.set(cid);
     attemptedPosition = positionMs;
     attemptedAutoplay = autoplay;
@@ -129,7 +156,13 @@ export function Vod() {
       const result = await query<Ticket>({ action: "media", bvid: video.video.bvid, cid });
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
-      plan.set({ ticket: result.ticket, positionMs, autoplay });
+      if (historyRevision !== undefined) {
+        watched = {
+          bvid: video.video.bvid, cid, revision: historyRevision, started: false,
+          playing: false, seconds: 0, sent: null, sentAt: 0,
+        };
+      }
+      plan.set({ ticket: result.ticket, positionMs, autoplay, speed });
     } catch (error) {
       if (revision !== playRevision) return;
       playbackStatus.set(errorText(error));
@@ -140,6 +173,11 @@ export function Vod() {
   };
 
   const open = async (address: string, restoredCid?: string, restoredPosition = 0) => {
+    report();
+    watched = undefined;
+    profileOpen.set(false);
+    library.set(null);
+    favoriteOpen.set(false);
     setFullScreen(false);
     const revision = ++routeRevision;
     ++playRevision;
@@ -155,21 +193,51 @@ export function Vod() {
       const result = await query<Detail>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
       const restore = !!restoredCid && result.parts.some((part) => part.cid === restoredCid);
-      const cid = restore ? restoredCid! : result.selected;
+      let cid = restore ? restoredCid! : result.selected;
+      let position = restore ? restoredPosition : 0;
+      const status = accountStatus();
+      if (!restore && !result.explicitPart && status?.roles[0]) {
+        try {
+          const resume = await query<Resume | null>({ action: "resume", bvid: result.video.bvid, cid });
+          if (revision !== routeRevision) return;
+          if (resume?.cid && status.roleRevisions[0] === accountStatus()?.roleRevisions[0] &&
+              (resume.cid === cid || ((status.preferences.resumePart ?? true) &&
+                result.parts.some((part) => part.cid === resume.cid)))) {
+            cid = resume.cid;
+            position = resume.positionMs;
+          }
+        } catch {
+          if (revision !== routeRevision) return;
+        }
+      }
       initialPartIndex = Math.max(0, result.parts.findIndex((part) => part.cid === cid));
       detail.set(result);
-      void play(result, cid, restore ? restoredPosition : 0, !restore);
+      void play(result, cid, position,
+        restore ? false : accountStatus()?.preferences.autoplay ?? true);
     } catch (error) {
       if (revision === routeRevision) detailError.set(errorText(error));
     }
   };
 
   const back = () => {
+    if (profileOpen()) {
+      profileOpen.set(false);
+      host.post("vod.has-back", false);
+      return;
+    }
+    if (library()) {
+      library.set(null);
+      host.post("vod.has-back", false);
+      return;
+    }
     if (!route()) return;
     if (fullScreen()) {
       setFullScreen(false);
       return;
     }
+    report();
+    watched = undefined;
+    favoriteOpen.set(false);
     ++routeRevision;
     ++playRevision;
     plan.set(undefined);
@@ -193,20 +261,38 @@ export function Vod() {
   }));
   cleanup(host.on("vod.back", back));
   cleanup(() => {
+    report();
+    alive = false;
     ++listRevision;
     ++routeRevision;
     ++playRevision;
   });
+  const updateProfile = (status: AccountStatus) => {
+    if (!alive) return;
+    const previous = accountStatus();
+    if (previous && status.revision <= previous.revision) return;
+    accountStatus.set(status);
+    if (previous && status.roleRevisions[2] !== previous.roleRevisions[2] && !keyword()) {
+      void loadList("", true);
+    }
+  };
   const { startVideo, startCid, startPositionMs } = host.params;
-  if (typeof startVideo === "string") {
-    void open(
-      startVideo,
-      typeof startCid === "string" ? startCid : undefined,
-      typeof startPositionMs === "number" ? startPositionMs : 0,
-    );
-  } else {
-    void loadList("", true);
-  }
+  void profileStatus().then(updateProfile, () => {}).then(() => {
+    if (!alive || routeRevision !== 0 || listRevision !== 0) return;
+    if (typeof startVideo === "string") {
+      void open(
+        startVideo,
+        typeof startCid === "string" ? startCid : undefined,
+        typeof startPositionMs === "number" ? startPositionMs : 0,
+      );
+    } else {
+      void loadList("", true);
+    }
+  });
+  const openLibrary = (mode: LibraryMode | "downloads") => {
+    library.set(mode);
+    host.post("vod.has-back", true);
+  };
 
   return (
     <View
@@ -226,12 +312,24 @@ export function Vod() {
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() ? "none" : "flex",
       }}>
-        {route() && <Action label="返回" testID="vod-back" run={back} />}
+        {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
-          {route() ? "视频详情" : "PiliAurora"}
+          {profileOpen() ? "账号与备份" : library() === "downloads" ? "旧版下载"
+            : library() === "history" ? "观看历史"
+            : library() === "favorites" ? "收藏" : route() ? "视频详情" : "PiliAurora"}
         </Text>
+        {!route() && !profileOpen() && !library() && (
+          <View style={{ flex: 1, alignItems: "flex-end" }}>
+            <Action label="账号与备份" testID="profile-open" run={() => {
+              profileOpen.set(true);
+              host.post("vod.has-back", true);
+            }} />
+          </View>
+        )}
       </View>
-      {route() === null
+      {profileOpen() ? <Profile onChange={updateProfile} /> : library() === "downloads" ? <LegacyDownloads />
+        : library() === "history" ? <Library mode="history" open={open} />
+        : library() === "favorites" ? <Library mode="favorites" open={open} /> : route() === null
         ? (
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 8 }}>
@@ -256,6 +354,10 @@ export function Vod() {
                 {keyword() ? `搜索结果 · ${keyword()}` : "推荐视频"}
               </Text>
               {keyword() && <Action label="推荐" run={() => { input.set(""); void loadList("", true); }} />}
+              {(accountStatus()?.roles[1] || accountStatus()?.roles[0]) &&
+                <Action label="历史" run={() => openLibrary("history")} />}
+              {accountStatus()?.roles[0] && <Action label="收藏" run={() => openLibrary("favorites")} />}
+              <Action label="旧版下载" run={() => openLibrary("downloads")} />
             </View>
             <List
               each={list()} estimatedItemSize={101} keyExtractor={(item) => item.bvid}
@@ -314,6 +416,7 @@ export function Vod() {
                 if (!current || (state.source && state.source !== `${current.video.bvid}:${selectedPart()}`)) return;
                 playbackStatus.set(state.message);
                 playbackFailed.set(state.failed);
+                observeProgress(state);
                 if (state.ready) attemptedPosition = Math.floor(state.positionMs);
               }}
             />
@@ -326,6 +429,12 @@ export function Vod() {
               <>
               <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
               <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>
+              {detail()?.aid && accountStatus()?.roles[0] && (
+                <View style={{ gap: 8, alignItems: "flex-start" }}>
+                  <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
+                  {favoriteOpen() && <FavoriteEditor aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />}
+                </View>
+              )}
               {(detail()?.parts.length ?? 0) > 1 && (
               <List
                 each={detail()?.parts ?? []} horizontal estimatedItemSize={156}

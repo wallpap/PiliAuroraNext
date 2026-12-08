@@ -2,6 +2,7 @@
 
 mod fixture_player;
 mod mpv;
+mod profile_host;
 
 use std::{
     cell::Cell,
@@ -117,7 +118,8 @@ fn main() -> std::process::ExitCode {
         if let Some(start_video) = start_video {
             parameters.insert("startVideo".to_owned(), Value::String(start_video));
         }
-        let catalog = Arc::new(Catalog::default());
+        let profile = profile_host::install(&options).ok();
+        let catalog = Arc::new(Catalog::with_profile(profile));
         let query_catalog = catalog.clone();
         let active = Arc::new(AtomicUsize::new(0));
         options.host.handle("vod.query", move |mut call| {

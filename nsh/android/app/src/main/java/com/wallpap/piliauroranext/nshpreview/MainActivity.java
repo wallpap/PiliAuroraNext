@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
     private volatile boolean hasBack;
     private boolean smoke;
     private boolean foreground;
+    private ProfileHost profileHost;
 
     private static native int negotiateVersion(int requested);
     private static native String queryVod(String request);
@@ -119,6 +120,9 @@ public final class MainActivity extends Activity {
         });
         nsh.handle("preview.ready", (data, reply) -> Log.i(TAG, "tsx-rust-ready=" + data));
         nsh.handle("vod.query", this::query);
+        if (!hasFixture && !smoke) {
+            profileHost = new ProfileHost(this, nsh);
+        }
         nsh.handle("vod.has-back", (data, reply) -> hasBack = Boolean.TRUE.equals(data));
         nsh.handle("vod.fullscreen", (data, reply) -> runOnUiThread(() -> {
             var controller = getWindow().getInsetsController();
@@ -163,6 +167,16 @@ public final class MainActivity extends Activity {
 
     private static String videoLink(Intent intent) {
         return Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getDataString() : null;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == ProfileHost.PICK_BACKUP && profileHost != null) {
+            profileHost.picked(result, data);
+        } else if (request == ProfileHost.PICK_DOWNLOADS && profileHost != null) {
+            profileHost.pickedDownloads(result, data);
+        }
     }
 
     @Override

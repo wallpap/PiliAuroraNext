@@ -1,0 +1,535 @@
+mod auth;
+mod backup;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+pub use backup::Kind;
+use backup::{Backup, Summary, export_accounts, export_settings};
+use ring::digest::{SHA256, digest};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use zeroize::{Zeroize, Zeroizing};
+
+pub const BACKUP_LIMIT: usize = 2 * 1024 * 1024;
+const PROFILE_VERSION: u8 = 1;
+const ACCOUNT_LIMIT: usize = 64;
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub type Result<T> = std::result::Result<T, String>;
+
+pub trait Storage: Send + Sync {
+    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>>;
+    fn replace(&self, plaintext: &[u8]) -> Result<()>;
+}
+
+pub fn read_backup(reader: impl Read) -> Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    reader
+        .take(BACKUP_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "无法读取备份文件")?;
+    if bytes.len() > BACKUP_LIMIT {
+        return Err("备份文件超过 2 MiB".into());
+    }
+    Ok(bytes)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    Main,
+    Heartbeat,
+    Recommend,
+    Video,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Roles([Option<String>; 4]);
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    pub autoplay: Option<bool>,
+    pub resume_part: Option<bool>,
+    pub speed: Option<f64>,
+}
+
+impl Preferences {
+    fn count(&self) -> usize {
+        [
+            self.autoplay.is_some(),
+            self.resume_part.is_some(),
+            self.speed.is_some(),
+        ]
+        .into_iter()
+        .filter(|defined| *defined)
+        .count()
+    }
+
+    fn merge(&mut self, imported: Self) {
+        self.autoplay = imported.autoplay.or(self.autoplay);
+        self.resume_part = imported.resume_part.or(self.resume_part);
+        self.speed = imported.speed.or(self.speed);
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Credentials {
+    uid: String,
+    cookies: BTreeMap<String, String>,
+    access_key: Option<String>,
+    refresh: Option<String>,
+}
+
+impl Credentials {
+    fn new(
+        uid: &str,
+        cookies: BTreeMap<String, String>,
+        access_key: Option<String>,
+        refresh: Option<String>,
+    ) -> Result<Self> {
+        let account = Self {
+            uid: uid.into(),
+            cookies,
+            access_key,
+            refresh,
+        };
+        account.validate()?;
+        Ok(account)
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !valid_uid(&self.uid)
+            || self.cookies.get("DedeUserID") != Some(&self.uid)
+            || self.cookies.len() > 64
+            || self
+                .cookies
+                .iter()
+                .any(|(name, value)| !valid_cookie(name, value))
+            || self
+                .cookies
+                .iter()
+                .map(|(name, value)| name.len() + value.len() + 3)
+                .sum::<usize>()
+                > 8192
+            || [&self.access_key, &self.refresh].iter().any(|secret| {
+                secret
+                    .as_deref()
+                    .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
+            })
+        {
+            return Err("账号 UID 或凭证内容无效".into());
+        }
+        Ok(())
+    }
+
+    pub fn uid(&self) -> &str {
+        &self.uid
+    }
+
+    pub fn cookie_header(&self) -> Zeroizing<String> {
+        let mut header = Zeroizing::new(String::new());
+        for (name, value) in &self.cookies {
+            if !header.is_empty() {
+                header.push_str("; ");
+            }
+            header.push_str(name);
+            header.push('=');
+            header.push_str(value);
+        }
+        header
+    }
+
+    pub fn csrf(&self) -> Option<&str> {
+        self.cookies
+            .get("bili_jct")
+            .map(String::as_str)
+            .filter(|value| !value.is_empty())
+    }
+}
+
+impl Drop for Credentials {
+    fn drop(&mut self) {
+        for value in self.cookies.values_mut() {
+            value.zeroize();
+        }
+        self.access_key.zeroize();
+        self.refresh.zeroize();
+    }
+}
+
+fn valid_cookie(name: &str, value: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+        && value.bytes().all(|byte| {
+            (name == "SESSDATA" && byte == b',')
+                || matches!(byte, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e)
+        })
+}
+
+pub(crate) fn valid_uid(value: &str) -> bool {
+    !value.starts_with('0')
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<u64>().is_ok_and(|uid| uid > 0)
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Snapshot {
+    version: u8,
+    revision: u32,
+    accounts: BTreeMap<String, Arc<Credentials>>,
+    roles: Roles,
+    #[serde(default)]
+    role_revisions: [u32; 4],
+    preferences: Preferences,
+    receipts: BTreeSet<String>,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            version: PROFILE_VERSION,
+            revision: 0,
+            accounts: BTreeMap::new(),
+            roles: Roles::default(),
+            role_revisions: [0; 4],
+            preferences: Preferences::default(),
+            receipts: BTreeSet::new(),
+        }
+    }
+}
+
+impl Snapshot {
+    fn overview(&self) -> Value {
+        json!({
+            "revision": self.revision,
+            "accounts": self.accounts.keys().collect::<Vec<_>>(),
+            "roles": self.roles.0,
+            "roleRevisions": self.role_revisions,
+            "preferences": self.preferences,
+        })
+    }
+
+    fn account(&self, role: Role) -> Option<Arc<Credentials>> {
+        self.accounts
+            .get(self.roles.0[role as usize].as_ref()?)
+            .cloned()
+    }
+}
+
+struct Pending {
+    id: u32,
+    revision: u32,
+    digest: String,
+    inspected: Instant,
+    input: Backup,
+}
+
+#[derive(Default)]
+struct Runtime {
+    snapshot: Option<Snapshot>,
+    pending: Option<Pending>,
+    next_import: u32,
+    login: Option<auth::Login>,
+    last_login_id: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum Command {
+    Status,
+    Commit {
+        id: u32,
+    },
+    Discard {
+        id: u32,
+    },
+    Assign {
+        revision: u32,
+        role: Role,
+        uid: Option<String>,
+    },
+    Remove {
+        revision: u32,
+        uid: String,
+    },
+    BeginLogin {
+        id: u64,
+        uid: Option<String>,
+    },
+    PollLogin {
+        id: u64,
+    },
+    CancelLogin {
+        id: u64,
+    },
+    CompleteLogin {
+        id: u64,
+    },
+}
+
+impl Command {
+    pub fn calls_passport(&self) -> bool {
+        matches!(self, Self::BeginLogin { .. } | Self::PollLogin { .. })
+    }
+}
+
+pub struct Profile {
+    storage: Box<dyn Storage>,
+    runtime: Mutex<Runtime>,
+    passport: auth::Passport,
+}
+
+pub(crate) struct RoleAccount {
+    pub revision: u32,
+    pub credentials: Option<Arc<Credentials>>,
+}
+
+fn same_credentials(left: Option<&Arc<Credentials>>, right: Option<&Arc<Credentials>>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+impl Profile {
+    pub fn new(storage: impl Storage + 'static) -> Self {
+        Self {
+            storage: Box::new(storage),
+            runtime: Mutex::new(Runtime::default()),
+            passport: auth::Passport::default(),
+        }
+    }
+
+    pub fn command(&self, command: Command) -> Result<Value> {
+        match command {
+            Command::BeginLogin { id, uid } => return self.begin_login(id, uid.as_deref()),
+            Command::PollLogin { id } => return self.poll_login(id),
+            _ => {}
+        }
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        match command {
+            Command::Status => Ok(snapshot.overview()),
+            Command::Discard { id } => {
+                if state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.id == id)
+                {
+                    state.pending = None;
+                }
+                Ok(Value::Null)
+            }
+            Command::Commit { id } => self.commit(&mut state, id),
+            Command::Assign {
+                revision,
+                role,
+                uid,
+            } => {
+                if snapshot.revision != revision {
+                    return Err("账号用途已变更，请刷新后重试".into());
+                }
+                if uid
+                    .as_ref()
+                    .is_some_and(|uid| !snapshot.accounts.contains_key(uid))
+                {
+                    return Err("找不到该账号".into());
+                }
+                let mut next = snapshot.clone();
+                next.roles.0[role as usize] = uid;
+                self.save(&mut state, next)
+            }
+            Command::Remove { revision, uid } => {
+                if snapshot.revision != revision {
+                    return Err("账号已变更，请刷新后重试".into());
+                }
+                let mut next = snapshot.clone();
+                if next.accounts.remove(&uid).is_none() {
+                    return Err("找不到该账号".into());
+                }
+                for owner in &mut next.roles.0 {
+                    if owner.as_ref() == Some(&uid) {
+                        *owner = None;
+                    }
+                }
+                self.save(&mut state, next)
+            }
+            Command::CancelLogin { id } => {
+                state.last_login_id = state.last_login_id.max(id);
+                if state.login.as_ref().is_some_and(|login| login.id == id) {
+                    state.login = None;
+                }
+                Ok(Value::Null)
+            }
+            Command::CompleteLogin { id } => self.complete_login(&mut state, id),
+            Command::BeginLogin { .. } | Command::PollLogin { .. } => {
+                unreachable!("network commands run without the profile lock")
+            }
+        }
+    }
+
+    pub fn inspect(&self, kind: Kind, bytes: &[u8]) -> Result<Value> {
+        if bytes.len() > BACKUP_LIMIT {
+            return Err("备份文件超过 2 MiB".into());
+        }
+        let fingerprint = format!("{}:{:?}", kind.filename(), digest(&SHA256, bytes));
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        let already_imported = snapshot.receipts.contains(&fingerprint);
+        state.pending = None;
+        if already_imported {
+            return Ok(json!({ "alreadyImported": true }));
+        }
+        let input = Backup::decode(kind, bytes)?;
+        let current = state.snapshot.as_ref().expect("profile loaded");
+        let summary = match &input {
+            Backup::Accounts { accounts, roles } => Summary {
+                imported: accounts.len(),
+                skipped: 0,
+                assigned: roles.0.iter().filter(|owner| owner.is_some()).count(),
+            },
+            Backup::Settings {
+                preferences,
+                skipped,
+            } => Summary {
+                imported: preferences.count(),
+                skipped: *skipped,
+                assigned: 0,
+            },
+        };
+        let revision = current.revision;
+        state.next_import = state.next_import.wrapping_add(1);
+        let id = state.next_import;
+        state.pending = Some(Pending {
+            id,
+            revision,
+            digest: fingerprint,
+            inspected: Instant::now(),
+            input,
+        });
+        Ok(json!({ "id": id, "summary": summary }))
+    }
+
+    pub fn export(&self, kind: Kind) -> Result<Vec<u8>> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        let value = match kind {
+            Kind::Accounts => export_accounts(&snapshot.accounts, &snapshot.roles)?,
+            Kind::Settings => export_settings(&snapshot.preferences),
+        };
+        serde_json::to_vec_pretty(&value).map_err(|_| "无法生成备份文件".into())
+    }
+
+    pub fn account(&self, role: Role) -> Result<Option<Arc<Credentials>>> {
+        Ok(self.role_account(role)?.credentials)
+    }
+
+    pub(crate) fn role_account(&self, role: Role) -> Result<RoleAccount> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        Ok(RoleAccount {
+            revision: snapshot.role_revisions[role as usize],
+            credentials: snapshot.account(role),
+        })
+    }
+
+    pub(crate) fn history_account(&self) -> Result<((u32, Option<u32>), Option<Arc<Credentials>>)> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        let heartbeat = snapshot.role_revisions[Role::Heartbeat as usize];
+        Ok(match snapshot.account(Role::Heartbeat) {
+            Some(account) => ((heartbeat, None), Some(account)),
+            None => (
+                (
+                    heartbeat,
+                    Some(snapshot.role_revisions[Role::Main as usize]),
+                ),
+                snapshot.account(Role::Main),
+            ),
+        })
+    }
+
+    fn load<'a>(&self, state: &'a mut Runtime) -> Result<&'a Snapshot> {
+        if state.snapshot.is_none() {
+            let snapshot = match self.storage.read()? {
+                Some(bytes) => {
+                    let snapshot: Snapshot =
+                        serde_json::from_slice(&bytes).map_err(|_| "本机数据格式无效")?;
+                    if snapshot.version != PROFILE_VERSION {
+                        return Err("本机数据版本不受支持".into());
+                    }
+                    snapshot
+                }
+                None => Snapshot::default(),
+            };
+            state.snapshot = Some(snapshot);
+        }
+        Ok(state.snapshot.as_ref().expect("profile loaded"))
+    }
+
+    fn commit(&self, state: &mut Runtime, id: u32) -> Result<Value> {
+        let current = state.snapshot.as_ref().expect("profile loaded");
+        let pending = state
+            .pending
+            .as_ref()
+            .filter(|pending| {
+                pending.id == id
+                    && pending.revision == current.revision
+                    && pending.inspected.elapsed() < IMPORT_TIMEOUT
+            })
+            .ok_or("导入摘要已失效，请重新选择文件")?;
+        let mut next = current.clone();
+        match &pending.input {
+            Backup::Accounts { accounts, roles } => {
+                for (uid, account) in accounts {
+                    next.accounts.insert(uid.clone(), account.clone());
+                }
+                if next.accounts.len() > ACCOUNT_LIMIT {
+                    return Err("本机最多保存 64 个账号".into());
+                }
+                for (owner, imported) in next.roles.0.iter_mut().zip(&roles.0) {
+                    if let Some(imported) = imported {
+                        *owner = Some(imported.clone());
+                    }
+                }
+            }
+            Backup::Settings { preferences, .. } => next.preferences.merge(preferences.clone()),
+        }
+        next.receipts.insert(pending.digest.clone());
+        let saved = self.save(state, next)?;
+        state.pending = None;
+        Ok(saved)
+    }
+
+    fn save(&self, state: &mut Runtime, mut next: Snapshot) -> Result<Value> {
+        let current = state.snapshot.as_ref().expect("profile loaded");
+        for (index, (old, new)) in current.roles.0.iter().zip(&next.roles.0).enumerate() {
+            let previous = old.as_ref().and_then(|uid| current.accounts.get(uid));
+            let updated = new.as_ref().and_then(|uid| next.accounts.get(uid));
+            if !same_credentials(previous, updated) {
+                next.role_revisions[index] = next.role_revisions[index].wrapping_add(1);
+            }
+        }
+        next.revision = next.revision.wrapping_add(1);
+        let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| "无法编码本机数据")?);
+        if bytes.len() > BACKUP_LIMIT {
+            return Err("本机数据超过 2 MiB".into());
+        }
+        self.storage.replace(&bytes)?;
+        let overview = next.overview();
+        state.snapshot = Some(next);
+        Ok(overview)
+    }
+}

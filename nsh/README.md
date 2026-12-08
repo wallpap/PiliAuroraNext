@@ -1,6 +1,6 @@
 # Native Shell 预览
 
-NSH 预览与 Flutter 应用可并存。应用标识为 `com.wallpap.piliauroranext.nshpreview`。当前预览覆盖公开点播和本地分离音视频样片。Windows 首发目标为 Windows 11 25H2 x64，Android 为 API 33 及以上 arm64-v8a。Android 预览使用本地测试签名。
+NSH 预览与 Flutter 应用可并存。应用标识为 `com.wallpap.piliauroranext.nshpreview`。当前预览覆盖点播、扫码登录、历史与收藏、账号与设置备份，以及旧下载索引。Windows 首发目标为 Windows 11 25H2 x64，Android 为 API 33 及以上 arm64-v8a。Android 预览使用本地测试签名。
 
 ## 构建
 
@@ -15,11 +15,31 @@ pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform android -Serial <adb-serial>
 
 输出在 `build/nsh/preview/windows/` 和 `build/nsh/preview/android/`。CLI 与 Android AAR 固定为 NSH `v0.8.1`，下载时校验发布资产摘要。Rust 工具链固定在 [rust-toolchain.toml](native/rust-toolchain.toml)，Rust 和 Android 分别使用 [Cargo.lock](native/Cargo.lock) 与 [gradle.lockfile](android/app/gradle.lockfile)。改动 Android 依赖后用原构建命令加 `-WriteDependencyLocks` 更新锁文件。TSX 检查入口为 `build/nsh/tools/v0.8.1/nsh/bin/nsh.exe check nsh/ui`。
 
-## 公开点播
+## 点播
 
 直接启动 Windows EXE 或 Android Release APK 进入推荐页。搜索框支持关键词、BV/av 号、视频长链接和 `b23.tv` 短链，长链接可用 `?p=` 指定分 P。Windows 还可传 `--open <视频链接或编号>`。详情页支持分 P、播放和暂停、拖动、全屏及错误重试。返回列表时释放播放器。
 
-点播使用公开接口，DASH 选用最高 720p 的 H.264 和 AAC。视频与音频地址由原生端消费。弹幕默认关闭，启用后按媒体位置读取分段 Protobuf，在画面顶部显示固定文本。
+推荐和取流分别使用各自选择的账号用途，未分配对应账号时使用公开接口。DASH 选用最高 720p 的 H.264 和 AAC，轨道地址由原生端消费。默认播放和倍速来自本机设置。主账号提供服务端续播位置，启用续播分 P 时也会恢复上次播放的分 P。链接中明确指定的分 P 优先。弹幕默认关闭，启用后按媒体位置读取分段 Protobuf，在画面顶部显示固定文本。
+
+## 账号与备份
+
+从推荐页进入「账号与备份」。登录时用哔哩哔哩客户端扫描二维码，确认后保存到账户列表，再为它分配用途。凭据失效时，在同一个账号下选择「更新凭据」重新扫码，原有用途会保留。
+
+也可以用系统文件选择器打开 Flutter 的账号或设置 JSON，核对导入摘要后确认。账号按 UID 合并，备份中已分配的用途会替换本机对应的用途。设置只导入 `autoPlayEnable`、`continuePlayingPart` 和 `playSpeedDefault`，摘要会列出跳过的项目数。重复导入同一文件会保留后续修改。
+
+本机档案由 Windows 当前用户 DPAPI 或 Android Keystore 保护。账号导出沿用 Flutter 可跨设备读取的备份格式，请按[账号备份说明](../doc/guides/data-security.md)保管。Android Release 使用 R8，[JNI 保留规则](android/app/proguard-rules.pro)覆盖 Rust 调用的安全存储和目录扫描方法。
+
+用 Flutter 生成的合成夹具验证导入后，可将两端导出的文件分别保存为 `windows-accounts.json`、`windows-settings.json`、`android-accounts.json` 和 `android-settings.json`，放到同一个目录。下面的测试预期合成账号只保留「视频取流」用途，设置只保留 `1.25` 倍速。
+
+```powershell
+fvm flutter test --no-pub --dart-define=NSH_BACKUP_EXPORTS=build/nsh/profile-validation tool/nsh/export_data_fixtures_test.dart
+```
+
+## 历史、收藏与旧下载
+
+- 推荐页的「观看历史」优先读取观看记录用途对应的账号，未分配时读取主账号。播放进度仅写入已分配观看记录用途的账号。打开历史条目从该分 P 和位置暂停准备。
+- 推荐页的「收藏夹」读取主账号的数据。视频详情的「收藏到…」可添加到已有收藏夹或从其中移出。保存结果待确认时，界面会重新读取服务端收藏状态。
+- 推荐页的「旧版下载」可用系统选择器读取 Flutter 的 `download` 目录或目录副本。条目显示完成情况和媒体文件是否齐备。Android 可选择系统文档提供方授权的目录。扫描只读取元数据与文件状态，界面提供索引浏览。
 
 ## 样片播放
 
@@ -76,4 +96,4 @@ python tool/nsh/prepare_fixtures.py --profile 1080p30 --out build/nsh/fixtures/a
 
 Native Shell `v0.8.1`（`98b97b1cca7ee1a316e22747458d11c112b44c47`）和 AndroidX Media3 `1.11.0` 采用 Apache-2.0。Windows 的 `libloading` 固定为 `0.8.9`，采用 ISC。Windows 构建默认下载并校验项目固定的 libmpv 归档，也可用 `-LibmpvDirectory` 指定经过校验的 DLL 所在目录。依赖清单与许可跟随 DLL 一并复制。各项目的来源、许可证与锁定信息分别见 [Native Shell](https://github.com/longbridge/nsh/tree/v0.8.1)、[AndroidX Media3](https://github.com/androidx/media)、[libloading](https://crates.io/crates/libloading) 和 [项目 libmpv 登记](../third_party/media_kit_libs_windows_video/UPSTREAM.md)。
 
-点播的 Rust 依赖来自 crates.io，版本与摘要由 [Cargo.lock](native/Cargo.lock) 锁定。`ureq`、`url`、`md-5`、`serde`、`serde_json` 和 `jni` 采用 MIT 或 Apache-2.0 双许可，`prost` 采用 Apache-2.0。
+点播、登录和备份的 Rust 依赖来自 crates.io，版本与摘要由 [Cargo.lock](native/Cargo.lock) 锁定。`ureq`、`url`、`md-5`、`serde`、`serde_json`、`jni`、`base64`、`windows`、`zeroize` 和 `qrcode` 采用 MIT 或 Apache-2.0 双许可。`prost` 采用 Apache-2.0，`ring` 采用 Apache-2.0 和 ISC。

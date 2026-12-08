@@ -203,12 +203,19 @@ impl NativeComponent for FixtureSurface {
         }
         self.last_ticket = ticket;
         let loading = match catalog.take_plan(ticket) {
-            Some(media) => Command::Open(Load::new(
-                Source::Online(media),
-                u64::from(ticket),
-                request["positionMs"].as_u64().unwrap_or_default() as f64 / 1000.0,
-                request["autoplay"].as_bool().unwrap_or_default(),
-            )),
+            Some(media) => {
+                let mut load = Load::new(
+                    Source::Online(media),
+                    u64::from(ticket),
+                    request["positionMs"].as_u64().unwrap_or_default() as f64 / 1000.0,
+                    request["autoplay"].as_bool().unwrap_or_default(),
+                );
+                load.speed = request["speed"]
+                    .as_f64()
+                    .filter(|speed| (0.25..=4.0).contains(speed))
+                    .unwrap_or(1.0);
+                Command::Open(load)
+            }
             None => Command::Expired(ticket),
         };
         if let Some(player) = &self.player {
@@ -642,6 +649,7 @@ struct Load {
     phase: LoadPhase,
     position: f64,
     autoplay: bool,
+    speed: f64,
 }
 
 impl Load {
@@ -653,6 +661,7 @@ impl Load {
             phase: LoadPhase::Requested,
             position,
             autoplay,
+            speed: 1.0,
         }
     }
 
@@ -669,8 +678,9 @@ impl Load {
         let mut options = format!("pause=yes,audio-files-append=%{}%{audio}", audio.len());
         if online {
             options.push_str(&format!(
-                ",network-timeout=10,start={},referrer={REFERER},user-agent=%{}%{USER_AGENT}",
+                ",network-timeout=10,start={},speed={},referrer={REFERER},user-agent=%{}%{USER_AGENT}",
                 self.position,
+                self.speed,
                 USER_AGENT.len()
             ));
         }
@@ -790,6 +800,10 @@ fn playback(
             let generation = load.generation;
             controls.pending_reply = true;
             match action {
+                Action::Toggle if mpv.string(c"eof-reached").as_deref() == Some("yes") => {
+                    load.autoplay = true;
+                    mpv.command(generation, &["seek", "0", "absolute+exact"])?;
+                }
                 Action::Toggle => {
                     playing = !playing;
                     let pause = if playing { "no" } else { "yes" };
@@ -910,13 +924,17 @@ fn playback(
             if let Some(catalog) = catalog {
                 danmaku.update(&mpv, load, catalog, (position * 1000.0) as u64);
             }
-            publish(load.snapshot(
+            let ended = mpv.string(c"eof-reached").as_deref() == Some("yes");
+            playing &= !ended;
+            let mut state = load.snapshot(
                 playing,
                 duration,
                 position,
                 if online { "" } else { "双轨样片已出画" },
                 false,
-            ));
+            );
+            state["ended"] = Value::Bool(ended);
+            publish(state);
             next_progress = Instant::now() + PROGRESS_INTERVAL;
         }
         if !controls.pending_reply && controls.queued.is_some() {

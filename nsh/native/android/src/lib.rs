@@ -1,3 +1,5 @@
+mod profile_host;
+
 use std::{ffi::c_void, sync::OnceLock};
 
 use jni::{
@@ -11,7 +13,7 @@ use serde_json::{Value, json};
 static CATALOG: OnceLock<Catalog> = OnceLock::new();
 
 fn catalog() -> &'static Catalog {
-    CATALOG.get_or_init(Catalog::default)
+    CATALOG.get_or_init(|| Catalog::with_profile(profile_host::profile().ok().cloned()))
 }
 
 // The JVM resolves this static method by name. This call neither reads nor owns

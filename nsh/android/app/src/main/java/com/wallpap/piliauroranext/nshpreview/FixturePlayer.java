@@ -136,6 +136,11 @@ final class FixturePlayer implements NshComponent {
 
         player.addListener(new Player.Listener() {
             @Override
+            public void onPlaybackStateChanged(int state) {
+                if (ready && state == Player.STATE_ENDED) publishState();
+            }
+
+            @Override
             public void onIsPlayingChanged(boolean playing) {
                 Log.i(TAG, "fixture-playing=" + playing);
                 logPlaybackCounters(playing);
@@ -275,6 +280,8 @@ final class FixturePlayer implements NshComponent {
             var data = new DefaultHttpDataSource.Factory()
                     .setUserAgent(media.getString("userAgent"))
                     .setDefaultRequestProperties(Map.of("Referer", media.getString("referer")));
+            float speed = request.get("speed") instanceof Number value ? value.floatValue() : 1f;
+            player.setPlaybackSpeed(speed >= 0.25f && speed <= 4f ? speed : 1f);
             load(Uri.parse(media.getString("video")), Uri.parse(media.getString("audio")),
                     data, position, Boolean.TRUE.equals(request.get("autoplay")));
         } catch (JSONException failure) {
@@ -425,6 +432,7 @@ final class FixturePlayer implements NshComponent {
                     "durationMs", ready ? Math.max(0, player.getDuration()) : 0,
                     "positionMs", ready ? player.getCurrentPosition() : 0,
                     "playing", ready && player.isPlaying(),
+                    "ended", ready && player.getPlaybackState() == Player.STATE_ENDED,
                     "message", error != null ? error : message,
                     "failed", error != null));
         }
@@ -450,7 +458,14 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         switch (name) {
-            case "toggle" -> player.setPlayWhenReady(!player.getPlayWhenReady());
+            case "toggle" -> {
+                if (player.getPlaybackState() == Player.STATE_ENDED) {
+                    player.seekTo(0);
+                    player.play();
+                } else {
+                    player.setPlayWhenReady(!player.getPlayWhenReady());
+                }
+            }
             case "danmaku" -> {
                 danmakuEnabled = Boolean.TRUE.equals(control.get("enabled"));
                 updateDanmaku();
