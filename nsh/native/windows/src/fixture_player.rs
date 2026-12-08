@@ -216,6 +216,10 @@ impl NativeComponent for FixtureSurface {
                     .as_f64()
                     .filter(|speed| (0.25..=4.0).contains(speed))
                     .unwrap_or(1.0);
+                load.volume = request["volume"]
+                    .as_f64()
+                    .unwrap_or(100.0)
+                    .clamp(0.0, 100.0);
                 Command::Open(load)
             }
             None => Command::Expired(ticket),
@@ -697,6 +701,7 @@ struct Load {
     position: f64,
     autoplay: bool,
     speed: f64,
+    volume: f64,
 }
 
 impl Load {
@@ -709,6 +714,7 @@ impl Load {
             position,
             autoplay,
             speed: 1.0,
+            volume: 100.0,
         }
     }
 
@@ -726,7 +732,7 @@ impl Load {
             options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
         }
         if let Source::Media(media) = &self.source {
-            options.push_str(&format!(",speed={}", self.speed));
+            options.push_str(&format!(",speed={},volume={}", self.speed, self.volume));
             if media.kind != MediaKind::Offline {
                 options.push_str(&format!(
                     ",network-timeout=10,referrer={},user-agent=%{}%{USER_AGENT}",

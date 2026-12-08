@@ -1,6 +1,6 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
 import { Creator, Following } from "./Following";
@@ -80,6 +80,7 @@ export function Vod() {
   const selectedPart = signal("");
   const plan = signal<LoadRequest | undefined>(undefined);
   const speed = signal(1);
+  const volume = signal(100);
   const qualityError = signal("");
   const resolvingMedia = signal(false);
   const playbackStatus = signal("");
@@ -89,6 +90,8 @@ export function Vod() {
   const fullScreen = signal(false);
   const inPip = signal(false);
   const pipError = signal("");
+  const detached = signal(false);
+  const floating = signal(false);
   const profileOpen = signal(false);
   const settingsOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
@@ -114,6 +117,7 @@ export function Vod() {
   let liveLine = 0;
   let liveRecovery = 0;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
+  let lastState: PlayerState | undefined;
   let alive = true;
   let progressWrite = Promise.resolve();
   let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
@@ -229,6 +233,7 @@ export function Vod() {
     clearTimeout(reconnect);
     const part = video.parts.find((part) => partKey(part) === selected);
     if (!part) return;
+    const retainingPlayer = changingQuality && plan() !== undefined;
     const { cid, episodeId } = part;
     if (!changingQuality) {
       report();
@@ -263,10 +268,10 @@ export function Vod() {
         };
       }
       plan.set({ ...result, positionMs: changingQuality ? attemptedPosition : positionMs,
-        autoplay, speed: rate, title: video.video.title });
+        autoplay, speed: rate, title: video.video.title, volume: volume() });
     } catch (error) {
       if (revision !== playRevision) return;
-      if (changingQuality) {
+      if (retainingPlayer) {
         playbackStatus.set("");
         qualityError.set(errorText(error));
       } else {
@@ -291,6 +296,44 @@ export function Vod() {
     }, 750);
   };
 
+  const onPlayerState = (state: PlayerState) => {
+    const current = detail();
+    const part = current?.parts.find((part) => partKey(part) === selectedPart());
+    if (!current || !part) return;
+    const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
+    if (state.source && state.source !== source && state.ready) return;
+    lastState = state;
+    const streamEnded = !!current.live && state.ended === true;
+    if (!resolvingMedia() || state.generation !== plan()?.ticket || state.failed) {
+      playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
+      playbackFailed.set(state.failed || streamEnded);
+    }
+    if (state.failed || streamEnded) scheduleLiveRecovery(current, state);
+    observeProgress(state);
+    if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
+  };
+
+  const retry = () => {
+    const video = detail();
+    if (!video) return;
+    if (video.live) ++liveLine;
+    void play(video, selectedPart(), attemptedPosition, attemptedAutoplay, attemptedQuality);
+  };
+
+  const movePlayer = (popout: boolean, state = lastState) => {
+    const video = detail();
+    if (!video || popout === detached()) return;
+    const owns = state?.ready && state.generation === plan()?.ticket;
+    const position = owns && state ? Math.floor(state.positionMs) : attemptedPosition;
+    const playing = owns && state ? state.playing : attemptedAutoplay;
+    const quality = plan()?.quality ?? attemptedQuality;
+    lastState = undefined;
+    plan.set(undefined);
+    setFullScreen(false);
+    detached.set(popout);
+    void play(video, selectedPart(), video.live ? 0 : position, playing, quality, true);
+  };
+
   const open = async (address: string, restoredCid?: string, restoredPosition = 0, keepLibrary = false) => {
     clearTimeout(reconnect);
     liveRecovery = 0;
@@ -311,6 +354,8 @@ export function Vod() {
     commentsLoaded.set(false);
     chatOpen.set(false);
     setFullScreen(false);
+    detached.set(false);
+    lastState = undefined;
     const revision = ++routeRevision;
     ++playRevision;
     route.set(address);
@@ -416,6 +461,8 @@ export function Vod() {
     clearTimeout(reconnect);
     plan.set(undefined);
     route.set(null);
+    detached.set(false);
+    lastState = undefined;
     detail.set(null);
     resolvingMedia.set(false);
     host.post("vod.has-back", library() !== null);
@@ -502,6 +549,22 @@ export function Vod() {
     const page = library();
     return page ? libraryTitles[page] : "PiliAurora";
   };
+  const playbackProps = () => ({
+    plan: plan(),
+    live: !!detail()?.live,
+    offline: !!detail()?.offline,
+    subtitles: subtitleTarget(),
+    disabled: resolvingMedia(),
+    speed: speed(),
+    initialVolume: volume(),
+    onVolume: (value: number) => volume.set(value),
+    onSpeed: (rate: number) => speed.set(rate),
+    onQuality: (quality: number, state: PlayerState) => {
+      const video = detail();
+      if (video) void play(video, selectedPart(), Math.floor(state.positionMs), state.playing, quality, true);
+    },
+    onState: onPlayerState,
+  });
 
   return (
     <View
@@ -517,6 +580,21 @@ export function Vod() {
         paddingBottom: inPip() ? 0 : "env(safe-area-inset-bottom)",
       }}
     >
+      {desktopWindowAvailable && <Window id="vod-playback" parent="main" kind="normal"
+        open={detached()} title={detail()?.video.title ?? "PiliAurora"} level={floating() ? "floating" : "normal"}
+        defaultSize={{ width: 800, height: 550 }} defaultPosition="parentCenter" restoreBounds
+        onOpenChange={({ open, reason }) => { if (!open && reason !== "parentClose") movePlayer(false); }}>
+        <Scroll style={{ flex: 1, backgroundColor: color.background }} contentStyle={{ padding: 12, gap: 8 }}>
+          <Player width={0} {...playbackProps()} />
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Action label="回到主窗口" run={() => movePlayer(false)} />
+            <Action label={floating() ? "取消置顶" : "置顶"} primary={floating()} run={() => floating.set(!floating())} />
+            {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
+          </View>
+          {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+          {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
+        </Scroll>
+      </Window>}
       <View style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
@@ -637,54 +715,30 @@ export function Vod() {
         : detail() ? (
           <Scroll style={{ flex: 1 }} scrollable={!fullScreen() && !inPip()}
             contentStyle={{ padding: inPip() ? 0 : 16, gap: inPip() ? 0 : 12 }}>
-            <Player
+            {detached() ? (
+              <View style={{ alignItems: "flex-start", gap: 8 }}>
+                <Action label="查看独立播放窗口" run={() => Window.get("vod-playback")?.focus()} />
+              </View>
+            ) : <Player
               width={inPip()
                 ? Math.max(1, Math.min(viewport().width, viewport().height * 16 / 9))
                 : fullScreen()
                 ? Math.max(1, Math.min(viewport().width - 32, (viewport().height - 136) * 16 / 9))
                 : playerWidth()}
-              plan={plan()}
-              live={!!detail()?.live}
-              offline={!!detail()?.offline}
-              subtitles={subtitleTarget()}
+              {...playbackProps()}
               compact={inPip()}
               enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
-              disabled={resolvingMedia()}
-              speed={speed()}
-              onSpeed={(rate) => speed.set(rate)}
-              onQuality={(quality, state) => {
-                const video = detail();
-                if (video) void play(video, selectedPart(), Math.floor(state.positionMs), state.playing, quality, true);
-              }}
+              detach={desktopWindowAvailable ? (state) => movePlayer(true, state) : undefined}
               fullScreen={fullScreen()}
               toggleFullscreen={() => setFullScreen(!fullScreen())}
-              onState={(state) => {
-                const current = detail();
-                const part = current?.parts.find((part) => partKey(part) === selectedPart());
-                if (!current || !part) return;
-                const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
-                if (state.source && state.source !== source && state.ready) return;
-                const streamEnded = !!current.live && state.ended === true;
-                if (!resolvingMedia() || state.generation !== plan()?.ticket || state.failed) {
-                  playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
-                  playbackFailed.set(state.failed || streamEnded);
-                }
-                if (state.failed || streamEnded) scheduleLiveRecovery(current, state);
-                observeProgress(state);
-                if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
-              }}
-            />
+            />}
             {!inPip() && <>
             {pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
-            {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-            {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
-            {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={() => {
-              const video = detail();
-              if (video) {
-                if (video.live) ++liveLine;
-                void play(video, selectedPart(), attemptedPosition, attemptedAutoplay, attemptedQuality);
-              }
-            }} />}
+            {!detached() && <>
+              {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+              {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
+              {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
+            </>}
             <View style={{ display: fullScreen() ? "none" : "flex", gap: 12 }}>
               <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
               {detail()?.authorId ? (

@@ -6,7 +6,7 @@ import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
 
 export type LoadRequest = {
   ticket: number; positionMs: number; autoplay: boolean; speed: number;
-  quality?: number; qualities?: number[]; title?: string;
+  quality?: number; qualities?: number[]; title?: string; volume?: number;
 };
 const qualityLabels: Record<number, string> = {
   16: "360P", 32: "480P", 64: "720P", 74: "720P60", 80: "1080P", 112: "1080P 高码率",
@@ -57,13 +57,16 @@ export function Player(props: {
   subtitles?: SubtitleTarget;
   compact?: boolean;
   enterPip?: () => void;
+  detach?: (state: PlayerState) => void;
+  initialVolume?: number;
+  onVolume?: (volume: number) => void;
   onState?: (state: PlayerState) => void;
 }) {
   const window = currentWindow();
   const danmaku = signal(false);
   const panel = signal<"quality" | "speed" | "volume" | "subtitles" | null>(null);
-  const volume = signal(100);
-  let lastVolume = 100;
+  const volume = signal(props.initialVolume ?? 100);
+  let lastVolume = volume() || 100;
   const player = signal<PlayerState>({
     generation: 0,
     source: "primary",
@@ -99,6 +102,7 @@ export function Player(props: {
     if (value > 0) lastVolume = value;
     volume.set(value);
     surface?.command("volume", { generation: player().generation, volume: value });
+    props.onVolume?.(value);
   };
   cleanup(host.on("preview.player-state", (data) => {
     if (!isPlayerState(data) || data.generation < player().generation ||
@@ -224,6 +228,7 @@ export function Player(props: {
           <Action label={volume() === 0 ? "已静音" : "音量"} accessibilityLabel="播放音量"
             disabled={!ready()} run={() => togglePanel("volume")} />}
         {props.enterPip && <Action label="画中画" disabled={!ready()} run={props.enterPip} />}
+        {props.detach && <Action label="独立播放" disabled={!ready()} run={() => props.detach?.(player())} />}
       </View>
       {panel() === "quality" && ready() && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

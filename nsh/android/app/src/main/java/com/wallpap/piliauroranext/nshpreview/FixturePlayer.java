@@ -322,6 +322,8 @@ final class FixturePlayer implements NshComponent {
                             .setDefaultRequestProperties(Map.of("Referer", media.getString("referer")));
             float speed = request.get("speed") instanceof Number value ? value.floatValue() : 1f;
             player.setPlaybackSpeed(speed >= 0.25f && speed <= 4f ? speed : 1f);
+            float volume = request.get("volume") instanceof Number value ? value.floatValue() : 100f;
+            player.setVolume(volume >= 0f && volume <= 100f ? volume / 100f : 1f);
             load(Uri.parse(media.getString("video")), media.isNull("audio") ? null : Uri.parse(media.getString("audio")),
                     data, position, Boolean.TRUE.equals(request.get("autoplay")));
         } catch (JSONException failure) {

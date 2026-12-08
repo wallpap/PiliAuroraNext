@@ -8,6 +8,6 @@
     "application": true,
     "network": { "http": [{ "host": "*.hdslb.com", "schemes": ["https"], "methods": ["GET"] }] },
     "host": ["preview.contract", "preview.ready", "preview.player-state", "vod.query", "vod.open", "vod.back", "vod.has-back", "vod.fullscreen", "vod.pip", "vod.pip-state", "profile.command", "profile.import", "profile.export", "legacy.downloads", "legacy.restore"],
-    "windows": { "kinds": ["normal"], "max": 1 }
+    "windows": { "kinds": ["normal"], "max": 2 }
   }
 }
