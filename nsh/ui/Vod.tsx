@@ -5,7 +5,7 @@ import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
 import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
-import { LegacyDownloads } from "./LegacyDownloads";
+import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
@@ -19,7 +19,7 @@ import { AddWatchLater, WatchLater } from "./WatchLater";
 
 type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live";
 const libraryTitles: Record<LibraryPage, string> = {
-  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看",
+  history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", seasons: "番剧与影视", live: "直播",
 };
 const feeds = [
@@ -119,6 +119,16 @@ export function Vod() {
     const bvid = part?.episodeBvid ?? video.video.bvid;
     if (part && bvid) return {
       bvid, cid: part.cid, episode: part.episodeId, roleRevision: accountStatus()?.roleRevisions[3],
+    };
+  };
+  const downloadTarget = (): DownloadJob | undefined => {
+    const video = detail();
+    const quality = plan()?.quality;
+    if (!video || video.live || video.offline || !quality || resolvingMedia() || playbackFailed()) return;
+    const part = video.parts.find((part) => partKey(part) === selectedPart());
+    if (part) return {
+      source: part.episodeId ? `ep${part.episodeId}` : video.video.bvid,
+      cid: part.cid, quality, title: video.video.title, part: partTitle(part),
     };
   };
 
@@ -465,7 +475,7 @@ export function Vod() {
       </View>
       {profileOpen() ? <Profile onChange={updateProfile} />
         : settingsOpen() ? <Settings onChange={updateProfile} />
-        : !route() && library() === "downloads" ? <LegacyDownloads open={openFromLibrary} />
+        : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
@@ -504,7 +514,7 @@ export function Vod() {
               {accountStatus()?.roles[0] && <Action label="关注" run={() => openLibrary("following")} />}
               <Action label="番剧与影视" run={() => openLibrary("seasons")} />
               <Action label="直播" run={() => openLibrary("live")} />
-              <Action label="旧版下载" run={() => openLibrary("downloads")} />
+              <Action label="下载" run={() => openLibrary("downloads")} />
             </View>
             <View style={{
               flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8,
@@ -645,6 +655,7 @@ export function Vod() {
               </List>
               )}
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+              {!detail()?.live && !detail()?.offline && <DownloadVideo job={downloadTarget()} />}
               <View style={{ alignItems: "flex-start", gap: 8 }}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                   {!detail()?.isSeason && !detail()?.live && !detail()?.offline && (

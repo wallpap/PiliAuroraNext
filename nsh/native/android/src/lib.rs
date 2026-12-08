@@ -1,6 +1,6 @@
 mod profile_host;
 
-use std::{ffi::c_void, sync::OnceLock};
+use std::{ffi::c_void, path::PathBuf, sync::OnceLock};
 
 use jni::{
     JNIEnv,
@@ -11,14 +11,28 @@ use preview_contract::vod::{Catalog, MediaKind, USER_AGENT};
 use serde_json::json;
 
 static CATALOG: OnceLock<Catalog> = OnceLock::new();
+static DOWNLOAD_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
 fn catalog() -> &'static Catalog {
     CATALOG.get_or_init(|| {
         Catalog::with_profile(
             profile_host::profile().ok().cloned(),
             profile_host::DOWNLOADS.clone(),
+            DOWNLOAD_DIRECTORY.get().cloned(),
         )
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_MainActivity_setDownloadDirectory(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    directory: JString<'_>,
+) {
+    if let Ok(text) = env.get_string(&directory) {
+        let text: String = text.into();
+        let _ = DOWNLOAD_DIRECTORY.set(PathBuf::from(text));
+    }
 }
 
 // The JVM resolves this static method by name. This call neither reads nor owns

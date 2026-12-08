@@ -45,11 +45,7 @@ pub struct ProfileFile {
 
 impl ProfileFile {
     fn open() -> Result<Self> {
-        let folder = std::env::var_os("LOCALAPPDATA")
-            .as_deref()
-            .map(PathBuf::from)
-            .ok_or("无法定位预览版数据目录")?
-            .join("PiliAuroraNext.NSHPreview");
+        let folder = data_directory().ok_or("无法定位预览版数据目录")?;
         fs::create_dir_all(&folder).map_err(|_| "无法创建预览版数据目录")?;
         let lock = OpenOptions::new()
             .create(true)
@@ -65,6 +61,10 @@ impl ProfileFile {
             _session_lock: lock,
         })
     }
+}
+
+pub(super) fn data_directory() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("PiliAuroraNext.NSHPreview"))
 }
 
 impl Storage for ProfileFile {

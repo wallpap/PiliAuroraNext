@@ -4,6 +4,8 @@ use crate::profile::Result;
 use serde::Serialize;
 use serde_json::Value;
 
+pub mod managed;
+
 pub const RECORD_LIMIT: usize = 256 * 1024;
 pub const DIRECTORY_LIMIT: usize = 4000;
 

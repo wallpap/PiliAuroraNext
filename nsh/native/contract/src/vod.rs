@@ -11,6 +11,7 @@ mod subtitles;
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fmt::Write as _,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -128,6 +129,19 @@ pub enum Query {
     },
     OfflineIndex,
     OfflineMedia {
+        id: String,
+    },
+    DownloadJobs,
+    CreateDownload {
+        job: downloads::managed::Job,
+    },
+    StartDownload {
+        id: String,
+    },
+    PauseDownload {
+        id: String,
+    },
+    RemoveDownload {
         id: String,
     },
     Resume {
@@ -362,6 +376,7 @@ pub struct Catalog {
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
     profile: Option<Arc<Profile>>,
     downloads: Arc<downloads::Library>,
+    managed_downloads: Option<Arc<downloads::managed::Managed>>,
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
@@ -385,6 +400,7 @@ impl Default for Catalog {
             plans: Mutex::new(VecDeque::new()),
             profile: None,
             downloads: Arc::default(),
+            managed_downloads: None,
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
@@ -397,10 +413,16 @@ impl Default for Catalog {
 }
 
 impl Catalog {
-    pub fn with_profile(profile: Option<Arc<Profile>>, downloads: Arc<downloads::Library>) -> Self {
+    pub fn with_profile(
+        profile: Option<Arc<Profile>>,
+        downloads: Arc<downloads::Library>,
+        download_folder: Option<PathBuf>,
+    ) -> Self {
         Self {
             profile,
             downloads,
+            managed_downloads: download_folder
+                .and_then(|folder| downloads::managed::Managed::open(folder).ok().map(Arc::new)),
             ..Self::default()
         }
     }
@@ -458,6 +480,17 @@ impl Catalog {
             Query::LiveChat { room } => return self.live_chat(&room),
             Query::OfflineIndex => return self.downloads.snapshot(),
             Query::OfflineMedia { id } => serde_json::to_value(self.offline_media(&id)?),
+            Query::DownloadJobs => serde_json::to_value(self.managed()?.snapshot()?),
+            Query::CreateDownload { job } => serde_json::to_value(self.create_download(job)?),
+            Query::StartDownload { id } => return self.start_download(&id),
+            Query::PauseDownload { id } => {
+                self.managed()?.pause(&id)?;
+                Ok(Value::Null)
+            }
+            Query::RemoveDownload { id } => {
+                self.managed()?.remove(&id)?;
+                Ok(Value::Null)
+            }
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
             Query::History { max, viewed } => return self.history(&max, &viewed),
             Query::Report {
@@ -501,6 +534,9 @@ impl Catalog {
         match plan.kind {
             MediaKind::Vod => self.check_role(Role::Video, plan.role_revision).ok()?,
             MediaKind::Live => self.check_role(Role::Heartbeat, plan.role_revision).ok()?,
+            MediaKind::Offline if plan.cid.starts_with("nsh-") => {
+                self.managed().ok()?.entry(&plan.cid).ok()?;
+            }
             MediaKind::Offline if self.downloads.revision() != plan.role_revision => return None,
             MediaKind::Offline => {}
         }

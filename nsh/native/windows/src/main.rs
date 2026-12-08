@@ -120,7 +120,8 @@ fn main() -> std::process::ExitCode {
         }
         let downloads = Arc::new(preview_contract::downloads::Library::default());
         let profile = profile_host::install(&options, downloads.clone()).ok();
-        let catalog = Arc::new(Catalog::with_profile(profile, downloads));
+        let download_folder = profile_host::data_directory().map(|path| path.join("downloads"));
+        let catalog = Arc::new(Catalog::with_profile(profile, downloads, download_folder));
         let query_catalog = catalog.clone();
         let active = Arc::new(AtomicUsize::new(0));
         options.host.handle("vod.query", move |mut call| {

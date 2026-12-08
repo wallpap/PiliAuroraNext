@@ -1,0 +1,452 @@
+use std::{
+    collections::HashMap,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use super::{Entry, Tracks};
+use crate::vod::{MediaPlan, USER_AGENT};
+
+type Result<T> = std::result::Result<T, String>;
+const MAX_JOBS: usize = 256;
+const MAX_TRACK_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+const VIDEO: &str = "video.m4s";
+const AUDIO: &str = "audio.m4s";
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub source: String,
+    pub cid: String,
+    pub quality: u64,
+    pub title: String,
+    pub part: String,
+}
+
+impl Job {
+    pub fn id(&self) -> String {
+        format!("nsh-{}-{}-{}", self.source, self.cid, self.quality)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    id: String,
+    job: Job,
+    bytes: u64,
+    total: u64,
+    completed: bool,
+    running: bool,
+    stopping: bool,
+    error: Option<String>,
+}
+
+struct Active {
+    id: String,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct State {
+    active: Option<Active>,
+    errors: HashMap<String, String>,
+}
+
+pub struct Managed {
+    root: PathBuf,
+    _lock: File,
+    state: Mutex<State>,
+    agent: ureq::Agent,
+}
+
+impl Managed {
+    pub fn open(root: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&root).map_err(|_| "无法创建下载目录")?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join("downloads.lock"))
+            .map_err(|_| "无法打开下载目录锁")?;
+        lock.try_lock()
+            .map_err(|_| "下载目录已由其他预览窗口打开")?;
+        let agent = ureq::Agent::config_builder()
+            .timeout_per_read(Some(Duration::from_secs(8)))
+            .timeout_connect(Some(Duration::from_secs(8)))
+            .timeout_recv_response(Some(Duration::from_secs(8)))
+            .max_redirects(0)
+            .build()
+            .into();
+        Ok(Self {
+            root,
+            _lock: lock,
+            agent,
+            state: Mutex::default(),
+        })
+    }
+
+    pub fn create(&self, job: &Job) -> Result<String> {
+        let _state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        let id = job.id();
+        let folder = self.folder(&id)?;
+        if self.job(&id).is_ok() {
+            return Ok(id);
+        }
+        if self.jobs()?.len() >= MAX_JOBS {
+            return Err("下载条目已达上限，请删除不再使用的下载".into());
+        }
+        fs::create_dir_all(&folder).map_err(|_| "无法创建下载条目目录")?;
+        write_metadata(&folder.join("job.json"), job)?;
+        Ok(id)
+    }
+
+    fn folder(&self, id: &str) -> Result<PathBuf> {
+        if !id.starts_with("nsh-")
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+        {
+            return Err("下载标识无效".into());
+        }
+        Ok(self.root.join(id))
+    }
+
+    pub fn job(&self, id: &str) -> Result<Job> {
+        let folder = self.folder(id)?;
+        let job: Job = read_metadata(&folder.join("job.json")).ok_or("下载条目不存在")?;
+        if job.id() != id {
+            return Err("下载条目已损坏".into());
+        }
+        Ok(job)
+    }
+
+    fn jobs(&self) -> Result<Vec<(String, Job)>> {
+        let children = fs::read_dir(&self.root).map_err(|_| "无法读取下载目录")?;
+        let mut jobs: Vec<_> = children
+            .filter_map(|child| {
+                let child = child.ok()?;
+                if !child.file_type().ok()?.is_dir() {
+                    return None;
+                }
+                let id = child.file_name().into_string().ok()?;
+                Some((id.clone(), self.job(&id).ok()?))
+            })
+            .take(MAX_JOBS)
+            .collect();
+        jobs.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        Ok(jobs)
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<Row>> {
+        let state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        self.jobs()?
+            .into_iter()
+            .map(|(id, job)| {
+                let folder = self.folder(&id)?;
+                let running = state.active.as_ref().filter(|active| active.id == id);
+                let (video_bytes, video_total) = track_progress(&folder, VIDEO);
+                let (audio_bytes, audio_total) = track_progress(&folder, AUDIO);
+                Ok(Row {
+                    completed: complete(&folder),
+                    running: running.is_some(),
+                    stopping: running.is_some_and(|active| active.stop.load(Ordering::Relaxed)),
+                    error: state.errors.get(&id).cloned(),
+                    bytes: video_bytes + audio_bytes,
+                    total: if video_total != 0 && audio_total != 0 {
+                        video_total + audio_total
+                    } else {
+                        0
+                    },
+                    id,
+                    job,
+                })
+            })
+            .collect()
+    }
+
+    pub fn start(self: &Arc<Self>, id: &str, plan: MediaPlan) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        self.job(id)?;
+        let folder = self.folder(id)?;
+        if complete(&folder) {
+            return Ok(());
+        }
+        if let Some(active) = &state.active {
+            return if active.id == id && !active.stop.load(Ordering::Relaxed) {
+                Ok(())
+            } else {
+                Err("请等待当前下载结束或暂停后再继续".into())
+            };
+        }
+        let audio = plan.audio.as_ref().ok_or("下载源缺少音频轨")?.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = stop.clone();
+        let worker = self.clone();
+        let id = id.to_owned();
+        state.errors.remove(&id);
+        state.active = Some(Active {
+            id: id.clone(),
+            stop,
+        });
+        if thread::Builder::new()
+            .name("nsh-download".into())
+            .spawn(move || {
+                let result = worker
+                    .transfer(&folder, VIDEO, &plan.video, &worker_stop)
+                    .and_then(|_| worker.transfer(&folder, AUDIO, &audio, &worker_stop));
+                if let Ok(mut state) = worker.state.lock() {
+                    if let Err(error) = result
+                        && !worker_stop.load(Ordering::Relaxed)
+                    {
+                        state.errors.insert(id, error);
+                    }
+                    state.active = None;
+                }
+            })
+            .is_err()
+        {
+            state.active = None;
+            return Err("无法启动下载任务".into());
+        }
+        Ok(())
+    }
+
+    pub fn pause(&self, id: &str) -> Result<()> {
+        let state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        self.job(id)?;
+        if let Some(active) = &state.active
+            && active.id == id
+        {
+            active.stop.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        self.job(id)?;
+        if state.active.as_ref().is_some_and(|active| active.id == id) {
+            return Err("请暂停下载并等待文件写入结束".into());
+        }
+        let folder = self.folder(id)?;
+        for track in [VIDEO, AUDIO] {
+            for name in [
+                track.to_owned(),
+                format!("{track}.partial"),
+                format!("{track}.resume"),
+                format!("{track}.tmp"),
+            ] {
+                remove_file(&folder.join(name)).map_err(|_| "无法删除媒体文件")?;
+            }
+        }
+        remove_file(&folder.join("job.json")).map_err(|_| "无法删除下载条目")?;
+        let _ = remove_file(&folder.join("job.tmp"));
+        let _ = fs::remove_dir(folder);
+        state.errors.remove(id);
+        Ok(())
+    }
+
+    pub fn entry(&self, id: &str) -> Result<Entry> {
+        let _state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        let job = self.job(id)?;
+        let folder = self.folder(id)?;
+        if !complete(&folder) {
+            return Err("下载完成后可离线播放".into());
+        }
+        let uri = |name| {
+            Url::from_file_path(folder.join(name))
+                .map(|url| url.to_string())
+                .map_err(|_| "无法定位下载文件".to_owned())
+        };
+        Ok(Entry {
+            id: id.to_owned(),
+            title: job.title,
+            part: Some(job.part),
+            completed: true,
+            duration_ms: 0,
+            updated_at: 0,
+            tracks: Some(Tracks {
+                video: uri(VIDEO)?,
+                audio: Some(uri(AUDIO)?),
+            }),
+        })
+    }
+
+    fn transfer(&self, folder: &Path, track: &str, url: &str, stop: &AtomicBool) -> Result<()> {
+        let final_path = folder.join(track);
+        if finished_length(folder, track) > 0 || stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let partial = folder.join(format!("{track}.partial"));
+        let metadata = folder.join(format!("{track}.resume"));
+        let prior: Option<Resume> = read_metadata(&metadata);
+        let offset = file_length(&partial);
+        if prior
+            .as_ref()
+            .is_some_and(|known| offset > 0 && known.total == offset)
+        {
+            return fs::rename(&partial, &final_path).map_err(|_| "无法提交下载文件".into());
+        }
+        let prior = prior
+            .as_ref()
+            .filter(|known| offset > 0 && offset < known.total && known.validator.is_some());
+        let mut req = self
+            .agent
+            .get(url)
+            .header("user-agent", USER_AGENT)
+            .header("referer", crate::vod::REFERER)
+            .header("accept-encoding", "identity");
+        if let Some(validator) = prior.and_then(|known| known.validator.as_deref()) {
+            req = req
+                .header("range", format!("bytes={offset}-"))
+                .header("if-range", validator);
+        }
+        let response = req.call().map_err(|_| "连接下载源失败，可继续下载重试")?;
+        let status = response.status().as_u16();
+        let headers = response.headers();
+        let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        let length = header("content-length").and_then(|value| value.parse::<u64>().ok());
+        let validator = header("etag")
+            .filter(|value| value.starts_with('"') && value.ends_with('"'))
+            .or_else(|| header("last-modified"))
+            .map(str::to_owned);
+        let (start, total) = match status {
+            200 => (0, length.ok_or("下载源缺少文件长度")?),
+            206 => {
+                let known = prior.ok_or("下载源返回了未请求的分段")?;
+                let expected = length.filter(|count| *count == known.total - offset);
+                let range = header("content-range").and_then(parse_range);
+                if expected.is_none()
+                    || range != Some((offset, known.total - 1, known.total))
+                    || validator != known.validator
+                {
+                    return Err("下载源的续传范围或文件版本不符，可删除此条目后重试".into());
+                }
+                (offset, known.total)
+            }
+            _ => return Err("下载源响应无效".into()),
+        };
+        if !(1..=MAX_TRACK_BYTES).contains(&total) {
+            return Err("媒体文件大小超出下载范围".into());
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .append(start > 0)
+            .truncate(start == 0)
+            .open(&partial)
+            .map_err(|_| "无法打开下载文件")?;
+        if start == 0 {
+            write_metadata(&metadata, &Resume { total, validator })?;
+        }
+        let mut reader = response.into_body().into_reader();
+        let mut remaining = total - start;
+        let mut buffer = vec![0; 128 * 1024];
+        while remaining > 0 && !stop.load(Ordering::Relaxed) {
+            let limit = remaining.min(buffer.len() as u64) as usize;
+            let count = reader
+                .read(&mut buffer[..limit])
+                .map_err(|_| "下载连接中断，可从断点继续")?;
+            if count == 0 {
+                return Err("下载响应提前结束，可从断点继续".into());
+            }
+            file.write_all(&buffer[..count])
+                .map_err(|_| "写入下载文件失败")?;
+            remaining -= count as u64;
+        }
+        file.sync_all().map_err(|_| "无法保存下载文件")?;
+        drop(file);
+        if remaining == 0 {
+            fs::rename(&partial, &final_path).map_err(|_| "无法提交下载文件")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Resume {
+    total: u64,
+    validator: Option<String>,
+}
+
+fn read_metadata<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(16 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_metadata(path: &Path, value: &impl Serialize) -> Result<()> {
+    let temp = path.with_extension("tmp");
+    let mut file = File::create(&temp).map_err(|_| "无法保存下载记录")?;
+    serde_json::to_writer(&mut file, value).map_err(|_| "无法写入下载记录")?;
+    file.sync_all().map_err(|_| "无法提交下载记录")?;
+    drop(file);
+    fs::rename(&temp, path).map_err(|_| "无法提交下载记录".into())
+}
+
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn file_length(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .filter(|data| data.is_file())
+        .map_or(0, |data| data.len())
+}
+
+fn complete(folder: &Path) -> bool {
+    [VIDEO, AUDIO]
+        .iter()
+        .all(|track| finished_length(folder, track) > 0)
+}
+
+fn finished_length(folder: &Path, track: &str) -> u64 {
+    let length = file_length(&folder.join(track));
+    let resume = read_metadata::<Resume>(&folder.join(format!("{track}.resume")));
+    if resume.is_some_and(|known| known.total == length) {
+        length
+    } else {
+        0
+    }
+}
+
+fn track_progress(folder: &Path, track: &str) -> (u64, u64) {
+    let complete = finished_length(folder, track);
+    if complete > 0 {
+        return (complete, complete);
+    }
+    let bytes = file_length(&folder.join(format!("{track}.partial")));
+    let total = read_metadata::<Resume>(&folder.join(format!("{track}.resume")))
+        .map_or(0, |known| known.total);
+    (bytes, total)
+}
+
+fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
+    let (range, total) = value.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
+}

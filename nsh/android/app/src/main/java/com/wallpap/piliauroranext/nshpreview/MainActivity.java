@@ -49,6 +49,7 @@ public final class MainActivity extends Activity {
 
     private static native int negotiateVersion(int requested);
     private static native String queryVod(String request);
+    private static native void setDownloadDirectory(String directory);
     static native String takeVodPlan(long ticket);
 
     private void back() {
@@ -67,6 +68,9 @@ public final class MainActivity extends Activity {
         boolean hasFixture = FixturePlayer.Source.PRIMARY.available(getAssets());
         boolean hasAlternate = hasFixture && FixturePlayer.Source.ALTERNATE.available(getAssets());
         smoke = getIntent().getBooleanExtra("nsh.smoke", false);
+        if (!hasFixture && !smoke) {
+            setDownloadDirectory(new java.io.File(getFilesDir(), "downloads").getAbsolutePath());
+        }
         boolean restoreAlternate = hasAlternate && state != null && state.getBoolean(ALTERNATE_SOURCE);
         bookmark = !hasFixture ? null : new FixturePlayer.Bookmark(
                 restoreAlternate ? FixturePlayer.Source.ALTERNATE : FixturePlayer.Source.PRIMARY,
