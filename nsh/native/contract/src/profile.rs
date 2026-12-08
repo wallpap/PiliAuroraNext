@@ -301,6 +301,8 @@ pub(crate) struct RoleAccount {
     pub credentials: Option<Arc<Credentials>>,
 }
 
+type HistoryAccount = ((u32, Option<u32>), Option<Arc<Credentials>>);
+
 fn same_credentials(left: Option<&Arc<Credentials>>, right: Option<&Arc<Credentials>>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => Arc::ptr_eq(left, right),
@@ -483,7 +485,7 @@ impl Profile {
         ))
     }
 
-    pub(crate) fn history_account(&self) -> Result<((u32, Option<u32>), Option<Arc<Credentials>>)> {
+    pub(crate) fn history_account(&self) -> Result<HistoryAccount> {
         let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
         let snapshot = self.load(&mut state)?;
         let heartbeat = snapshot.role_revisions[Role::Heartbeat as usize];

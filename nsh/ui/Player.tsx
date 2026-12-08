@@ -131,7 +131,7 @@ export function Player(props: {
           <Text style={{
             position: "absolute", bottom: 12, left: 12, right: 12,
             alignSelf: "center", textAlign: "center", paddingHorizontal: 8,
-            color: "#ffffff", backgroundColor: "#b0000000", fontSize: 16, numberOfLines: 4,
+            color: "#ffffff", backgroundColor: "#000000b0", fontSize: 16, numberOfLines: 4,
           }}>{subtitle()}</Text>
         )}
         {props.fixture && (

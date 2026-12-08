@@ -122,12 +122,12 @@ final class ProfileHost {
         final int flags = data.getFlags();
         submit(io, reply, () -> {
             var resolver = activity.getContentResolver();
-            String result = indexDownloads(new DownloadTree(resolver, uri));
-            if (result != null && new JSONObject(result).has("data")
+            String indexed = indexDownloads(new DownloadTree(resolver, uri));
+            if (indexed != null && new JSONObject(indexed).has("data")
                     && (flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
                 rememberDownloads(uri);
             }
-            deliver(result, reply);
+            deliver(indexed, reply);
         });
     }
 

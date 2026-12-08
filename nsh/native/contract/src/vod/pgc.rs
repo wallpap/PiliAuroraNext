@@ -90,7 +90,7 @@ impl Catalog {
             && data["total"]
                 .as_u64()
                 .map_or(list.len() == PAGE_SIZE, |total| {
-                    u64::from(page) * (PAGE_SIZE as u64) < total
+                    u64::from(page) * (list.len() as u64) < total
                 });
         Ok(json!({ "items": items, "hasMore": has_more }))
     }
@@ -318,7 +318,7 @@ fn season_card(item: &Value) -> Option<Value> {
         .and_then(|path| thumbnail(path, "224w_300h_1c"));
     let status = item["index_show"]
         .as_str()
-        .or_else(|| item["new_ep"]["index_show"].as_str());
+        .or_else(|| item["new_ep"]["desc"].as_str());
     Some(json!({
         "id": id, "title": title, "cover": cover,
         "status": status.unwrap_or_default(), "badge": item["badge"].as_str().unwrap_or_default(),
