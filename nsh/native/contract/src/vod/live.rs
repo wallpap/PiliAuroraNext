@@ -159,7 +159,12 @@ impl Catalog {
     }
 
     fn live_data(&self, path: &str, account: Option<&Credentials>) -> Result<Value> {
-        Self::decode_data(self.get_url(&format!("{API}{path}"), REFERER, account)?)
+        Self::decode_data(self.get_url(
+            &format!("{API}{path}"),
+            REFERER,
+            account,
+            REQUEST_TIMEOUT,
+        )?)
     }
 }
 

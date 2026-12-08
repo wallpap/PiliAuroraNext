@@ -11,6 +11,7 @@ import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { Seasons } from "./Seasons";
+import { Settings } from "./Settings";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
@@ -80,6 +81,7 @@ export function Vod() {
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
   const profileOpen = signal(false);
+  const settingsOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
   const creator = signal<string | null>(null);
   const cinema = signal(false);
@@ -228,6 +230,7 @@ export function Vod() {
     report();
     watched = undefined;
     profileOpen.set(false);
+    settingsOpen.set(false);
     if (!keepLibrary) {
       library.set(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
@@ -287,6 +290,11 @@ export function Vod() {
       host.post("vod.has-back", false);
       return;
     }
+    if (settingsOpen()) {
+      settingsOpen.set(false);
+      host.post("vod.has-back", false);
+      return;
+    }
     if (library() && !route()) {
       if (creator()) {
         creator.set(null);
@@ -342,8 +350,10 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     accountStatus.set(status);
-    if (previous && status.roleRevisions[2] !== previous.roleRevisions[2] && !keyword()) {
-      void loadList("", true);
+    if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
+        status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
+        (!keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]))) {
+      void loadList(keyword(), true);
     }
   };
   const { startVideo, startCid, startPositionMs } = host.params;
@@ -374,6 +384,7 @@ export function Vod() {
   };
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
+    if (settingsOpen()) return "设置";
     if (route()) {
       if (detail()?.live) return "直播间";
       if (detail()?.isSeason) return "剧集详情";
@@ -403,12 +414,16 @@ export function Vod() {
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() ? "none" : "flex",
       }}>
-        {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
+        {(route() || profileOpen() || settingsOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
           {pageTitle()}
         </Text>
-        {!route() && !profileOpen() && !library() && (
-          <View style={{ flex: 1, alignItems: "flex-end" }}>
+        {!route() && !profileOpen() && !settingsOpen() && !library() && (
+          <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+            <Action label="设置" run={() => {
+              settingsOpen.set(true);
+              host.post("vod.has-back", true);
+            }} />
             <Action label="账号与备份" testID="profile-open" run={() => {
               profileOpen.set(true);
               host.post("vod.has-back", true);
@@ -417,6 +432,7 @@ export function Vod() {
         )}
       </View>
       {profileOpen() ? <Profile onChange={updateProfile} />
+        : settingsOpen() ? <Settings onChange={updateProfile} />
         : !route() && library() === "downloads" ? <LegacyDownloads open={openFromLibrary} />
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />

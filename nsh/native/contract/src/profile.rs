@@ -57,6 +57,7 @@ pub struct Preferences {
     pub autoplay: Option<bool>,
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
+    pub filter_blocked_authors: Option<bool>,
 }
 
 impl Preferences {
@@ -65,6 +66,7 @@ impl Preferences {
             self.autoplay.is_some(),
             self.resume_part.is_some(),
             self.speed.is_some(),
+            self.filter_blocked_authors.is_some(),
         ]
         .into_iter()
         .filter(|defined| *defined)
@@ -75,6 +77,9 @@ impl Preferences {
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
         self.speed = imported.speed.or(self.speed);
+        self.filter_blocked_authors = imported
+            .filter_blocked_authors
+            .or(self.filter_blocked_authors);
     }
 }
 
@@ -248,6 +253,10 @@ pub enum Command {
     Commit {
         id: u32,
     },
+    SetPreferences {
+        revision: u32,
+        preferences: Preferences,
+    },
     Discard {
         id: u32,
     },
@@ -333,6 +342,23 @@ impl Profile {
                 Ok(Value::Null)
             }
             Command::Commit { id } => self.commit(&mut state, id),
+            Command::SetPreferences {
+                revision,
+                preferences,
+            } => {
+                if snapshot.revision != revision {
+                    return Err("设置已更新，请刷新后重试".into());
+                }
+                if preferences
+                    .speed
+                    .is_some_and(|speed| !(0.25..=4.0).contains(&speed))
+                {
+                    return Err("默认播放倍速超出 0.25–4 的范围".into());
+                }
+                let mut next = snapshot.clone();
+                next.preferences.merge(preferences);
+                self.save(&mut state, next)
+            }
             Command::Assign {
                 revision,
                 role,
@@ -443,6 +469,18 @@ impl Profile {
             revision: snapshot.role_revisions[role as usize],
             credentials: snapshot.account(role),
         })
+    }
+
+    pub(crate) fn discovery_account(&self) -> Result<(RoleAccount, bool)> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        Ok((
+            RoleAccount {
+                revision: snapshot.role_revisions[Role::Main as usize],
+                credentials: snapshot.account(Role::Main),
+            },
+            snapshot.preferences.filter_blocked_authors.unwrap_or(true),
+        ))
     }
 
     pub(crate) fn history_account(&self) -> Result<((u32, Option<u32>), Option<Arc<Credentials>>)> {

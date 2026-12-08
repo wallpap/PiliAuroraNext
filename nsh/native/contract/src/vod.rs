@@ -1,4 +1,5 @@
 mod discovery;
+mod filtering;
 mod library;
 mod live;
 mod offline;
@@ -29,6 +30,7 @@ pub const REFERER: &str = "https://www.bilibili.com/";
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const API: &str = "https://api.bilibili.com";
 const RESPONSE_LIMIT: u64 = 2 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const PAGE_SIZE: usize = 20;
 const PLAN_TTL: Duration = Duration::from_secs(30);
 const SEGMENT_MS: u32 = 360_000;
@@ -293,6 +295,7 @@ pub struct Catalog {
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
     following_write: Mutex<()>,
+    blocked_authors: Mutex<Option<filtering::Blacklist>>,
     history_write: Mutex<()>,
 }
 
@@ -300,7 +303,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Self {
             agent: ureq::Agent::config_builder()
-                .timeout_global(Some(Duration::from_secs(10)))
+                .timeout_global(Some(REQUEST_TIMEOUT))
                 .max_redirects(0)
                 .build()
                 .into(),
@@ -314,6 +317,7 @@ impl Default for Catalog {
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
             following_write: Mutex::new(()),
+            blocked_authors: Mutex::new(None),
             history_write: Mutex::new(()),
         }
     }
@@ -435,6 +439,7 @@ impl Catalog {
 
     fn recommendations(&self, page: u32) -> Result<VideoPage> {
         let page = valid_page(page)?;
+        let filter = self.discovery_account();
         let session = self.role_account(Role::Recommend);
         let data = self.signed_role(
             "/x/web-interface/wbi/index/top/feed/rcmd",
@@ -447,9 +452,10 @@ impl Catalog {
             &session,
         )?;
         let entries = data["item"].as_array().ok_or("推荐响应缺少视频列表")?;
-        let items = cards(entries);
+        let items = self.filtered_cards(entries, &filter)?;
+        self.check_role(Role::Recommend, role_revision(&session))?;
         Ok(VideoPage {
-            has_more: !items.is_empty(),
+            has_more: !entries.is_empty(),
             items,
         })
     }
@@ -460,6 +466,7 @@ impl Catalog {
             return Err("请输入 1 至 120 个字符的搜索词".into());
         }
         let page = valid_page(page)?;
+        let filter = self.discovery_account();
         let data = self.signed(
             "/x/web-interface/wbi/search/type",
             [
@@ -469,12 +476,12 @@ impl Catalog {
             ],
         )?;
         let items = match data.get("result") {
-            Some(Value::Array(entries)) => cards(entries),
+            Some(Value::Array(entries)) => self.filtered_cards(entries, &filter)?,
             Some(Value::Null) | None if data["numResults"].as_u64() == Some(0) => Vec::new(),
             _ => return Err("搜索响应缺少结果列表".into()),
         };
         Ok(VideoPage {
-            has_more: !items.is_empty() && data["numPages"].as_u64().unwrap_or(0) > u64::from(page),
+            has_more: data["numPages"].as_u64().unwrap_or(0) > u64::from(page),
             items,
         })
     }
@@ -732,13 +739,27 @@ impl Catalog {
     }
 
     fn get_bytes_for(&self, path: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
-        self.get_url(&format!("{}{path}", self.origin), REFERER, account)
+        self.get_url(
+            &format!("{}{path}", self.origin),
+            REFERER,
+            account,
+            REQUEST_TIMEOUT,
+        )
     }
 
-    fn get_url(&self, url: &str, referer: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
+    fn get_url(
+        &self,
+        url: &str,
+        referer: &str,
+        account: Option<&Credentials>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
         let mut request = self
             .agent
             .get(url)
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
             .header("user-agent", USER_AGENT)
             .header("referer", referer);
         if let Some(account) = account {

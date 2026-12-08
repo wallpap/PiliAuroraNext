@@ -11,11 +11,11 @@ export const color = {
 };
 
 export function Action(props: {
-  label: string; run: () => void; testID?: string; primary?: boolean; disabled?: boolean;
+  label: string; run: () => void; testID?: string; primary?: boolean; disabled?: boolean; accessibilityLabel?: string;
 }) {
   return (
     <Button
-      testID={props.testID} accessibilityLabel={props.label} onPress={props.run}
+      testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} onPress={props.run}
       disabled={props.disabled}
       style={{
         minHeight: 42, justifyContent: "center", alignItems: "center",

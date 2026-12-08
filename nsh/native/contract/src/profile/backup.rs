@@ -137,6 +137,10 @@ impl Backup {
         for (key, target) in [
             ("autoPlayEnable", &mut preferences.autoplay),
             ("continuePlayingPart", &mut preferences.resume_part),
+            (
+                "filterBlockedAuthors",
+                &mut preferences.filter_blocked_authors,
+            ),
         ] {
             if let Some(value) = setting.get(key) {
                 *target = Some(
@@ -196,6 +200,7 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     for (key, value) in [
         ("autoPlayEnable", preferences.autoplay),
         ("continuePlayingPart", preferences.resume_part),
+        ("filterBlockedAuthors", preferences.filter_blocked_authors),
     ] {
         if let Some(value) = value {
             setting.insert(key.into(), json!(value));

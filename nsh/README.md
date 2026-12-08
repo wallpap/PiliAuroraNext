@@ -35,7 +35,9 @@ pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform android -Serial <adb-serial>
 
 从推荐页进入「账号与备份」。登录时用哔哩哔哩客户端扫描二维码，确认后保存到账户列表，再为它分配用途。凭据失效时，在同一个账号下选择「更新凭据」重新扫码，原有用途会保留。
 
-也可以用系统文件选择器打开 Flutter 的账号或设置 JSON，核对导入摘要后确认。账号按 UID 合并，备份中已分配的用途会替换本机对应的用途。设置只导入 `autoPlayEnable`、`continuePlayingPart` 和 `playSpeedDefault`，摘要会列出跳过的项目数。重复导入同一文件会保留后续修改。
+也可以用系统文件选择器打开 Flutter 的账号或设置 JSON，核对导入摘要后确认。账号按 UID 合并，备份中已分配的用途会替换本机对应的用途。设置导入 `autoPlayEnable`、`continuePlayingPart`、`playSpeedDefault` 和 `filterBlockedAuthors`，摘要会列出跳过的项目数。重复导入同一文件会保留后续修改。
+
+首页「设置」可调整自动播放、续播分 P、默认倍速和作者过滤。作者过滤默认开启，按主账号的黑名单筛选推荐、热门、普通搜索和相关推荐。
 
 本机档案由 Windows 当前用户 DPAPI 或 Android Keystore 保护。账号导出沿用 Flutter 可跨设备读取的备份格式，请按[账号备份说明](../doc/guides/data-security.md)保管。Android Release 使用 R8，[JNI 保留规则](android/app/proguard-rules.pro)覆盖 Rust 调用的安全存储和目录扫描方法。
 

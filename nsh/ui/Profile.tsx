@@ -2,7 +2,12 @@ import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { AccountLogin } from "./AccountLogin";
 import { Action, color } from "./Controls";
 
-export type Preferences = { autoplay: boolean | null; resumePart: boolean | null; speed: number | null };
+export type Preferences = {
+  autoplay: boolean | null;
+  resumePart: boolean | null;
+  speed: number | null;
+  filterBlockedAuthors: boolean | null;
+};
 export type AccountStatus = {
   revision: number;
   accounts: string[];
