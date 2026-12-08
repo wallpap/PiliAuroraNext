@@ -65,16 +65,16 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
   const error = signal("");
   const notice = signal("");
   const pending = signal("");
+  const refreshing = signal(false);
   const confirm = signal("");
   let alive = true;
-  let loading = false;
   let revision = 0;
   let next: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => { alive = false; clearTimeout(next); });
   const refresh = async () => {
-    if (!alive || loading || pending()) return;
+    if (!alive || refreshing() || pending()) return;
     clearTimeout(next);
-    loading = true;
+    refreshing.set(true);
     const request = revision;
     try {
       const result = await query<Row[]>({ action: "downloadJobs" });
@@ -84,8 +84,12 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
     } catch (failure) {
       if (alive && request === revision) error.set(message(failure));
     } finally {
-      loading = false;
-      if (alive) next = setTimeout(() => void refresh(), 1000);
+      if (alive) {
+        refreshing.set(false);
+        if (request !== revision || rows()?.some((row) => row.running)) {
+          next = setTimeout(() => void refresh(), 1000);
+        }
+      }
     }
   };
   const command = async (action: Command, id: string) => {
@@ -113,6 +117,9 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
   };
   return (
     <View style={{ flex: 1, padding: 16, gap: 8 }}>
+      <View style={{ alignItems: "flex-start" }}>
+        <Action label="刷新下载" disabled={refreshing() || !!pending()} run={() => void refresh()} />
+      </View>
       {error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
       {!error() && !rows()?.length &&

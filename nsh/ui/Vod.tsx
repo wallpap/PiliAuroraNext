@@ -58,6 +58,7 @@ type Query =
   | { action: "episodeResume"; id: string; cid: string }
   | { action: "liveMedia"; room: string; line: number }
   | { action: "offlineMedia"; id: string }
+  | { action: "offlineIndex" }
   | { action: "episodeMedia"; id: string; cid: string; quality?: number }
   | { action: "media"; bvid: string; cid: string; quality?: number };
 
@@ -371,6 +372,10 @@ export function Vod() {
     playbackFailed.set(false);
     host.post("vod.has-back", true);
     try {
+      if (address.startsWith("offline:") && !address.startsWith("offline:nsh-")) {
+        if (!await query({ action: "offlineIndex" })) await host.call("legacy.restore");
+        if (revision !== routeRevision) return;
+      }
       const result = await query<Detail>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
       const restored = restoredCid && result.parts.find((part) =>
