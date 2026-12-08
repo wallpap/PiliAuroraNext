@@ -87,6 +87,8 @@ export function Vod() {
   const playerWidth = signal(0);
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
+  const inPip = signal(false);
+  const pipError = signal("");
   const profileOpen = signal(false);
   const settingsOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
@@ -255,7 +257,8 @@ export function Vod() {
           playing: false, seconds: 0, sent: null, sentAt: 0,
         };
       }
-      plan.set({ ...result, positionMs: changingQuality ? attemptedPosition : positionMs, autoplay, speed: rate });
+      plan.set({ ...result, positionMs: changingQuality ? attemptedPosition : positionMs,
+        autoplay, speed: rate, title: video.video.title });
     } catch (error) {
       if (revision !== playRevision) return;
       if (changingQuality) {
@@ -293,6 +296,7 @@ export function Vod() {
     plan.set(undefined);
     speed.set(accountStatus()?.preferences.speed ?? 1);
     qualityError.set("");
+    pipError.set("");
     attemptedQuality = undefined;
     detail.set(null);
     detailError.set("");
@@ -408,6 +412,16 @@ export function Vod() {
     if (typeof data === "string" && data) void open(data);
   }));
   cleanup(host.on("vod.back", back));
+  cleanup(host.on("vod.pip-state", (data) => inPip.set(data === true)));
+  const enterPip = async () => {
+    const owner = routeRevision;
+    pipError.set("");
+    try {
+      await host.call("vod.pip", true);
+    } catch (error) {
+      if (owner === routeRevision) pipError.set(errorText(error));
+    }
+  };
   cleanup(() => {
     report();
     alive = false;
@@ -475,14 +489,15 @@ export function Vod() {
         )));
       }}
       style={{
-        flex: 1, backgroundColor: color.background,
-        paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)",
+        flex: 1, backgroundColor: inPip() ? "#000000" : color.background,
+        paddingTop: inPip() ? 0 : "env(safe-area-inset-top)",
+        paddingBottom: inPip() ? 0 : "env(safe-area-inset-bottom)",
       }}
     >
       <View style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
-        display: fullScreen() ? "none" : "flex",
+        display: fullScreen() || inPip() ? "none" : "flex",
       }}>
         {(route() || profileOpen() || settingsOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
@@ -597,15 +612,20 @@ export function Vod() {
           </View>
         )
         : detail() ? (
-          <Scroll style={{ flex: 1 }} scrollable={!fullScreen()} contentStyle={{ padding: 16, gap: 12 }}>
+          <Scroll style={{ flex: 1 }} scrollable={!fullScreen() && !inPip()}
+            contentStyle={{ padding: inPip() ? 0 : 16, gap: inPip() ? 0 : 12 }}>
             <Player
-              width={fullScreen()
+              width={inPip()
+                ? Math.max(1, Math.min(viewport().width, viewport().height * 16 / 9))
+                : fullScreen()
                 ? Math.max(1, Math.min(viewport().width - 32, (viewport().height - 136) * 16 / 9))
                 : playerWidth()}
               plan={plan()}
               live={!!detail()?.live}
               offline={!!detail()?.offline}
               subtitles={subtitleTarget()}
+              compact={inPip()}
+              enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
               disabled={resolvingMedia()}
               speed={speed()}
               onSpeed={(rate) => speed.set(rate)}
@@ -630,6 +650,8 @@ export function Vod() {
                 if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
               }}
             />
+            {!inPip() && <>
+            {pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
             {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
             {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
             {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={() => {
@@ -728,6 +750,7 @@ export function Vod() {
                 {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
               </View>
             </View>
+            </>}
           </Scroll>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>

@@ -217,20 +217,22 @@ try {
                 $from = [int]$previousRotation[1]
                 $to = ($from + 1) % 4
                 $positions = [Collections.Generic.List[int]]::new()
-                $frameCount = @($log -match 'fixture-first-frame paused=true').Count
+                $configurationCount = @($log -match 'fixture-configuration paused=true').Count
+                $rotationGeneration = $SourceSwitches + 1
+                $configurationMarker = 'fixture-configuration paused=true'
                 try {
                     & $adb @target shell wm user-rotation lock $to
-                    $rotated = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true' ($frameCount + 1))
-                    if (($rotated -match 'fixture-first-frame paused=true' | Select-Object -Last 1) -match
-                        "positionMs=(\d+) generation=1 source=$rotationSource$") {
+                    $rotated = @(Wait-LogMarker $previewPid $since $configurationMarker ($configurationCount + 1))
+                    if (($rotated -match $configurationMarker | Select-Object -Last 1) -match
+                        "positionMs=(\d+) generation=$rotationGeneration source=$rotationSource$") {
                         $positions.Add([int]$Matches[1])
                     }
                 } finally {
                     & $adb @target shell wm user-rotation @previousRotation
                 }
-                $restored = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true' ($frameCount + 2))
-                if (($restored -match 'fixture-first-frame paused=true' | Select-Object -Last 1) -match
-                    "positionMs=(\d+) generation=1 source=$rotationSource$") {
+                $restored = @(Wait-LogMarker $previewPid $since $configurationMarker ($configurationCount + 2))
+                if (($restored -match $configurationMarker | Select-Object -Last 1) -match
+                    "positionMs=(\d+) generation=$rotationGeneration source=$rotationSource$") {
                     $positions.Add([int]$Matches[1])
                 }
                 $stalePositions = @($positions | Where-Object { [Math]::Abs($_ - $rotationPosition) -gt 150 })
@@ -244,7 +246,6 @@ try {
                     requestedPositionMs = $rotationPosition
                     restoredPositionsMs = $positions.ToArray()
                 }
-                $releaseCount = 3
             }
         } else {
             # Wait past the Activity launch animation before injecting Back.

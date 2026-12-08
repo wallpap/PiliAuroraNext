@@ -5,6 +5,9 @@ import android.content.res.AssetManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -78,6 +81,7 @@ final class FixturePlayer implements NshComponent {
     private final FrameLayout root;
     private final DanmakuView comment;
     private final ExoPlayer player;
+    private final MediaSession mediaSession;
     private final Context context;
     private final boolean hasAlternate;
     private final Runnable onDestroy;
@@ -90,6 +94,7 @@ final class FixturePlayer implements NshComponent {
     private Source source;
     private String vodBvid;
     private String vodCid;
+    private String mediaTitle = "";
     private boolean live;
     private boolean offline;
     private boolean requiresAudio;
@@ -128,6 +133,28 @@ final class FixturePlayer implements NshComponent {
         comment.setVisibility(View.GONE);
         root.addView(comment, new FrameLayout.LayoutParams(-1, -1));
         player = new ExoPlayer.Builder(androidContext).build();
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, bookmark == null);
+        mediaSession = bookmark == null ? new MediaSession(androidContext, "PiliAurora") : null;
+        if (mediaSession != null) {
+            mediaSession.setCallback(new MediaSession.Callback() {
+                @Override
+                public void onPlay() {
+                    if (!canEnterPip()) return;
+                    if (player.getPlaybackState() == Player.STATE_ENDED) player.seekTo(0);
+                    player.play();
+                }
+
+                @Override
+                public void onPause() {
+                    if (canEnterPip()) player.pause();
+                }
+
+                @Override
+                public void onSeekTo(long positionMs) {
+                    if (canEnterPip()) seek(positionMs);
+                }
+            }, mainHandler);
+        }
         if (bookmark != null) {
             player.setVolume(0);
             Log.i(TAG, "fixture-muted");
@@ -283,6 +310,7 @@ final class FixturePlayer implements NshComponent {
             JSONObject media = new JSONObject(plan);
             vodBvid = media.getString("bvid");
             vodCid = media.getString("cid");
+            mediaTitle = request.get("title") instanceof String title ? title : "PiliAurora";
             live = media.getBoolean("live");
             offline = media.getBoolean("offline");
             long position = request.get("positionMs") instanceof Number value
@@ -315,6 +343,12 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         ready = true;
+        if (mediaSession != null) {
+            mediaSession.setMetadata(new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, mediaTitle)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, Math.max(0, player.getDuration()))
+                    .build());
+        }
         mainHandler.removeCallbacks(loadTimeout);
         Log.i(TAG, "fixture-source-ready generation=" + generation + " source=" + sourceId()
                 + " paused=" + !player.getPlayWhenReady()
@@ -467,6 +501,18 @@ final class FixturePlayer implements NshComponent {
 
     private void publishState() {
         if (!released) {
+            if (mediaSession != null) {
+                boolean active = canEnterPip();
+                if (mediaSession.isActive() != active) mediaSession.setActive(active);
+                if (active) {
+                    long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE;
+                    if (!live) actions |= PlaybackState.ACTION_SEEK_TO;
+                    var state = new PlaybackState.Builder().setActions(actions).setState(
+                            player.isPlaying() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            player.getCurrentPosition(), player.isPlaying() ? player.getPlaybackParameters().speed : 0f);
+                    mediaSession.setPlaybackState(state.build());
+                }
+            }
             String message = source == null ? (ready ? "" : "正在缓冲…")
                     : (ready ? "双轨样片已出画" : "正在打开本地双轨样片…");
             publish.accept(Map.of(
@@ -516,9 +562,8 @@ final class FixturePlayer implements NshComponent {
                 updateDanmaku();
             }
             case "seek" -> {
-                if (!live && control.get("positionMs") instanceof Number position
-                        && Double.isFinite(position.doubleValue()) && player.getDuration() > 0) {
-                    player.seekTo(Math.max(0, Math.min(position.longValue(), player.getDuration())));
+                if (control.get("positionMs") instanceof Number position && Double.isFinite(position.doubleValue())) {
+                    seek(position.longValue());
                 }
             }
             case "speed" -> {
@@ -542,14 +587,35 @@ final class FixturePlayer implements NshComponent {
         }
     }
 
+    private void seek(long position) {
+        if (!live && player.getDuration() > 0) {
+            player.seekTo(Math.max(0, Math.min(position, player.getDuration())));
+        }
+    }
+
+    boolean canEnterPip() {
+        return mediaSession != null && ready && !released && !stopped
+                && (!live || player.getPlaybackState() != Player.STATE_ENDED);
+    }
+
+    void configurationChanged() {
+        if (source != null && ready && !released) {
+            Log.i(TAG, "fixture-configuration paused=" + !player.getPlayWhenReady()
+                    + " positionMs=" + player.getCurrentPosition()
+                    + " generation=" + generation + " source=" + sourceId());
+        }
+    }
+
     void pause() {
         stopped = true;
         startPlaying = false;
         player.pause();
+        publishState();
     }
 
     void resume() {
         stopped = false;
+        publishState();
     }
 
     Bookmark bookmark() {
@@ -567,6 +633,7 @@ final class FixturePlayer implements NshComponent {
         mainHandler.removeCallbacks(progress);
         player.clearVideoSurfaceView(surface);
         player.release();
+        if (mediaSession != null) mediaSession.release();
         onDestroy.run();
         Log.i(TAG, "fixture-player-released");
     }

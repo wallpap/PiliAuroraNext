@@ -1,10 +1,15 @@
 package com.wallpap.piliauroranext.nshpreview;
 
 import android.app.Activity;
+import android.app.PictureInPictureParams;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.util.Log;
+import android.util.Rational;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -96,6 +101,8 @@ public final class MainActivity extends Activity {
         parameters.put("fixturePlayer", hasFixture);
         parameters.put("fixtureAlternate", hasAlternate);
         parameters.put("smoke", smoke);
+        parameters.put("androidPip", !hasFixture && getPackageManager()
+                .hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE));
         if (!hasFixture && !smoke) {
             String savedBvid = state == null ? null : state.getString(VOD_BVID);
             String savedCid = state == null ? null : state.getString(VOD_CID);
@@ -128,6 +135,22 @@ public final class MainActivity extends Activity {
             profileHost = new ProfileHost(this, nsh);
         }
         nsh.handle("vod.has-back", (data, reply) -> hasBack = Boolean.TRUE.equals(data));
+        nsh.handle("vod.pip", (data, reply) -> runOnUiThread(() -> {
+            if (fixturePlayer == null || !fixturePlayer.canEnterPip()) {
+                reply.reject("当前视频尚未就绪");
+                return;
+            }
+            var bounds = new Rect();
+            fixturePlayer.view().getGlobalVisibleRect(bounds);
+            try {
+                boolean entered = enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9)).setSourceRectHint(bounds).build());
+                if (entered) reply.resolve(true);
+                else reply.reject("系统未开启画中画");
+            } catch (IllegalStateException | IllegalArgumentException failure) {
+                reply.reject("当前无法进入画中画");
+            }
+        }));
         nsh.handle("vod.fullscreen", (data, reply) -> runOnUiThread(() -> {
             var controller = getWindow().getInsetsController();
             if (controller == null) {
@@ -194,9 +217,22 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration configuration) {
+        super.onPictureInPictureModeChanged(inPip, configuration);
+        if (nsh != null) nsh.send("vod.pip-state", inPip);
+        if (!inPip && !foreground && fixturePlayer != null) fixturePlayer.pause();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (fixturePlayer != null) fixturePlayer.configurationChanged();
+    }
+
+    @Override
     protected void onStop() {
         foreground = false;
-        if (fixturePlayer != null) {
+        if (fixturePlayer != null && !isInPictureInPictureMode()) {
             fixturePlayer.pause();
         }
         super.onStop();

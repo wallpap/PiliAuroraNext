@@ -6,7 +6,7 @@ import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
 
 export type LoadRequest = {
   ticket: number; positionMs: number; autoplay: boolean; speed: number;
-  quality?: number; qualities?: number[];
+  quality?: number; qualities?: number[]; title?: string;
 };
 const qualityLabels: Record<number, string> = {
   16: "360P", 32: "480P", 64: "720P", 74: "720P60", 80: "1080P", 112: "1080P 高码率",
@@ -55,6 +55,8 @@ export function Player(props: {
   onSpeed?: (speed: number) => void;
   onQuality?: (quality: number, state: PlayerState) => void;
   subtitles?: SubtitleTarget;
+  compact?: boolean;
+  enterPip?: () => void;
   onState?: (state: PlayerState) => void;
 }) {
   const window = currentWindow();
@@ -142,6 +144,7 @@ export function Player(props: {
           </>
         )}
       </View>
+      {!props.compact && <>
       <View style={{ alignSelf: "flex-start", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <View
           role="button"
@@ -220,6 +223,7 @@ export function Player(props: {
         {!props.fixture &&
           <Action label={volume() === 0 ? "已静音" : "音量"} accessibilityLabel="播放音量"
             disabled={!ready()} run={() => togglePanel("volume")} />}
+        {props.enterPip && <Action label="画中画" disabled={!ready()} run={props.enterPip} />}
       </View>
       {panel() === "quality" && ready() && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -296,6 +300,7 @@ export function Player(props: {
           {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
         </Text>
       )}
+      </>}
     </>
   );
 }
