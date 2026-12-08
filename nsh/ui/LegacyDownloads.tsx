@@ -20,7 +20,8 @@ export function LegacyDownloads(props: { open: (address: string) => void }) {
     try {
       const result = pick
         ? await host.call<Index | null>("legacy.downloads", undefined, { timeout: 0 })
-        : await host.call<Index | null>("vod.query", { action: "offlineIndex" });
+        : await host.call<Index | null>("vod.query", { action: "offlineIndex" })
+          ?? await host.call<Index | null>("legacy.restore");
       if (!alive || !result) return;
       index.set(result);
     } catch (failure) {

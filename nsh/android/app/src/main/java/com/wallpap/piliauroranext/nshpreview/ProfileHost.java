@@ -35,6 +35,7 @@ final class ProfileHost {
     private static final int LIMIT = 2 * 1024 * 1024;
     private static final int IV_BYTES = 12;
     private static final String KEY_ALIAS = "piliaurora.nsh.preview.profile.v1";
+    private static final String DOWNLOAD_TREE = "legacy.download.tree";
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final ExecutorService login = new ThreadPoolExecutor(
             0, 1, 10, TimeUnit.SECONDS, new SynchronousQueue<>());
@@ -60,6 +61,7 @@ final class ProfileHost {
         nsh.handle("profile.import", (data, reply) -> pick(data, reply, false));
         nsh.handle("profile.export", (data, reply) -> pick(data, reply, true));
         nsh.handle("legacy.downloads", (data, reply) -> pickDownloads(reply));
+        nsh.handle("legacy.restore", (data, reply) -> submit(io, reply, () -> restoreDownloads(reply)));
     }
 
     private void pick(Object data, NshHostReply reply, boolean saving) {
@@ -99,7 +101,8 @@ final class ProfileHost {
             downloads = reply;
             try {
                 activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PICK_DOWNLOADS);
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), PICK_DOWNLOADS);
             } catch (RuntimeException failure) {
                 downloads = null;
                 reply.reject("无法打开系统目录选择器");
@@ -116,7 +119,53 @@ final class ProfileHost {
             reply.resolve(null);
             return;
         }
-        submit(io, reply, () -> deliver(indexDownloads(new DownloadTree(activity.getContentResolver(), uri)), reply));
+        final int flags = data.getFlags();
+        submit(io, reply, () -> {
+            var resolver = activity.getContentResolver();
+            String result = indexDownloads(new DownloadTree(resolver, uri));
+            if (result != null && new JSONObject(result).has("data")
+                    && (flags & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+                rememberDownloads(uri);
+            }
+            deliver(result, reply);
+        });
+    }
+
+    private void rememberDownloads(Uri uri) {
+        var resolver = activity.getContentResolver();
+        var preferences = activity.getSharedPreferences("preview", Activity.MODE_PRIVATE);
+        String older = preferences.getString(DOWNLOAD_TREE, null);
+        try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException temporaryGrant) {
+            return;
+        }
+        preferences.edit().putString(DOWNLOAD_TREE, uri.toString()).apply();
+        if (older != null && !older.equals(uri.toString())) {
+            try {
+                resolver.releasePersistableUriPermission(Uri.parse(older), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException expired) {
+                // The provider may have revoked the previous grant.
+            }
+        }
+    }
+
+    private void restoreDownloads(NshHostReply reply) throws JSONException {
+        String saved = activity.getSharedPreferences("preview", Activity.MODE_PRIVATE)
+                .getString(DOWNLOAD_TREE, null);
+        if (saved == null) {
+            reply.resolve(null);
+            return;
+        }
+        Uri uri = Uri.parse(saved);
+        var resolver = activity.getContentResolver();
+        boolean granted = resolver.getPersistedUriPermissions().stream()
+                .anyMatch(permission -> permission.isReadPermission() && permission.getUri().equals(uri));
+        if (!granted) {
+            reply.reject("旧版下载目录的授权已失效，请重新选择");
+            return;
+        }
+        deliver(indexDownloads(new DownloadTree(resolver, uri)), reply);
     }
 
     void picked(int result, Intent data) {

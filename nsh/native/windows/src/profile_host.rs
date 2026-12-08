@@ -180,26 +180,29 @@ pub fn install(
         }
     });
     let picking = Arc::new(AtomicBool::new(false));
-    let busy = picking.clone();
-    options.host.handle("legacy.downloads", move |call| {
-        if busy.swap(true, Ordering::Acquire) {
-            return call.reject("请先完成当前文件操作");
-        }
-        let owner = current_owner();
-        let worker_busy = busy.clone();
+    for (channel, pick) in [("legacy.downloads", true), ("legacy.restore", false)] {
+        let busy = picking.clone();
         let downloads = downloads.clone();
-        if thread::Builder::new()
-            .name("legacy-downloads".into())
-            .spawn(move || {
-                let result = inspect_downloads(owner, &downloads);
-                worker_busy.store(false, Ordering::Release);
-                call.reply(result);
-            })
-            .is_err()
-        {
-            busy.store(false, Ordering::Release);
-        }
-    });
+        options.host.handle(channel, move |call| {
+            if busy.swap(true, Ordering::Acquire) {
+                return call.reject("请先完成当前文件操作");
+            }
+            let owner = current_owner();
+            let worker_busy = busy.clone();
+            let downloads = downloads.clone();
+            if thread::Builder::new()
+                .name("legacy-downloads".into())
+                .spawn(move || {
+                    let result = inspect_downloads(owner, pick, &downloads);
+                    worker_busy.store(false, Ordering::Release);
+                    call.reply(result);
+                })
+                .is_err()
+            {
+                busy.store(false, Ordering::Release);
+            }
+        });
+    }
     for (channel, saving) in [("profile.import", false), ("profile.export", true)] {
         let state = profile.clone();
         let picking = picking.clone();
@@ -335,7 +338,21 @@ unsafe fn show_dialog(dialog: &IFileDialog, owner: HWND) -> windows::core::Resul
     }
 }
 
-fn inspect_downloads(owner: isize, library: &downloads::Library) -> Result<Value> {
+fn inspect_downloads(owner: isize, pick: bool, library: &downloads::Library) -> Result<Value> {
+    let saved = data_directory().map(|dir| dir.join("legacy-download-folder.json"));
+    if !pick {
+        if let Some(file) = saved
+            && let Ok(file) = File::open(file)
+        {
+            let path: PathBuf = serde_json::from_reader(file.take(64 * 1024))
+                .map_err(|_| "保存的下载目录无法读取，请重新选择")?;
+            if !path.is_absolute() {
+                return Err("保存的下载目录已失效，请重新选择".into());
+            }
+            return scan_downloads(&path, library);
+        }
+        return Ok(Value::Null);
+    }
     let path = with_file_dialog(|| {
         // SAFETY: the file picker runs in this thread's STA.
         unsafe {
@@ -350,6 +367,19 @@ fn inspect_downloads(owner: isize, library: &downloads::Library) -> Result<Value
     let Some(path) = path else {
         return Ok(Value::Null);
     };
+    let index = scan_downloads(&path, library)?;
+    if let Some(saved) = saved
+        && let Ok(bytes) = serde_json::to_vec(&path)
+    {
+        let temp = saved.with_extension("tmp");
+        if fs::write(&temp, bytes).is_ok() {
+            let _ = fs::rename(temp, saved);
+        }
+    }
+    Ok(index)
+}
+
+fn scan_downloads(path: &Path, library: &downloads::Library) -> Result<Value> {
     let pages = fs::read_dir(path).map_err(|_| "无法读取下载目录")?;
     let mut entries = Vec::new();
     let mut skipped = 0;
