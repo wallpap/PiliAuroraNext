@@ -35,9 +35,16 @@ abstract final class Update {
           extra: {'account': const NoAccount()},
         ),
       );
-      final release = AppRelease.latestStable(res.data);
+      final device = await _updateDevice();
+      final release = AppRelease.latestStable(
+        res.data,
+        platform: Platform.operatingSystem,
+        supportedAbis: device.abis,
+        androidSdk: device.androidSdk,
+        windowsBuild: device.windowsBuild,
+      );
       if (release == null) {
-        if (!isAuto) SmartDialog.showToast('暂无已发布的正式版本');
+        if (!isAuto) SmartDialog.showToast('暂无适用的正式版更新包');
         return;
       }
       if (!release.isNewerThan(BuildConfig.versionName)) {
@@ -46,7 +53,7 @@ abstract final class Update {
       }
       if (isAuto && Pref.updateIgnoredVersion == release.tag) return;
 
-      showUpdate(release, isAuto: isAuto);
+      showUpdate(release, isAuto: isAuto, windowsBuild: device.windowsBuild);
     } catch (e, stackTrace) {
       logger.w('检查更新失败', error: e, stackTrace: stackTrace);
       if (!isAuto) SmartDialog.showToast('检查更新失败，请检查网络或前往发布页面');
@@ -56,7 +63,11 @@ abstract final class Update {
   }
 
   /// 展示已确认的新版本，弹窗持有忽略偏好的保存与重试。
-  static void showUpdate(AppRelease release, {required bool isAuto}) {
+  static void showUpdate(
+    AppRelease release, {
+    required bool isAuto,
+    int? windowsBuild,
+  }) {
     final notes = ReleaseNotes(release.notes);
     var active = true;
     var saving = false;
@@ -112,6 +123,7 @@ abstract final class Update {
                     release.downloadUrl(
                           platform: 'windows',
                           extension: 'zip',
+                          windowsBuild: windowsBuild,
                         ) ==
                         null
                     ? null
@@ -123,6 +135,7 @@ abstract final class Update {
                     release.downloadUrl(
                           platform: 'windows',
                           extension: 'exe',
+                          windowsBuild: windowsBuild,
                         ) ==
                         null
                     ? null
@@ -177,19 +190,36 @@ abstract final class Update {
   static String _releasePage(AppRelease release) =>
       '${Constants.sourceCodeUrl}/releases/tag/${Uri.encodeComponent(release.tag)}';
 
+  static Future<({List<String> abis, int? androidSdk, int? windowsBuild})>
+  _updateDevice() async {
+    final info = DeviceInfoPlugin();
+    if (Platform.isAndroid) {
+      final android = await info.androidInfo;
+      return (
+        abis: android.supportedAbis,
+        androidSdk: android.version.sdkInt,
+        windowsBuild: null,
+      );
+    }
+    final build = Platform.isWindows
+        ? (await info.windowsInfo).buildNumber
+        : null;
+    return (abis: const <String>[], androidSdk: null, windowsBuild: build);
+  }
+
   static Future<void> onDownload(
     AppRelease release, {
     String? extension,
   }) async {
     await SmartDialog.dismiss(tag: _dialogTag);
     try {
-      final abis = Platform.isAndroid
-          ? (await DeviceInfoPlugin().androidInfo).supportedAbis
-          : const <String>[];
+      final device = await _updateDevice();
       final url = release.downloadUrl(
         platform: Platform.operatingSystem,
         extension: extension,
-        supportedAbis: abis,
+        supportedAbis: device.abis,
+        androidSdk: device.androidSdk,
+        windowsBuild: device.windowsBuild,
       );
       if (url == null) {
         SmartDialog.showToast('该版本暂无适用的安装包，请在发布页面查看');

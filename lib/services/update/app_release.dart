@@ -6,7 +6,13 @@ class AppRelease {
   final List<({String name, String url})> assets;
   final _ReleaseVersion _version;
 
-  static AppRelease? latestStable(Object? response) {
+  static AppRelease? latestStable(
+    Object? response, {
+    String? platform,
+    List<String> supportedAbis = const [],
+    int? androidSdk,
+    int? windowsBuild,
+  }) {
     if (response is! List) throw const FormatException('发布列表格式错误');
     AppRelease? latest;
     for (final item in response) {
@@ -40,6 +46,22 @@ class AppRelease {
         List.unmodifiable(assets),
         version,
       );
+      if (platform != null) {
+        final compatible = release.downloadUrl(
+          platform: platform,
+          supportedAbis: supportedAbis,
+          androidSdk: androidSdk,
+          windowsBuild: windowsBuild,
+        );
+        final portable = platform == 'windows'
+            ? release.downloadUrl(
+                platform: platform,
+                extension: 'zip',
+                windowsBuild: windowsBuild,
+              )
+            : null;
+        if (compatible == null && portable == null) continue;
+      }
       if (latest == null || version.compareTo(latest._version) > 0) {
         latest = release;
       }
@@ -57,10 +79,20 @@ class AppRelease {
     required String platform,
     String? extension,
     List<String> supportedAbis = const [],
+    int? androidSdk,
+    int? windowsBuild,
   }) {
     final candidates = assets.where((asset) {
       final name = asset.name.toLowerCase();
-      return name.startsWith('piliauroranext_') && name.contains('_${platform}_');
+      if (!name.startsWith('piliauroranext_${platform}_')) return false;
+      // Split-release artifacts can declare a platform floor in the filename.
+      final minimum = platform == 'android'
+          ? RegExp(r'_minsdk(\d+)_').firstMatch(name)
+          : RegExp(r'_minbuild(\d+)_').firstMatch(name);
+      if (minimum == null) return true;
+      final installed = platform == 'android' ? androidSdk : windowsBuild;
+      final required = int.tryParse(minimum.group(1)!);
+      return installed != null && required != null && installed >= required;
     });
     if (platform == 'windows') {
       for (final asset in candidates) {
@@ -73,7 +105,7 @@ class AppRelease {
     } else if (platform == 'android') {
       for (final abi in supportedAbis) {
         for (final asset in candidates) {
-          if (asset.name.endsWith('_$abi.apk')) return asset.url;
+          if (asset.name.toLowerCase().endsWith('_$abi.apk')) return asset.url;
         }
       }
     }
