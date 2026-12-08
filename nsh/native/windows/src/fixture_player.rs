@@ -1,5 +1,6 @@
 use std::{
     ffi::c_void,
+    fmt::Write as _,
     path::{Path, PathBuf},
     ptr,
     sync::{
@@ -42,6 +43,7 @@ use crate::mpv::{
 };
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+const DANMAKU_INTERVAL: Duration = Duration::from_millis(33);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 const DANMAKU_COMMAND: u64 = u64::MAX;
 
@@ -540,34 +542,46 @@ impl DanmakuOverlay {
         if self.drawing.is_some() {
             return;
         }
-        let visible = if self.enabled {
-            self.track.visible(position_ms).unwrap_or_default()
-        } else {
-            ""
-        };
-        if self.visible != visible {
-            self.visible = visible.to_owned();
-            let text: String = visible
-                .chars()
-                .filter_map(|character| match character {
-                    '{' => Some('｛'),
-                    '}' => Some('｝'),
-                    '\\' => Some('＼'),
-                    character if !character.is_control() => Some(character),
-                    _ => None,
-                })
-                .collect();
-            let line = format!("{{\\an8\\pos(640,56)\\fs32\\bord2}}{text}");
-            let (format, content) = if text.is_empty() {
+        let mut frame = String::new();
+        if self.enabled {
+            for entry in self.track.frame(position_ms) {
+                let elapsed = position_ms - u64::from(entry.position_ms);
+                let (anchor, x, y) = match entry.mode {
+                    1 => {
+                        let x = 1280 - (elapsed * 22 / 100) as i32;
+                        if x + (entry.content.chars().count() * 32) as i32 <= 0 {
+                            continue;
+                        }
+                        (7, x, 116 + entry.lane * 42)
+                    }
+                    4 if elapsed < 3000 => (8, 640, 618 - entry.lane * 42),
+                    5 if elapsed < 3000 => (8, 640, 16 + entry.lane * 42),
+                    _ => continue,
+                };
+                let _ = write!(frame, "{{\\an{anchor}\\pos({x},{y})\\fs32\\bord2}}");
+                frame.extend(entry.content.chars().map(|ch| match ch {
+                    '{' => '｛',
+                    '}' => '｝',
+                    '\\' => '＼',
+                    ch => ch,
+                }));
+                frame.push('\n');
+            }
+        }
+        if self.visible != frame {
+            let (format, content) = if frame.is_empty() {
                 ("none", "")
             } else {
-                ("ass-events", line.as_str())
+                ("ass-events", frame.as_str())
             };
             match mpv.command(
                 DANMAKU_COMMAND,
                 &["osd-overlay", "1", format, content, "1280", "720"],
             ) {
-                Ok(()) => self.drawing = Some((self.generation, !text.is_empty())),
+                Ok(()) => {
+                    self.drawing = Some((self.generation, !frame.is_empty()));
+                    self.visible = frame;
+                }
                 Err(error) => eprintln!("fixture-danmaku-error={error}"),
             }
         }
@@ -824,6 +838,7 @@ fn playback(
     let mut playing = false;
     let mut danmaku = DanmakuOverlay::default();
     let mut next_progress = Instant::now();
+    let mut next_danmaku = Instant::now();
     loop {
         while let Ok(command) = commands.try_recv() {
             match command {
@@ -836,7 +851,7 @@ fn playback(
                 } => {
                     if generation == load.generation && load.ready() {
                         danmaku.enabled = enabled;
-                        next_progress = Instant::now();
+                        next_danmaku = Instant::now();
                     }
                 }
                 Command::Control { generation, action }
@@ -897,6 +912,7 @@ fn playback(
                 }
             }
             next_progress = Instant::now();
+            next_danmaku = next_progress;
         }
         while let Some(event) = mpv.event() {
             match event.id {
@@ -913,9 +929,7 @@ fn playback(
                 }
                 EVENT_COMMAND_REPLY if event.userdata == DANMAKU_COMMAND => {
                     danmaku.finish_draw(&mpv, event.error);
-                    if load.ready() {
-                        next_progress = Instant::now();
-                    } else {
+                    if !load.ready() {
                         danmaku.show(&mpv, u64::MAX);
                     }
                 }
@@ -928,6 +942,7 @@ fn playback(
                 {
                     eprintln!("fixture-position-ms={}", mpv.number(c"time-pos") * 1000.0);
                     next_progress = Instant::now();
+                    next_danmaku = next_progress;
                 }
                 EVENT_END_FILE => {
                     let entry = match load.phase {
@@ -976,6 +991,7 @@ fn playback(
                     load.started.elapsed().as_millis(),
                 );
                 next_progress = Instant::now();
+                next_danmaku = next_progress;
             }
         }
         if load.ready() && !controls.pending_reply && controls.queued.is_none() && load.autoplay {
@@ -985,13 +1001,17 @@ fn playback(
             controls.pending_reply = true;
             eprintln!("fixture-playing=true");
         }
-        if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_progress) {
+        if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_danmaku) {
+            if let Some(catalog) = catalog {
+                let position = mpv.number(c"time-pos");
+                danmaku.update(&mpv, load, catalog, (position * 1000.0) as u64);
+            }
+            next_danmaku = Instant::now() + DANMAKU_INTERVAL;
+        }
+        if load.ready() && Instant::now() >= next_progress {
             let catalog_media = matches!(load.source, Source::Media(_));
             let duration = mpv.number(c"duration");
             let position = mpv.number(c"time-pos");
-            if let Some(catalog) = catalog {
-                danmaku.update(&mpv, load, catalog, (position * 1000.0) as u64);
-            }
             let ended = mpv.string(c"eof-reached").as_deref() == Some("yes");
             playing &= !ended;
             let mut state = load.snapshot(
@@ -1015,7 +1035,12 @@ fn playback(
         // Timeout only refreshes the scrubber while playing. Native callbacks
         // wake rendering immediately and the paused worker sleeps indefinitely.
         if playing {
-            thread::park_timeout(next_progress.saturating_duration_since(Instant::now()));
+            let deadline = if danmaku.enabled {
+                next_progress.min(next_danmaku)
+            } else {
+                next_progress
+            };
+            thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
         } else if !load.ready() {
             let remaining = LOAD_TIMEOUT.saturating_sub(load.started.elapsed());
             if remaining.is_zero() {

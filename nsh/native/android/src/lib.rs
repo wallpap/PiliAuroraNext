@@ -8,7 +8,7 @@ use jni::{
     sys::jstring,
 };
 use preview_contract::vod::{Catalog, MediaKind, USER_AGENT};
-use serde_json::{Value, json};
+use serde_json::json;
 
 static CATALOG: OnceLock<Catalog> = OnceLock::new();
 
@@ -99,10 +99,8 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_FixturePlayer_
             catalog().danmaku(&text, u32::try_from(segment).ok()?).ok()
         })
         .unwrap_or_default();
-    let data = entries
-        .into_iter()
-        .map(|entry| json!([entry.position_ms, entry.content]))
-        .collect::<Vec<_>>();
-    env.new_string(Value::Array(data).to_string())
+    let data = serde_json::to_string(&preview_contract::vod::place_danmaku(entries))
+        .unwrap_or_else(|_| "[]".into());
+    env.new_string(data)
         .map_or(std::ptr::null_mut(), JString::into_raw)
 }

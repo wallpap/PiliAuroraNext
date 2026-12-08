@@ -274,9 +274,61 @@ pub struct Danmaku {
 
 #[derive(Default)]
 pub struct DanmakuTrack {
-    // The active segment alone contains up to six minutes of comments.
     segment: u32,
-    entries: Vec<Danmaku>,
+    previous: Vec<PlacedDanmaku>,
+    current: Vec<PlacedDanmaku>,
+}
+
+#[derive(Serialize)]
+pub struct PlacedDanmaku {
+    pub position_ms: u32,
+    pub mode: u32,
+    pub lane: usize,
+    pub content: String,
+}
+
+pub const DANMAKU_WINDOW_MS: u64 = 13_000;
+
+pub fn place_danmaku(entries: Vec<Danmaku>) -> Vec<PlacedDanmaku> {
+    let mut rolling = [0; 6];
+    let mut top = [0; 2];
+    let mut bottom = [0; 2];
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let mode = match entry.mode {
+                4 | 5 => entry.mode,
+                _ => 1,
+            };
+            let lanes: &mut [u32] = match mode {
+                4 => &mut bottom,
+                5 => &mut top,
+                _ => &mut rolling,
+            };
+            let lane = lanes.iter().position(|until| *until <= entry.position_ms)?;
+            let width = (entry.content.chars().count() * 32) as u32;
+            lanes[lane] = entry.position_ms
+                + if mode == 1 {
+                    (width + 32) * 1000 / 220
+                } else {
+                    3000
+                };
+            Some(PlacedDanmaku {
+                position_ms: entry.position_ms,
+                mode,
+                lane,
+                content: entry.content,
+            })
+        })
+        .collect()
+}
+
+pub fn danmaku_frame(entries: &[PlacedDanmaku], position_ms: u64) -> &[PlacedDanmaku] {
+    let start = entries.partition_point(|entry| {
+        u64::from(entry.position_ms) < position_ms.saturating_sub(DANMAKU_WINDOW_MS)
+    });
+    let end = entries.partition_point(|entry| u64::from(entry.position_ms) <= position_ms);
+    &entries[start..end]
 }
 
 impl DanmakuTrack {
@@ -286,19 +338,19 @@ impl DanmakuTrack {
     }
 
     pub fn replace(&mut self, segment: u32, entries: Vec<Danmaku>) {
+        self.previous = if self.segment + 1 == segment {
+            std::mem::take(&mut self.current)
+        } else {
+            Vec::new()
+        };
         self.segment = segment;
-        self.entries = entries;
+        self.current = place_danmaku(entries);
     }
 
-    pub fn visible(&self, position_ms: u64) -> Option<&str> {
-        if Self::segment_for(position_ms) != Some(self.segment) {
-            return None;
-        }
-        let index = self
-            .entries
-            .partition_point(|entry| u64::from(entry.position_ms) <= position_ms);
-        let entry = self.entries.get(index.checked_sub(1)?)?;
-        (position_ms - u64::from(entry.position_ms) < 1500).then_some(&entry.content)
+    pub fn frame(&self, position_ms: u64) -> impl Iterator<Item = &PlacedDanmaku> {
+        danmaku_frame(&self.previous, position_ms)
+            .iter()
+            .chain(danmaku_frame(&self.current, position_ms))
     }
 }
 
@@ -688,12 +740,20 @@ impl Catalog {
         entries.retain(|entry| {
             (start..start + SEGMENT_MS).contains(&entry.position_ms)
                 && matches!(entry.mode, 1..=5)
-                && !entry.content.is_empty()
-                && entry.content.chars().count() <= 80
+                && !entry.content.trim().is_empty()
         });
-        entries.sort_unstable_by_key(|entry| entry.position_ms);
-        // Keep one comment per second so the preview overlay has bounded density.
-        entries.dedup_by_key(|entry| entry.position_ms / 1000);
+        entries.sort_by_key(|entry| entry.position_ms);
+        let mut seen = HashSet::new();
+        entries.retain_mut(|entry| {
+            entry.content = entry
+                .content
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(45)
+                .collect();
+            !entry.content.is_empty()
+                && seen.insert((entry.position_ms, entry.mode, entry.content.clone()))
+        });
         Ok(entries)
     }
 
@@ -1274,7 +1334,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(ticket["quality"], 64);
-        assert_eq!(ticket["qualities"], json!([64]));
+        assert_eq!(ticket["qualities"], json!([64, 80]));
         let ticket = ticket["ticket"].as_u64().unwrap() as u32;
         let plan = catalog.take_plan(ticket).unwrap();
         assert_eq!(plan.cid, cid);
@@ -1285,12 +1345,16 @@ mod tests {
         );
         assert!(catalog.take_plan(ticket).is_none());
         let entries = catalog.danmaku(cid, 2).unwrap();
-        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.len(), 2);
         let mut track = DanmakuTrack::default();
         track.replace(2, entries);
-        assert_eq!(track.visible(360_200), Some("新分段"));
-        assert_eq!(track.visible(359_999), None);
-        assert_eq!(track.visible(361_600), None);
+        let frame: Vec<_> = track
+            .frame(360_200)
+            .map(|entry| (&*entry.content, entry.lane))
+            .collect();
+        assert_eq!(frame, [("新分段", 0), ("同一秒", 1)]);
+        assert_eq!(track.frame(359_999).count(), 0);
+        assert_eq!(track.frame(374_000).count(), 0);
         server.join().unwrap();
     }
 }

@@ -2,7 +2,9 @@ package com.wallpap.piliauroranext.nshpreview;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -10,9 +12,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.SurfaceView;
 import android.view.View;
-import android.view.Gravity;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
@@ -76,7 +76,7 @@ final class FixturePlayer implements NshComponent {
 
     private final SurfaceView surface;
     private final FrameLayout root;
-    private final TextView comment;
+    private final DanmakuView comment;
     private final ExoPlayer player;
     private final Context context;
     private final boolean hasAlternate;
@@ -108,6 +108,7 @@ final class FixturePlayer implements NshComponent {
     private int danmakuSegment;
     private boolean danmakuPending;
     private JSONArray comments;
+    private JSONArray previousComments;
 
     private static native String danmaku(String cid, int segment);
 
@@ -122,17 +123,10 @@ final class FixturePlayer implements NshComponent {
         surface = new SurfaceView(androidContext);
         root = new FrameLayout(androidContext);
         root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
-        comment = new TextView(androidContext);
-        comment.setTextColor(Color.WHITE);
-        comment.setTextSize(18);
-        comment.setGravity(Gravity.CENTER);
-        comment.setMaxLines(2);
-        comment.setShadowLayer(3, 0, 1, Color.BLACK);
+        comment = new DanmakuView(androidContext);
         comment.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         comment.setVisibility(View.GONE);
-        var commentLayout = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        commentLayout.topMargin = Math.round(20 * context.getResources().getDisplayMetrics().density);
-        root.addView(comment, commentLayout);
+        root.addView(comment, new FrameLayout.LayoutParams(-1, -1));
         player = new ExoPlayer.Builder(androidContext).build();
         if (bookmark != null) {
             player.setVolume(0);
@@ -247,6 +241,7 @@ final class FixturePlayer implements NshComponent {
         bothTracks = false;
         ready = false;
         comments = null;
+        previousComments = null;
         danmakuSegment = 0;
         comment.setVisibility(View.GONE);
         mainHandler.removeCallbacks(loadTimeout);
@@ -376,38 +371,17 @@ final class FixturePlayer implements NshComponent {
         }
         long position = player.getCurrentPosition();
         int segment = (int) (position / 360_000) + 1;
-        if (segment != danmakuSegment) {
-            comment.setVisibility(View.GONE);
-            if (!danmakuPending) {
-                fetchDanmaku(segment);
-            }
-            return;
+        if (segment != danmakuSegment && !danmakuPending && segment <= 1000) {
+            fetchDanmaku(segment);
         }
-        int low = 0;
-        int high = comments == null ? 0 : comments.length();
-        while (low < high) {
-            int middle = (low + high) / 2;
-            if (comments.optJSONArray(middle).optLong(0) <= position) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        JSONArray entry = low == 0 ? null : comments.optJSONArray(low - 1);
-        if (entry == null || position - entry.optLong(0) >= 1500) {
-            comment.setVisibility(View.GONE);
-        } else {
-            String value = entry.optString(1);
-            if (!value.contentEquals(comment.getText())) {
-                comment.setText(value);
-            }
-            comment.setVisibility(View.VISIBLE);
-        }
+        comment.setVisibility(View.VISIBLE);
+        comment.invalidate();
     }
 
     private void fetchDanmaku(int segment) {
         int owner = generation;
         String cid = vodCid;
+        previousComments = danmakuSegment + 1 == segment ? comments : null;
         danmakuSegment = segment;
         danmakuPending = true;
         comments = null;
@@ -435,6 +409,59 @@ final class FixturePlayer implements NshComponent {
         } catch (RejectedExecutionException busy) {
             danmakuPending = false;
             danmakuSegment = 0;
+        }
+    }
+
+    private final class DanmakuView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        DanmakuView(Context context) {
+            super(context);
+            paint.setColor(Color.WHITE);
+            paint.setTextSize(32);
+            paint.setShadowLayer(3, 0, 1, Color.BLACK);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (!ready || released || !danmakuEnabled || player == null) return;
+            long position = player.getCurrentPosition();
+            canvas.save();
+            canvas.scale(getWidth() / 1280f, getHeight() / 720f);
+            drawEntries(canvas, previousComments, position);
+            drawEntries(canvas, comments, position);
+            canvas.restore();
+            if (player.isPlaying()) postInvalidateOnAnimation();
+        }
+
+        private void drawEntries(Canvas canvas, JSONArray entries, long position) {
+            if (entries == null) return;
+            int low = 0;
+            int high = entries.length();
+            while (low < high) {
+                int middle = (low + high) / 2;
+                if (entries.optJSONObject(middle).optLong("position_ms") < position - 13_000) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            for (int index = low; index < entries.length(); index++) {
+                JSONObject entry = entries.optJSONObject(index);
+                long elapsed = position - entry.optLong("position_ms");
+                if (elapsed < 0) break;
+                int mode = entry.optInt("mode");
+                int lane = entry.optInt("lane");
+                String text = entry.optString("content");
+                float width = paint.measureText(text);
+                if (mode == 1) {
+                    float x = 1280 - elapsed * 0.22f;
+                    if (x + width > 0) canvas.drawText(text, x, 148 + lane * 42, paint);
+                } else if (elapsed < 3000) {
+                    int y = mode == 4 ? 650 - lane * 42 : 48 + lane * 42;
+                    canvas.drawText(text, (1280 - width) / 2, y, paint);
+                }
+            }
         }
     }
 
