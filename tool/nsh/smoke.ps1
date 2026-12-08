@@ -310,7 +310,7 @@ public static class NshPreviewWindow {
     $report.deviceSdk = (& $adb @target shell getprop ro.build.version.sdk).Trim()
     & $adb @target install -r $artifact | Out-Host
     try {
-        & $adb @target shell am start -S -W -n "$appId/.MainActivity" | Out-Host
+        & $adb @target shell am start -S -W -n "$appId/.MainActivity" --ez nsh.smoke true | Out-Host
         $previewPid = (& $adb @target shell pidof -s $appId).Trim()
         if ($previewPid -notmatch '^\d+$') { throw "No process for $appId." }
         $clock.Restart()

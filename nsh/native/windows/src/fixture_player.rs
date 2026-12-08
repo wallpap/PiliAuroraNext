@@ -33,6 +33,7 @@ use nsh_platform_windows::{
         core::{Interface, Result as WinResult},
     },
 };
+use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaPlan, REFERER, USER_AGENT};
 use serde_json::{Value, json};
 
 use crate::mpv::{
@@ -42,6 +43,7 @@ use crate::mpv::{
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+const DANMAKU_COMMAND: u64 = u64::MAX;
 
 #[derive(Clone, Copy)]
 pub(crate) struct OutputSize {
@@ -65,8 +67,9 @@ impl OutputSize {
 }
 
 pub(crate) struct FixtureSurface {
-    input: PathBuf,
-    has_alternate: bool,
+    input: Input,
+    pending: Option<Command>,
+    last_ticket: u32,
     output_size: OutputSize,
     publish: PublishState,
     visual: Option<VideoVisual>,
@@ -74,16 +77,21 @@ pub(crate) struct FixtureSurface {
     player: Option<Worker>,
 }
 
-impl FixtureSurface {
-    pub fn new(
-        input: PathBuf,
+#[derive(Clone)]
+pub(crate) enum Input {
+    Fixture {
+        directory: PathBuf,
         has_alternate: bool,
-        output_size: OutputSize,
-        publish: PublishState,
-    ) -> Self {
+    },
+    Vod(Arc<Catalog>),
+}
+
+impl FixtureSurface {
+    pub fn new(input: Input, output_size: OutputSize, publish: PublishState) -> Self {
         Self {
             input,
-            has_alternate,
+            pending: None,
+            last_ticket: 0,
             output_size,
             publish,
             visual: None,
@@ -117,13 +125,11 @@ impl FixtureSurface {
                 .map_err(|error| error.to_string())?;
             (clip, content)
         };
-        self.player = Some(Worker::start(
-            device,
-            swap_chain,
-            self.input.clone(),
-            self.has_alternate,
-            self.publish.clone(),
-        )?);
+        let worker = Worker::start(device, swap_chain, self.input.clone(), self.publish.clone())?;
+        if let Some(command) = self.pending.take() {
+            worker.send(command);
+        }
+        self.player = Some(worker);
         self.visual = Some(VideoVisual {
             clip: clip.clone(),
             content,
@@ -142,7 +148,12 @@ impl NativeComponent for FixtureSurface {
             Ok(visual) => Some(visual),
             Err(error) => {
                 eprintln!("fixture-playback-error={error}");
-                (self.publish)(Load::new(Source::Primary, 1).snapshot(false, 0.0, 0.0, &error));
+                (self.publish)(json!({
+                    "generation": self.last_ticket,
+                    "source": "primary", "ready": false, "playing": false,
+                    "durationMs": 0, "positionMs": 0, "failed": true,
+                    "message": "无法创建视频输出"
+                }));
                 None
             }
         }
@@ -177,7 +188,35 @@ impl NativeComponent for FixtureSurface {
         }
     }
 
-    fn set_prop(&mut self, _name: &str, _value: Option<&Value>) {}
+    fn set_prop(&mut self, name: &str, value: Option<&Value>) {
+        let (Input::Vod(catalog), "plan", Some(request)) = (&self.input, name, value) else {
+            return;
+        };
+        let Some(ticket) = request["ticket"]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+        else {
+            return;
+        };
+        if ticket <= self.last_ticket {
+            return;
+        }
+        self.last_ticket = ticket;
+        let loading = match catalog.take_plan(ticket) {
+            Some(media) => Command::Open(Load::new(
+                Source::Online(media),
+                u64::from(ticket),
+                request["positionMs"].as_u64().unwrap_or_default() as f64 / 1000.0,
+                request["autoplay"].as_bool().unwrap_or_default(),
+            )),
+            None => Command::Expired(ticket),
+        };
+        if let Some(player) = &self.player {
+            player.send(loading);
+        } else {
+            self.pending = Some(loading);
+        }
+    }
 
     fn command(&mut self, name: &str, args: &Value) {
         let Some(player) = &self.player else {
@@ -186,6 +225,13 @@ impl NativeComponent for FixtureSurface {
         let Some(generation) = args["generation"].as_u64() else {
             return;
         };
+        if name == "danmaku" {
+            player.send(Command::Danmaku {
+                generation,
+                enabled: args["enabled"].as_bool().unwrap_or_default(),
+            });
+            return;
+        }
         let action = match name {
             "toggle" => Action::Toggle,
             "switch-source" => Action::SwitchSource,
@@ -253,6 +299,9 @@ fn create_output(size: OutputSize) -> WinResult<(ID3D11Device, IDXGISwapChain1)>
 
 enum Command {
     Control { generation: u64, action: Action },
+    Danmaku { generation: u64, enabled: bool },
+    Open(Load),
+    Expired(u32),
     Stop,
 }
 
@@ -260,6 +309,7 @@ enum Action {
     Toggle,
     Seek(f64),
     SwitchSource,
+    Open(Load),
 }
 
 #[derive(Default)]
@@ -272,7 +322,9 @@ impl Controls {
     fn queue(&mut self, action: Action) {
         // A queued switch replaces old-source controls. A burst of scrub or
         // play requests can retain one latest action while the native call runs.
-        if !matches!(self.queued, Some(Action::SwitchSource)) {
+        if matches!(action, Action::Open(_))
+            || !matches!(self.queued, Some(Action::SwitchSource | Action::Open(_)))
+        {
             self.queued = Some(action);
         }
     }
@@ -296,29 +348,14 @@ impl Worker {
     fn start(
         device: ID3D11Device,
         swap: IDXGISwapChain1,
-        input: PathBuf,
-        has_alternate: bool,
+        input: Input,
         publish: PublishState,
     ) -> Result<Self, String> {
         let (queue, receiver) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("preview-mpv".into())
             .spawn(move || {
-                let mut load = Load::new(Source::Primary, 1);
-                if let Err(error) = playback(
-                    device,
-                    swap,
-                    &input,
-                    has_alternate,
-                    receiver,
-                    &publish,
-                    &mut load,
-                ) {
-                    eprintln!("fixture-playback-error={error}");
-                    load.phase = LoadPhase::Requested;
-                    publish(load.snapshot(false, 0.0, 0.0, &error));
-                }
-                eprintln!("fixture-player-released");
+                run_player(&device, &swap, input, &receiver, &publish);
             })
             .map_err(|error| error.to_string())?;
         Ok(Self {
@@ -331,6 +368,189 @@ impl Worker {
         let _ = self.queue.send(command);
         if let Some(thread) = &self.thread {
             thread.thread().unpark();
+        }
+    }
+}
+
+fn run_player(
+    device: &ID3D11Device,
+    swap: &IDXGISwapChain1,
+    input: Input,
+    commands: &Receiver<Command>,
+    publish: &PublishState,
+) {
+    let (mut next, has_alternate, catalog) = match input {
+        Input::Fixture {
+            directory,
+            has_alternate,
+        } => (
+            Some(Load::new(Source::Fixture(directory, false), 1, 0.0, false)),
+            has_alternate,
+            None,
+        ),
+        Input::Vod(catalog) => (None, false, Some(catalog)),
+    };
+    loop {
+        let mut load = match next.take() {
+            Some(load) => load,
+            None => match commands.recv() {
+                Ok(Command::Open(load)) => load,
+                Ok(Command::Expired(ticket)) => {
+                    publish_expired(ticket, publish);
+                    continue;
+                }
+                Ok(Command::Control { .. } | Command::Danmaku { .. }) => continue,
+                Ok(Command::Stop) | Err(_) => break,
+            },
+        };
+        let mut controls = Controls::default();
+        let options = (has_alternate, catalog.as_ref());
+        match playback(
+            device,
+            swap,
+            options,
+            commands,
+            publish,
+            &mut load,
+            &mut controls,
+        ) {
+            Ok(Some(ticket)) => publish_expired(ticket, publish),
+            Ok(None) => {
+                eprintln!("fixture-player-released");
+                break;
+            }
+            Err(error) => {
+                if let Some(Action::Open(waiting)) = controls.queued.take() {
+                    next = Some(waiting);
+                }
+                eprintln!("fixture-playback-error={error}");
+                load.phase = LoadPhase::Requested;
+                let message = if catalog.is_none() {
+                    &error
+                } else {
+                    "播放失败，请重试"
+                };
+                publish(load.snapshot(false, 0.0, 0.0, message, true));
+            }
+        }
+        eprintln!("fixture-player-released");
+        if catalog.is_none() {
+            break;
+        }
+    }
+}
+
+fn publish_expired(ticket: u32, publish: &PublishState) {
+    publish(json!({
+        "generation": ticket, "source": "", "ready": false, "playing": false,
+        "durationMs": 0, "positionMs": 0, "failed": true, "message": "播放地址已失效，请重试"
+    }));
+}
+
+#[derive(Default)]
+struct DanmakuOverlay {
+    generation: u64,
+    requested_segment: Option<u32>,
+    pending: Option<Receiver<Vec<Danmaku>>>,
+    track: DanmakuTrack,
+    visible: String,
+    drawing: Option<(u64, bool)>,
+    reported_generation: u64,
+    enabled: bool,
+}
+
+impl DanmakuOverlay {
+    fn collect(&mut self, generation: u64) -> bool {
+        match self.pending.as_ref().map(Receiver::try_recv) {
+            Some(Ok(entries)) => {
+                if self.generation == generation
+                    && let Some(segment) = self.requested_segment
+                {
+                    self.track.replace(segment, entries);
+                }
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {}
+            _ => return false,
+        }
+        self.pending = None;
+        true
+    }
+
+    fn update(&mut self, mpv: &Mpv, load: &Load, catalog: &Arc<Catalog>, position_ms: u64) {
+        let Source::Online(media) = &load.source else {
+            return;
+        };
+        if self.generation != load.generation {
+            self.generation = load.generation;
+            self.requested_segment = None;
+            self.track = DanmakuTrack::default();
+        }
+        let segment = DanmakuTrack::segment_for(position_ms);
+        if self.enabled && self.pending.is_none() && self.requested_segment != segment {
+            self.requested_segment = segment;
+            self.pending = segment.and_then(|segment| {
+                let (send, receive) = mpsc::channel();
+                let catalog = catalog.clone();
+                let cid = media.cid.clone();
+                let owner = thread::current();
+                thread::Builder::new()
+                    .name("vod-danmaku".into())
+                    .spawn(move || {
+                        let _ = send.send(catalog.danmaku(&cid, segment).unwrap_or_default());
+                        owner.unpark();
+                    })
+                    .ok()?;
+                Some(receive)
+            });
+        }
+        self.show(mpv, position_ms);
+    }
+
+    fn show(&mut self, mpv: &Mpv, position_ms: u64) {
+        if self.drawing.is_some() {
+            return;
+        }
+        let visible = if self.enabled {
+            self.track.visible(position_ms).unwrap_or_default()
+        } else {
+            ""
+        };
+        if self.visible != visible {
+            self.visible = visible.to_owned();
+            let text: String = visible
+                .chars()
+                .filter_map(|character| match character {
+                    '{' => Some('｛'),
+                    '}' => Some('｝'),
+                    '\\' => Some('＼'),
+                    character if !character.is_control() => Some(character),
+                    _ => None,
+                })
+                .collect();
+            let line = format!("{{\\an8\\pos(640,56)\\fs32\\bord2}}{text}");
+            let (format, content) = if text.is_empty() {
+                ("none", "")
+            } else {
+                ("ass-events", line.as_str())
+            };
+            match mpv.command(
+                DANMAKU_COMMAND,
+                &["osd-overlay", "1", format, content, "1280", "720"],
+            ) {
+                Ok(()) => self.drawing = Some((self.generation, !text.is_empty())),
+                Err(error) => eprintln!("fixture-danmaku-error={error}"),
+            }
+        }
+    }
+
+    fn finish_draw(&mut self, mpv: &Mpv, error: i32) {
+        if let Some((generation, shown)) = self.drawing.take() {
+            if let Err(error) = mpv.check(error, "osd-overlay") {
+                eprintln!("fixture-danmaku-error={error}");
+            } else if shown && self.reported_generation != generation {
+                self.reported_generation = generation;
+                eprintln!("fixture-danmaku-overlay generation={generation}");
+            }
         }
     }
 }
@@ -361,31 +581,49 @@ unsafe extern "C" fn wake_frame(context: *mut c_void) {
     wakeup.thread.unpark();
 }
 
-#[derive(Clone, Copy)]
 enum Source {
-    Primary,
-    Alternate,
+    Fixture(PathBuf, bool),
+    Online(MediaPlan),
 }
 
 impl Source {
-    fn name(self) -> &'static str {
+    fn name(&self) -> String {
         match self {
-            Self::Primary => "primary",
-            Self::Alternate => "alternate",
+            Self::Fixture(_, false) => "primary".into(),
+            Self::Fixture(_, true) => "alternate".into(),
+            Self::Online(media) => format!("{}:{}", media.bvid, media.cid),
         }
     }
 
-    fn other(self) -> Self {
+    fn other(&self) -> Self {
         match self {
-            Self::Primary => Self::Alternate,
-            Self::Alternate => Self::Primary,
+            Self::Fixture(input, alternate) => Self::Fixture(input.clone(), !alternate),
+            Self::Online(_) => unreachable!("only fixtures have an alternate"),
         }
     }
 
-    fn directory(self, input: &Path) -> PathBuf {
+    fn tracks(&self) -> Result<(String, String), String> {
         match self {
-            Self::Primary => input.to_path_buf(),
-            Self::Alternate => input.join("alternate"),
+            Self::Fixture(input, alternate) => {
+                let directory = if *alternate {
+                    input.join("alternate")
+                } else {
+                    input.clone()
+                };
+                Ok((
+                    directory
+                        .join("video.mp4")
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| "Invalid video path")?,
+                    directory
+                        .join("audio.m4a")
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| "Invalid audio path")?,
+                ))
+            }
+            Self::Online(media) => Ok((media.video.clone(), media.audio.clone())),
         }
     }
 }
@@ -402,15 +640,19 @@ struct Load {
     generation: u64,
     started: Instant,
     phase: LoadPhase,
+    position: f64,
+    autoplay: bool,
 }
 
 impl Load {
-    fn new(source: Source, generation: u64) -> Self {
+    fn new(source: Source, generation: u64, position: f64, autoplay: bool) -> Self {
         Self {
             source,
             generation,
             started: Instant::now(),
             phase: LoadPhase::Requested,
+            position,
+            autoplay,
         }
     }
 
@@ -418,35 +660,46 @@ impl Load {
         matches!(self.phase, LoadPhase::Ready(_))
     }
 
-    fn open(&self, mpv: &Mpv, input: &Path, publish: &PublishState) -> Result<(), String> {
-        let directory = self.source.directory(input);
-        let video = directory.join("video.mp4");
-        let audio = directory.join("audio.m4a");
-        let video = video.to_str().ok_or("Invalid video path")?;
-        let audio = audio.to_str().ok_or("Invalid audio path")?;
+    fn open(&mut self, mpv: &Mpv, publish: &PublishState) -> Result<(), String> {
+        self.started = Instant::now();
+        let (video, audio) = self.source.tracks()?;
         // loadfile restores these per-file options on unload. Fixed-length
         // quoting preserves commas, spaces, and Unicode in the filename.
-        let options = format!("pause=yes,audio-files-append=%{}%{audio}", audio.len());
+        let online = matches!(self.source, Source::Online(_));
+        let mut options = format!("pause=yes,audio-files-append=%{}%{audio}", audio.len());
+        if online {
+            options.push_str(&format!(
+                ",network-timeout=10,start={},referrer={REFERER},user-agent=%{}%{USER_AGENT}",
+                self.position,
+                USER_AGENT.len()
+            ));
+        }
         eprintln!(
             "fixture-source-loading generation={} source={}",
             self.generation,
             self.source.name()
         );
-        publish(self.snapshot(false, 0.0, 0.0, "正在打开本地双轨样片…"));
+        let message = if online {
+            "正在缓冲…"
+        } else {
+            "正在打开本地双轨样片…"
+        };
+        publish(self.snapshot(false, 0.0, 0.0, message, false));
         mpv.command(
             self.generation,
-            &["loadfile", video, "replace", "-1", &options],
+            &["loadfile", &video, "replace", "-1", &options],
         )
     }
 
-    fn check_tracks(&self, mpv: &Mpv, input: &Path) -> Result<(), String> {
-        let directory = self.source.directory(input);
-        let matches = |property, name| {
-            mpv.string(property)
-                .is_some_and(|path| Path::new(&path) == directory.join(name))
+    fn check_tracks(&self, mpv: &Mpv) -> Result<(), String> {
+        let (video, audio) = self.source.tracks()?;
+        let matches = |property, expected: &str| {
+            mpv.string(property).is_some_and(|path| match self.source {
+                Source::Fixture(..) => Path::new(&path) == Path::new(expected),
+                Source::Online(_) => path == expected,
+            })
         };
-        if !matches(c"path", "video.mp4")
-            || !matches(c"current-tracks/audio/external-filename", "audio.m4a")
+        if !matches(c"path", &video) || !matches(c"current-tracks/audio/external-filename", &audio)
         {
             return Err(
                 "The selected video and external audio do not match the requested fixture".into(),
@@ -456,7 +709,14 @@ impl Load {
         Ok(())
     }
 
-    fn snapshot(&self, playing: bool, duration: f64, position: f64, message: &str) -> Value {
+    fn snapshot(
+        &self,
+        playing: bool,
+        duration: f64,
+        position: f64,
+        message: &str,
+        failed: bool,
+    ) -> Value {
         json!({
             "generation": self.generation,
             "source": self.source.name(),
@@ -465,23 +725,24 @@ impl Load {
             "durationMs": duration * 1000.0,
             "positionMs": position * 1000.0,
             "message": message,
+            "failed": failed,
         })
     }
 }
 
 fn playback(
-    device: ID3D11Device,
-    swap: IDXGISwapChain1,
-    input: &Path,
-    has_alternate: bool,
-    commands: Receiver<Command>,
+    device: &ID3D11Device,
+    swap: &IDXGISwapChain1,
+    options: (bool, Option<&Arc<Catalog>>),
+    commands: &Receiver<Command>,
     publish: &PublishState,
     load: &mut Load,
-) -> Result<(), String> {
+    controls: &mut Controls,
+) -> Result<Option<u32>, String> {
+    let (has_alternate, catalog) = options;
     let dll = std::env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name("libmpv-2.dll");
-    let input = std::path::absolute(input).map_err(|error| error.to_string())?;
     let wakeup = Box::new(Wakeup {
         thread: thread::current(),
         frame: AtomicBool::new(false),
@@ -493,23 +754,34 @@ fn playback(
         ptr::from_ref(wakeup.as_ref()).cast_mut().cast(),
     );
     eprintln!("fixture-player-created");
-    load.open(&mpv, &input, publish)?;
-    let mut controls = Controls {
-        pending_reply: true,
-        ..Controls::default()
-    };
+    load.open(&mpv, publish)?;
+    controls.pending_reply = true;
     let mut playing = false;
+    let mut danmaku = DanmakuOverlay::default();
     let mut next_progress = Instant::now();
     loop {
         while let Ok(command) = commands.try_recv() {
-            let Command::Control { generation, action } = command else {
-                return Ok(());
-            };
-            if generation == load.generation && load.ready() {
-                if matches!(action, Action::SwitchSource) && !has_alternate {
-                    continue;
+            match command {
+                Command::Stop => return Ok(None),
+                Command::Expired(ticket) => return Ok(Some(ticket)),
+                Command::Open(next) => controls.queue(Action::Open(next)),
+                Command::Danmaku {
+                    generation,
+                    enabled,
+                } => {
+                    if generation == load.generation && load.ready() {
+                        danmaku.enabled = enabled;
+                        next_progress = Instant::now();
+                    }
                 }
-                controls.queue(action);
+                Command::Control { generation, action }
+                    if generation == load.generation && load.ready() =>
+                {
+                    if !matches!(action, Action::SwitchSource) || has_alternate {
+                        controls.queue(action);
+                    }
+                }
+                Command::Control { .. } => {}
             }
         }
         if let Some(action) = controls.take() {
@@ -531,9 +803,15 @@ fn playback(
                     eprintln!("fixture-seek from={} to={}", start * 1000.0, end * 1000.0);
                 }
                 Action::SwitchSource => {
-                    *load = Load::new(load.source.other(), generation + 1);
+                    *load = Load::new(load.source.other(), generation + 1, 0.0, false);
                     playing = false;
-                    load.open(&mpv, &input, publish)?;
+                    load.open(&mpv, publish)?;
+                }
+                Action::Open(next) => {
+                    danmaku.show(&mpv, u64::MAX);
+                    *load = next;
+                    playing = false;
+                    load.open(&mpv, publish)?;
                 }
             }
             next_progress = Instant::now();
@@ -547,8 +825,16 @@ fn playback(
                 }
                 EVENT_FILE_LOADED => {
                     if let LoadPhase::Opening(entry) = load.phase {
-                        load.check_tracks(&mpv, &input)?;
+                        load.check_tracks(&mpv)?;
                         load.phase = LoadPhase::AwaitingFrame(entry);
+                    }
+                }
+                EVENT_COMMAND_REPLY if event.userdata == DANMAKU_COMMAND => {
+                    danmaku.finish_draw(&mpv, event.error);
+                    if load.ready() {
+                        next_progress = Instant::now();
+                    } else {
+                        danmaku.show(&mpv, u64::MAX);
                     }
                 }
                 EVENT_COMMAND_REPLY if event.userdata == load.generation => {
@@ -610,12 +896,26 @@ fn playback(
                 next_progress = Instant::now();
             }
         }
-        if load.ready() && Instant::now() >= next_progress {
+        if load.ready() && !controls.pending_reply && controls.queued.is_none() && load.autoplay {
+            load.autoplay = false;
+            playing = true;
+            mpv.command(load.generation, &["set", "pause", "no"])?;
+            controls.pending_reply = true;
+            eprintln!("fixture-playing=true");
+        }
+        if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_progress) {
+            let online = matches!(load.source, Source::Online(_));
+            let duration = mpv.number(c"duration");
+            let position = mpv.number(c"time-pos");
+            if let Some(catalog) = catalog {
+                danmaku.update(&mpv, load, catalog, (position * 1000.0) as u64);
+            }
             publish(load.snapshot(
                 playing,
-                mpv.number(c"duration"),
-                mpv.number(c"time-pos"),
-                "双轨样片已出画",
+                duration,
+                position,
+                if online { "" } else { "双轨样片已出画" },
+                false,
             ));
             next_progress = Instant::now() + PROGRESS_INTERVAL;
         }

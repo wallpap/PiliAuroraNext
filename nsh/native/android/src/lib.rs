@@ -1,4 +1,18 @@
-use std::ffi::c_void;
+use std::{ffi::c_void, sync::OnceLock};
+
+use jni::{
+    JNIEnv,
+    objects::{JClass, JString},
+    sys::jstring,
+};
+use preview_contract::vod::{Catalog, REFERER, USER_AGENT};
+use serde_json::{Value, json};
+
+static CATALOG: OnceLock<Catalog> = OnceLock::new();
+
+fn catalog() -> &'static Catalog {
+    CATALOG.get_or_init(Catalog::default)
+}
 
 // The JVM resolves this static method by name. This call neither reads nor owns
 // the JNI environment or class reference.
@@ -13,4 +27,73 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_MainActivity_n
         .and_then(preview_contract::negotiate_version)
         .and_then(|version| i32::try_from(version).ok())
         .unwrap_or_default()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_MainActivity_queryVod(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    request: JString<'_>,
+) -> jstring {
+    let result = env
+        .get_string(&request)
+        .map_err(|_| "读取视频请求失败".to_owned())
+        .and_then(|text| {
+            let text: String = text.into();
+            serde_json::from_str(&text).map_err(|_| "视频请求格式无效".to_owned())
+        })
+        .and_then(|query| catalog().query(query));
+    let response = match result {
+        Ok(data) => json!({"data": data}),
+        Err(error) => json!({"error": error}),
+    };
+    env.new_string(response.to_string())
+        .map_or(std::ptr::null_mut(), JString::into_raw)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_MainActivity_takeVodPlan(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    ticket: i64,
+) -> jstring {
+    let Some(plan) = u32::try_from(ticket)
+        .ok()
+        .and_then(|ticket| catalog().take_plan(ticket))
+    else {
+        return std::ptr::null_mut();
+    };
+    let response = json!({
+        "bvid": plan.bvid,
+        "cid": plan.cid,
+        "video": plan.video,
+        "audio": plan.audio,
+        "referer": REFERER,
+        "userAgent": USER_AGENT
+    });
+    env.new_string(response.to_string())
+        .map_or(std::ptr::null_mut(), JString::into_raw)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_FixturePlayer_danmaku(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    cid: JString<'_>,
+    segment: i32,
+) -> jstring {
+    let entries = env
+        .get_string(&cid)
+        .ok()
+        .and_then(|text| {
+            let text: String = text.into();
+            catalog().danmaku(&text, u32::try_from(segment).ok()?).ok()
+        })
+        .unwrap_or_default();
+    let data = entries
+        .into_iter()
+        .map(|entry| json!([entry.position_ms, entry.content]))
+        .collect::<Vec<_>>();
+    env.new_string(Value::Array(data).to_string())
+        .map_or(std::ptr::null_mut(), JString::into_raw)
 }

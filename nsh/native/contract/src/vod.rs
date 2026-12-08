@@ -1,0 +1,798 @@
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    fmt::Write as _,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use md5::{Digest, Md5};
+use prost::Message;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+
+pub const REFERER: &str = "https://www.bilibili.com/";
+pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
+const API: &str = "https://api.bilibili.com";
+const RESPONSE_LIMIT: u64 = 2 * 1024 * 1024;
+const PAGE_SIZE: usize = 20;
+const PLAN_TTL: Duration = Duration::from_secs(30);
+const SEGMENT_MS: u32 = 360_000;
+const WBI_KEY_TTL: Duration = Duration::from_secs(3600);
+const WBI_ORDER: [usize; 32] = [
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
+    28, 14, 39, 12, 38, 41, 13,
+];
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum Query {
+    Recommendations { page: u32 },
+    Search { keyword: String, page: u32 },
+    Detail { input: String },
+    Media { bvid: String, cid: String },
+}
+
+#[derive(Serialize)]
+pub struct VideoCard {
+    bvid: String,
+    title: String,
+    author: String,
+    cover: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoPage {
+    items: Vec<VideoCard>,
+    has_more: bool,
+}
+
+#[derive(Serialize)]
+struct Part {
+    cid: String,
+    number: u32,
+    title: String,
+}
+
+#[derive(Serialize)]
+struct Detail {
+    video: VideoCard,
+    description: String,
+    parts: Vec<Part>,
+    selected: String,
+}
+
+pub struct MediaPlan {
+    ticket: u32,
+    pub bvid: String,
+    pub cid: String,
+    pub video: String,
+    pub audio: String,
+}
+
+#[derive(Serialize)]
+struct MediaTicket {
+    ticket: u32,
+}
+
+// Read-only projection of DmSegMobileReply and DanmakuElem in the existing
+// bilibili.community.service.dm.v1 contract.
+#[derive(Message)]
+struct DanmakuSegment {
+    #[prost(message, repeated, tag = "1")]
+    entries: Vec<Danmaku>,
+}
+
+#[derive(Message)]
+pub struct Danmaku {
+    #[prost(uint32, tag = "2")]
+    pub position_ms: u32,
+    #[prost(uint32, tag = "3")]
+    mode: u32,
+    #[prost(string, tag = "7")]
+    pub content: String,
+}
+
+#[derive(Default)]
+pub struct DanmakuTrack {
+    // The active segment alone contains up to six minutes of comments.
+    segment: u32,
+    entries: Vec<Danmaku>,
+}
+
+impl DanmakuTrack {
+    pub fn segment_for(position_ms: u64) -> Option<u32> {
+        let index = position_ms / u64::from(SEGMENT_MS);
+        (index < 1000).then(|| index as u32 + 1)
+    }
+
+    pub fn replace(&mut self, segment: u32, entries: Vec<Danmaku>) {
+        self.segment = segment;
+        self.entries = entries;
+    }
+
+    pub fn visible(&self, position_ms: u64) -> Option<&str> {
+        if Self::segment_for(position_ms) != Some(self.segment) {
+            return None;
+        }
+        let index = self
+            .entries
+            .partition_point(|entry| u64::from(entry.position_ms) <= position_ms);
+        let entry = self.entries.get(index.checked_sub(1)?)?;
+        (position_ms - u64::from(entry.position_ms) < 1500).then_some(&entry.content)
+    }
+}
+
+pub struct Catalog {
+    agent: ureq::Agent,
+    origin: String,
+    signing_key: Mutex<Option<(Instant, String)>>,
+    next_ticket: AtomicU32,
+    plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
+}
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(10)))
+                .max_redirects(0)
+                .build()
+                .into(),
+            origin: API.into(),
+            signing_key: Mutex::new(None),
+            next_ticket: AtomicU32::new(1),
+            plans: Mutex::new(VecDeque::new()),
+        }
+    }
+}
+
+impl Catalog {
+    pub fn query(&self, query: Query) -> Result<Value> {
+        let response = match query {
+            Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
+            Query::Search { keyword, page } => serde_json::to_value(self.search(&keyword, page)?),
+            Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
+            Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
+        };
+        response.map_err(|_| "无法读取视频信息".into())
+    }
+
+    pub fn take_plan(&self, ticket: u32) -> Option<MediaPlan> {
+        let mut plans = self.plans.lock().ok()?;
+        plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
+        let index = plans.iter().position(|(_, plan)| plan.ticket == ticket)?;
+        plans.remove(index).map(|(_, plan)| plan)
+    }
+
+    fn recommendations(&self, page: u32) -> Result<VideoPage> {
+        let page = valid_page(page)?;
+        let data = self.signed(
+            "/x/web-interface/wbi/index/top/feed/rcmd",
+            [
+                ("fresh_idx", &page.to_string()),
+                ("ps", &PAGE_SIZE.to_string()),
+                ("y_num", "4"),
+            ],
+        )?;
+        let entries = data["item"].as_array().ok_or("推荐响应缺少视频列表")?;
+        let items = cards(entries);
+        Ok(VideoPage {
+            has_more: !items.is_empty(),
+            items,
+        })
+    }
+
+    fn search(&self, keyword: &str, page: u32) -> Result<VideoPage> {
+        let keyword = keyword.trim();
+        if keyword.is_empty() || keyword.chars().count() > 120 {
+            return Err("请输入 1 至 120 个字符的搜索词".into());
+        }
+        let page = valid_page(page)?;
+        let data = self.signed(
+            "/x/web-interface/wbi/search/type",
+            [
+                ("search_type", "video"),
+                ("keyword", keyword),
+                ("page", &page.to_string()),
+            ],
+        )?;
+        let items = match data.get("result") {
+            Some(Value::Array(entries)) => cards(entries),
+            Some(Value::Null) | None if data["numResults"].as_u64() == Some(0) => Vec::new(),
+            _ => return Err("搜索响应缺少结果列表".into()),
+        };
+        Ok(VideoPage {
+            has_more: !items.is_empty() && data["numPages"].as_u64().unwrap_or(0) > u64::from(page),
+            items,
+        })
+    }
+
+    fn detail(&self, input: &str) -> Result<Detail> {
+        let (id, requested) = match video_link(input)? {
+            VideoLink::Video(id, part) => (id, part),
+            VideoLink::Short(link, part) => {
+                let response = self
+                    .agent
+                    .get(link.as_str())
+                    .header("user-agent", USER_AGENT)
+                    .call()
+                    .map_err(request_error)?;
+                let target = response
+                    .headers()
+                    .get("location")
+                    .and_then(|header| header.to_str().ok())
+                    .ok_or("短链接没有指向视频")?;
+                let target = link.join(target).map_err(|_| "短链接没有指向视频")?;
+                match video_link(target.as_str())? {
+                    VideoLink::Video(id, resolved_part) => (id, part.or(resolved_part)),
+                    VideoLink::Short(..) => return Err("短链接没有指向视频".into()),
+                }
+            }
+        };
+        let parameters = if let Some(aid) = id.strip_prefix("av") {
+            [("aid", aid)]
+        } else {
+            [("bvid", id.as_str())]
+        };
+        let data = self.signed("/x/web-interface/wbi/view", parameters)?;
+        let video = card(&data).ok_or("详情缺少视频信息")?;
+        let parts: Vec<_> = data["pages"]
+            .as_array()
+            .ok_or("视频没有可播放的分 P")?
+            .iter()
+            .filter_map(|value| {
+                let number = u32::try_from(value["page"].as_u64()?).ok()?;
+                Some(Part {
+                    cid: value["cid"].as_u64().filter(|cid| *cid > 0)?.to_string(),
+                    number,
+                    title: value["part"].as_str().unwrap_or_default().to_owned(),
+                })
+            })
+            .collect();
+        let selected = if let Some(number) = requested {
+            parts.iter().find(|part| part.number == number)
+        } else {
+            parts.first()
+        }
+        .ok_or("找不到链接指定的分 P")?
+        .cid
+        .clone();
+        Ok(Detail {
+            video,
+            description: data["desc"].as_str().unwrap_or_default().to_owned(),
+            parts,
+            selected,
+        })
+    }
+
+    fn media(&self, bvid: String, cid: String) -> Result<MediaTicket> {
+        if !valid_bvid(&bvid) || !positive_id(&cid) {
+            return Err("视频或分 P 标识无效".into());
+        }
+        let data = self.signed(
+            "/x/player/wbi/playurl",
+            [
+                ("bvid", &bvid),
+                ("cid", &cid),
+                ("qn", "64"),
+                ("fnval", "16"),
+                ("fnver", "0"),
+                ("fourk", "0"),
+            ],
+        )?;
+        let dash = &data["dash"];
+        let video = select_track(&dash["video"], "avc", |track| {
+            track["id"].as_u64().filter(|quality| *quality <= 64)
+        })
+        .ok_or("此视频没有可用的 H.264 视频轨")?;
+        let audio = select_track(&dash["audio"], "mp4a", |track| {
+            track["bandwidth"].as_u64().or_else(|| track["id"].as_u64())
+        })
+        .ok_or("此视频没有可用的 AAC 音频轨")?;
+        let ticket = self.next_ticket.fetch_add(1, Ordering::Relaxed);
+        let mut plans = self.plans.lock().map_err(|_| "无法创建播放会话")?;
+        plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
+        if plans.len() == 16 {
+            plans.pop_front();
+        }
+        plans.push_back((
+            Instant::now(),
+            MediaPlan {
+                ticket,
+                bvid,
+                cid,
+                video,
+                audio,
+            },
+        ));
+        Ok(MediaTicket { ticket })
+    }
+
+    pub fn danmaku(&self, cid: &str, segment: u32) -> Result<Vec<Danmaku>> {
+        if !positive_id(cid) || !(1..=1000).contains(&segment) {
+            return Err("弹幕分段无效".into());
+        }
+        let bytes = self.get_bytes(&format!(
+            "/x/v2/dm/web/seg.so?type=1&oid={cid}&segment_index={segment}"
+        ))?;
+        let mut entries = DanmakuSegment::decode(bytes.as_slice())
+            .map_err(|_| "无法读取弹幕分段")?
+            .entries;
+        let start = (segment - 1) * SEGMENT_MS;
+        entries.retain(|entry| {
+            (start..start + SEGMENT_MS).contains(&entry.position_ms)
+                && matches!(entry.mode, 1..=5)
+                && !entry.content.is_empty()
+                && entry.content.chars().count() <= 80
+        });
+        entries.sort_unstable_by_key(|entry| entry.position_ms);
+        // Keep one comment per second so the preview overlay has bounded density.
+        entries.dedup_by_key(|entry| entry.position_ms / 1000);
+        Ok(entries)
+    }
+
+    fn signed<const N: usize>(&self, path: &str, parameters: [(&str, &str); N]) -> Result<Value> {
+        let bytes = self.signed_bytes(path, parameters)?;
+        let response =
+            serde_json::from_slice(&bytes).map_err(|_| "视频服务返回了无法读取的响应")?;
+        checked_data(response)
+    }
+
+    fn signed_bytes<const N: usize>(
+        &self,
+        path: &str,
+        parameters: [(&str, &str); N],
+    ) -> Result<Vec<u8>> {
+        let key = self.signing_key()?;
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "系统时间无效")?
+            .as_secs();
+        let query = sign(parameters, &key, timestamp);
+        self.get_bytes(&format!("{path}?{query}"))
+    }
+
+    fn signing_key(&self) -> Result<String> {
+        if let Some((time, key)) = self
+            .signing_key
+            .lock()
+            .map_err(|_| "无法读取视频服务签名")?
+            .as_ref()
+            && time.elapsed() < WBI_KEY_TTL
+        {
+            return Ok(key.clone());
+        }
+        // The anonymous navigation response carries the WBI keys alongside code -101.
+        let bytes = self.get_bytes("/x/web-interface/nav")?;
+        let response: Value = serde_json::from_slice(&bytes).map_err(|_| "视频服务未返回签名")?;
+        let key_urls = &response["data"]["wbi_img"];
+        let image = key_from_url(&key_urls["img_url"]).ok_or("视频服务未返回签名")?;
+        let sub = key_from_url(&key_urls["sub_url"]).ok_or("视频服务未返回签名")?;
+        let original = image + &sub;
+        let key: String = WBI_ORDER
+            .iter()
+            .map(|&index| char::from(original.as_bytes()[index]))
+            .collect();
+        *self
+            .signing_key
+            .lock()
+            .map_err(|_| "无法保存视频服务签名")? = Some((Instant::now(), key.clone()));
+        Ok(key)
+    }
+
+    fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
+        let mut response = self
+            .agent
+            .get(format!("{}{path}", self.origin))
+            .header("user-agent", USER_AGENT)
+            .header("referer", REFERER)
+            .call()
+            .map_err(request_error)?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(RESPONSE_LIMIT)
+            .read_to_vec()
+            .map_err(|_| "读取视频服务响应失败".into())
+    }
+}
+
+fn request_error(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(status) => format!("视频服务请求失败（HTTP {status}）"),
+        ureq::Error::Timeout(_) => "视频服务请求超时，请重试".into(),
+        _ => "无法连接视频服务，请检查网络后重试".into(),
+    }
+}
+
+fn checked_data(mut response: Value) -> Result<Value> {
+    match response["code"].as_i64() {
+        Some(0) if !response["data"].is_null() => Ok(response["data"].take()),
+        Some(-101) => Err("此内容需要登录".into()),
+        Some(-404 | 62002 | 62004) => Err("此视频不可用".into()),
+        Some(code) => Err(format!("视频服务暂未返回内容（{code}）")),
+        None => Err("视频服务响应缺少状态".into()),
+    }
+}
+
+fn key_from_url(value: &Value) -> Option<String> {
+    let url = Url::parse(value.as_str()?).ok()?;
+    let (name, _) = url.path_segments()?.next_back()?.rsplit_once('.')?;
+    (name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| name.to_owned())
+}
+
+fn sign<const N: usize>(values: [(&str, &str); N], key: &str, timestamp: u64) -> String {
+    let mut parameters: BTreeMap<_, _> = values
+        .into_iter()
+        .map(|(name, value)| (name, value.replace(['!', '\'', '(', ')', '*'], "")))
+        .collect();
+    parameters.insert("wts", timestamp.to_string());
+    let mut query = String::new();
+    for (name, value) in parameters {
+        if !query.is_empty() {
+            query.push('&');
+        }
+        query.push_str(name);
+        query.push('=');
+        for byte in value.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                query.push(char::from(byte));
+            } else {
+                write!(&mut query, "%{byte:02X}").expect("writing to a String cannot fail");
+            }
+        }
+    }
+    let mut digest = Md5::new();
+    digest.update(&query);
+    digest.update(key);
+    format!("{query}&w_rid={:x}", digest.finalize())
+}
+
+fn valid_page(page: u32) -> Result<u32> {
+    (1..=100)
+        .contains(&page)
+        .then_some(page)
+        .ok_or_else(|| "页码超出范围".into())
+}
+
+fn valid_bvid(value: &str) -> bool {
+    value.len() == 12
+        && value.starts_with("BV")
+        && value
+            .bytes()
+            .skip(2)
+            .all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn positive_id(value: &str) -> bool {
+    value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<u64>().is_ok_and(|number| number > 0)
+}
+
+fn video_id(value: &str) -> bool {
+    valid_bvid(value) || value.strip_prefix("av").is_some_and(positive_id)
+}
+
+enum VideoLink {
+    Video(String, Option<u32>),
+    Short(Url, Option<u32>),
+}
+
+fn video_link(input: &str) -> Result<VideoLink> {
+    let input = input.trim();
+    if video_id(input) {
+        return Ok(VideoLink::Video(input.to_owned(), None));
+    }
+    let invalid = "请输入 B 站视频链接、BV 号或 av 号";
+    if input.len() > 2048 {
+        return Err(invalid.into());
+    }
+    let mut url = Url::parse(input).map_err(|_| invalid)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(invalid.into());
+    }
+    let page = url
+        .query_pairs()
+        .find(|(name, _)| name == "p")
+        .map(|(_, value)| {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|page| *page > 0)
+                .ok_or("分 P 编号无效")
+        })
+        .transpose()?;
+    match url.host_str() {
+        Some("b23.tv") if url.path().len() > 1 => {
+            url.set_scheme("https").map_err(|()| invalid)?;
+            Ok(VideoLink::Short(url, page))
+        }
+        Some("www.bilibili.com" | "m.bilibili.com" | "bilibili.com") => {
+            let mut segments = url.path_segments().ok_or(invalid)?;
+            let section = segments.next();
+            let id = segments.next().filter(|id| video_id(id));
+            if let (Some("video"), Some(id)) = (section, id)
+                && segments.all(str::is_empty)
+            {
+                return Ok(VideoLink::Video(id.to_owned(), page));
+            }
+            Err(invalid.into())
+        }
+        _ => Err(invalid.into()),
+    }
+}
+
+fn cards(entries: &[Value]) -> Vec<VideoCard> {
+    let mut seen = HashSet::new();
+    entries
+        .iter()
+        .filter_map(card)
+        .filter(|item| seen.insert(item.bvid.clone()))
+        .collect()
+}
+
+fn card(value: &Value) -> Option<VideoCard> {
+    let bvid = value["bvid"].as_str().filter(|id| valid_bvid(id))?;
+    let title = value["title"]
+        .as_str()
+        .filter(|title| !title.trim().is_empty())?
+        .replace("<em class=\"keyword\">", "")
+        .replace("</em>", "");
+    let author = value["author"]
+        .as_str()
+        .or_else(|| value["owner"]["name"].as_str())
+        .unwrap_or_default();
+    let cover = value["pic"].as_str().and_then(|path| {
+        let url = Url::options()
+            .base_url(Url::parse(REFERER).ok().as_ref())
+            .parse(path)
+            .ok()?;
+        let host = url.host_str()?;
+        let path = url.path();
+        (host.ends_with(".hdslb.com") && !path.contains('@'))
+            .then(|| format!("https://{host}{path}@480w_270h_1c.webp"))
+    });
+    Some(VideoCard {
+        bvid: bvid.to_owned(),
+        title,
+        author: author.to_owned(),
+        cover,
+    })
+}
+
+fn select_track(
+    tracks: &Value,
+    codec: &str,
+    rank: impl Fn(&Value) -> Option<u64>,
+) -> Option<String> {
+    tracks
+        .as_array()?
+        .iter()
+        .filter(|track| {
+            track["codecs"]
+                .as_str()
+                .is_some_and(|name| name.starts_with(codec))
+        })
+        .filter_map(|track| {
+            let priority = rank(track)?;
+            let primary = [track["baseUrl"].as_str(), track["base_url"].as_str()]
+                .into_iter()
+                .flatten();
+            let backup = track["backupUrl"]
+                .as_array()
+                .or_else(|| track["backup_url"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str);
+            let url = primary.chain(backup).find(|value| {
+                Url::parse(value).is_ok_and(|url| {
+                    url.scheme() == "https"
+                        && url.domain().is_some()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && !value.chars().any(char::is_control)
+                })
+            })?;
+            Some((priority, url))
+        })
+        .max_by_key(|(priority, _)| *priority)
+        .map(|(_, url)| url.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn parses_video_links_and_rejects_unrelated_origins() {
+        assert!(matches!(
+            video_link("https://m.bilibili.com/video/BV1xx411c7mD/?p=3").unwrap(),
+            VideoLink::Video(id, Some(3)) if id == "BV1xx411c7mD"
+        ));
+        assert!(matches!(
+            video_link(" http://b23.tv/short ").unwrap(),
+            VideoLink::Short(url, None) if url.scheme() == "https"
+        ));
+        for invalid in [
+            "https://www.bilibili.com.other.invalid/video/BV1xx411c7mD",
+            "https://unknown@www.bilibili.com/video/BV1xx411c7mD",
+            "https://www.bilibili.com/video/BV1xx411c7mD?p=0",
+            "https://www.bilibili.com/video/BV1xx411c7mD/irrelevant",
+            "https://b23.tv:444/short",
+            "av0",
+        ] {
+            assert!(video_link(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn replays_catalog_detail_and_dash_using_the_public_request_contract() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let bvid = "BV1xx411c7mD";
+        let cid = "9007199254740993";
+        let server = thread::spawn(move || {
+            for _ in 0..6 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                let mut reader = BufReader::new(&mut stream);
+                reader.read_line(&mut request).unwrap();
+                let path = request.split_whitespace().nth(1).unwrap();
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header == "\r\n" || header.is_empty() {
+                        break;
+                    }
+                }
+                let body = match path.split('?').next().unwrap() {
+                    "/x/web-interface/nav" => json!({
+                        "code": -101, "data": {"wbi_img": {
+                            "img_url": "https://i.example/0123456789abcdef0123456789abcdef.png",
+                            "sub_url": "https://i.example/fedcba9876543210fedcba9876543210.png"
+                        }}
+                    }),
+                    "/x/web-interface/wbi/index/top/feed/rcmd" => {
+                        assert!(path.contains("fresh_idx=1"));
+                        let item = json!({"bvid": bvid, "title": "视频", "owner": {"name":"作者"}});
+                        json!({"code":0, "data":{"item":[item, item]}})
+                    }
+                    "/x/web-interface/wbi/search/type" => {
+                        assert!(path.contains("keyword=%E4%B8%AD%E6%96%87%20~"));
+                        assert!(path.contains("&w_rid="));
+                        json!({"code":0, "data":{"numPages":2, "result":[
+                            {"bvid":bvid, "title":"<em class=\"keyword\">中文</em>", "author":"作者"}
+                        ]}})
+                    }
+                    "/x/web-interface/wbi/view" => json!({"code":0, "data":{
+                        "bvid": bvid, "title": "视频", "pages":[
+                            {"cid": 24, "page": 1, "part": "第一段"},
+                            {"cid": 9007199254740993_u64, "page": 2, "part": "第二段"}
+                        ]
+                    }}),
+                    "/x/player/wbi/playurl" => {
+                        assert!(path.contains(&format!("cid={cid}")));
+                        json!({"code":0, "data":{"dash":{
+                            "video":[
+                                {"id":64,"codecs":"hev1","baseUrl":"https://media.example/hevc.m4s"},
+                                {"id":64,"codecs":"avc1","baseUrl":"http://media.example/plain.m4s",
+                                 "backup_url":["https://media.example/video.m4s"]},
+                                {"id":80,"codecs":"avc1","baseUrl":"https://media.example/1080.m4s"}
+                            ],
+                            "audio":[{"id":30280,"codecs":"mp4a.40.2","base_url":"https://media.example/audio.m4s"}]
+                        }}})
+                    }
+                    "/x/v2/dm/web/seg.so" => {
+                        assert!(path.contains("segment_index=2"));
+                        let body = DanmakuSegment {
+                            entries: vec![
+                                Danmaku {
+                                    position_ms: 360_100,
+                                    mode: 1,
+                                    content: "新分段".into(),
+                                },
+                                Danmaku {
+                                    position_ms: 360_200,
+                                    mode: 1,
+                                    content: "同一秒".into(),
+                                },
+                                Danmaku {
+                                    position_ms: 361_000,
+                                    mode: 7,
+                                    content: "特殊弹幕".into(),
+                                },
+                                Danmaku {
+                                    position_ms: 354_000,
+                                    mode: 1,
+                                    content: "上一分段".into(),
+                                },
+                            ],
+                        }
+                        .encode_to_vec();
+                        write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .unwrap();
+                        stream.write_all(&body).unwrap();
+                        continue;
+                    }
+                    _ => unreachable!("unexpected catalogue request"),
+                };
+                let body = body.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let catalog = Catalog {
+            origin,
+            agent: ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(3)))
+                .proxy(None)
+                .build()
+                .into(),
+            ..Catalog::default()
+        };
+        let recommended = catalog.query(Query::Recommendations { page: 1 }).unwrap();
+        assert_eq!(recommended["items"].as_array().unwrap().len(), 1);
+        let search = catalog
+            .query(Query::Search {
+                keyword: "中文 ~!".into(),
+                page: 1,
+            })
+            .unwrap();
+        assert_eq!(search["items"][0]["title"], "中文");
+        assert_eq!(search["hasMore"], true);
+        let details = catalog
+            .query(Query::Detail {
+                input: format!("https://www.bilibili.com/video/{bvid}/?p=2"),
+            })
+            .unwrap();
+        assert_eq!(details["selected"], cid);
+        let ticket = catalog
+            .query(Query::Media {
+                bvid: bvid.into(),
+                cid: cid.into(),
+            })
+            .unwrap();
+        assert_eq!(ticket.as_object().unwrap().len(), 1);
+        let ticket = ticket["ticket"].as_u64().unwrap() as u32;
+        let plan = catalog.take_plan(ticket).unwrap();
+        assert_eq!(plan.cid, cid);
+        assert_eq!(plan.video, "https://media.example/video.m4s");
+        assert_eq!(plan.audio, "https://media.example/audio.m4s");
+        assert!(catalog.take_plan(ticket).is_none());
+        let entries = catalog.danmaku(cid, 2).unwrap();
+        assert_eq!(entries.len(), 1);
+        let mut track = DanmakuTrack::default();
+        track.replace(2, entries);
+        assert_eq!(track.visible(360_200), Some("新分段"));
+        assert_eq!(track.visible(359_999), None);
+        assert_eq!(track.visible(361_600), None);
+        server.join().unwrap();
+    }
+}

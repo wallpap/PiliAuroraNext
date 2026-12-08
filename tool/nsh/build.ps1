@@ -157,7 +157,8 @@ function Get-NshAar {
 $environment = @(
     'PATH', 'LIBCLANG_PATH', 'ANDROID_HOME', 'CARGO_TARGET_DIR',
     'PILIAURORA_NSH_BUNDLE', 'PILIAURORA_NSH_CAPABILITIES', 'PILIAURORA_NSH_APP_CONFIG',
-    'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS'
+    'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS',
+    'CC_aarch64_linux_android', 'AR_aarch64_linux_android', 'CFLAGS_aarch64_linux_android'
 )
 $previous = @{}
 foreach ($name in $environment) {
@@ -179,19 +180,31 @@ try {
         cargo build --locked --release -p piliaurora-nsh-preview
         $artifact = Join-Path $output 'piliaurora-nsh-preview.exe'
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/piliaurora-nsh-preview.exe') -Destination $artifact
+        $package = Join-Path $repo 'third_party/media_kit_libs_windows_video/windows'
+        $metadataPath = Join-Path $package 'libmpv.json'
+        $metadata = Get-Content -Raw -LiteralPath $metadataPath | ConvertFrom-Json
         if ($LibmpvDirectory) {
             $libmpv = Join-Path $LibmpvDirectory 'libmpv-2.dll'
-            if ((Get-FileHash -LiteralPath $libmpv -Algorithm SHA256).Hash -ne
+        } else {
+            $cache = Join-Path $repo 'build/upstream-mpv'
+            $archive = Get-VerifiedArchive (Join-Path $cache "$($metadata.sha256).7z") `
+                $metadata.url $metadata.sha256
+            $extract = (New-Item -ItemType Directory -Force (Join-Path $tools "libmpv-$($metadata.sha256)")).FullName
+            $libmpv = Join-Path $extract 'libmpv-2.dll'
+            if (!(Test-Path -LiteralPath $libmpv -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $libmpv -Algorithm SHA256).Hash -ne
                 '4b3fc2dbeb350820a00a1651c67f9c15958f5378e235853bc09bf4f17df7c651') {
-                throw 'Use the pinned libmpv build from the Flutter Release directory.'
+                tar.exe -xf $archive -C $extract libmpv-2.dll
             }
-            $licenses = Join-Path $LibmpvDirectory 'mpv-licenses'
-            if (!(Test-Path -LiteralPath $licenses -PathType Container)) {
-                throw 'The pinned libmpv directory must include mpv-licenses.'
-            }
-            Copy-Item -LiteralPath $libmpv -Destination $output
-            $licenseOutput = New-Item -ItemType Directory -Force (Join-Path $output 'mpv-licenses')
-            Get-ChildItem -LiteralPath $licenses | Copy-Item -Destination $licenseOutput.FullName -Recurse -Force
+        }
+        if ((Get-FileHash -LiteralPath $libmpv -Algorithm SHA256).Hash -ne
+            '4b3fc2dbeb350820a00a1651c67f9c15958f5378e235853bc09bf4f17df7c651') {
+            throw 'The pinned libmpv DLL failed SHA-256 verification.'
+        }
+        Copy-Item -LiteralPath $libmpv -Destination $output
+        $licenseOutput = (New-Item -ItemType Directory -Force (Join-Path $output 'mpv-licenses')).FullName
+        foreach ($file in @('libmpv.json', 'THIRD_PARTY_NOTICES.txt', 'NOTICE_SOURCES.json')) {
+            Copy-Item -LiteralPath (Join-Path $package $file) -Destination $licenseOutput
         }
     } else {
         $env:CARGO_TARGET_DIR = Join-Path $output 'cargo'
@@ -200,6 +213,9 @@ try {
         $ndk = 'ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
         $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = (Resolve-Path (Join-Path $env:ANDROID_HOME $ndk)).Path
         $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=--target=aarch64-linux-android33 -C link-arg=-Wl,-z,max-page-size=16384'
+        $env:CC_aarch64_linux_android = $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+        $env:AR_aarch64_linux_android = Join-Path (Split-Path $env:CC_aarch64_linux_android) 'llvm-ar.exe'
+        $env:CFLAGS_aarch64_linux_android = '--target=aarch64-linux-android33'
         rustup target add aarch64-linux-android --toolchain 1.98.0
         cargo build --locked --release --target aarch64-linux-android -p preview-android
 

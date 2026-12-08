@@ -3,7 +3,16 @@
 mod fixture_player;
 mod mpv;
 
-use std::{cell::Cell, ffi::OsStr, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::Cell,
+    ffi::OsStr,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
 
 use nsh_platform_windows::{
     AppOptions, AppSource, Bundle, NativeComponent, run_app,
@@ -12,6 +21,7 @@ use nsh_platform_windows::{
         ID2D1DeviceContext,
     },
 };
+use preview_contract::vod::Catalog;
 use serde_json::Value;
 
 const APP_ID: &str = "com.wallpap.piliauroranext.nshpreview";
@@ -23,6 +33,7 @@ fn main() -> std::process::ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     let mut background = false;
     let mut fixture = None;
+    let mut start_video = None;
     let mut output_size = None;
     while let Some(argument) = arguments.next() {
         if argument == "--smoke" {
@@ -32,7 +43,19 @@ fn main() -> std::process::ExitCode {
                 eprintln!("--fixture expects a directory containing video.mp4 and audio.m4a");
                 return std::process::ExitCode::FAILURE;
             };
-            fixture = Some(PathBuf::from(path));
+            match std::path::absolute(path) {
+                Ok(path) => fixture = Some(path),
+                Err(error) => {
+                    eprintln!("Invalid fixture directory: {error}");
+                    return std::process::ExitCode::FAILURE;
+                }
+            }
+        } else if argument == "--open" {
+            start_video = arguments.next().and_then(|value| value.into_string().ok());
+            if start_video.is_none() {
+                eprintln!("--open expects a Bilibili video link or ID");
+                return std::process::ExitCode::FAILURE;
+            }
         } else if argument == "--fixture-output" {
             output_size = match arguments.next().as_deref().and_then(OsStr::to_str) {
                 Some("720p") => Some(fixture_player::OutputSize::HD),
@@ -52,7 +75,7 @@ fn main() -> std::process::ExitCode {
     let output_size = output_size.unwrap_or(fixture_player::OutputSize::HD);
     let options = AppOptions {
         app_id: APP_ID.to_owned(),
-        title: "PiliAurora NSH Preview".to_owned(),
+        title: "PiliAurora NSH".to_owned(),
         background,
         ..AppOptions::default()
     };
@@ -76,14 +99,53 @@ fn main() -> std::process::ExitCode {
         "piliaurora.preview-surface",
         Rc::new(|_| Box::<PreviewSurface>::default()),
     );
-    if let Some(input) = fixture {
-        let alternate = input.join("alternate");
+    let mut parameters = serde_json::Map::new();
+    let input = if let Some(directory) = fixture {
+        let alternate = directory.join("alternate");
         let has_alternate =
             alternate.join("video.mp4").is_file() && alternate.join("audio.m4a").is_file();
-        options.host.set_params(serde_json::Map::from_iter([
-            ("fixturePlayer".to_owned(), Value::Bool(true)),
-            ("fixtureAlternate".to_owned(), Value::Bool(has_alternate)),
-        ]));
+        parameters.insert("fixturePlayer".to_owned(), Value::Bool(true));
+        parameters.insert("fixtureAlternate".to_owned(), Value::Bool(has_alternate));
+        Some(fixture_player::Input::Fixture {
+            directory,
+            has_alternate,
+        })
+    } else if background {
+        parameters.insert("smoke".to_owned(), Value::Bool(true));
+        None
+    } else {
+        if let Some(start_video) = start_video {
+            parameters.insert("startVideo".to_owned(), Value::String(start_video));
+        }
+        let catalog = Arc::new(Catalog::default());
+        let query_catalog = catalog.clone();
+        let active = Arc::new(AtomicUsize::new(0));
+        options.host.handle("vod.query", move |mut call| {
+            let Ok(query) = serde_json::from_value(call.take_data()) else {
+                return call.reject("视频请求格式无效");
+            };
+            if active.fetch_add(1, Ordering::Relaxed) >= 3 {
+                active.fetch_sub(1, Ordering::Relaxed);
+                return call.reject("视频请求较多，请重试");
+            }
+            let request_catalog = query_catalog.clone();
+            let request_count = active.clone();
+            if thread::Builder::new()
+                .name("vod-query".into())
+                .spawn(move || {
+                    let result = request_catalog.query(query);
+                    request_count.fetch_sub(1, Ordering::Relaxed);
+                    call.reply(result);
+                })
+                .is_err()
+            {
+                active.fetch_sub(1, Ordering::Relaxed);
+            }
+        });
+        Some(fixture_player::Input::Vod(catalog))
+    };
+    options.host.set_params(parameters);
+    if let Some(input) = input {
         let host = options.host.clone();
         let publish: fixture_player::PublishState = Arc::new(move |state| {
             let _ = host.send("preview.player-state", state);
@@ -93,7 +155,6 @@ fn main() -> std::process::ExitCode {
             Rc::new(move |_| {
                 Box::new(fixture_player::FixtureSurface::new(
                     input.clone(),
-                    has_alternate,
                     output_size,
                     publish.clone(),
                 ))

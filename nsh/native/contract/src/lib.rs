@@ -1,3 +1,5 @@
+pub mod vod;
+
 const VERSION: u32 = 1;
 
 pub fn negotiate_version(requested: u32) -> Option<u32> {

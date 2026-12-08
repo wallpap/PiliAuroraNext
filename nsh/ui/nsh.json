@@ -6,7 +6,8 @@
   },
   "capabilities": {
     "application": true,
-    "host": ["preview.contract", "preview.ready", "preview.player-state"],
+    "network": { "http": [{ "host": "*.hdslb.com", "schemes": ["https"], "methods": ["GET"] }] },
+    "host": ["preview.contract", "preview.ready", "preview.player-state", "vod.query", "vod.open", "vod.back", "vod.has-back", "vod.fullscreen"],
     "windows": { "kinds": ["normal"], "max": 1 }
   }
 }

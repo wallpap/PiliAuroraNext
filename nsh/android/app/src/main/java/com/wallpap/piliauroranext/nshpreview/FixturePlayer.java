@@ -2,6 +2,7 @@ package com.wallpap.piliauroranext.nshpreview;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -9,6 +10,9 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
@@ -17,6 +21,7 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -25,7 +30,12 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.longbridge.nsh.NshComponent;
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 @UnstableApi
 final class FixturePlayer implements NshComponent {
@@ -58,19 +68,28 @@ final class FixturePlayer implements NshComponent {
         }
     }
 
-    record Bookmark(Source source, long positionMs) {}
+    record Bookmark(Source source, long positionMs, String vodBvid, String vodCid) {
+        Bookmark(Source source, long positionMs) {
+            this(source, positionMs, null, null);
+        }
+    }
 
     private final SurfaceView surface;
+    private final FrameLayout root;
+    private final TextView comment;
     private final ExoPlayer player;
-    private final ProgressiveMediaSource.Factory mediaFactory;
+    private final Context context;
     private final boolean hasAlternate;
     private final Runnable onDestroy;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Consumer<Map<String, Object>> publish;
+    private final Executor queries;
     private final Runnable progress = this::tick;
-    private final Runnable loadTimeout = () -> fail("等待样片画面超时");
+    private final Runnable loadTimeout = () -> fail("等待视频画面超时，请重试");
     private final Timeline.Window eventWindow = new Timeline.Window();
     private Source source;
+    private String vodBvid;
+    private String vodCid;
     private int generation;
     private String mediaId;
     private long startedMs;
@@ -78,19 +97,41 @@ final class FixturePlayer implements NshComponent {
     private boolean rendered;
     private boolean bothTracks;
     private boolean ready;
+    private boolean startPlaying;
+    private boolean stopped;
     private String error;
     private boolean released;
+    private boolean danmakuEnabled;
+    private int danmakuSegment;
+    private boolean danmakuPending;
+    private JSONArray comments;
+
+    private static native String danmaku(String cid, int segment);
 
     FixturePlayer(
             Context androidContext, Bookmark bookmark, boolean hasAlternate,
-            Consumer<Map<String, Object>> publish, Runnable onDestroy) {
+            Executor queries, Consumer<Map<String, Object>> publish, Runnable onDestroy) {
         this.publish = publish;
         this.onDestroy = onDestroy;
         this.hasAlternate = hasAlternate;
+        this.queries = queries;
+        context = androidContext;
         surface = new SurfaceView(androidContext);
+        root = new FrameLayout(androidContext);
+        root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
+        comment = new TextView(androidContext);
+        comment.setTextColor(Color.WHITE);
+        comment.setTextSize(18);
+        comment.setGravity(Gravity.CENTER);
+        comment.setMaxLines(2);
+        comment.setShadowLayer(3, 0, 1, Color.BLACK);
+        comment.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        comment.setVisibility(View.GONE);
+        var commentLayout = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        commentLayout.topMargin = Math.round(20 * context.getResources().getDisplayMetrics().density);
+        root.addView(comment, commentLayout);
         player = new ExoPlayer.Builder(androidContext).build();
         Log.i(TAG, "fixture-player-created");
-        mediaFactory = new ProgressiveMediaSource.Factory(new DefaultDataSource.Factory(androidContext));
         player.setVideoSurfaceView(surface);
 
         player.addListener(new Player.Listener() {
@@ -110,6 +151,7 @@ final class FixturePlayer implements NshComponent {
                 if (ready && reason == Player.DISCONTINUITY_REASON_SEEK && owns(current.mediaItem)) {
                     Log.i(TAG, "fixture-seek from=" + previous.positionMs
                             + " to=" + current.positionMs);
+                    updateDanmaku();
                     publishState();
                 }
             }
@@ -124,7 +166,7 @@ final class FixturePlayer implements NshComponent {
                 rendered = true;
                 Log.i(TAG, "fixture-first-frame paused=" + !player.getPlayWhenReady()
                         + " positionMs=" + player.getCurrentPosition()
-                        + " generation=" + generation + " source=" + source.id);
+                        + " generation=" + generation + " source=" + sourceId());
                 confirmReady();
             }
 
@@ -137,7 +179,7 @@ final class FixturePlayer implements NshComponent {
                 boolean audio = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO);
                 bothTracks = video && audio;
                 Log.i(TAG, "fixture-tracks video=" + video + " audio=" + audio
-                        + " generation=" + generation + " source=" + source.id);
+                        + " generation=" + generation + " source=" + sourceId());
                 confirmReady();
             }
 
@@ -165,31 +207,79 @@ final class FixturePlayer implements NshComponent {
             }
         });
 
-        load(bookmark.source(), bookmark.positionMs());
+        if (bookmark != null) {
+            loadFixture(bookmark.source(), bookmark.positionMs());
+        }
     }
 
-    private void load(Source next, long positionMs) {
+    private void loadFixture(Source next, long positionMs) {
         source = next;
         generation++;
-        mediaId = source.id + ":" + generation;
+        load(next.uri("video.mp4"), next.uri("audio.m4a"),
+                new DefaultDataSource.Factory(context), positionMs, false);
+    }
+
+    private String sourceId() {
+        return source == null ? vodBvid + ":" + vodCid : source.id;
+    }
+
+    private void load(Uri video, Uri audio, androidx.media3.datasource.DataSource.Factory data,
+            long positionMs, boolean autoplay) {
+        mediaId = sourceId() + ":" + generation;
         startedMs = SystemClock.elapsedRealtime();
         startPositionMs = positionMs;
+        startPlaying = autoplay;
+        error = null;
         rendered = false;
         bothTracks = false;
         ready = false;
+        comments = null;
+        danmakuSegment = 0;
+        comment.setVisibility(View.GONE);
+        mainHandler.removeCallbacks(loadTimeout);
         mainHandler.removeCallbacks(progress);
         player.pause();
-        Log.i(TAG, "fixture-source-loading generation=" + generation + " source=" + source.id);
+        Log.i(TAG, "fixture-source-loading generation=" + generation + " source=" + sourceId());
         publishState();
         var videoItem = new MediaItem.Builder()
                 .setMediaId(mediaId)
-                .setUri(source.uri("video.mp4"))
+                .setUri(video)
                 .build();
-        var video = mediaFactory.createMediaSource(videoItem);
-        var audio = mediaFactory.createMediaSource(MediaItem.fromUri(source.uri("audio.m4a")));
+        var mediaFactory = new ProgressiveMediaSource.Factory(data);
         mainHandler.postDelayed(loadTimeout, LOAD_TIMEOUT_MS);
-        player.setMediaSource(new MergingMediaSource(true, true, video, audio), positionMs);
+        player.setMediaSource(new MergingMediaSource(true, true,
+                mediaFactory.createMediaSource(videoItem),
+                mediaFactory.createMediaSource(MediaItem.fromUri(audio))), positionMs);
         player.prepare();
+    }
+
+    private void playPlan(Map<?, ?> request) {
+        if (!(request.get("ticket") instanceof Number ticket)
+                || ticket.longValue() <= generation || ticket.longValue() > Integer.MAX_VALUE
+                || ticket.doubleValue() != ticket.longValue()) {
+            return;
+        }
+        String plan = MainActivity.takeVodPlan(ticket.longValue());
+        source = null;
+        generation = ticket.intValue();
+        try {
+            if (plan == null) {
+                fail("播放地址已失效，请重试");
+                return;
+            }
+            JSONObject media = new JSONObject(plan);
+            vodBvid = media.getString("bvid");
+            vodCid = media.getString("cid");
+            long position = request.get("positionMs") instanceof Number value
+                    ? Math.max(0, value.longValue()) : 0;
+            var data = new DefaultHttpDataSource.Factory()
+                    .setUserAgent(media.getString("userAgent"))
+                    .setDefaultRequestProperties(Map.of("Referer", media.getString("referer")));
+            load(Uri.parse(media.getString("video")), Uri.parse(media.getString("audio")),
+                    data, position, Boolean.TRUE.equals(request.get("autoplay")));
+        } catch (JSONException failure) {
+            fail("无法读取播放地址，请重试");
+        }
     }
 
     private boolean owns(MediaItem item) {
@@ -207,11 +297,15 @@ final class FixturePlayer implements NshComponent {
         }
         ready = true;
         mainHandler.removeCallbacks(loadTimeout);
-        Log.i(TAG, "fixture-source-ready generation=" + generation + " source=" + source.id
+        Log.i(TAG, "fixture-source-ready generation=" + generation + " source=" + sourceId()
                 + " paused=" + !player.getPlayWhenReady()
                 + " positionMs=" + player.getCurrentPosition()
                 + " elapsedMs=" + (SystemClock.elapsedRealtime() - startedMs));
         publishState();
+        updateDanmaku();
+        if (startPlaying && !stopped) {
+            player.play();
+        }
     }
 
     private void fail(String message) {
@@ -219,6 +313,7 @@ final class FixturePlayer implements NshComponent {
         ready = false;
         mainHandler.removeCallbacks(loadTimeout);
         mainHandler.removeCallbacks(progress);
+        comment.setVisibility(View.GONE);
         Log.e(TAG, "fixture-playback-error=" + message);
         player.stop();
         publishState();
@@ -232,7 +327,7 @@ final class FixturePlayer implements NshComponent {
         }
         video.ensureUpdated();
         audio.ensureUpdated();
-        Log.i(TAG, "fixture-playback-counters generation=" + generation + " source=" + source.id
+        Log.i(TAG, "fixture-playback-counters generation=" + generation + " source=" + sourceId()
                 + " playing=" + playing
                 + " elapsedRealtimeMs=" + SystemClock.elapsedRealtime()
                 + " positionMs=" + player.getCurrentPosition()
@@ -243,33 +338,109 @@ final class FixturePlayer implements NshComponent {
     }
 
     private void tick() {
+        updateDanmaku();
         publishState();
         if (!released && player.isPlaying()) {
             mainHandler.postDelayed(progress, 250);
         }
     }
 
+    private void updateDanmaku() {
+        if (released || !ready || !danmakuEnabled || vodCid == null) {
+            comment.setVisibility(View.GONE);
+            return;
+        }
+        long position = player.getCurrentPosition();
+        int segment = (int) (position / 360_000) + 1;
+        if (segment != danmakuSegment) {
+            comment.setVisibility(View.GONE);
+            if (!danmakuPending) {
+                fetchDanmaku(segment);
+            }
+            return;
+        }
+        int low = 0;
+        int high = comments == null ? 0 : comments.length();
+        while (low < high) {
+            int middle = (low + high) / 2;
+            if (comments.optJSONArray(middle).optLong(0) <= position) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        JSONArray entry = low == 0 ? null : comments.optJSONArray(low - 1);
+        if (entry == null || position - entry.optLong(0) >= 1500) {
+            comment.setVisibility(View.GONE);
+        } else {
+            String value = entry.optString(1);
+            if (!value.contentEquals(comment.getText())) {
+                comment.setText(value);
+            }
+            comment.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void fetchDanmaku(int segment) {
+        int owner = generation;
+        String cid = vodCid;
+        danmakuSegment = segment;
+        danmakuPending = true;
+        comments = null;
+        try {
+            queries.execute(() -> {
+                String result = danmaku(cid, segment);
+                JSONArray received;
+                try {
+                    received = new JSONArray(result == null ? "[]" : result);
+                } catch (JSONException invalid) {
+                    received = new JSONArray();
+                }
+                JSONArray entries = received;
+                mainHandler.post(() -> {
+                    if (released) {
+                        return;
+                    }
+                    danmakuPending = false;
+                    if (owner == generation && segment == danmakuSegment) {
+                        comments = entries;
+                    }
+                    updateDanmaku();
+                });
+            });
+        } catch (RejectedExecutionException busy) {
+            danmakuPending = false;
+            danmakuSegment = 0;
+        }
+    }
+
     private void publishState() {
         if (!released) {
-            String message = ready ? "双轨样片已出画" : "正在打开本地双轨样片…";
+            String message = source == null ? (ready ? "" : "正在缓冲…")
+                    : (ready ? "双轨样片已出画" : "正在打开本地双轨样片…");
             publish.accept(Map.of(
                     "generation", generation,
-                    "source", source.id,
+                    "source", sourceId(),
                     "ready", ready,
                     "durationMs", ready ? Math.max(0, player.getDuration()) : 0,
                     "positionMs", ready ? player.getCurrentPosition() : 0,
                     "playing", ready && player.isPlaying(),
-                    "message", error != null ? error : message));
+                    "message", error != null ? error : message,
+                    "failed", error != null));
         }
     }
 
     @Override
     public View view() {
-        return surface;
+        return root;
     }
 
     @Override
-    public void setProp(String name, Object value) {}
+    public void setProp(String name, Object value) {
+        if (!released && name.equals("plan") && value instanceof Map<?, ?> request) {
+            playPlan(request);
+        }
+    }
 
     @Override
     public void command(String name, Object args) {
@@ -280,6 +451,10 @@ final class FixturePlayer implements NshComponent {
         }
         switch (name) {
             case "toggle" -> player.setPlayWhenReady(!player.getPlayWhenReady());
+            case "danmaku" -> {
+                danmakuEnabled = Boolean.TRUE.equals(control.get("enabled"));
+                updateDanmaku();
+            }
             case "seek" -> {
                 if (control.get("positionMs") instanceof Number position
                         && Double.isFinite(position.doubleValue()) && player.getDuration() > 0) {
@@ -288,7 +463,7 @@ final class FixturePlayer implements NshComponent {
             }
             case "switch-source" -> {
                 if (hasAlternate) {
-                    load(source == Source.PRIMARY ? Source.ALTERNATE : Source.PRIMARY, 0);
+                    loadFixture(source == Source.PRIMARY ? Source.ALTERNATE : Source.PRIMARY, 0);
                 }
             }
             default -> { }
@@ -296,11 +471,18 @@ final class FixturePlayer implements NshComponent {
     }
 
     void pause() {
+        stopped = true;
+        startPlaying = false;
         player.pause();
     }
 
+    void resume() {
+        stopped = false;
+    }
+
     Bookmark bookmark() {
-        return new Bookmark(source, ready ? player.getCurrentPosition() : startPositionMs);
+        return new Bookmark(source, ready ? player.getCurrentPosition() : startPositionMs,
+                vodBvid, vodCid);
     }
 
     @Override

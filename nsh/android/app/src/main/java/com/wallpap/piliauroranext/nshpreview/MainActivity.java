@@ -1,44 +1,73 @@
 package com.wallpap.piliauroranext.nshpreview;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Canvas;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import androidx.media3.common.util.UnstableApi;
 import com.longbridge.nsh.NshComponent;
 import com.longbridge.nsh.NshComponentContext;
 import com.longbridge.nsh.NshView;
+import com.longbridge.nsh.NshHostReply;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 @UnstableApi
 public final class MainActivity extends Activity {
     private static final String TAG = "PiliAuroraNsh";
     private static final String PLAYBACK_POSITION = "preview.playbackPositionMs";
     private static final String ALTERNATE_SOURCE = "preview.alternateSource";
+    private static final String VOD_BVID = "vod.bvid";
+    private static final String VOD_CID = "vod.cid";
 
     static {
         System.loadLibrary("preview_android");
     }
 
-    private final OnBackInvokedCallback closePreview = this::finish;
+    private final OnBackInvokedCallback navigateBack = this::back;
+    private final ThreadPoolExecutor queries = new ThreadPoolExecutor(
+            3, 3, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(3));
     private NshView nsh;
     private FixturePlayer fixturePlayer;
     private FixturePlayer.Bookmark bookmark;
+    private volatile boolean hasBack;
+    private boolean smoke;
+    private boolean foreground;
 
     private static native int negotiateVersion(int requested);
+    private static native String queryVod(String request);
+    static native String takeVodPlan(long ticket);
+
+    private void back() {
+        if (hasBack) {
+            nsh.send("vod.back", true);
+        } else {
+            finish();
+        }
+    }
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                OnBackInvokedDispatcher.PRIORITY_DEFAULT, closePreview);
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, navigateBack);
         boolean hasFixture = FixturePlayer.Source.PRIMARY.available(getAssets());
         boolean hasAlternate = hasFixture && FixturePlayer.Source.ALTERNATE.available(getAssets());
+        smoke = getIntent().getBooleanExtra("nsh.smoke", false);
         boolean restoreAlternate = hasAlternate && state != null && state.getBoolean(ALTERNATE_SOURCE);
-        bookmark = new FixturePlayer.Bookmark(
+        bookmark = !hasFixture ? null : new FixturePlayer.Bookmark(
                 restoreAlternate ? FixturePlayer.Source.ALTERNATE : FixturePlayer.Source.PRIMARY,
                 state == null ? 0 : state.getLong(PLAYBACK_POSITION));
         nsh = new NshView(this);
@@ -48,13 +77,33 @@ public final class MainActivity extends Activity {
         nsh.registerComponent("piliaurora.fixture-player", context -> {
             fixturePlayer = new FixturePlayer(
                     context.getContext(),
-                    bookmark,
+                    hasFixture ? bookmark : null,
                     hasAlternate,
+                    queries,
                     snapshot -> nsh.send("preview.player-state", snapshot),
                     () -> fixturePlayer = null);
+            if (!foreground) {
+                fixturePlayer.pause();
+            }
             return fixturePlayer;
         });
-        nsh.setParams(Map.of("fixturePlayer", hasFixture, "fixtureAlternate", hasAlternate));
+        var parameters = new HashMap<String, Object>();
+        parameters.put("fixturePlayer", hasFixture);
+        parameters.put("fixtureAlternate", hasAlternate);
+        parameters.put("smoke", smoke);
+        if (!hasFixture && !smoke) {
+            String savedBvid = state == null ? null : state.getString(VOD_BVID);
+            String savedCid = state == null ? null : state.getString(VOD_CID);
+            String video = savedBvid != null ? savedBvid : videoLink(getIntent());
+            if (video != null) {
+                parameters.put("startVideo", video);
+            }
+            if (savedCid != null) {
+                parameters.put("startCid", savedCid);
+                parameters.put("startPositionMs", state.getLong(PLAYBACK_POSITION));
+            }
+        }
+        nsh.setParams(parameters);
         nsh.handle("preview.contract", (data, reply) -> {
             if (!(data instanceof Number number)
                     || number.doubleValue() != number.intValue()) {
@@ -69,12 +118,66 @@ public final class MainActivity extends Activity {
             reply.resolve(version);
         });
         nsh.handle("preview.ready", (data, reply) -> Log.i(TAG, "tsx-rust-ready=" + data));
+        nsh.handle("vod.query", this::query);
+        nsh.handle("vod.has-back", (data, reply) -> hasBack = Boolean.TRUE.equals(data));
+        nsh.handle("vod.fullscreen", (data, reply) -> runOnUiThread(() -> {
+            var controller = getWindow().getInsetsController();
+            if (controller == null) {
+                return;
+            }
+            if (Boolean.TRUE.equals(data)) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            } else {
+                controller.show(WindowInsets.Type.systemBars());
+            }
+        }));
         setContentView(nsh);
         nsh.loadAssetBundle("nsh");
     }
 
+    private void query(Object data, NshHostReply reply) {
+        if (!(data instanceof Map<?, ?> arguments) || smoke || queries.isShutdown()) {
+            reply.reject("视频请求无效");
+            return;
+        }
+        String request = new JSONObject(arguments).toString();
+        try {
+            queries.execute(() -> {
+                try {
+                    String result = queryVod(request);
+                    JSONObject response = new JSONObject(result == null ? "{}" : result);
+                    if (response.has("data")) {
+                        reply.resolve(response.get("data"));
+                    } else {
+                        reply.reject(response.optString("error", "读取视频信息失败"));
+                    }
+                } catch (JSONException failure) {
+                    reply.reject("读取视频信息失败");
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            reply.reject("视频请求较多，请重试");
+        }
+    }
+
+    private static String videoLink(Intent intent) {
+        return Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getDataString() : null;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String video = videoLink(intent);
+        if (video != null && !smoke) {
+            nsh.send("vod.open", video);
+        }
+    }
+
     @Override
     protected void onStop() {
+        foreground = false;
         if (fixturePlayer != null) {
             fixturePlayer.pause();
         }
@@ -82,16 +185,32 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        foreground = true;
+        if (fixturePlayer != null) {
+            fixturePlayer.resume();
+        }
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         FixturePlayer.Bookmark saved = fixturePlayer == null ? bookmark : fixturePlayer.bookmark();
-        state.putLong(PLAYBACK_POSITION, saved.positionMs());
-        state.putBoolean(ALTERNATE_SOURCE, saved.source() == FixturePlayer.Source.ALTERNATE);
+        if (saved != null) {
+            state.putLong(PLAYBACK_POSITION, saved.positionMs());
+            state.putBoolean(ALTERNATE_SOURCE, saved.source() == FixturePlayer.Source.ALTERNATE);
+            if (saved.vodBvid() != null) {
+                state.putString(VOD_BVID, saved.vodBvid());
+                state.putString(VOD_CID, saved.vodCid());
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
-        getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(closePreview);
+        getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(navigateBack);
+        queries.shutdownNow();
         nsh.destroy();
         super.onDestroy();
     }
