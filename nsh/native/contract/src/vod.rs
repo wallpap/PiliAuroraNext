@@ -97,6 +97,7 @@ pub enum Query {
     Media {
         bvid: String,
         cid: String,
+        quality: Option<u64>,
     },
     Seasons {
         cinema: bool,
@@ -105,6 +106,7 @@ pub enum Query {
     EpisodeMedia {
         id: String,
         cid: String,
+        quality: Option<u64>,
     },
     LiveRooms {
         page: u32,
@@ -235,6 +237,10 @@ impl MediaPlan {
 #[derive(Serialize)]
 struct MediaTicket {
     ticket: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quality: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    qualities: Vec<u64>,
 }
 
 // Read-only projection of DmSegMobileReply and DanmakuElem in the existing
@@ -371,9 +377,13 @@ impl Catalog {
                 return self.send_comment(&aid, root.as_deref(), &message, role_revision);
             }
             Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
-            Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
+            Query::Media { bvid, cid, quality } => {
+                serde_json::to_value(self.media(bvid, cid, quality)?)
+            }
             Query::Seasons { cinema, page } => return self.seasons(cinema, page),
-            Query::EpisodeMedia { id, cid } => serde_json::to_value(self.episode_media(&id, cid)?),
+            Query::EpisodeMedia { id, cid, quality } => {
+                serde_json::to_value(self.episode_media(&id, cid, quality)?)
+            }
             Query::LiveRooms { page } => return self.live_rooms(page),
             Query::LiveMedia { room } => serde_json::to_value(self.live_media(&room)?),
             Query::LiveChat { room } => return self.live_chat(&room),
@@ -564,13 +574,13 @@ impl Catalog {
         })
     }
 
-    fn media(&self, bvid: String, cid: String) -> Result<MediaTicket> {
+    fn media(&self, bvid: String, cid: String, quality: Option<u64>) -> Result<MediaTicket> {
         if !valid_bvid(&bvid) || !positive_id(&cid) {
             return Err("视频或分 P 标识无效".into());
         }
         let session = self.role_account(Role::Video);
         let data = self.play_url(&bvid, &cid, Role::Video, &session)?;
-        self.dash_ticket(bvid, cid, &data, role_revision(&session))
+        self.dash_ticket(bvid, cid, &data, role_revision(&session), quality)
     }
 
     fn dash_ticket(
@@ -579,17 +589,15 @@ impl Catalog {
         cid: String,
         data: &Value,
         role_revision: Option<u32>,
+        requested: Option<u64>,
     ) -> Result<MediaTicket> {
         let dash = &data["dash"];
-        let video = select_track(&dash["video"], "avc", |track| {
-            track["id"].as_u64().filter(|quality| *quality <= 64)
-        })
-        .ok_or("此视频没有可用的 H.264 视频轨")?;
+        let (quality, qualities, video) = video_quality(&dash["video"], requested)?;
         let audio = select_track(&dash["audio"], "mp4a", |track| {
             track["bandwidth"].as_u64().or_else(|| track["id"].as_u64())
         })
         .ok_or("此视频没有可用的 AAC 音频轨")?;
-        self.store_ticket(MediaPlan {
+        let mut ticket = self.store_ticket(MediaPlan {
             ticket: 0,
             bvid,
             cid,
@@ -597,7 +605,10 @@ impl Catalog {
             audio: Some(audio),
             kind: MediaKind::Vod,
             role_revision,
-        })
+        })?;
+        ticket.quality = Some(quality);
+        ticket.qualities = qualities;
+        Ok(ticket)
     }
 
     fn store_ticket(&self, mut plan: MediaPlan) -> Result<MediaTicket> {
@@ -609,7 +620,11 @@ impl Catalog {
             plans.pop_front();
         }
         plans.push_back((Instant::now(), plan));
-        Ok(MediaTicket { ticket })
+        Ok(MediaTicket {
+            ticket,
+            quality: None,
+            qualities: Vec::new(),
+        })
     }
 
     fn play_url(
@@ -624,7 +639,14 @@ impl Catalog {
             [
                 ("bvid", bvid),
                 ("cid", cid),
-                ("qn", "64"),
+                (
+                    "qn",
+                    if matches!(role, Role::Video) {
+                        "120"
+                    } else {
+                        "64"
+                    },
+                ),
                 ("fnval", "16"),
                 ("fnver", "0"),
                 ("fourk", "0"),
@@ -994,6 +1016,38 @@ fn thumbnail(path: &str, size: &str) -> Option<String> {
         .then(|| format!("https://{host}{path}@{size}.webp"))
 }
 
+fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64>, String)> {
+    let mut qualities: Vec<u64> = tracks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|track| {
+            track_url(track, "avc")?;
+            track["id"]
+                .as_u64()
+                .filter(|quality| (1..=127).contains(quality))
+        })
+        .collect();
+    qualities.sort_unstable();
+    qualities.dedup();
+    let quality = match requested {
+        Some(requested) if qualities.contains(&requested) => requested,
+        Some(_) => return Err("当前账号没有此画质的 H.264 播放源".into()),
+        None => *qualities
+            .iter()
+            .rev()
+            .find(|quality| **quality <= 64)
+            .or(qualities.first())
+            .ok_or("此视频没有可用的 H.264 视频轨")?,
+    };
+    let video = select_track(tracks, "avc", |track| {
+        (track["id"].as_u64() == Some(quality))
+            .then(|| track["bandwidth"].as_u64().unwrap_or_default())
+    })
+    .ok_or("此视频没有可用的 H.264 视频轨")?;
+    Ok((quality, qualities, video))
+}
+
 fn select_track(
     tracks: &Value,
     codec: &str,
@@ -1002,35 +1056,33 @@ fn select_track(
     tracks
         .as_array()?
         .iter()
-        .filter(|track| {
-            track["codecs"]
-                .as_str()
-                .is_some_and(|name| name.starts_with(codec))
-        })
-        .filter_map(|track| {
-            let priority = rank(track)?;
-            let primary = [track["baseUrl"].as_str(), track["base_url"].as_str()]
-                .into_iter()
-                .flatten();
-            let backup = track["backupUrl"]
-                .as_array()
-                .or_else(|| track["backup_url"].as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str);
-            let url = primary.chain(backup).find(|value| {
-                Url::parse(value).is_ok_and(|url| {
-                    url.scheme() == "https"
-                        && url.domain().is_some()
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                        && !value.chars().any(char::is_control)
-                })
-            })?;
-            Some((priority, url))
-        })
+        .filter_map(|track| Some((rank(track)?, track_url(track, codec)?)))
         .max_by_key(|(priority, _)| *priority)
         .map(|(_, url)| url.to_owned())
+}
+
+fn track_url<'a>(track: &'a Value, codec: &str) -> Option<&'a str> {
+    if !track["codecs"].as_str()?.starts_with(codec) {
+        return None;
+    }
+    let primary = [track["baseUrl"].as_str(), track["base_url"].as_str()]
+        .into_iter()
+        .flatten();
+    let backup = track["backupUrl"]
+        .as_array()
+        .or_else(|| track["backup_url"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    primary.chain(backup).find(|value| {
+        Url::parse(value).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.domain().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && !value.chars().any(char::is_control)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1200,9 +1252,11 @@ mod tests {
             .query(Query::Media {
                 bvid: bvid.into(),
                 cid: cid.into(),
+                quality: None,
             })
             .unwrap();
-        assert_eq!(ticket.as_object().unwrap().len(), 1);
+        assert_eq!(ticket["quality"], 64);
+        assert_eq!(ticket["qualities"], json!([64]));
         let ticket = ticket["ticket"].as_u64().unwrap() as u32;
         let plan = catalog.take_plan(ticket).unwrap();
         assert_eq!(plan.cid, cid);

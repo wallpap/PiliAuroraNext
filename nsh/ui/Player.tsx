@@ -1,8 +1,17 @@
 import { cleanup, computed, host, nativeComponent, signal, Text, View, type NativeComponentRef } from "nsh";
 import { Slider } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { Action, color } from "./Controls";
 
-export type LoadRequest = { ticket: number; positionMs: number; autoplay: boolean; speed: number };
+export type LoadRequest = {
+  ticket: number; positionMs: number; autoplay: boolean; speed: number;
+  quality?: number; qualities?: number[];
+};
+const qualityLabels: Record<number, string> = {
+  16: "360P", 32: "480P", 64: "720P", 74: "720P60", 80: "1080P", 112: "1080P 高码率",
+  116: "1080P60", 120: "4K", 125: "HDR", 126: "杜比视界", 127: "8K",
+};
+const qualityLabel = (quality: number) => qualityLabels[quality] ?? `画质 ${quality}`;
 
 export type PlayerState = {
   generation: number;
@@ -41,10 +50,16 @@ export function Player(props: {
   disabled?: boolean;
   fullScreen?: boolean;
   toggleFullscreen?: () => void;
+  speed?: number;
+  onSpeed?: (speed: number) => void;
+  onQuality?: (quality: number, state: PlayerState) => void;
   onState?: (state: PlayerState) => void;
 }) {
   const window = currentWindow();
   const danmaku = signal(false);
+  const panel = signal<"quality" | "speed" | "volume" | null>(null);
+  const volume = signal(100);
+  let lastVolume = 100;
   const player = signal<PlayerState>({
     generation: 0,
     source: "primary",
@@ -71,6 +86,14 @@ export function Player(props: {
   };
   const setDanmaku = (enabled: boolean) =>
     surface?.command("danmaku", { generation: player().generation, enabled });
+  const togglePanel = (next: "quality" | "speed" | "volume") =>
+    panel.set(panel() === next ? null : next);
+  const setVolume = (value: number) => {
+    if (!ready()) return;
+    if (value > 0) lastVolume = value;
+    volume.set(value);
+    surface?.command("volume", { generation: player().generation, volume: value });
+  };
   cleanup(host.on("preview.player-state", (data) => {
     if (!isPlayerState(data) || data.generation < player().generation ||
         (!props.fixture && data.generation !== props.plan?.ticket)) return;
@@ -108,7 +131,7 @@ export function Player(props: {
           </>
         )}
       </View>
-      <View style={{ alignSelf: "flex-start", flexDirection: "row", gap: 8 }}>
+      <View style={{ alignSelf: "flex-start", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <View
           role="button"
           accessibilityLabel={props.fixture
@@ -169,7 +192,52 @@ export function Player(props: {
             </Text>
           </View>
         )}
+        {!props.fixture && props.plan?.quality !== undefined &&
+          <Action label={qualityLabel(props.plan.quality)} accessibilityLabel="选择画质"
+            disabled={!ready()} run={() => togglePanel("quality")} />}
+        {!props.fixture && !props.live &&
+          <Action label={`${props.speed ?? 1}×`} accessibilityLabel="播放倍速"
+            disabled={!ready()} run={() => togglePanel("speed")} />}
+        {!props.fixture &&
+          <Action label={volume() === 0 ? "已静音" : "音量"} accessibilityLabel="播放音量"
+            disabled={!ready()} run={() => togglePanel("volume")} />}
       </View>
+      {panel() === "quality" && ready() && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Each of={[...(props.plan?.qualities ?? [])].reverse()}>
+            {(item) => <Action label={qualityLabel(item())} primary={item() === props.plan?.quality}
+              run={() => {
+                panel.set(null);
+                if (ready() && item() !== props.plan?.quality) props.onQuality?.(item(), player());
+              }} />}
+          </Each>
+        </View>
+      )}
+      {panel() === "speed" && ready() && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>
+            {(item) => <Action label={`${item()}×`} primary={item() === props.speed}
+              run={() => {
+                if (!ready()) return;
+                surface?.command("speed", { generation: player().generation, speed: item() });
+                props.onSpeed?.(item());
+                panel.set(null);
+              }} />}
+          </Each>
+        </View>
+      )}
+      {panel() === "volume" && ready() && (
+        <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <Action label={volume() === 0 ? "解除静音" : "静音"}
+            run={() => setVolume(volume() === 0 ? lastVolume : 0)} />
+          <Slider accessibilityLabel="音量" min={0} max={100} value={volume()}
+            style={{ flex: 1, minHeight: 28 }}
+            trackStyle={{ backgroundColor: color.divider, height: 6 }}
+            rangeStyle={{ backgroundColor: color.accent }}
+            onChangeEnd={({ value }) => { if (typeof value === "number") setVolume(value); }} />
+          <Text style={{ color: color.secondary }}>{`${Math.round(volume())}%`}</Text>
+        </View>
+      )}
       {!props.live && <View style={{ width: "100%", minHeight: 28 }}>
         <Each of={seekGenerations()}>
           {(item) => {

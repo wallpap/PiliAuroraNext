@@ -103,6 +103,7 @@ try {
         $previewPid = (& $adb @target shell pidof -s $app).Trim()
         if ($previewPid -notmatch '^\d+$') { throw 'Preview process did not start.' }
         $log = @(Wait-LogMarker $previewPid $since 'fixture-source-ready generation=1 source=primary paused=true')
+        if (!($log -match 'fixture-muted$')) { throw 'The fixture did not confirm muted audio.' }
         if (!($log -match 'fixture-tracks video=true audio=true') -or !($log -match 'fixture-video-decoder=.+')) {
             throw 'The paused first frame requires both selected tracks and an identified video decoder.'
         }

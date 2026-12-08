@@ -44,7 +44,7 @@ type Detail = {
   offline?: string;
   collection?: Collection;
 };
-type Ticket = { ticket: number };
+type Ticket = { ticket: number; quality?: number; qualities?: number[] };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "recommendations"; page: number }
@@ -55,8 +55,8 @@ type Query =
   | { action: "resume"; bvid: string; cid: string }
   | { action: "liveMedia"; room: string }
   | { action: "offlineMedia"; id: string }
-  | { action: "episodeMedia"; id: string; cid: string }
-  | { action: "media"; bvid: string; cid: string };
+  | { action: "episodeMedia"; id: string; cid: string; quality?: number }
+  | { action: "media"; bvid: string; cid: string; quality?: number };
 
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
@@ -76,6 +76,8 @@ export function Vod() {
   const detailError = signal("");
   const selectedPart = signal("");
   const plan = signal<LoadRequest | undefined>(undefined);
+  const speed = signal(1);
+  const qualityError = signal("");
   const resolvingMedia = signal(false);
   const playbackStatus = signal("");
   const playbackFailed = signal(false);
@@ -103,6 +105,7 @@ export function Vod() {
   let playRevision = 0;
   let attemptedPosition = 0;
   let attemptedAutoplay = true;
+  let attemptedQuality: number | undefined;
   let alive = true;
   let progressWrite = Promise.resolve();
   let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
@@ -191,39 +194,49 @@ export function Vod() {
   const play = async (
     video: Detail, selected: string, positionMs = 0,
     autoplay = accountStatus()?.preferences.autoplay ?? true,
+    quality?: number, changingQuality = false,
   ) => {
     const part = video.parts.find((part) => partKey(part) === selected);
     if (!part) return;
     const { cid, episodeId } = part;
-    report();
-    watched = undefined;
+    if (!changingQuality) {
+      report();
+      watched = undefined;
+    }
     const revision = ++playRevision;
-    const speed = video.live ? 1 : accountStatus()?.preferences.speed ?? 1;
+    const rate = video.live ? 1 : speed();
     const historyRevision = accountStatus()?.roles[1] ? accountStatus()?.roleRevisions[1] : undefined;
     selectedPart.set(selected);
     attemptedPosition = positionMs;
     attemptedAutoplay = autoplay;
     resolvingMedia.set(true);
+    qualityError.set("");
     playbackFailed.set(false);
     playbackStatus.set("正在获取播放地址…");
     try {
       const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id }
         : video.offline ? { action: "offlineMedia", id: video.offline }
-          : episodeId ? { action: "episodeMedia", id: episodeId, cid }
-            : { action: "media", bvid: video.video.bvid, cid });
+          : episodeId ? { action: "episodeMedia", id: episodeId, cid, quality }
+            : { action: "media", bvid: video.video.bvid, cid, quality });
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
-      if (!video.live && !video.offline && !episodeId && historyRevision !== undefined) {
+      attemptedQuality = result.quality;
+      if (!changingQuality && !video.live && !video.offline && !episodeId && historyRevision !== undefined) {
         watched = {
           bvid: video.video.bvid, cid, revision: historyRevision, started: false,
           playing: false, seconds: 0, sent: null, sentAt: 0,
         };
       }
-      plan.set({ ticket: result.ticket, positionMs, autoplay, speed });
+      plan.set({ ...result, positionMs: changingQuality ? attemptedPosition : positionMs, autoplay, speed: rate });
     } catch (error) {
       if (revision !== playRevision) return;
-      playbackStatus.set(errorText(error));
-      playbackFailed.set(true);
+      if (changingQuality) {
+        playbackStatus.set("");
+        qualityError.set(errorText(error));
+      } else {
+        playbackStatus.set(errorText(error));
+        playbackFailed.set(true);
+      }
     } finally {
       if (revision === playRevision) resolvingMedia.set(false);
     }
@@ -250,6 +263,9 @@ export function Vod() {
     ++playRevision;
     route.set(address);
     plan.set(undefined);
+    speed.set(accountStatus()?.preferences.speed ?? 1);
+    qualityError.set("");
+    attemptedQuality = undefined;
     detail.set(null);
     detailError.set("");
     resolvingMedia.set(false);
@@ -536,6 +552,12 @@ export function Vod() {
               live={!!detail()?.live}
               offline={!!detail()?.offline}
               disabled={resolvingMedia()}
+              speed={speed()}
+              onSpeed={(rate) => speed.set(rate)}
+              onQuality={(quality, state) => {
+                const video = detail();
+                if (video) void play(video, selectedPart(), Math.floor(state.positionMs), state.playing, quality, true);
+              }}
               fullScreen={fullScreen()}
               toggleFullscreen={() => setFullScreen(!fullScreen())}
               onState={(state) => {
@@ -545,16 +567,20 @@ export function Vod() {
                 const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
                 if (state.source && state.source !== source && state.ready) return;
                 const streamEnded = !!current.live && state.ended === true;
-                playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
-                playbackFailed.set(state.failed || streamEnded);
+                if (!resolvingMedia() || state.generation !== plan()?.ticket || state.failed) {
+                  playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
+                  playbackFailed.set(state.failed || streamEnded);
+                }
                 observeProgress(state);
                 if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
               }}
             />
+            {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
             {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
             {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={() => {
               const video = detail();
-              if (video) void play(video, selectedPart(), attemptedPosition, attemptedAutoplay);
+              if (video) void play(video, selectedPart(), attemptedPosition, attemptedAutoplay,
+                attemptedQuality);
             }} />}
             <View style={{ display: fullScreen() ? "none" : "flex", gap: 12 }}>
               <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>

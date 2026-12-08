@@ -134,6 +134,10 @@ final class FixturePlayer implements NshComponent {
         commentLayout.topMargin = Math.round(20 * context.getResources().getDisplayMetrics().density);
         root.addView(comment, commentLayout);
         player = new ExoPlayer.Builder(androidContext).build();
+        if (bookmark != null) {
+            player.setVolume(0);
+            Log.i(TAG, "fixture-muted");
+        }
         Log.i(TAG, "fixture-player-created");
         player.setVideoSurfaceView(surface);
 
@@ -488,6 +492,18 @@ final class FixturePlayer implements NshComponent {
                 if (!live && control.get("positionMs") instanceof Number position
                         && Double.isFinite(position.doubleValue()) && player.getDuration() > 0) {
                     player.seekTo(Math.max(0, Math.min(position.longValue(), player.getDuration())));
+                }
+            }
+            case "speed" -> {
+                if (!live && control.get("speed") instanceof Number speed
+                        && speed.floatValue() >= 0.25f && speed.floatValue() <= 4f) {
+                    player.setPlaybackSpeed(speed.floatValue());
+                }
+            }
+            case "volume" -> {
+                if (source == null && control.get("volume") instanceof Number volume
+                        && volume.floatValue() >= 0f && volume.floatValue() <= 100f) {
+                    player.setVolume(volume.floatValue() / 100f);
                 }
             }
             case "switch-source" -> {

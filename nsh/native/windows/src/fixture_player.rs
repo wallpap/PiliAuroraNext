@@ -242,6 +242,24 @@ impl NativeComponent for FixtureSurface {
         let action = match name {
             "toggle" => Action::Toggle,
             "switch-source" => Action::SwitchSource,
+            "speed" => {
+                let Some(value) = args["speed"]
+                    .as_f64()
+                    .filter(|value| (0.25..=4.0).contains(value))
+                else {
+                    return;
+                };
+                Action::Speed(value)
+            }
+            "volume" => {
+                let Some(value) = args["volume"]
+                    .as_f64()
+                    .filter(|value| (0.0..=100.0).contains(value))
+                else {
+                    return;
+                };
+                Action::Volume(value)
+            }
             "seek" => {
                 let Some(position_ms) = args["positionMs"]
                     .as_f64()
@@ -315,6 +333,8 @@ enum Command {
 enum Action {
     Toggle,
     Seek(f64),
+    Speed(f64),
+    Volume(f64),
     SwitchSource,
     Open(Load),
 }
@@ -788,7 +808,11 @@ fn playback(
         thread: thread::current(),
         frame: AtomicBool::new(false),
     });
-    let mut mpv = Mpv::open(&dll, device.as_raw())?;
+    let muted_fixture = matches!(load.source, Source::Fixture(..));
+    let mut mpv = Mpv::open(&dll, device.as_raw(), muted_fixture)?;
+    if muted_fixture {
+        eprintln!("fixture-muted");
+    }
     mpv.callbacks(
         Some(wake_events),
         Some(wake_frame),
@@ -821,6 +845,8 @@ fn playback(
                     match action {
                         Action::SwitchSource if !has_alternate => {}
                         Action::Seek(_) if load.source.live() => {}
+                        Action::Speed(_) if load.source.live() => {}
+                        Action::Volume(_) if muted_fixture => {}
                         _ => controls.queue(action),
                     }
                 }
@@ -851,6 +877,12 @@ fn playback(
                     let end = position.clamp(0.0, mpv.number(c"duration").max(0.0));
                     mpv.command(generation, &["seek", &end.to_string(), "absolute+exact"])?;
                     eprintln!("fixture-seek from={} to={}", start * 1000.0, end * 1000.0);
+                }
+                Action::Speed(value) => {
+                    mpv.command(generation, &["set", "speed", &value.to_string()])?;
+                }
+                Action::Volume(value) => {
+                    mpv.command(generation, &["set", "volume", &value.to_string()])?;
                 }
                 Action::SwitchSource => {
                     *load = Load::new(load.source.other(), generation + 1, 0.0, false);

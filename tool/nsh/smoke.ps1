@@ -194,6 +194,7 @@ public static class NshPreviewWindow {
         }
         $interactionFailure = $null
         if ($ExercisePlayback -and $started) {
+            if (!$lines.Contains('fixture-muted')) { throw 'The fixture did not confirm muted audio.' }
             $dpiContext = [NshPreviewWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
             try {
                 $root = [Windows.Automation.AutomationElement]::FromHandle($window)

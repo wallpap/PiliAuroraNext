@@ -122,7 +122,7 @@ pub(crate) struct Mpv {
 }
 
 impl Mpv {
-    pub fn open(path: &Path, device: Handle) -> Result<Self, String> {
+    pub fn open(path: &Path, device: Handle, muted: bool) -> Result<Self, String> {
         let api = Api::load(path)?;
         // SAFETY: creating a new client has no preconditions.
         let client = NonNull::new(unsafe { (api.create)() }).ok_or("mpv_create failed")?;
@@ -139,6 +139,7 @@ impl Mpv {
                 (c"vo", c"libmpv"),
                 (c"hwdec", c"d3d11va"),
                 (c"pause", c"yes"),
+                (c"mute", if muted { c"yes" } else { c"no" }),
                 (c"keep-open", c"yes"),
             ] {
                 let code =

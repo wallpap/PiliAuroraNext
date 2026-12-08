@@ -139,7 +139,12 @@ impl Catalog {
         })
     }
 
-    pub(super) fn episode_media(&self, id: &str, cid: String) -> Result<MediaTicket> {
+    pub(super) fn episode_media(
+        &self,
+        id: &str,
+        cid: String,
+        quality: Option<u64>,
+    ) -> Result<MediaTicket> {
         if !positive_id(id) || !positive_id(&cid) {
             return Err("剧集标识无效".into());
         }
@@ -150,7 +155,7 @@ impl Catalog {
             [
                 ("ep_id", id),
                 ("cid", &cid),
-                ("qn", "64"),
+                ("qn", "120"),
                 ("fnval", "16"),
                 ("fnver", "0"),
                 ("fourk", "0"),
@@ -164,7 +169,7 @@ impl Catalog {
         if video_info.is_null() {
             return Err("此剧集没有当前账号与地区可用的播放源".into());
         }
-        self.dash_ticket(format!("ep{id}"), cid, video_info, revision)
+        self.dash_ticket(format!("ep{id}"), cid, video_info, revision, quality)
     }
 }
 
