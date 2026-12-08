@@ -1249,6 +1249,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uses_explicit_playable_h264_quality_and_retains_default() {
+        let tracks = json!([
+            {"id":32,"codecs":"avc1","baseUrl":"https://media.example/480.m4s"},
+            {"id":64,"codecs":"avc1","baseUrl":"https://media.example/720.m4s"},
+            {"id":80,"codecs":"avc1","baseUrl":"https://media.example/1080-low.m4s","bandwidth":10},
+            {"id":80,"codecs":"avc1","baseUrl":"http://media.example/invalid.m4s",
+                "backupUrl":["https://media.example/1080.m4s"],"bandwidth":20},
+            {"id":120,"codecs":"hev1","baseUrl":"https://media.example/4k.m4s"}
+        ]);
+        let (default, available, _) = video_quality(&tracks, None).unwrap();
+        assert_eq!(default, 64);
+        assert_eq!(available, [32, 64, 80]);
+        let (quality, _, url) = video_quality(&tracks, Some(80)).unwrap();
+        assert_eq!(quality, 80);
+        assert_eq!(url, "https://media.example/1080.m4s");
+        assert!(video_quality(&tracks, Some(120)).is_err());
+    }
+
+    #[test]
     fn parses_video_links_and_rejects_unrelated_origins() {
         assert!(matches!(
             video_link("https://m.bilibili.com/video/BV1xx411c7mD/?p=3").unwrap(),

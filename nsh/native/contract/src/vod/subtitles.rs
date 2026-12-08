@@ -142,3 +142,40 @@ fn parse_cues(bytes: &[u8]) -> Result<Vec<Cue>> {
     cues.sort_by_key(|cue| cue.start_ms);
     Ok(cues)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projects_sorted_cues_on_the_media_timeline() {
+        let source = br#"{"body":[
+            {"from":4.251,"to":5.75,"content":" tail "},
+            {"from":0.125,"to":1.5,"content":"start"},
+            {"from":3,"to":2,"content":"reversed"},
+            {"from":1,"to":2,"content":"  "}
+        ]}"#;
+        let entries = parse_cues(source).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            (entries[0].start_ms, entries[0].end_ms, &*entries[0].text),
+            (125, 1500, "start")
+        );
+        assert_eq!(
+            (entries[1].start_ms, entries[1].end_ms, &*entries[1].text),
+            (4251, 5750, "tail")
+        );
+        assert!(parse_cues(br#"{"unexpected":[]}"#).is_err());
+    }
+
+    #[test]
+    fn accepts_only_https_subtitle_cdn_addresses() {
+        assert_eq!(
+            subtitle_url("//aisubtitle.hdslb.com/cue.json").as_deref(),
+            Some("https://aisubtitle.hdslb.com/cue.json")
+        );
+        assert!(subtitle_url("http://i0.hdslb.com/a.json").is_none());
+        assert!(subtitle_url("https://i0.hdslb.com.other.example/cue.json").is_none());
+        assert!(subtitle_url("https://token@i0.hdslb.com/cue.json").is_none());
+    }
+}

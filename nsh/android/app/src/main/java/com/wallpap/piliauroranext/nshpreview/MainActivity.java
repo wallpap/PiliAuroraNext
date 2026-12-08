@@ -36,6 +36,7 @@ public final class MainActivity extends Activity {
     private static final String ALTERNATE_SOURCE = "preview.alternateSource";
     private static final String VOD_BVID = "vod.bvid";
     private static final String VOD_CID = "vod.cid";
+    private static final String TEST_MUTED = "preview.muted";
 
     static {
         System.loadLibrary("preview_android");
@@ -72,6 +73,8 @@ public final class MainActivity extends Activity {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, navigateBack);
         boolean hasFixture = FixturePlayer.Source.PRIMARY.available(getAssets());
         boolean hasAlternate = hasFixture && FixturePlayer.Source.ALTERNATE.available(getAssets());
+        boolean muted = hasFixture || getIntent().getBooleanExtra("nsh.mute", false)
+                || (state != null && state.getBoolean(TEST_MUTED));
         smoke = getIntent().getBooleanExtra("nsh.smoke", false);
         if (!hasFixture && !smoke) {
             setDownloadDirectory(new java.io.File(getFilesDir(), "downloads").getAbsolutePath());
@@ -89,6 +92,7 @@ public final class MainActivity extends Activity {
                     context.getContext(),
                     hasFixture ? bookmark : null,
                     hasAlternate,
+                    muted,
                     queries,
                     snapshot -> nsh.send("preview.player-state", snapshot),
                     () -> fixturePlayer = null);
@@ -250,6 +254,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putBoolean(TEST_MUTED, getIntent().getBooleanExtra("nsh.mute", false)
+                || (fixturePlayer != null && fixturePlayer.isMuted()));
         FixturePlayer.Bookmark saved = fixturePlayer == null ? bookmark : fixturePlayer.bookmark();
         if (saved != null) {
             state.putLong(PLAYBACK_POSITION, saved.positionMs());

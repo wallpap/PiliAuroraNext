@@ -68,6 +68,8 @@ fvm flutter test --no-pub --dart-define=NSH_BACKUP_EXPORTS=build/nsh/profile-val
 
 ## 样片播放
 
+两端样片在加载前设为静音并保留音轨，播放脚本会检查 `fixture-muted`。静音运行普通预览时，Windows 启动参数可加 `--mute`，Android 可通过启动 Intent 的布尔值 `nsh.mute` 设为 `true`。
+
 需要含 `libx264`、`drawtext` 的 FFmpeg 与 `ffprobe`。下面生成带画面时间码的 36 秒分离 H.264 和 AAC 样片。`--timestamp-font` 接受本地 TTF，也可省略以生成无时间码样片。每份 `fixture.json` 记录输入规格、时长、工具版本和 SHA-256。将 `--profile` 改为 `4k60` 可生成另一档样片。
 
 ```powershell

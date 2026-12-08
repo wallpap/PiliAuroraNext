@@ -84,6 +84,7 @@ final class FixturePlayer implements NshComponent {
     private final MediaSession mediaSession;
     private final Context context;
     private final boolean hasAlternate;
+    private final boolean muted;
     private final Runnable onDestroy;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Consumer<Map<String, Object>> publish;
@@ -118,11 +119,12 @@ final class FixturePlayer implements NshComponent {
     private static native String danmaku(String cid, int segment);
 
     FixturePlayer(
-            Context androidContext, Bookmark bookmark, boolean hasAlternate,
+            Context androidContext, Bookmark bookmark, boolean hasAlternate, boolean muted,
             Executor queries, Consumer<Map<String, Object>> publish, Runnable onDestroy) {
         this.publish = publish;
         this.onDestroy = onDestroy;
         this.hasAlternate = hasAlternate;
+        this.muted = muted;
         this.queries = queries;
         context = androidContext;
         surface = new SurfaceView(androidContext);
@@ -133,7 +135,7 @@ final class FixturePlayer implements NshComponent {
         comment.setVisibility(View.GONE);
         root.addView(comment, new FrameLayout.LayoutParams(-1, -1));
         player = new ExoPlayer.Builder(androidContext).build();
-        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, bookmark == null);
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, !muted);
         mediaSession = bookmark == null ? new MediaSession(androidContext, "PiliAurora") : null;
         if (mediaSession != null) {
             mediaSession.setCallback(new MediaSession.Callback() {
@@ -155,7 +157,7 @@ final class FixturePlayer implements NshComponent {
                 }
             }, mainHandler);
         }
-        if (bookmark != null) {
+        if (muted) {
             player.setVolume(0);
             Log.i(TAG, "fixture-muted");
         }
@@ -323,7 +325,7 @@ final class FixturePlayer implements NshComponent {
             float speed = request.get("speed") instanceof Number value ? value.floatValue() : 1f;
             player.setPlaybackSpeed(speed >= 0.25f && speed <= 4f ? speed : 1f);
             float volume = request.get("volume") instanceof Number value ? value.floatValue() : 100f;
-            player.setVolume(volume >= 0f && volume <= 100f ? volume / 100f : 1f);
+            if (!muted) player.setVolume(volume >= 0f && volume <= 100f ? volume / 100f : 1f);
             load(Uri.parse(media.getString("video")), media.isNull("audio") ? null : Uri.parse(media.getString("audio")),
                     data, position, Boolean.TRUE.equals(request.get("autoplay")));
         } catch (JSONException failure) {
@@ -575,7 +577,7 @@ final class FixturePlayer implements NshComponent {
                 }
             }
             case "volume" -> {
-                if (source == null && control.get("volume") instanceof Number volume
+                if (!muted && source == null && control.get("volume") instanceof Number volume
                         && volume.floatValue() >= 0f && volume.floatValue() <= 100f) {
                     player.setVolume(volume.floatValue() / 100f);
                 }
@@ -598,6 +600,10 @@ final class FixturePlayer implements NshComponent {
     boolean canEnterPip() {
         return mediaSession != null && ready && !released && !stopped
                 && (!live || player.getPlaybackState() != Player.STATE_ENDED);
+    }
+
+    boolean isMuted() {
+        return muted;
     }
 
     void configurationChanged() {

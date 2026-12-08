@@ -36,9 +36,12 @@ fn main() -> std::process::ExitCode {
     let mut fixture = None;
     let mut start_video = None;
     let mut output_size = None;
+    let mut muted = false;
     while let Some(argument) = arguments.next() {
         if argument == "--smoke" {
             background = true;
+        } else if argument == "--mute" {
+            muted = true;
         } else if argument == "--fixture" {
             let Some(path) = arguments.next() else {
                 eprintln!("--fixture expects a directory containing video.mp4 and audio.m4a");
@@ -146,7 +149,7 @@ fn main() -> std::process::ExitCode {
                 active.fetch_sub(1, Ordering::Relaxed);
             }
         });
-        Some(fixture_player::Input::Vod(catalog))
+        Some(fixture_player::Input::Vod { catalog, muted })
     };
     options.host.set_params(parameters);
     if let Some(input) = input {

@@ -240,3 +240,31 @@ fn flv_urls(stream: &Value) -> Vec<String> {
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_distinct_https_flv_fallbacks_in_service_order() {
+        let stream = json!([{
+            "protocol_name": "http_stream",
+            "format": [{"format_name": "flv", "codec": [{
+                "codec_name": "avc", "base_url": "/room.flv",
+                "url_info": [
+                    {"host": "https://a.bilivideo.com", "extra": "?line=1"},
+                    {"host": "http://b.bilivideo.cn", "extra": ""},
+                    {"host": "https://a.bilivideo.com", "extra": "?line=1"},
+                    {"host": "https://c.bilivideo.cn", "extra": "?line=2"}
+                ]
+            }]}]
+        }]);
+        assert_eq!(
+            flv_urls(&stream),
+            [
+                "https://a.bilivideo.com/room.flv?line=1",
+                "https://c.bilivideo.cn/room.flv?line=2",
+            ]
+        );
+    }
+}

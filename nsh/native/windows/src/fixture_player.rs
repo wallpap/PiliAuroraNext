@@ -85,7 +85,10 @@ pub(crate) enum Input {
         directory: PathBuf,
         has_alternate: bool,
     },
-    Vod(Arc<Catalog>),
+    Vod {
+        catalog: Arc<Catalog>,
+        muted: bool,
+    },
 }
 
 impl FixtureSurface {
@@ -191,7 +194,7 @@ impl NativeComponent for FixtureSurface {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
-        let (Input::Vod(catalog), "plan", Some(request)) = (&self.input, name, value) else {
+        let (Input::Vod { catalog, .. }, "plan", Some(request)) = (&self.input, name, value) else {
             return;
         };
         let Some(ticket) = request["ticket"]
@@ -412,7 +415,7 @@ fn run_player(
     commands: &Receiver<Command>,
     publish: &PublishState,
 ) {
-    let (mut next, has_alternate, catalog) = match input {
+    let (mut next, has_alternate, catalog, muted) = match input {
         Input::Fixture {
             directory,
             has_alternate,
@@ -420,8 +423,9 @@ fn run_player(
             Some(Load::new(Source::Fixture(directory, false), 1, 0.0, false)),
             has_alternate,
             None,
+            true,
         ),
-        Input::Vod(catalog) => (None, false, Some(catalog)),
+        Input::Vod { catalog, muted } => (None, false, Some(catalog), muted),
     };
     loop {
         let mut load = match next.take() {
@@ -437,7 +441,7 @@ fn run_player(
             },
         };
         let mut controls = Controls::default();
-        let options = (has_alternate, catalog.as_ref());
+        let options = (has_alternate, catalog.as_ref(), muted);
         match playback(
             device,
             swap,
@@ -814,13 +818,13 @@ impl Load {
 fn playback(
     device: &ID3D11Device,
     swap: &IDXGISwapChain1,
-    options: (bool, Option<&Arc<Catalog>>),
+    options: (bool, Option<&Arc<Catalog>>, bool),
     commands: &Receiver<Command>,
     publish: &PublishState,
     load: &mut Load,
     controls: &mut Controls,
 ) -> Result<Option<u32>, String> {
-    let (has_alternate, catalog) = options;
+    let (has_alternate, catalog, muted) = options;
     let dll = std::env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name("libmpv-2.dll");
@@ -828,9 +832,8 @@ fn playback(
         thread: thread::current(),
         frame: AtomicBool::new(false),
     });
-    let muted_fixture = matches!(load.source, Source::Fixture(..));
-    let mut mpv = Mpv::open(&dll, device.as_raw(), muted_fixture)?;
-    if muted_fixture {
+    let mut mpv = Mpv::open(&dll, device.as_raw(), muted)?;
+    if muted {
         eprintln!("fixture-muted");
     }
     mpv.callbacks(
@@ -867,7 +870,7 @@ fn playback(
                         Action::SwitchSource if !has_alternate => {}
                         Action::Seek(_) if load.source.live() => {}
                         Action::Speed(_) if load.source.live() => {}
-                        Action::Volume(_) if muted_fixture => {}
+                        Action::Volume(_) if muted => {}
                         _ => controls.queue(action),
                     }
                 }

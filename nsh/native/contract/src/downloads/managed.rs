@@ -450,3 +450,140 @@ fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
     let (start, end) = range.split_once('-')?;
     Some((start.parse().ok()?, end.parse().ok()?, total.parse().ok()?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let name = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().canonicalize().unwrap();
+            let path = root.join(format!("nsh-download-test-{}-{name}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn server(response: &'static str, range: &str) -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/track", listener.local_addr().unwrap());
+        let range = range.to_owned();
+        let worker = thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = BufReader::new(&mut stream);
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                if request.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                headers += &line.to_ascii_lowercase();
+            }
+            assert!(headers.contains(&format!("range: bytes={range}-\r\n")));
+            assert!(headers.contains("if-range: \"v1\"\r\n"));
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        (url, worker)
+    }
+
+    #[test]
+    fn resumes_persisted_track_and_exposes_only_complete_dual_tracks() {
+        let root = Scratch::new();
+        let storage = Managed::open(root.0.clone()).unwrap();
+        let id = storage
+            .create(&Job {
+                source: "BV1xx411c7mD".into(),
+                cid: "1".into(),
+                quality: 64,
+                title: "下载样片".into(),
+                part: "P1".into(),
+            })
+            .unwrap();
+        let folder = storage.folder(&id).unwrap();
+        fs::write(folder.join("video.m4s.partial"), "abc").unwrap();
+        write_metadata(
+            &folder.join("video.m4s.resume"),
+            &Resume {
+                total: 6,
+                validator: Some("\"v1\"".into()),
+            },
+        )
+        .unwrap();
+        drop(storage);
+        let storage = Managed::open(root.0.clone()).unwrap();
+        assert_eq!(storage.snapshot().unwrap()[0].bytes, 3);
+        assert!(storage.entry(&id).is_err());
+        let stop = AtomicBool::new(false);
+        let (url, worker) = server(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 2-4/6\r\nETag: \"v1\"\r\nConnection: close\r\n\r\nbad",
+            "3",
+        );
+        assert!(storage.transfer(&folder, VIDEO, &url, &stop).is_err());
+        worker.join().unwrap();
+        assert_eq!(fs::read(folder.join("video.m4s.partial")).unwrap(), b"abc");
+
+        let (url, worker) = server(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"v1\"\r\nConnection: close\r\n\r\ndef",
+            "3",
+        );
+        storage.transfer(&folder, VIDEO, &url, &stop).unwrap();
+        worker.join().unwrap();
+        assert_eq!(fs::read(folder.join(VIDEO)).unwrap(), b"abcdef");
+        assert!(storage.entry(&id).is_err());
+
+        fs::write(folder.join("audio.m4s.partial"), "old").unwrap();
+        write_metadata(
+            &folder.join("audio.m4s.resume"),
+            &Resume {
+                total: 6,
+                validator: Some("\"v1\"".into()),
+            },
+        )
+        .unwrap();
+        let (url, worker) = server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"v2\"\r\nConnection: close\r\n\r\nfresh",
+            "3",
+        );
+        storage.transfer(&folder, AUDIO, &url, &stop).unwrap();
+        worker.join().unwrap();
+        assert_eq!(fs::read(folder.join(AUDIO)).unwrap(), b"fresh");
+        let tracks = storage.entry(&id).unwrap().tracks.unwrap();
+        assert!(tracks.video.starts_with("file:"));
+        assert!(tracks.audio.unwrap().ends_with("/audio.m4s"));
+        storage.remove(&id).unwrap();
+        assert!(storage.snapshot().unwrap().is_empty());
+    }
+}
