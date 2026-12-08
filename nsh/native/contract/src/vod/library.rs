@@ -182,6 +182,82 @@ impl Catalog {
         Ok(json!({ "items": items, "hasMore": data["has_more"].as_bool().unwrap_or_default() }))
     }
 
+    pub(super) fn watch_later(
+        &self,
+        page: u32,
+        keyword: &str,
+        viewed: u8,
+        ascending: bool,
+    ) -> Result<Value> {
+        let page = valid_page(page)?;
+        if viewed > 2 || keyword.chars().count() > 80 {
+            return Err("稍后再看筛选条件无效".into());
+        }
+        let session = self.role_account(Role::Main);
+        if credentials(&session).is_none() {
+            return Err("请先设置主账号".into());
+        }
+        let data = self.signed_role(
+            "/x/v2/history/toview/web",
+            [
+                ("pn", &page.to_string()),
+                ("ps", &PAGE_SIZE.to_string()),
+                ("viewed", &viewed.to_string()),
+                ("key", keyword.trim()),
+                ("asc", if ascending { "true" } else { "false" }),
+                ("need_split", "true"),
+                ("web_location", "333.881"),
+            ],
+            Role::Main,
+            &session,
+        )?;
+        let list = match data.get("list") {
+            Some(Value::Null) => &[][..],
+            Some(Value::Array(list)) => list,
+            _ => return Err("稍后再看响应缺少条目".into()),
+        };
+        let items: Vec<_> = list
+            .iter()
+            .filter_map(|entry| {
+                let aid = number_string(&entry["aid"])?;
+                let video = card(entry)?;
+                Some(json!({ "aid": aid, "video": video }))
+            })
+            .collect();
+        let has_more = list.len() >= PAGE_SIZE
+            && data["count"]
+                .as_u64()
+                .is_none_or(|count| count > u64::from(page) * PAGE_SIZE as u64);
+        Ok(json!({ "items": items, "hasMore": has_more }))
+    }
+
+    pub(super) fn save_watch_later(&self, aid: &str, selected: bool, revision: u32) -> Result<Value> {
+        if !positive_id(aid) {
+            return Err("视频标识无效".into());
+        }
+        let _write = self
+            .watch_later_write
+            .try_lock()
+            .map_err(|_| "正在保存稍后再看")?;
+        let (current, account) = self.main_account()?;
+        if current != revision {
+            return Err("主账号已变更，请刷新".into());
+        }
+        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+        let (path, field) = if selected {
+            ("/x/v2/history/toview/add", "aid")
+        } else {
+            ("/x/v2/history/toview/v2/dels", "resources")
+        };
+        let result = self.post_for(path, &[(field, aid), ("csrf", csrf)], &account);
+        self.check_role(Role::Main, Some(revision))?;
+        match result {
+            Ok(()) => Ok(Value::Null),
+            Err(MutationError::Rejected(message)) => Err(message),
+            Err(MutationError::Unknown) => Err("操作结果待确认，请到稍后再看刷新核对".into()),
+        }
+    }
+
     pub(super) fn favorite(
         &self,
         aid: &str,

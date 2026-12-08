@@ -1,4 +1,4 @@
-import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Action, color } from "./Controls";
@@ -6,12 +6,12 @@ import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { LegacyDownloads } from "./LegacyDownloads";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
+import { VideoRow, type Video } from "./VideoRow";
+import { AddWatchLater, WatchLater } from "./WatchLater";
 
-export type Video = {
-  bvid: string;
-  title: string;
-  author: string;
-  cover: string | null;
+type LibraryPage = LibraryMode | "downloads" | "later";
+const libraryTitles: Record<LibraryPage, string> = {
+  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看",
 };
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string };
@@ -48,7 +48,7 @@ export function Vod() {
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
   const profileOpen = signal(false);
-  const library = signal<LibraryMode | "downloads" | null>(null);
+  const library = signal<LibraryPage | null>(null);
   const favoriteOpen = signal(false);
   const accountStatus = signal<AccountStatus | null>(null);
   let initialPartIndex = 0;
@@ -172,11 +172,11 @@ export function Vod() {
     }
   };
 
-  const open = async (address: string, restoredCid?: string, restoredPosition = 0) => {
+  const open = async (address: string, restoredCid?: string, restoredPosition = 0, keepLibrary = false) => {
     report();
     watched = undefined;
     profileOpen.set(false);
-    library.set(null);
+    if (!keepLibrary) library.set(null);
     favoriteOpen.set(false);
     setFullScreen(false);
     const revision = ++routeRevision;
@@ -225,7 +225,7 @@ export function Vod() {
       host.post("vod.has-back", false);
       return;
     }
-    if (library()) {
+    if (library() && !route()) {
       library.set(null);
       host.post("vod.has-back", false);
       return;
@@ -244,7 +244,7 @@ export function Vod() {
     route.set(null);
     detail.set(null);
     resolvingMedia.set(false);
-    host.post("vod.has-back", false);
+    host.post("vod.has-back", library() !== null);
     if (!list().length && !loadingList() && !listError()) void loadList(keyword(), true);
   };
   const submit = (value: string) => {
@@ -289,9 +289,12 @@ export function Vod() {
       void loadList("", true);
     }
   });
-  const openLibrary = (mode: LibraryMode | "downloads") => {
+  const openLibrary = (mode: LibraryPage) => {
     library.set(mode);
     host.post("vod.has-back", true);
+  };
+  const openFromLibrary = (bvid: string, cid?: string, positionMs?: number) => {
+    void open(bvid, cid, positionMs, true);
   };
 
   return (
@@ -314,9 +317,8 @@ export function Vod() {
       }}>
         {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
-          {profileOpen() ? "账号与备份" : library() === "downloads" ? "旧版下载"
-            : library() === "history" ? "观看历史"
-            : library() === "favorites" ? "收藏" : route() ? "视频详情" : "PiliAurora"}
+          {profileOpen() ? "账号与备份" : route() ? "视频详情"
+            : library() ? libraryTitles[library()!] : "PiliAurora"}
         </Text>
         {!route() && !profileOpen() && !library() && (
           <View style={{ flex: 1, alignItems: "flex-end" }}>
@@ -327,9 +329,12 @@ export function Vod() {
           </View>
         )}
       </View>
-      {profileOpen() ? <Profile onChange={updateProfile} /> : library() === "downloads" ? <LegacyDownloads />
-        : library() === "history" ? <Library mode="history" open={open} />
-        : library() === "favorites" ? <Library mode="favorites" open={open} /> : route() === null
+      {profileOpen() ? <Profile onChange={updateProfile} />
+        : !route() && library() === "downloads" ? <LegacyDownloads />
+        : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
+        : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
+        : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
+        : route() === null
         ? (
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 8 }}>
@@ -347,16 +352,17 @@ export function Vod() {
               <Action label="搜索或打开" testID="vod-submit" primary run={() => submit(input())} />
             </View>
             <View style={{
-              flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+              flexDirection: "row", flexWrap: "wrap", alignItems: "center",
               paddingHorizontal: 16, paddingBottom: 8, gap: 12,
             }}>
-              <Text style={{ numberOfLines: 1, flex: 1, color: color.text, fontSize: 17, fontWeight: "700" }}>
+              <Text style={{ numberOfLines: 1, width: "100%", color: color.text, fontSize: 17, fontWeight: "700" }}>
                 {keyword() ? `搜索结果 · ${keyword()}` : "推荐视频"}
               </Text>
               {keyword() && <Action label="推荐" run={() => { input.set(""); void loadList("", true); }} />}
               {(accountStatus()?.roles[1] || accountStatus()?.roles[0]) &&
                 <Action label="历史" run={() => openLibrary("history")} />}
               {accountStatus()?.roles[0] && <Action label="收藏" run={() => openLibrary("favorites")} />}
+              {accountStatus()?.roles[0] && <Action label="稍后再看" run={() => openLibrary("later")} />}
               <Action label="旧版下载" run={() => openLibrary("downloads")} />
             </View>
             <List
@@ -364,26 +370,7 @@ export function Vod() {
               style={{ flex: 1 }}
               contentStyle={{ paddingHorizontal: 16 }}
             >
-              {(item) => (
-                <Button
-                  testID={`vod-card-${item().bvid}`}
-                  accessibilityLabel={item().title} onPress={() => void open(item().bvid)}
-                  style={{
-                    height: 101, flexDirection: "row", justifyContent: "flex-start", alignItems: "center", gap: 12,
-                    borderBottomColor: color.divider, borderBottomWidth: 1,
-                  }}
-                >
-                  <View style={{ width: 136, height: 76, borderRadius: 6, overflow: "hidden", backgroundColor: color.surface }}>
-                    {item().cover && <Image src={item().cover!} style={{ width: "100%", height: "100%" }} />}
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-                    <Text style={{ numberOfLines: 2, color: color.text, fontSize: 16, fontWeight: "600" }}>
-                      {item().title}
-                    </Text>
-                    <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 13 }}>{item().author}</Text>
-                  </View>
-                </Button>
-              )}
+              {(item) => <VideoRow video={item()} open={() => void open(item().bvid)} />}
             </List>
             {listError() ? (
               <View style={{ padding: 16, gap: 8 }}>
@@ -431,7 +418,10 @@ export function Vod() {
               <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>
               {detail()?.aid && accountStatus()?.roles[0] && (
                 <View style={{ gap: 8, alignItems: "flex-start" }}>
-                  <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
+                    <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
+                    <AddWatchLater aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />
+                  </View>
                   {favoriteOpen() && <FavoriteEditor aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />}
                 </View>
               )}
@@ -473,7 +463,7 @@ export function Vod() {
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
             <Text style={{ color: color.secondary }}>{detailError() || "正在打开视频…"}</Text>
-            {detailError() && <Action label="重试" run={() => { const address = route(); if (address) void open(address); }} />}
+            {detailError() && <Action label="重试" run={() => { const address = route(); if (address) void open(address, undefined, 0, !!library()); }} />}
           </View>
         )}
     </View>

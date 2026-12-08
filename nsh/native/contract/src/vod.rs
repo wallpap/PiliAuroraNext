@@ -72,6 +72,18 @@ pub enum Query {
         id: String,
         page: u32,
     },
+    WatchLater {
+        page: u32,
+        keyword: String,
+        viewed: u8,
+        ascending: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    SaveWatchLater {
+        aid: String,
+        selected: bool,
+        role_revision: u32,
+    },
     #[serde(rename_all = "camelCase")]
     Favorite {
         aid: String,
@@ -184,6 +196,7 @@ pub struct Catalog {
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
     profile: Option<Arc<Profile>>,
     favorite_write: Mutex<()>,
+    watch_later_write: Mutex<()>,
     history_write: Mutex<()>,
 }
 
@@ -201,6 +214,7 @@ impl Default for Catalog {
             plans: Mutex::new(VecDeque::new()),
             profile: None,
             favorite_write: Mutex::new(()),
+            watch_later_write: Mutex::new(()),
             history_write: Mutex::new(()),
         }
     }
@@ -232,6 +246,17 @@ impl Catalog {
             }
             Query::Folders { aid } => return self.folders(aid.as_deref()),
             Query::Folder { id, page } => return self.folder(&id, page),
+            Query::WatchLater {
+                page,
+                keyword,
+                viewed,
+                ascending,
+            } => return self.watch_later(page, &keyword, viewed, ascending),
+            Query::SaveWatchLater {
+                aid,
+                selected,
+                role_revision,
+            } => return self.save_watch_later(&aid, selected, role_revision),
             Query::Favorite {
                 aid,
                 folder,

@@ -1,6 +1,6 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
 import { Action, color } from "./Controls";
-import type { Video } from "./Vod";
+import type { Video } from "./VideoRow";
 
 export type LibraryMode = "history" | "favorites";
 type Folder = { id: string; title: string; count: number; selected: boolean };
