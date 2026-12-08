@@ -1,5 +1,72 @@
 use super::*;
 
+#[derive(Serialize)]
+pub(super) struct Collection {
+    title: String,
+    sections: Vec<CollectionSection>,
+}
+
+#[derive(Serialize)]
+struct CollectionSection {
+    title: String,
+    entries: Vec<CollectionEntry>,
+}
+
+#[derive(Serialize)]
+struct CollectionEntry {
+    address: String,
+    cid: Option<String>,
+    bvid: Option<String>,
+    title: String,
+}
+
+pub(super) fn collection(value: &Value) -> Option<Collection> {
+    let title = value["title"].as_str()?.trim();
+    let sections: Vec<_> = value["sections"]
+        .as_array()?
+        .iter()
+        .filter_map(|section| {
+            let mut seen = HashSet::new();
+            let entries: Vec<_> = section["episodes"]
+                .as_array()?
+                .iter()
+                .filter_map(|entry| {
+                    let bvid = entry["bvid"].as_str().filter(|id| valid_bvid(id));
+                    let id = bvid.map(str::to_owned).or_else(|| {
+                        library::number_string(&entry["aid"]).map(|id| format!("av{id}"))
+                    })?;
+                    let part = entry["page"]["page"].as_u64().filter(|part| *part > 0);
+                    let address = part.map_or_else(
+                        || id.clone(),
+                        |part| format!("{REFERER}video/{id}?p={part}"),
+                    );
+                    if !seen.insert(address.clone()) {
+                        return None;
+                    }
+                    let title = entry["title"]
+                        .as_str()
+                        .filter(|title| !title.is_empty())
+                        .or_else(|| entry["arc"]["title"].as_str())?;
+                    Some(CollectionEntry {
+                        address,
+                        bvid: bvid.map(str::to_owned),
+                        cid: library::number_string(&entry["cid"]),
+                        title: title.to_owned(),
+                    })
+                })
+                .collect();
+            (!entries.is_empty()).then(|| CollectionSection {
+                title: section["title"].as_str().unwrap_or_default().to_owned(),
+                entries,
+            })
+        })
+        .collect();
+    (!sections.is_empty()).then(|| Collection {
+        title: title.to_owned(),
+        sections,
+    })
+}
+
 impl Catalog {
     pub(super) fn popular(&self, page: u32) -> Result<VideoPage> {
         let page = valid_page(page)?;

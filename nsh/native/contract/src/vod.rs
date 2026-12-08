@@ -197,6 +197,8 @@ struct Detail {
     live: Option<live::Room>,
     #[serde(skip_serializing_if = "Option::is_none")]
     offline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collection: Option<discovery::Collection>,
     video: VideoCard,
     description: String,
     parts: Vec<Part>,
@@ -553,6 +555,7 @@ impl Catalog {
             is_season: false,
             live: None,
             offline: None,
+            collection: discovery::collection(&data["ugc_season"]),
             video,
             description: data["desc"].as_str().unwrap_or_default().to_owned(),
             parts,

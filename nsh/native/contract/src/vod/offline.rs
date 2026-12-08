@@ -13,6 +13,7 @@ impl Catalog {
             is_season: false,
             live: None,
             offline: Some(entry.id.clone()),
+            collection: None,
             video: VideoCard {
                 bvid: format!("offline:{}", entry.id),
                 title: entry.title,

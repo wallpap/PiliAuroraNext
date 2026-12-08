@@ -72,6 +72,7 @@ impl Catalog {
                 status: room["live_status"].as_u64(),
             }),
             offline: None,
+            collection: None,
             video: VideoCard {
                 bvid: format!("live{id}"),
                 title: title.to_owned(),

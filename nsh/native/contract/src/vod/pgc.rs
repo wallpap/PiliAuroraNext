@@ -125,6 +125,7 @@ impl Catalog {
             is_season: true,
             live: None,
             offline: None,
+            collection: None,
             video: VideoCard {
                 bvid: String::new(),
                 title: title.to_owned(),

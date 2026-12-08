@@ -12,6 +12,7 @@ import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { Seasons } from "./Seasons";
 import { Settings } from "./Settings";
+import { VideoCollection, type Collection } from "./VideoCollection";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
@@ -41,6 +42,7 @@ type Detail = {
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
   live?: { id: string; status: number | null };
   offline?: string;
+  collection?: Collection;
 };
 type Ticket = { ticket: number };
 type Resume = { cid: string | null; positionMs: number };
@@ -88,6 +90,7 @@ export function Vod() {
   const creatorOpen = signal(false);
   const favoriteOpen = signal(false);
   const relatedOpen = signal(false);
+  const collectionOpen = signal(false);
   const commentsOpen = signal(false);
   const commentsLoaded = signal(false);
   const chatOpen = signal(false);
@@ -238,6 +241,7 @@ export function Vod() {
     creatorOpen.set(false);
     favoriteOpen.set(false);
     relatedOpen.set(false);
+    collectionOpen.set(false);
     commentsOpen.set(false);
     commentsLoaded.set(false);
     chatOpen.set(false);
@@ -313,6 +317,7 @@ export function Vod() {
     watched = undefined;
     favoriteOpen.set(false);
     relatedOpen.set(false);
+    collectionOpen.set(false);
     commentsOpen.set(false);
     commentsLoaded.set(false);
     chatOpen.set(false);
@@ -607,6 +612,9 @@ export function Vod() {
                   {!detail()?.isSeason && !detail()?.live && !detail()?.offline && (
                     <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
                   )}
+                  {detail()?.collection && (
+                    <Action label={collectionOpen() ? "收起合集" : "查看合集"} run={() => collectionOpen.set(!collectionOpen())} />
+                  )}
                   {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
                   {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
                     commentsLoaded.set(true);
@@ -617,6 +625,18 @@ export function Vod() {
                   <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
                 )}
                 {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+                {collectionOpen() && detail()?.collection && (
+                  <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}
+                    open={(entry) => {
+                      const current = detail();
+                      if (!current) return;
+                      if (entry.bvid === current.video.bvid && (!entry.cid || current.parts.some((part) => part.cid === entry.cid))) {
+                        if (entry.cid && entry.cid !== selectedPart()) void play(current, entry.cid);
+                        return;
+                      }
+                      openFromLibrary(entry.address);
+                    }} />
+                )}
                 {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
               </View>
             </View>
