@@ -1,6 +1,9 @@
 #![windows_subsystem = "windows"]
 
-use std::{cell::Cell, rc::Rc};
+mod fixture_player;
+mod mpv;
+
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use nsh_platform_windows::{
     AppOptions, AppSource, Bundle, NativeComponent, run_app,
@@ -17,7 +20,20 @@ const CAPABILITIES: &str = include_str!(env!("PILIAURORA_NSH_CAPABILITIES"));
 const APP_CONFIGURATION: &str = include_str!(env!("PILIAURORA_NSH_APP_CONFIG"));
 
 fn main() -> std::process::ExitCode {
-    let background = std::env::args_os().any(|argument| argument == "--smoke");
+    let mut arguments = std::env::args_os().skip(1);
+    let mut background = false;
+    let mut fixture = None;
+    while let Some(argument) = arguments.next() {
+        if argument == "--smoke" {
+            background = true;
+        } else if argument == "--fixture" {
+            let Some(path) = arguments.next() else {
+                eprintln!("--fixture expects a directory containing video.mp4 and audio.m4a");
+                return std::process::ExitCode::FAILURE;
+            };
+            fixture = Some(PathBuf::from(path));
+        }
+    }
     let options = AppOptions {
         app_id: APP_ID.to_owned(),
         title: "PiliAurora NSH Preview".to_owned(),
@@ -44,6 +60,26 @@ fn main() -> std::process::ExitCode {
         "piliaurora.preview-surface",
         Rc::new(|_| Box::<PreviewSurface>::default()),
     );
+    if let Some(input) = fixture {
+        options.host.set_params(serde_json::Map::from_iter([(
+            "fixturePlayer".to_owned(),
+            Value::Bool(true),
+        )]));
+        let host = options.host.clone();
+        let publish: fixture_player::PublishState = Arc::new(move |state| {
+            let _ = host.send("preview.player-state", state);
+        });
+        options.components.register(
+            "piliaurora.fixture-player",
+            Rc::new(move |_| {
+                Box::new(fixture_player::FixtureSurface::new(
+                    input.clone(),
+                    publish.clone(),
+                ))
+            }),
+        );
+    }
+
     // SAFETY: the pinned CLI produces this bytecode at build time; it is
     // embedded in the executable and cannot be replaced at runtime.
     let configuration: Value =

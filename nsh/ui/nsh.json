@@ -6,7 +6,7 @@
   },
   "capabilities": {
     "application": true,
-    "host": ["preview.contract", "preview.ready"],
+    "host": ["preview.contract", "preview.ready", "preview.player-state"],
     "windows": { "kinds": ["normal"], "max": 1 }
   }
 }

@@ -1,6 +1,6 @@
 # Native Shell 预览
 
-NSH 预览与 Flutter 应用可并存。应用标识为 `com.wallpap.piliauroranext.nshpreview`。当前预览覆盖启动、Rust 握手、原生视图与独立 Release 构建。Windows 首发目标为 Windows 11 25H2 x64，Android 为 API 33 及以上 arm64-v8a。Android 预览使用本地测试签名。
+NSH 预览与 Flutter 应用可并存。应用标识为 `com.wallpap.piliauroranext.nshpreview`。当前预览覆盖启动、Rust 握手、原生视图与本地分离音视频样片。Windows 首发目标为 Windows 11 25H2 x64，Android 为 API 33 及以上 arm64-v8a。Android 预览使用本地测试签名。
 
 ## 构建
 
@@ -15,17 +15,33 @@ pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform android -Serial <adb-serial>
 
 输出在 `build/nsh/preview/windows/` 和 `build/nsh/preview/android/`。CLI 与 Android AAR 固定为 NSH `v0.8.1`，下载时校验发布资产摘要。Rust 工具链固定在 [rust-toolchain.toml](native/rust-toolchain.toml)，Rust 和 Android 分别使用 [Cargo.lock](native/Cargo.lock) 与 [gradle.lockfile](android/app/gradle.lockfile)。改动 Android 依赖后用原构建命令加 `-WriteDependencyLocks` 更新锁文件。TSX 检查入口为 `build/nsh/tools/v0.8.1/nsh/bin/nsh.exe check nsh/ui`。
 
-## 迁移夹具
+## 样片播放
 
 需要含 `libx264`、`drawtext` 的 FFmpeg 与 `ffprobe`。下面生成带画面时间码的 36 秒分离 H.264 和 AAC 样片。`--timestamp-font` 接受本地 TTF，也可省略以生成无时间码样片。每份 `fixture.json` 记录输入规格、时长、工具版本和 SHA-256。将 `--profile` 改为 `4k60` 可生成另一档样片。
 
 ```powershell
 python tool/nsh/prepare_fixtures.py --profile 1080p30 --timestamp-font "$env:WINDIR/Fonts/consola.ttf"
 fvm flutter test --no-pub tool/nsh/export_data_fixtures_test.dart
+pwsh -NoProfile -File tool/build.ps1 -Platform windows
+pwsh -NoProfile -File tool/nsh/build.ps1 -Platform windows -LibmpvDirectory build/windows/x64/runner/Release
+pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform windows -PlaybackFixture build/nsh/fixtures/1080p30 -ExercisePlayback
+
+pwsh -NoProfile -File tool/nsh/build.ps1 -Platform android -PlaybackFixture build/nsh/fixtures/1080p30
+pwsh -NoProfile -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -Rounds 20 -ExerciseRotation
 ```
 
-Flutter 夹具导出将合成账号、设置、下载目录和 DASH/弹幕协议样本写入 `build/nsh/fixtures/data/`，并用现版读取路径验证。
+Windows 冒烟验证暂停首帧的 `Present` 回执、外部音轨、实际解码器和正常释放。`-ExercisePlayback` 在本地桌面会话中另行验证播放、暂停、前后跳转及全屏往返。交互查看可直接运行 `build/nsh/preview/windows/piliaurora-nsh-preview.exe --fixture build/nsh/fixtures/1080p30`。
+
+Android 样片 APK 和报告放在 `build/nsh/preview/android-playback/<profile>/`。设备探针首轮验证跳转出帧，每轮等待返回后的播放器释放。`-ExerciseRotation` 要求测试设备已锁定屏幕旋转，执行时切到相邻方向并恢复，检查两次重建均保留暂停位置。测试 4K60 时，构建传 `-PlaybackFixture build/nsh/fixtures/4k60`，设备探针传 `-Profile 4k60`。
+
+Flutter 夹具导出将合成账号、设置、下载目录和 DASH/弹幕协议样本写入 `build/nsh/fixtures/data/`，并用现版读取路径验证。NSH 预览目前播放本地媒体样片。这批数据用于后续导入及协议回归。
+
+### 实现边界
+
+- 两端使用同一份 [TSX 控件](ui/App.tsx) 和 Rust 握手版本。播放器按状态变更及播放中的 250 ms 间隔发布进度。Windows 和 Android 都在原生端完成解码、音频与呈现。
+- Windows 由 [NSH 独立运行器](native/windows/src/main.rs) 管理单窗口，关闭后退出进程。[播放适配器](native/windows/src/fixture_player.rs) 在独立渲染线程将 libmpv 输出写入 D3D11 交换链，并把交换链挂到 NSH 的 DirectComposition 树。实验输出尺寸固定为 1280 × 720，4K60 夹具用于验证输入解码和首次呈现。
+- Android [播放适配器](android/app/src/main/java/com/wallpap/piliauroranext/nshpreview/FixturePlayer.java) 以 Media3 合并两个 ProgressiveMediaSource，输出到 SurfaceView。Activity 进入后台时暂停，组件销毁时清除 SurfaceView、进度任务并释放 ExoPlayer。Activity 重建后在保存的位置暂停出帧。
 
 ### 依赖来源
 
-Native Shell `v0.8.1`（`98b97b1cca7ee1a316e22747458d11c112b44c47`）采用 Apache-2.0。详见 [Native Shell](https://github.com/longbridge/nsh/tree/v0.8.1)。
+Native Shell `v0.8.1`（`98b97b1cca7ee1a316e22747458d11c112b44c47`）和 AndroidX Media3 `1.11.0` 采用 Apache-2.0。Windows 的 `libloading` 固定为 `0.8.9`，采用 ISC。Windows 样片预览复用 Flutter 的固定 libmpv 制品，依赖清单与许可跟随 DLL 一并复制。各项目的来源、许可证与锁定信息分别见 [Native Shell](https://github.com/longbridge/nsh/tree/v0.8.1)、[AndroidX Media3](https://github.com/androidx/media)、[libloading](https://crates.io/crates/libloading) 和 [项目 libmpv 登记](../third_party/media_kit_libs_windows_video/UPSTREAM.md)。

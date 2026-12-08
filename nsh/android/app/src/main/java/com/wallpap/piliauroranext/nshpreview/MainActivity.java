@@ -5,28 +5,47 @@ import android.graphics.Canvas;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import androidx.media3.common.util.UnstableApi;
 import com.longbridge.nsh.NshComponent;
 import com.longbridge.nsh.NshComponentContext;
 import com.longbridge.nsh.NshView;
+import java.io.IOException;
+import java.util.Map;
 
+@UnstableApi
 public final class MainActivity extends Activity {
     private static final String TAG = "PiliAuroraNsh";
+    private static final String PLAYBACK_POSITION = "preview.playbackPositionMs";
 
     static {
         System.loadLibrary("preview_android");
     }
 
     private NshView nsh;
+    private FixturePlayer fixturePlayer;
+    private long lastPositionMs;
 
     private static native int negotiateVersion(int requested);
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            lastPositionMs = state.getLong(PLAYBACK_POSITION);
+        }
         nsh = new NshView(this);
         nsh.setStorageDirectory(getFilesDir());
         nsh.setErrorListener(error -> Log.e(TAG, error));
         nsh.registerComponent("piliaurora.preview-surface", PreviewSurface::new);
+        nsh.registerComponent("piliaurora.fixture-player", context -> {
+            fixturePlayer = new FixturePlayer(
+                    context.getContext(),
+                    lastPositionMs,
+                    snapshot -> nsh.send("preview.player-state", snapshot),
+                    () -> fixturePlayer = null);
+            return fixturePlayer;
+        });
+        nsh.setParams(Map.of("fixturePlayer", hasFixture()));
         nsh.handle("preview.contract", (data, reply) -> {
             if (!(data instanceof Number number)
                     || number.doubleValue() != number.intValue()) {
@@ -43,6 +62,30 @@ public final class MainActivity extends Activity {
         nsh.handle("preview.ready", (data, reply) -> Log.i(TAG, "tsx-rust-ready=" + data));
         setContentView(nsh);
         nsh.loadAssetBundle("nsh");
+    }
+
+    private boolean hasFixture() {
+        try (var video = getAssets().open("video.mp4");
+                var audio = getAssets().open("audio.m4a")) {
+            return true;
+        } catch (IOException missingFixture) {
+            return false;
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (fixturePlayer != null) {
+            fixturePlayer.pause();
+        }
+        super.onStop();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        long position = fixturePlayer == null ? lastPositionMs : fixturePlayer.positionMs();
+        state.putLong(PLAYBACK_POSITION, position);
     }
 
     @Override

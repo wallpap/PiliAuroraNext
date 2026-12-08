@@ -7,6 +7,8 @@ param(
     [string]$Gradle,
     [string]$LlvmBin,
     [string]$AndroidSdk = $env:ANDROID_HOME,
+    [string]$PlaybackFixture,
+    [string]$LibmpvDirectory,
     [switch]$WriteDependencyLocks
 )
 
@@ -20,8 +22,24 @@ $version = 'v0.8.1'
 $nshTools = Join-Path $tools $version
 $nshRelease = "https://github.com/longbridge/nsh/releases/download/$version"
 
-if ($Platform -eq 'windows' -and $WriteDependencyLocks) {
-    throw '-WriteDependencyLocks requires -Platform android.'
+if ($Platform -eq 'windows' -and ($PlaybackFixture -or $WriteDependencyLocks)) {
+    throw '-PlaybackFixture and -WriteDependencyLocks require -Platform android.'
+}
+if ($Platform -ne 'windows' -and $LibmpvDirectory) {
+    throw '-LibmpvDirectory requires -Platform windows.'
+}
+if ($LibmpvDirectory) {
+    $LibmpvDirectory = (Resolve-Path -LiteralPath $LibmpvDirectory).Path
+}
+if ($PlaybackFixture) {
+    $PlaybackFixture = (Resolve-Path -LiteralPath $PlaybackFixture).Path
+    foreach ($name in @('video.mp4', 'audio.m4a', 'fixture.json')) {
+        if (!(Test-Path -LiteralPath (Join-Path $PlaybackFixture $name) -PathType Leaf)) {
+            throw "Missing $name under $PlaybackFixture."
+        }
+    }
+    $fixtureName = Split-Path $PlaybackFixture -Leaf
+    $output = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
 }
 
 function Get-VerifiedArchive {
@@ -153,6 +171,20 @@ try {
         cargo build --locked --release -p piliaurora-nsh-preview
         $artifact = Join-Path $output 'piliaurora-nsh-preview.exe'
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/piliaurora-nsh-preview.exe') -Destination $artifact
+        if ($LibmpvDirectory) {
+            $libmpv = Join-Path $LibmpvDirectory 'libmpv-2.dll'
+            if ((Get-FileHash -LiteralPath $libmpv -Algorithm SHA256).Hash -ne
+                '4b3fc2dbeb350820a00a1651c67f9c15958f5378e235853bc09bf4f17df7c651') {
+                throw 'Use the pinned libmpv build from the Flutter Release directory.'
+            }
+            $licenses = Join-Path $LibmpvDirectory 'mpv-licenses'
+            if (!(Test-Path -LiteralPath $licenses -PathType Container)) {
+                throw 'The pinned libmpv directory must include mpv-licenses.'
+            }
+            Copy-Item -LiteralPath $libmpv -Destination $output
+            $licenseOutput = New-Item -ItemType Directory -Force (Join-Path $output 'mpv-licenses')
+            Get-ChildItem -LiteralPath $licenses | Copy-Item -Destination $licenseOutput.FullName -Recurse -Force
+        }
     } else {
         $env:CARGO_TARGET_DIR = Join-Path $output 'cargo'
         if (!$AndroidSdk) { throw 'Set ANDROID_HOME or supply -AndroidSdk.' }
@@ -176,6 +208,7 @@ try {
             '-p', $project, ':app:assembleRelease',
             "-PpreviewAssets=$(Split-Path $assets)", "-PpreviewJni=$(Split-Path $jni)", "-PnshAar=$aar"
         )
+        if ($PlaybackFixture) { $gradleArguments += "-PplaybackFixture=$PlaybackFixture" }
         if ($WriteDependencyLocks) { $gradleArguments += '--write-locks' }
         & $gradleExe @gradleArguments
         $artifact = Join-Path $output 'piliaurora-nsh-preview.apk'

@@ -26,12 +26,14 @@ android {
 
     sourceSets.named("main") {
         assets.srcDir(providers.gradleProperty("previewAssets").get())
+        providers.gradleProperty("playbackFixture").orNull?.let { assets.srcDir(it) }
         jniLibs.srcDir(providers.gradleProperty("previewJni").get())
     }
 }
 
 dependencies {
     implementation(files(providers.gradleProperty("nshAar").get()))
+    implementation("androidx.media3:media3-exoplayer:1.11.0")
 }
 
 dependencyLocking {

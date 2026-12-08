@@ -5,13 +5,21 @@ param(
     [ValidateSet('windows', 'android')]
     [string]$Platform,
     [string]$Serial,
-    [string]$AndroidSdk = $env:ANDROID_HOME
+    [string]$AndroidSdk = $env:ANDROID_HOME,
+    [string]$PlaybackFixture,
+    [switch]$ExercisePlayback
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $output = Join-Path $repo "build/nsh/preview/$Platform"
+if ($PlaybackFixture -and $Platform -ne 'windows') {
+    throw '-PlaybackFixture requires -Platform windows.'
+}
+if ($ExercisePlayback -and !$PlaybackFixture) {
+    throw '-ExercisePlayback requires -PlaybackFixture.'
+}
 $appId = 'com.wallpap.piliauroranext.nshpreview'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $lines = [Collections.Generic.List[string]]::new()
@@ -19,17 +27,35 @@ $report = [ordered]@{
     platform = $Platform
     artifactSha256 = $null
     tsxRustReady = $false
-    nativeViewDrawn = $false
+}
+if ($PlaybackFixture) {
+    $report.fixture = (Resolve-Path -LiteralPath $PlaybackFixture).Path
+    $report.externalAudioAdded = $false
+    $report.pausedFramePresented = $false
+    $report.videoDecoder = $null
+    $report.playerReleased = $false
+} else {
+    $report.nativeViewDrawn = $false
 }
 
 function Read-Markers {
     param([string]$Line)
     $lines.Add($Line)
     if ($Line -match 'tsx-rust-ready=1$') { $report.tsxRustReady = $true }
-    if ($Line -match 'native-view-drawn$') { $report.nativeViewDrawn = $true }
+    if (!$PlaybackFixture -and $Line -match 'native-view-drawn$') { $report.nativeViewDrawn = $true }
+    if ($PlaybackFixture) {
+        if ($Line -eq 'fixture-external-audio-added') { $report.externalAudioAdded = $true }
+        if ($Line -eq 'fixture-first-frame paused=true') { $report.pausedFramePresented = $true }
+        if ($Line -match '^fixture-video-decoder=(.*)$') { $report.videoDecoder = $Matches[1] }
+        if ($Line -eq 'fixture-player-released') { $report.playerReleased = $true }
+    }
 }
 
 function Test-Startup {
+    if ($PlaybackFixture) {
+        return $report.tsxRustReady -and $report.externalAudioAdded -and
+            $report.pausedFramePresented -and $report.videoDecoder -eq 'd3d11va'
+    }
     $report.tsxRustReady -and $report.nativeViewDrawn
 }
 
@@ -51,6 +77,8 @@ function Read-Until {
     & $Condition
 }
 
+$stem = if ($PlaybackFixture) { 'playback-smoke' } else { 'smoke' }
+if ($ExercisePlayback) { $stem = 'playback-controls' }
 if ($Platform -eq 'windows') {
     Add-Type -TypeDefinition @'
 using System;
@@ -67,6 +95,13 @@ public static class NshPreviewWindow {
     private static extern int GetWindowText(IntPtr window, StringBuilder title, int length);
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point { public int X; public int Y; }
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr window, ref Point point);
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
     public static IntPtr Find(uint processId, string title) {
         var found = IntPtr.Zero;
@@ -85,12 +120,39 @@ public static class NshPreviewWindow {
     public static bool Close(IntPtr window) =>
         PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
 
+    public static bool ClickAt(IntPtr window, int x, int y) {
+        var point = new Point { X = x, Y = y };
+        if (!ScreenToClient(window, ref point)) return false;
+        var position = new IntPtr((point.Y << 16) | (point.X & 0xffff));
+        return PostMessage(window, 0x0201, new IntPtr(1), position)
+            && PostMessage(window, 0x0202, IntPtr.Zero, position);
+    }
 }
 '@
+    function Get-PlaybackControl {
+        param($Root, [string]$Name)
+        $condition = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, $Name)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $control = $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($control) { return $control }
+            Start-Sleep -Milliseconds 50
+        } while ($timer.ElapsedMilliseconds -lt 5000)
+        throw "Missing playback control: $Name"
+    }
+
+    if ($ExercisePlayback) {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    }
     $artifact = (Resolve-Path (Join-Path $output 'piliaurora-nsh-preview.exe')).Path
     $report.artifactSha256 = (Get-FileHash -LiteralPath $artifact).Hash
     $start = [Diagnostics.ProcessStartInfo]::new($artifact)
     $start.ArgumentList.Add('--smoke')
+    if ($PlaybackFixture) {
+        $start.ArgumentList.Add('--fixture')
+        $start.ArgumentList.Add($report.fixture)
+    }
     $start.WorkingDirectory = $output
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -99,13 +161,65 @@ public static class NshPreviewWindow {
     try {
         $pending = $null
         $reader = $process.StandardError
-        $null = Read-Until $reader ([ref]$pending) { Test-Startup } 30000
+        $started = Read-Until $reader ([ref]$pending) { Test-Startup } 30000
         $clock.Restart()
         while (($window = [NshPreviewWindow]::Find($process.Id, 'PiliAurora NSH Preview')) -eq [IntPtr]::Zero) {
             if ($process.HasExited -or $clock.ElapsedMilliseconds -ge 5000) {
                 throw 'The named preview window did not become visible.'
             }
             Start-Sleep -Milliseconds 25
+        }
+        $interactionFailure = $null
+        if ($ExercisePlayback -and $started) {
+            $dpiContext = [NshPreviewWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+            try {
+                $root = [Windows.Automation.AutomationElement]::FromHandle($window)
+                $play = Get-PlaybackControl $root '播放样片'
+                $slider = Get-PlaybackControl $root '样片进度'
+                $play.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                if (!(Read-Until $reader ([ref]$pending) { $lines.Contains('fixture-playing=true') } 5000)) {
+                    throw 'The play control did not reach libmpv.'
+                }
+                $pause = Get-PlaybackControl $root '暂停样片'
+                $pause.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                if (!(Read-Until $reader ([ref]$pending) { $lines.Contains('fixture-playing=false') } 5000)) {
+                    throw 'The pause control did not reach libmpv.'
+                }
+                # The slider track fills the same padded width as the heading.
+                # Its accessibility thumb gives the track center on the Y axis.
+                $bounds = (Get-PlaybackControl $root 'PiliAurora NSH 预览').Current.BoundingRectangle
+                $thumb = $slider.Current.BoundingRectangle
+                $y = [int]($thumb.Top + $thumb.Height / 2)
+                $seekResults = foreach ($seek in @(
+                    @{ fraction = 0.45; position = '^fixture-position-ms=1[56]\d{3}(\.|$)' },
+                    @{ fraction = 0.125; position = '^fixture-position-ms=4\d{3}(\.|$)' }
+                )) {
+                    $x = [int]($bounds.Left + $bounds.Width * $seek.fraction)
+                    if (![NshPreviewWindow]::ClickAt($window, $x, $y)) { throw 'Could not click the seek slider.' }
+                    $accepted = { @($lines -match $seek.position).Count -gt 0 }
+                    if (!(Read-Until $reader ([ref]$pending) $accepted 5000)) {
+                        throw "Seek at slider fraction $($seek.fraction) did not reach the expected position."
+                    }
+                    ($lines -match $seek.position | Select-Object -Last 1) -replace '^fixture-position-ms=', ''
+                }
+                $report.controls = @{
+                    playedAndPaused = $true
+                    forwardPositionMs = [double]$seekResults[0]
+                    backwardPositionMs = [double]$seekResults[1]
+                }
+                $fullScreen = Get-PlaybackControl $root '全屏播放'
+                $fullScreen.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $exitFullScreen = Get-PlaybackControl $root '退出全屏'
+                $exitFullScreen.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                $null = Get-PlaybackControl $root '全屏播放'
+                $report.controls.fullScreenRoundTrip = $true
+            } catch {
+                $interactionFailure = $_
+            } finally {
+                if ($dpiContext -ne [IntPtr]::Zero) {
+                    [void][NshPreviewWindow]::SetThreadDpiAwarenessContext($dpiContext)
+                }
+            }
         }
         if (![NshPreviewWindow]::Close($window)) { throw 'Could not close the preview window.' }
         if (!$process.WaitForExit(5000)) {
@@ -115,10 +229,11 @@ public static class NshPreviewWindow {
         if ($pending -and $null -ne $pending.GetAwaiter().GetResult()) { Read-Markers $pending.Result }
         while ($null -ne ($line = $process.StandardError.ReadLine())) { Read-Markers $line }
         if ($process.ExitCode -ne 0) { throw "Preview exit code: $($process.ExitCode)" }
+        if ($interactionFailure) { throw $interactionFailure }
     } finally {
         if (!$process.HasExited) { $process.Kill() }
         $process.Dispose()
-        $lines | Set-Content -LiteralPath (Join-Path $output 'smoke.log') -Encoding utf8
+        $lines | Set-Content -LiteralPath (Join-Path $output "$stem.log") -Encoding utf8
     }
 } else {
     if (!$Serial -or !$AndroidSdk) { throw 'Specify -Serial and set ANDROID_HOME or -AndroidSdk.' }
@@ -149,8 +264,8 @@ public static class NshPreviewWindow {
     }
 }
 
-$report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'smoke.json') -Encoding utf8
+$report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output "$stem.json") -Encoding utf8
 $report | ConvertTo-Json
-if (!(Test-Startup)) {
-    throw 'Missing expected markers. See smoke.log.'
+if (!(Test-Startup) -or ($PlaybackFixture -and !$report.playerReleased)) {
+    throw "Missing expected markers. See $stem.log."
 }
