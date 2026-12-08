@@ -339,10 +339,7 @@ impl Catalog {
         parameters: &[(&str, &str)],
         account: &Credentials,
     ) -> Result<Value> {
-        let mut query = url::form_urlencoded::Serializer::new(String::new());
-        query.extend_pairs(parameters.iter().copied());
-        let bytes = self.get_bytes_for(&format!("{path}?{}", query.finish()), Some(account))?;
-        checked_data(serde_json::from_slice(&bytes).map_err(|_| "账号服务响应格式无效")?)
+        self.get_data_for(path, parameters, Some(account))
     }
 
     fn post_for(

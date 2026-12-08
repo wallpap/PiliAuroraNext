@@ -6,6 +6,7 @@ import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { LegacyDownloads } from "./LegacyDownloads";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
+import { RelatedVideos } from "./RelatedVideos";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
@@ -13,6 +14,18 @@ type LibraryPage = LibraryMode | "downloads" | "later";
 const libraryTitles: Record<LibraryPage, string> = {
   history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看",
 };
+const feeds = [
+  { id: "recommendations", label: "推荐" },
+  { id: "popular", label: "热门" },
+  { id: "ranking", label: "排行榜" },
+] as const;
+const categories = [
+  { id: 0, title: "全站" }, { id: 1005, title: "动画" }, { id: 1003, title: "音乐" },
+  { id: 1004, title: "舞蹈" }, { id: 1008, title: "游戏" }, { id: 1010, title: "知识" },
+  { id: 1012, title: "科技" }, { id: 1018, title: "运动" }, { id: 1013, title: "汽车" },
+  { id: 1020, title: "美食" }, { id: 1024, title: "动物" }, { id: 1007, title: "鬼畜" },
+  { id: 1014, title: "时尚" }, { id: 1002, title: "娱乐" }, { id: 1001, title: "影视" },
+];
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string };
 type Detail = { aid: string | null; video: Video; description: string; parts: Part[]; selected: string; explicitPart: boolean };
@@ -20,6 +33,8 @@ type Ticket = { ticket: number };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "recommendations"; page: number }
+  | { action: "popular"; page: number }
+  | { action: "ranking"; category: number }
   | { action: "search"; keyword: string; page: number }
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
@@ -31,6 +46,8 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : "
 export function Vod() {
   const window = currentWindow();
   const input = signal("");
+  const feed = signal<(typeof feeds)[number]["id"]>("recommendations");
+  const category = signal(0);
   const list = signal<Video[]>([]);
   const keyword = signal("");
   const loadingList = signal(false);
@@ -50,6 +67,7 @@ export function Vod() {
   const profileOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
   const favoriteOpen = signal(false);
+  const relatedOpen = signal(false);
   const accountStatus = signal<AccountStatus | null>(null);
   let initialPartIndex = 0;
   let nextPage = 1;
@@ -121,14 +139,20 @@ export function Vod() {
     loadingList.set(true);
     listError.set("");
     try {
+      const selectedFeed = feed();
       const response = await query<Page>(search
         ? { action: "search", keyword: search, page }
-        : { action: "recommendations", page });
+        : selectedFeed === "ranking" ? { action: "ranking", category: category() }
+          : { action: selectedFeed, page });
       if (revision !== listRevision) return;
       const seen = new Set(list().map((video) => video.bvid));
-      const added = response.items.filter((video) => !seen.has(video.bvid));
+      const added = response.items.filter((video) => {
+        if (seen.has(video.bvid)) return false;
+        seen.add(video.bvid);
+        return true;
+      });
       list.set([...list(), ...added]);
-      canLoadMore.set(response.hasMore && added.length > 0 && page < 100);
+      canLoadMore.set(response.hasMore && page < 100);
       nextPage = page + 1;
     } catch (error) {
       if (revision === listRevision) listError.set(errorText(error));
@@ -178,6 +202,7 @@ export function Vod() {
     profileOpen.set(false);
     if (!keepLibrary) library.set(null);
     favoriteOpen.set(false);
+    relatedOpen.set(false);
     setFullScreen(false);
     const revision = ++routeRevision;
     ++playRevision;
@@ -238,6 +263,7 @@ export function Vod() {
     report();
     watched = undefined;
     favoriteOpen.set(false);
+    relatedOpen.set(false);
     ++routeRevision;
     ++playRevision;
     plan.set(undefined);
@@ -295,6 +321,11 @@ export function Vod() {
   };
   const openFromLibrary = (bvid: string, cid?: string, positionMs?: number) => {
     void open(bvid, cid, positionMs, true);
+  };
+  const selectFeed = (next: (typeof feeds)[number]["id"]) => {
+    feed.set(next);
+    input.set("");
+    void loadList("", true);
   };
 
   return (
@@ -355,22 +386,42 @@ export function Vod() {
               flexDirection: "row", flexWrap: "wrap", alignItems: "center",
               paddingHorizontal: 16, paddingBottom: 8, gap: 12,
             }}>
-              <Text style={{ numberOfLines: 1, width: "100%", color: color.text, fontSize: 17, fontWeight: "700" }}>
-                {keyword() ? `搜索结果 · ${keyword()}` : "推荐视频"}
-              </Text>
-              {keyword() && <Action label="推荐" run={() => { input.set(""); void loadList("", true); }} />}
               {(accountStatus()?.roles[1] || accountStatus()?.roles[0]) &&
                 <Action label="历史" run={() => openLibrary("history")} />}
               {accountStatus()?.roles[0] && <Action label="收藏" run={() => openLibrary("favorites")} />}
               {accountStatus()?.roles[0] && <Action label="稍后再看" run={() => openLibrary("later")} />}
               <Action label="旧版下载" run={() => openLibrary("downloads")} />
             </View>
+            <View style={{
+              flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8,
+              paddingHorizontal: 16, paddingVertical: 8, borderTopWidth: 1, borderTopColor: color.divider,
+            }}>
+              <Each of={feeds}>
+                {(tab) => <Action label={tab().label} primary={!keyword() && feed() === tab().id} run={() => selectFeed(tab().id)} />}
+              </Each>
+              <Action label="刷新" disabled={loadingList()} run={() => void loadList(keyword(), true)} />
+            </View>
+            {keyword() && <Text style={{ paddingHorizontal: 16, color: color.secondary, fontSize: 14, numberOfLines: 1 }}>
+              {`搜索结果 · ${keyword()}`}
+            </Text>}
+            {!keyword() && feed() === "ranking" && (
+              <List each={categories} horizontal estimatedItemSize={72} keyExtractor={(entry) => entry.id.toString()}
+                style={{ height: 48 }} contentStyle={{ paddingHorizontal: 16, gap: 8 }}>
+                {(entry) => <Action label={entry().title} primary={category() === entry().id} run={() => {
+                  category.set(entry().id);
+                  void loadList("", true);
+                }} />}
+              </List>
+            )}
             <List
               each={list()} estimatedItemSize={101} keyExtractor={(item) => item.bvid}
               style={{ flex: 1 }}
               contentStyle={{ paddingHorizontal: 16 }}
             >
-              {(item) => <VideoRow video={item()} open={() => void open(item().bvid)} />}
+              {(item, index) => (
+                <VideoRow video={item()} open={() => void open(item().bvid)}
+                  rank={!keyword() && feed() === "ranking" ? index() + 1 : undefined} />
+              )}
             </List>
             {listError() ? (
               <View style={{ padding: 16, gap: 8 }}>
@@ -457,6 +508,10 @@ export function Vod() {
               </List>
               )}
               {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+              <View style={{ alignItems: "flex-start", gap: 8 }}>
+                <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
+                {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+              </View>
               </>
             )}
           </Scroll>

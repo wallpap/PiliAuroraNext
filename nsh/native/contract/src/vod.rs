@@ -1,3 +1,4 @@
+mod discovery;
 mod library;
 
 use std::{
@@ -42,6 +43,15 @@ pub enum Query {
     Search {
         keyword: String,
         page: u32,
+    },
+    Popular {
+        page: u32,
+    },
+    Ranking {
+        category: u16,
+    },
+    Related {
+        bvid: String,
     },
     Detail {
         input: String,
@@ -232,6 +242,9 @@ impl Catalog {
         let response = match query {
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
             Query::Search { keyword, page } => serde_json::to_value(self.search(&keyword, page)?),
+            Query::Popular { page } => serde_json::to_value(self.popular(page)?),
+            Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
+            Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
             Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
             Query::Media { bvid, cid } => serde_json::to_value(self.media(bvid, cid)?),
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
@@ -549,6 +562,19 @@ impl Catalog {
 
     fn get_bytes(&self, path: &str) -> Result<Vec<u8>> {
         self.get_bytes_for(path, None)
+    }
+
+    fn get_data_for(
+        &self,
+        path: &str,
+        parameters: &[(&str, &str)],
+        account: Option<&Credentials>,
+    ) -> Result<Value> {
+        let query: String =
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(parameters.iter().copied())
+                .finish();
+        Self::decode_data(self.get_bytes_for(&format!("{path}?{query}"), account)?)
     }
 
     fn get_bytes_for(&self, path: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
