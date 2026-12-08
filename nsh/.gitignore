@@ -1,0 +1,5 @@
+/.idea/
+/android/local.properties
+/android/.kotlin/
+/native/target/
+/ui/.nsh/

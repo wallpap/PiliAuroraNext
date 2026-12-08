@@ -1,0 +1,12 @@
+[package]
+name = "preview-android"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+preview-contract.workspace = true

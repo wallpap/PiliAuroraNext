@@ -50,6 +50,8 @@ Android 扫码使用 pub.dev 的 `mobile_scanner`（BSD-3-Clause），使用默�
 
 定制包沿用各自的分析配置。需要检查某个包时，从该包目录解析依赖，再运行 `fvm flutter analyze --no-pub lib` 或 `fvm dart analyze lib`。从应用根目录运行的分析覆盖业务适配和调用方。检索定制源码时使用 `rg --no-ignore-dot -n '<关键词>' third_party/<包名>/lib`。
 
+NSH 预览的原生依赖、TSX 工具链与锁文件登记见 [Native Shell 预览依赖来源](../nsh/README.md#依赖来源)。
+
 media_kit 的 seek 提交回执与落点完成分离；完成事件携带观察序号及原生文件身份，播放层维护等待和超时隔离。实现修订见该包的 [UPSTREAM.md](media_kit/UPSTREAM.md)。
 
 ## 原生二进制与 SDK

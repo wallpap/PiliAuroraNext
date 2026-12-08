@@ -1,0 +1,12 @@
+{
+  "name": "PiliAurora NSH Preview",
+  "id": "com.wallpap.piliauroranext.nshpreview",
+  "application": {
+    "quitMode": "lastWindowClosed"
+  },
+  "capabilities": {
+    "application": true,
+    "host": ["preview.contract", "preview.ready"],
+    "windows": { "kinds": ["normal"], "max": 1 }
+  }
+}

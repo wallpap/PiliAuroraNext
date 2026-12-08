@@ -1,0 +1,39 @@
+plugins {
+    id("com.android.application") version "9.2.1"
+}
+
+android {
+    namespace = "com.wallpap.piliauroranext.nshpreview"
+    compileSdk = 37
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        applicationId = "com.wallpap.piliauroranext.nshpreview"
+        minSdk = 33
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk { abiFilters += "arm64-v8a" }
+    }
+
+    buildTypes.named("release") {
+        // This independent preview is installed with a local testing key.
+        signingConfig = signingConfigs.getByName("debug")
+    }
+
+    sourceSets.named("main") {
+        assets.srcDir(providers.gradleProperty("previewAssets").get())
+        jniLibs.srcDir(providers.gradleProperty("previewJni").get())
+    }
+}
+
+dependencies {
+    implementation(files(providers.gradleProperty("nshAar").get()))
+}
+
+dependencyLocking {
+    lockAllConfigurations()
+}
