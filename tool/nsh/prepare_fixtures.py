@@ -10,6 +10,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 DURATION = 36
+SYNC_START = 2
+SYNC_INTERVAL = 3
+SYNC_DURATION_MS = 100
+SAMPLE_RATE = 48_000
 
 
 def run(*command: str, cwd: Path | None = None) -> str:
@@ -48,7 +52,13 @@ def describe(path: Path, track_type: str, codec: str) -> dict:
 
 
 def generate(
-    destination: Path, resolution: str, fps: str, font: Path | None, *, alternate: bool
+    destination: Path,
+    resolution: str,
+    fps: int,
+    font: Path | None,
+    *,
+    alternate: bool,
+    sync_markers: bool,
 ) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     ffmpeg = (
@@ -76,6 +86,19 @@ def generate(
                 r"drawtext=fontfile=timestamp.ttf:text='%{pts\:hms}':"
                 "x=12:y=12:fontsize=24:fontcolor=white:box=1:boxcolor=black"
             )
+        if sync_markers:
+            # Match by frame/sample index so the leading edge has the same
+            # media timestamp on both independently encoded tracks.
+            start = SYNC_START * fps
+            interval = SYNC_INTERVAL * fps
+            length = SYNC_DURATION_MS * fps // 1000
+            marker = "drawbox=x=iw*0.72:y=ih*0.12:w=iw*0.18:h=ih*0.18:t=fill"
+            video_filters.extend(
+                (
+                    f"{marker}:c=black",
+                    f"{marker}:c=white:enable='gte(n,{start})*lt(mod(n-{start},{interval}),{length})'",
+                )
+            )
         filter_arguments = ("-vf", ",".join(video_filters)) if video_filters else ()
         run(
             *ffmpeg,
@@ -94,7 +117,7 @@ def generate(
             "-pix_fmt",
             "yuv420p",
             "-g",
-            str(int(fps) * 2),
+            str(fps * 2),
             "-sc_threshold",
             "0",
             "-fflags",
@@ -107,12 +130,24 @@ def generate(
             cwd=staging,
         )
         frequency = 659 if alternate else 440
+        audio_source = (
+            f"sine=frequency={frequency}:sample_rate={SAMPLE_RATE}:"
+            f"beep_factor=2:duration={DURATION}"
+        )
+        if sync_markers:
+            start = SYNC_START * SAMPLE_RATE
+            interval = SYNC_INTERVAL * SAMPLE_RATE
+            length = SYNC_DURATION_MS * SAMPLE_RATE // 1000
+            audio_source = (
+                f"aevalsrc='gte(n,{start})*lt(mod(n-{start},{interval}),{length})"
+                f"*0.125*sin(2*PI*{frequency}*t)':s={SAMPLE_RATE}:d={DURATION}"
+            )
         run(
             *ffmpeg,
             "-f",
             "lavfi",
             "-i",
-            f"sine=frequency={frequency}:sample_rate=48000:beep_factor=2:duration={DURATION}",
+            audio_source,
             "-vn",
             "-c:a",
             "aac",
@@ -140,6 +175,12 @@ def generate(
                 else None
             ),
         }
+        if sync_markers:
+            manifest["syncMarkers"] = {
+                "firstMs": SYNC_START * 1000,
+                "intervalMs": SYNC_INTERVAL * 1000,
+                "durationMs": SYNC_DURATION_MS,
+            }
         (staging / "fixture.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
         )
@@ -161,19 +202,40 @@ def main() -> None:
         type=Path,
         help="Burn a timecode with a local TTF font. FFmpeg must include drawtext.",
     )
+    parser.add_argument(
+        "--sync-markers",
+        action="store_true",
+        help="Add simultaneous flashes and audio pulses for camera/microphone capture.",
+    )
     args = parser.parse_args()
     resolution, fps = {
-        "1080p30": ("1920x1080", "30"),
-        "4k60": ("3840x2160", "60"),
+        "1080p30": ("1920x1080", 30),
+        "4k60": ("3840x2160", 60),
     }[args.profile]
     output = args.out / args.profile
     if not args.with_alternate and (output / "alternate").is_dir():
-        parser.error("This output already contains an alternate. Use --with-alternate or a new --out.")
-    generate(output.resolve(), resolution, fps, args.timestamp_font, alternate=False)
+        parser.error(
+            "This output already contains an alternate. Use --with-alternate or a new --out."
+        )
+    generate(
+        output.resolve(),
+        resolution,
+        fps,
+        args.timestamp_font,
+        alternate=False,
+        sync_markers=args.sync_markers,
+    )
     print(output / "fixture.json")
     if args.with_alternate:
         alternate = output / "alternate"
-        generate(alternate.resolve(), "1920x1080", "30", args.timestamp_font, alternate=True)
+        generate(
+            alternate.resolve(),
+            "1920x1080",
+            30,
+            args.timestamp_font,
+            alternate=True,
+            sync_markers=args.sync_markers,
+        )
         print(alternate / "fixture.json")
 
 

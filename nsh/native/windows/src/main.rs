@@ -3,7 +3,7 @@
 mod fixture_player;
 mod mpv;
 
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::Cell, ffi::OsStr, path::PathBuf, rc::Rc, sync::Arc};
 
 use nsh_platform_windows::{
     AppOptions, AppSource, Bundle, NativeComponent, run_app,
@@ -23,6 +23,7 @@ fn main() -> std::process::ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     let mut background = false;
     let mut fixture = None;
+    let mut output_size = None;
     while let Some(argument) = arguments.next() {
         if argument == "--smoke" {
             background = true;
@@ -32,8 +33,23 @@ fn main() -> std::process::ExitCode {
                 return std::process::ExitCode::FAILURE;
             };
             fixture = Some(PathBuf::from(path));
+        } else if argument == "--fixture-output" {
+            output_size = match arguments.next().as_deref().and_then(OsStr::to_str) {
+                Some("720p") => Some(fixture_player::OutputSize::HD),
+                Some("1440p") => Some(fixture_player::OutputSize::QHD),
+                Some("2160p") => Some(fixture_player::OutputSize::UHD),
+                _ => {
+                    eprintln!("--fixture-output expects 720p, 1440p, or 2160p");
+                    return std::process::ExitCode::FAILURE;
+                }
+            };
         }
     }
+    if fixture.is_none() && output_size.is_some() {
+        eprintln!("--fixture-output requires --fixture");
+        return std::process::ExitCode::FAILURE;
+    }
+    let output_size = output_size.unwrap_or(fixture_player::OutputSize::HD);
     let options = AppOptions {
         app_id: APP_ID.to_owned(),
         title: "PiliAurora NSH Preview".to_owned(),
@@ -78,6 +94,7 @@ fn main() -> std::process::ExitCode {
                 Box::new(fixture_player::FixtureSurface::new(
                     input.clone(),
                     has_alternate,
+                    output_size,
                     publish.clone(),
                 ))
             }),

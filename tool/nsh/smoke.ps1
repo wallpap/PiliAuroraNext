@@ -8,6 +8,8 @@ param(
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$PlaybackFixture,
     [switch]$ExercisePlayback,
+    [ValidateSet('720p', '1440p', '2160p')]
+    [string]$FixtureOutput,
     [ValidateRange(0, 100)]
     [int]$SourceSwitches = 0
 )
@@ -19,11 +21,19 @@ $output = Join-Path $repo "build/nsh/preview/$Platform"
 if ($PlaybackFixture -and $Platform -ne 'windows') {
     throw '-PlaybackFixture requires -Platform windows.'
 }
+if ($FixtureOutput -and !$PlaybackFixture) {
+    throw '-FixtureOutput requires -PlaybackFixture.'
+}
 if ($ExercisePlayback -and !$PlaybackFixture) {
     throw '-ExercisePlayback requires -PlaybackFixture.'
 }
 if ($SourceSwitches -and !$ExercisePlayback) {
     throw '-SourceSwitches requires -ExercisePlayback.'
+}
+$expectedOutput = @{
+    '720p' = '1280x720'
+    '1440p' = '2560x1440'
+    '2160p' = '3840x2160'
 }
 $appId = 'com.wallpap.piliauroranext.nshpreview'
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -38,6 +48,7 @@ if ($PlaybackFixture) {
     $report.externalAudioAdded = $false
     $report.pausedFramePresented = $false
     $report.videoDecoder = $null
+    $report.outputSize = $null
     $report.playerReleased = $false
 } else {
     $report.nativeViewDrawn = $false
@@ -51,6 +62,7 @@ function Read-Markers {
     if ($PlaybackFixture) {
         if ($Line -eq 'fixture-external-audio-added') { $report.externalAudioAdded = $true }
         if ($Line -eq 'fixture-first-frame paused=true') { $report.pausedFramePresented = $true }
+        if ($Line -match '^fixture-output-size=(\d+x\d+)$') { $report.outputSize = $Matches[1] }
         if ($Line -match '^fixture-video-decoder=(.*)$') { $report.videoDecoder = $Matches[1] }
         if ($Line -eq 'fixture-player-released') { $report.playerReleased = $true }
     }
@@ -59,7 +71,8 @@ function Read-Markers {
 function Test-Startup {
     if ($PlaybackFixture) {
         return $report.tsxRustReady -and $report.externalAudioAdded -and
-            $report.pausedFramePresented -and $report.videoDecoder -eq 'd3d11va'
+            $report.pausedFramePresented -and $report.videoDecoder -eq 'd3d11va' -and
+            (!$FixtureOutput -or $report.outputSize -eq $expectedOutput[$FixtureOutput])
     }
     $report.tsxRustReady -and $report.nativeViewDrawn
 }
@@ -158,6 +171,10 @@ public static class NshPreviewWindow {
     if ($PlaybackFixture) {
         $start.ArgumentList.Add('--fixture')
         $start.ArgumentList.Add($report.fixture)
+        if ($FixtureOutput) {
+            $start.ArgumentList.Add('--fixture-output')
+            $start.ArgumentList.Add($FixtureOutput)
+        }
     }
     $start.WorkingDirectory = $output
     $start.UseShellExecute = $false

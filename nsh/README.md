@@ -32,7 +32,9 @@ pwsh -NoProfile -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -Rounds
 
 Windows 冒烟验证暂停首帧的 `Present` 回执、外部音轨、实际解码器和正常释放。`-ExercisePlayback` 在本地桌面会话中另行验证播放、暂停、前后跳转及全屏往返。交互查看可直接运行 `build/nsh/preview/windows/piliaurora-nsh-preview.exe --fixture build/nsh/fixtures/1080p30`。
 
-Android 样片 APK 和报告放在 `build/nsh/preview/android-playback/<profile>/`。设备探针首轮验证跳转出帧，每轮等待返回后的播放器释放。`-ExerciseRotation` 要求测试设备已锁定屏幕旋转，执行时切到相邻方向并恢复，检查两次重建均保留暂停位置。测试 4K60 时，构建传 `-PlaybackFixture build/nsh/fixtures/4k60`，设备探针传 `-Profile 4k60`。
+Windows 预览默认使用 720p 交换链。`-FixtureOutput 1440p` 和 `-FixtureOutput 2160p` 可以分别验证 1440p 和 4K 渲染输出。直接启动 EXE 时使用 `--fixture-output 1440p` 或 `--fixture-output 2160p`。报告的 `outputSize` 记录交换链像素尺寸。可见画面的物理分辨率取决于窗口和显示器。
+
+Android 样片 APK 和报告默认放在 `build/nsh/preview/android-playback/<profile>/`。使用 `-ReportDirectory` 可指定独立的报告目录。设备探针首轮验证跳转出帧，每轮等待返回后的播放器释放。`-ExerciseRotation` 要求测试设备已锁定屏幕旋转，执行时切到相邻方向并恢复，检查两次重建均保留暂停位置。测试 4K60 时，构建传 `-PlaybackFixture build/nsh/fixtures/4k60`，设备探针传 `-Profile 4k60`。
 
 Flutter 夹具导出将合成账号、设置、下载目录和 DASH/弹幕协议样本写入 `build/nsh/fixtures/data/`，并用现版读取路径验证。NSH 预览目前播放本地媒体样片。这批数据用于后续导入及协议回归。
 
@@ -50,10 +52,18 @@ pwsh -NoProfile -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -Source
 
 Windows 报告为 `build/nsh/preview/windows/playback-source-switch.json`。Android 双源 APK 和同名报告放入 `build/nsh/preview/android-playback/<profile>-source-switch/`。探针记录每次原生开始装载到暂停双轨出画的耗时，另行核对播放器的创建和释放次数。传入 `-Profile 4k60` 可读取对应双源 APK。
 
+### 音画同步样片
+
+```powershell
+python tool/nsh/prepare_fixtures.py --profile 1080p30 --out build/nsh/fixtures/av-sync --sync-markers
+```
+
+从媒体时间 2 秒起，右上方色块每隔 3 秒亮起 100 毫秒，AAC 轨在同一时刻发出 100 毫秒提示音。以同一设备录制屏幕和扬声器，记录摄像帧率和录制端的基准偏差，再按 `fixture.json` 中的标记逐一配对亮起与声音的第一帧。
+
 ### 实现边界
 
 - 两端使用同一份 [TSX 控件](ui/App.tsx) 和 Rust 握手版本。播放器按状态变更及播放中的 250 ms 间隔发布进度。Windows 和 Android 都在原生端完成解码、音频与呈现。
-- Windows 由 [NSH 独立运行器](native/windows/src/main.rs) 管理单窗口，关闭后退出进程。[播放适配器](native/windows/src/fixture_player.rs) 在独立渲染线程将 libmpv 输出写入 D3D11 交换链，并把交换链挂到 NSH 的 DirectComposition 树。实验输出尺寸固定为 1280 × 720，4K60 夹具用于验证输入解码和首次呈现。
+- Windows 由 [NSH 独立运行器](native/windows/src/main.rs) 管理单窗口，关闭后退出进程。[播放适配器](native/windows/src/fixture_player.rs) 在独立渲染线程将 libmpv 输出写入 D3D11 交换链，并把交换链挂到 NSH 的 DirectComposition 树。交换链在启动时按指定分辨率创建，DirectComposition 根据视频区域缩放。
 - Windows 以 libmpv 的播放列表条目关联装载与失败事件，用文件级选项绑定双轨，检查选中的音频路径并提交新帧后启用控件。MPV 实例和交换链贯穿切换。
 - Android [播放适配器](android/app/src/main/java/com/wallpap/piliauroranext/nshpreview/FixturePlayer.java) 以 Media3 合并两个 ProgressiveMediaSource，输出到 SurfaceView。按媒体代次和当前 Surface 处理出帧事件。Activity 进入后台时暂停，组件销毁时清除 SurfaceView、进度任务并释放 ExoPlayer。
 

@@ -40,14 +40,34 @@ use crate::mpv::{
     EVENT_START_FILE, Mpv,
 };
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 720;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy)]
+pub(crate) struct OutputSize {
+    width: u32,
+    height: u32,
+}
+
+impl OutputSize {
+    pub const HD: Self = Self {
+        width: 1280,
+        height: 720,
+    };
+    pub const QHD: Self = Self {
+        width: 2560,
+        height: 1440,
+    };
+    pub const UHD: Self = Self {
+        width: 3840,
+        height: 2160,
+    };
+}
 
 pub(crate) struct FixtureSurface {
     input: PathBuf,
     has_alternate: bool,
+    output_size: OutputSize,
     publish: PublishState,
     visual: Option<VideoVisual>,
     placed: Option<Placement>,
@@ -55,10 +75,16 @@ pub(crate) struct FixtureSurface {
 }
 
 impl FixtureSurface {
-    pub fn new(input: PathBuf, has_alternate: bool, publish: PublishState) -> Self {
+    pub fn new(
+        input: PathBuf,
+        has_alternate: bool,
+        output_size: OutputSize,
+        publish: PublishState,
+    ) -> Self {
         Self {
             input,
             has_alternate,
+            output_size,
             publish,
             visual: None,
             placed: None,
@@ -70,7 +96,12 @@ impl FixtureSurface {
         &mut self,
         compositor: &IDCompositionDesktopDevice,
     ) -> Result<IDCompositionVisual2, String> {
-        let (device, swap_chain) = create_output().map_err(|error| error.to_string())?;
+        let (device, swap_chain) =
+            create_output(self.output_size).map_err(|error| error.to_string())?;
+        eprintln!(
+            "fixture-output-size={}x{}",
+            self.output_size.width, self.output_size.height,
+        );
         // SAFETY: the new visual belongs to NSH's compositor on the UI thread.
         let (clip, content) = unsafe {
             let clip = compositor
@@ -126,8 +157,8 @@ impl NativeComponent for FixtureSurface {
             return;
         };
         let mut transform = placement.matrix;
-        let scale_x = placement.size.0 as f32 / WIDTH as f32;
-        let scale_y = placement.size.1 as f32 / HEIGHT as f32;
+        let scale_x = placement.size.0 as f32 / self.output_size.width as f32;
+        let scale_y = placement.size.1 as f32 / self.output_size.height as f32;
         transform.M11 *= scale_x;
         transform.M12 *= scale_x;
         transform.M21 *= scale_y;
@@ -178,7 +209,7 @@ struct VideoVisual {
     content: IDCompositionVisual2,
 }
 
-fn create_output() -> WinResult<(ID3D11Device, IDXGISwapChain1)> {
+fn create_output(size: OutputSize) -> WinResult<(ID3D11Device, IDXGISwapChain1)> {
     // SAFETY: the descriptor requests a regular flip-model composition swap
     // chain; the optional outputs refer to live local storage.
     unsafe {
@@ -200,8 +231,8 @@ fn create_output() -> WinResult<(ID3D11Device, IDXGISwapChain1)> {
         let swap = factory.CreateSwapChainForComposition(
             &device,
             &DXGI_SWAP_CHAIN_DESC1 {
-                Width: WIDTH,
-                Height: HEIGHT,
+                Width: size.width,
+                Height: size.height,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC {
                     Count: 1,

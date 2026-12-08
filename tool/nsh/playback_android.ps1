@@ -10,7 +10,8 @@ param(
     [string]$Profile = '1080p30',
     [switch]$ExerciseRotation,
     [ValidateRange(0, 100)]
-    [int]$SourceSwitches = 0
+    [int]$SourceSwitches = 0,
+    [string]$ReportDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,8 +19,12 @@ $PSNativeCommandUseErrorActionPreference = $true
 if (!$AndroidSdk) { throw 'Set ANDROID_HOME or specify -AndroidSdk.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $fixtureName = if ($SourceSwitches) { "$Profile-source-switch" } else { $Profile }
-$out = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
-$artifact = (Resolve-Path (Join-Path $out 'piliaurora-nsh-preview.apk')).Path
+$artifactDirectory = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
+$artifact = (Resolve-Path (Join-Path $artifactDirectory 'piliaurora-nsh-preview.apk')).Path
+$out = $artifactDirectory
+if ($ReportDirectory) {
+    $out = (New-Item -ItemType Directory -Force -Path $ReportDirectory).FullName
+}
 $reportName = if ($SourceSwitches) { 'playback-source-switch.json' } else { 'playback.json' }
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $target = @('-s', $Serial)
@@ -41,7 +46,8 @@ function Wait-LogMarker {
         [string]$PreviewProcessId,
         [string]$Since,
         [string]$Marker,
-        [int]$Count = 1
+        [int]$Count = 1,
+        [int]$TimeoutMs = 12000
     )
 
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -52,19 +58,20 @@ function Wait-LogMarker {
         }
         if (@($lines -match $Marker).Count -ge $Count) { return $lines }
         Start-Sleep -Milliseconds 175
-    } while ($clock.ElapsedMilliseconds -lt 12000)
+    } while ($clock.ElapsedMilliseconds -lt $TimeoutMs)
     throw "Timed out waiting for $Marker"
 }
 
 function Get-Layout {
-    & $adb @target shell uiautomator dump $remoteLayout | Out-Null
+    # The launcher can own the active accessibility window during gesture navigation.
+    & $adb @target shell uiautomator dump --windows $remoteLayout | Out-Null
     [xml]((& $adb @target shell cat $remoteLayout) -join '')
 }
 
 function Get-NodeBounds {
     param([xml]$Layout, [string]$Label)
 
-    $node = $Layout.SelectSingleNode("//node[@content-desc='$Label']")
+    $node = $Layout.SelectSingleNode("//node[@package='$app' and @content-desc='$Label']")
     if (!$node -or $node.bounds -notmatch '\[(\d+),(\d+)\]\[(\d+),(\d+)\]') {
         throw "The '$Label' control is not visible."
     }
@@ -111,15 +118,23 @@ try {
             $play = Get-NodeBounds $layout '播放样片'
             $seek = Get-NodeBounds $layout '样片进度'
             $layout.Save((Join-Path $out 'layout.xml'))
-            & $adb @target shell screencap -p $remoteScreenshot
-            & $adb @target pull $remoteScreenshot (Join-Path $out 'screen.png') | Out-Null
             $playingCount = @($log -match 'fixture-playing=true$').Count
             Tap-Center $play
-            $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1))
+            try {
+                $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1) -TimeoutMs 2000)
+            } catch {
+                if ($_.Exception.Message -ne 'Timed out waiting for fixture-playing=true$') { throw }
+                # The first tap can be lost while the window is entering. Only retry while it still offers Play.
+                $play = Get-NodeBounds (Get-Layout) '播放样片'
+                Tap-Center $play
+                $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1))
+            }
             Start-Sleep -Milliseconds 1200
             $pausedCount = @($log -match 'fixture-playing=false$').Count
             Tap-Center $play
             $null = Wait-LogMarker $previewPid $since 'fixture-playing=false$' ($pausedCount + 1)
+            & $adb @target shell screencap -p $remoteScreenshot
+            & $adb @target pull $remoteScreenshot (Join-Path $out 'screen.png') | Out-Null
 
             # The track fills the padded root. The accessibility thumb reports
             # the track's vertical center even while it is at the left edge.
@@ -230,6 +245,9 @@ try {
                 }
                 $releaseCount = 3
             }
+        } else {
+            # Wait past the Activity launch animation before injecting Back.
+            Start-Sleep -Milliseconds 750
         }
 
         & $adb @target shell input keyevent KEYCODE_BACK

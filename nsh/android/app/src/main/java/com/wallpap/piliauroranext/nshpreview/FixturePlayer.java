@@ -17,6 +17,7 @@ import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.MergingMediaSource;
@@ -96,6 +97,7 @@ final class FixturePlayer implements NshComponent {
             @Override
             public void onIsPlayingChanged(boolean playing) {
                 Log.i(TAG, "fixture-playing=" + playing);
+                logPlaybackCounters(playing);
                 mainHandler.removeCallbacks(progress);
                 if (ready) {
                     tick();
@@ -220,6 +222,24 @@ final class FixturePlayer implements NshComponent {
         Log.e(TAG, "fixture-playback-error=" + message);
         player.stop();
         publishState();
+    }
+
+    private void logPlaybackCounters(boolean playing) {
+        DecoderCounters video = player.getVideoDecoderCounters();
+        DecoderCounters audio = player.getAudioDecoderCounters();
+        if (!ready || video == null || audio == null) {
+            return;
+        }
+        video.ensureUpdated();
+        audio.ensureUpdated();
+        Log.i(TAG, "fixture-playback-counters generation=" + generation + " source=" + source.id
+                + " playing=" + playing
+                + " elapsedRealtimeMs=" + SystemClock.elapsedRealtime()
+                + " positionMs=" + player.getCurrentPosition()
+                + " videoRendered=" + video.renderedOutputBufferCount
+                + " videoDropped=" + video.droppedBufferCount
+                + " videoSkipped=" + video.skippedOutputBufferCount
+                + " audioRendered=" + audio.renderedOutputBufferCount);
     }
 
     private void tick() {

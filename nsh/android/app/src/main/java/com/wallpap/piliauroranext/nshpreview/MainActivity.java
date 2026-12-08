@@ -5,6 +5,8 @@ import android.graphics.Canvas;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import androidx.media3.common.util.UnstableApi;
 import com.longbridge.nsh.NshComponent;
 import com.longbridge.nsh.NshComponentContext;
@@ -21,6 +23,7 @@ public final class MainActivity extends Activity {
         System.loadLibrary("preview_android");
     }
 
+    private final OnBackInvokedCallback closePreview = this::finish;
     private NshView nsh;
     private FixturePlayer fixturePlayer;
     private FixturePlayer.Bookmark bookmark;
@@ -30,6 +33,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, closePreview);
         boolean hasFixture = FixturePlayer.Source.PRIMARY.available(getAssets());
         boolean hasAlternate = hasFixture && FixturePlayer.Source.ALTERNATE.available(getAssets());
         boolean restoreAlternate = hasAlternate && state != null && state.getBoolean(ALTERNATE_SOURCE);
@@ -86,6 +91,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(closePreview);
         nsh.destroy();
         super.onDestroy();
     }
