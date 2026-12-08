@@ -549,14 +549,14 @@ export function Vod() {
     const page = library();
     return page ? libraryTitles[page] : "PiliAurora";
   };
-  const playbackProps = () => ({
-    plan: plan(),
-    live: !!detail()?.live,
-    offline: !!detail()?.offline,
-    subtitles: subtitleTarget(),
-    disabled: resolvingMedia(),
-    speed: speed(),
-    initialVolume: volume(),
+  const playbackProps = {
+    get plan() { return plan(); },
+    get live() { return !!detail()?.live; },
+    get offline() { return !!detail()?.offline; },
+    get subtitles() { return subtitleTarget(); },
+    get disabled() { return resolvingMedia(); },
+    get speed() { return speed(); },
+    get initialVolume() { return volume(); },
     onVolume: (value: number) => volume.set(value),
     onSpeed: (rate: number) => speed.set(rate),
     onQuality: (quality: number, state: PlayerState) => {
@@ -564,7 +564,7 @@ export function Vod() {
       if (video) void play(video, selectedPart(), Math.floor(state.positionMs), state.playing, quality, true);
     },
     onState: onPlayerState,
-  });
+  };
 
   return (
     <View
@@ -585,7 +585,7 @@ export function Vod() {
         defaultSize={{ width: 800, height: 550 }} defaultPosition="parentCenter" restoreBounds
         onOpenChange={({ open, reason }) => { if (!open && reason !== "parentClose") movePlayer(false); }}>
         <Scroll style={{ flex: 1, backgroundColor: color.background }} contentStyle={{ padding: 12, gap: 8 }}>
-          <Player width={0} {...playbackProps()} />
+          <Player width={0} {...playbackProps} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <Action label="回到主窗口" run={() => movePlayer(false)} />
             <Action label={floating() ? "取消置顶" : "置顶"} primary={floating()} run={() => floating.set(!floating())} />
@@ -725,7 +725,7 @@ export function Vod() {
                 : fullScreen()
                 ? Math.max(1, Math.min(viewport().width - 32, (viewport().height - 136) * 16 / 9))
                 : playerWidth()}
-              {...playbackProps()}
+              {...playbackProps}
               compact={inPip()}
               enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
               detach={desktopWindowAvailable ? (state) => movePlayer(true, state) : undefined}
