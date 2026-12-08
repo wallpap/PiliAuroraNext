@@ -36,11 +36,26 @@ Android 样片 APK 和报告放在 `build/nsh/preview/android-playback/<profile>
 
 Flutter 夹具导出将合成账号、设置、下载目录和 DASH/弹幕协议样本写入 `build/nsh/fixtures/data/`，并用现版读取路径验证。NSH 预览目前播放本地媒体样片。这批数据用于后续导入及协议回归。
 
+### 同会话切源
+
+`--with-alternate` 在样片目录下生成 `alternate/`，带独立清单、不同的画面配色和 659 Hz 音轨。备用源固定为 1080p30，主源可用 `--profile 4k60` 验证分辨率和帧率往返。切换后从 0 ms 暂停出画，同一个播放器继续使用当前输出，旧加载代次的播放和跳转指令到期。Android 重建 Activity 时保存目标样片和位置，恢复后仍暂停。
+
+```powershell
+$fixture = 'build/nsh/fixtures/source-switch/1080p30'
+python tool/nsh/prepare_fixtures.py --out build/nsh/fixtures/source-switch --with-alternate
+pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform windows -PlaybackFixture $fixture -ExercisePlayback -SourceSwitches 20
+pwsh -NoProfile -File tool/nsh/build.ps1 -Platform android -PlaybackFixture $fixture
+pwsh -NoProfile -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -SourceSwitches 5 -ExerciseRotation
+```
+
+Windows 报告为 `build/nsh/preview/windows/playback-source-switch.json`。Android 双源 APK 和同名报告放入 `build/nsh/preview/android-playback/<profile>-source-switch/`。探针记录每次原生开始装载到暂停双轨出画的耗时，另行核对播放器的创建和释放次数。传入 `-Profile 4k60` 可读取对应双源 APK。
+
 ### 实现边界
 
 - 两端使用同一份 [TSX 控件](ui/App.tsx) 和 Rust 握手版本。播放器按状态变更及播放中的 250 ms 间隔发布进度。Windows 和 Android 都在原生端完成解码、音频与呈现。
 - Windows 由 [NSH 独立运行器](native/windows/src/main.rs) 管理单窗口，关闭后退出进程。[播放适配器](native/windows/src/fixture_player.rs) 在独立渲染线程将 libmpv 输出写入 D3D11 交换链，并把交换链挂到 NSH 的 DirectComposition 树。实验输出尺寸固定为 1280 × 720，4K60 夹具用于验证输入解码和首次呈现。
-- Android [播放适配器](android/app/src/main/java/com/wallpap/piliauroranext/nshpreview/FixturePlayer.java) 以 Media3 合并两个 ProgressiveMediaSource，输出到 SurfaceView。Activity 进入后台时暂停，组件销毁时清除 SurfaceView、进度任务并释放 ExoPlayer。Activity 重建后在保存的位置暂停出帧。
+- Windows 以 libmpv 的播放列表条目关联装载与失败事件，用文件级选项绑定双轨，检查选中的音频路径并提交新帧后启用控件。MPV 实例和交换链贯穿切换。
+- Android [播放适配器](android/app/src/main/java/com/wallpap/piliauroranext/nshpreview/FixturePlayer.java) 以 Media3 合并两个 ProgressiveMediaSource，输出到 SurfaceView。按媒体代次和当前 Surface 处理出帧事件。Activity 进入后台时暂停，组件销毁时清除 SurfaceView、进度任务并释放 ExoPlayer。
 
 ### 依赖来源
 

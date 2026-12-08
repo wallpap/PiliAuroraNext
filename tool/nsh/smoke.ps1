@@ -7,7 +7,9 @@ param(
     [string]$Serial,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$PlaybackFixture,
-    [switch]$ExercisePlayback
+    [switch]$ExercisePlayback,
+    [ValidateRange(0, 100)]
+    [int]$SourceSwitches = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +21,9 @@ if ($PlaybackFixture -and $Platform -ne 'windows') {
 }
 if ($ExercisePlayback -and !$PlaybackFixture) {
     throw '-ExercisePlayback requires -PlaybackFixture.'
+}
+if ($SourceSwitches -and !$ExercisePlayback) {
+    throw '-SourceSwitches requires -ExercisePlayback.'
 }
 $appId = 'com.wallpap.piliauroranext.nshpreview'
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -79,6 +84,7 @@ function Read-Until {
 
 $stem = if ($PlaybackFixture) { 'playback-smoke' } else { 'smoke' }
 if ($ExercisePlayback) { $stem = 'playback-controls' }
+if ($SourceSwitches) { $stem = 'playback-source-switch' }
 if ($Platform -eq 'windows') {
     Add-Type -TypeDefinition @'
 using System;
@@ -136,7 +142,7 @@ public static class NshPreviewWindow {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {
             $control = $Root.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($control) { return $control }
+            if ($control -and $control.Current.IsEnabled) { return $control }
             Start-Sleep -Milliseconds 50
         } while ($timer.ElapsedMilliseconds -lt 5000)
         throw "Missing playback control: $Name"
@@ -213,6 +219,37 @@ public static class NshPreviewWindow {
                 $exitFullScreen.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                 $null = Get-PlaybackControl $root '全屏播放'
                 $report.controls.fullScreenRoundTrip = $true
+                if ($SourceSwitches) {
+                    # Switch out of active playback so the replacement must
+                    # reset the position and restore the paused state.
+                    $playCount = @($lines -eq 'fixture-playing=true').Count
+                    $play = Get-PlaybackControl $root '播放样片'
+                    $play.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    if (!(Read-Until $reader ([ref]$pending) {
+                        @($lines -eq 'fixture-playing=true').Count -gt $playCount
+                    } 5000)) {
+                        throw 'Playback did not resume before switching.'
+                    }
+                    $report.switches = @(for ($index = 1; $index -le $SourceSwitches; $index++) {
+                        $generation = $index + 1
+                        $source = if ($index % 2) { 'alternate' } else { 'primary' }
+                        $marker = "^fixture-source-ready generation=$generation source=$source paused=true positionMs=(\d+) elapsedMs=(\d+)$"
+                        $switch = Get-PlaybackControl $root '切换样片'
+                        $switch.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        if (!(Read-Until $reader ([ref]$pending) { @($lines -match $marker).Count -eq 1 } 16000)) {
+                            throw "The paused frame for $source generation $generation did not arrive."
+                        }
+                        $frame = [regex]::Match(($lines -match $marker | Select-Object -Last 1), $marker)
+                        $position = [int]$frame.Groups[1].Value
+                        if ($position -gt 100) { throw "The new source opened at $position ms." }
+                        [ordered]@{
+                            generation = $generation
+                            source = $source
+                            positionMs = $position
+                            elapsedMs = [int]$frame.Groups[2].Value
+                        }
+                    })
+                }
             } catch {
                 $interactionFailure = $_
             } finally {
@@ -230,6 +267,17 @@ public static class NshPreviewWindow {
         while ($null -ne ($line = $process.StandardError.ReadLine())) { Read-Markers $line }
         if ($process.ExitCode -ne 0) { throw "Preview exit code: $($process.ExitCode)" }
         if ($interactionFailure) { throw $interactionFailure }
+        if ($SourceSwitches) {
+            $playerCount = @($lines -eq 'fixture-player-created').Count
+            $releaseCount = @($lines -eq 'fixture-player-released').Count
+            $decoders = @($lines -match '^fixture-video-decoder=')
+            if ($playerCount -ne 1 -or $releaseCount -ne 1 -or
+                $decoders.Count -ne ($SourceSwitches + 1) -or
+                @($decoders -ne 'fixture-video-decoder=d3d11va').Count) {
+                throw 'Switching must keep one player and use D3D11VA for each source.'
+            }
+            $report.playerInstances = $playerCount
+        }
     } finally {
         if (!$process.HasExited) { $process.Kill() }
         $process.Dispose()
@@ -264,8 +312,8 @@ public static class NshPreviewWindow {
     }
 }
 
-$report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output "$stem.json") -Encoding utf8
-$report | ConvertTo-Json
+$report | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output "$stem.json") -Encoding utf8
+$report | ConvertTo-Json -Depth 5
 if (!(Test-Startup) -or ($PlaybackFixture -and !$report.playerReleased)) {
     throw "Missing expected markers. See $stem.log."
 }

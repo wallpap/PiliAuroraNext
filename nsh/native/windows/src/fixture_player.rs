@@ -36,16 +36,18 @@ use nsh_platform_windows::{
 use serde_json::{Value, json};
 
 use crate::mpv::{
-    EVENT_COMMAND_REPLY, EVENT_END_FILE, EVENT_FILE_LOADED, EVENT_PLAYBACK_RESTART, Mpv,
+    EVENT_COMMAND_REPLY, EVENT_END_FILE, EVENT_FILE_LOADED, EVENT_PLAYBACK_RESTART,
+    EVENT_START_FILE, Mpv,
 };
 
-const AUDIO_ADD: u64 = 2;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) struct FixtureSurface {
     input: PathBuf,
+    has_alternate: bool,
     publish: PublishState,
     visual: Option<VideoVisual>,
     placed: Option<Placement>,
@@ -53,9 +55,10 @@ pub(crate) struct FixtureSurface {
 }
 
 impl FixtureSurface {
-    pub fn new(input: PathBuf, publish: PublishState) -> Self {
+    pub fn new(input: PathBuf, has_alternate: bool, publish: PublishState) -> Self {
         Self {
             input,
+            has_alternate,
             publish,
             visual: None,
             placed: None,
@@ -87,6 +90,7 @@ impl FixtureSurface {
             device,
             swap_chain,
             self.input.clone(),
+            self.has_alternate,
             self.publish.clone(),
         )?);
         self.visual = Some(VideoVisual {
@@ -107,7 +111,7 @@ impl NativeComponent for FixtureSurface {
             Ok(visual) => Some(visual),
             Err(error) => {
                 eprintln!("fixture-playback-error={error}");
-                (self.publish)(state(false, 0.0, 0.0, &error));
+                (self.publish)(Load::new(Source::Primary, 1).snapshot(false, 0.0, 0.0, &error));
                 None
             }
         }
@@ -148,17 +152,24 @@ impl NativeComponent for FixtureSurface {
         let Some(player) = &self.player else {
             return;
         };
-        let command = match name {
-            "toggle" => Command::Toggle,
+        let Some(generation) = args["generation"].as_u64() else {
+            return;
+        };
+        let action = match name {
+            "toggle" => Action::Toggle,
+            "switch-source" => Action::SwitchSource,
             "seek" => {
-                let Some(position_ms) = args.as_f64().filter(|value| value.is_finite()) else {
+                let Some(position_ms) = args["positionMs"]
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                else {
                     return;
                 };
-                Command::Seek(position_ms / 1000.0)
+                Action::Seek(position_ms / 1000.0)
             }
             _ => return,
         };
-        player.send(command);
+        player.send(Command::Control { generation, action });
     }
 }
 
@@ -210,9 +221,37 @@ fn create_output() -> WinResult<(ID3D11Device, IDXGISwapChain1)> {
 }
 
 enum Command {
+    Control { generation: u64, action: Action },
+    Stop,
+}
+
+enum Action {
     Toggle,
     Seek(f64),
-    Stop,
+    SwitchSource,
+}
+
+#[derive(Default)]
+struct Controls {
+    pending_reply: bool,
+    queued: Option<Action>,
+}
+
+impl Controls {
+    fn queue(&mut self, action: Action) {
+        // A queued switch replaces old-source controls. A burst of scrub or
+        // play requests can retain one latest action while the native call runs.
+        if !matches!(self.queued, Some(Action::SwitchSource)) {
+            self.queued = Some(action);
+        }
+    }
+
+    fn take(&mut self) -> Option<Action> {
+        if self.pending_reply {
+            return None;
+        }
+        self.queued.take()
+    }
 }
 
 struct Worker {
@@ -227,15 +266,26 @@ impl Worker {
         device: ID3D11Device,
         swap: IDXGISwapChain1,
         input: PathBuf,
+        has_alternate: bool,
         publish: PublishState,
     ) -> Result<Self, String> {
         let (queue, receiver) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("preview-mpv".into())
             .spawn(move || {
-                if let Err(error) = playback(device, swap, &input, receiver, &publish) {
+                let mut load = Load::new(Source::Primary, 1);
+                if let Err(error) = playback(
+                    device,
+                    swap,
+                    &input,
+                    has_alternate,
+                    receiver,
+                    &publish,
+                    &mut load,
+                ) {
                     eprintln!("fixture-playback-error={error}");
-                    publish(state(false, 0.0, 0.0, &error));
+                    load.phase = LoadPhase::Requested;
+                    publish(load.snapshot(false, 0.0, 0.0, &error));
                 }
                 eprintln!("fixture-player-released");
             })
@@ -280,20 +330,127 @@ unsafe extern "C" fn wake_frame(context: *mut c_void) {
     wakeup.thread.unpark();
 }
 
+#[derive(Clone, Copy)]
+enum Source {
+    Primary,
+    Alternate,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Alternate => "alternate",
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::Primary => Self::Alternate,
+            Self::Alternate => Self::Primary,
+        }
+    }
+
+    fn directory(self, input: &Path) -> PathBuf {
+        match self {
+            Self::Primary => input.to_path_buf(),
+            Self::Alternate => input.join("alternate"),
+        }
+    }
+}
+
+enum LoadPhase {
+    Requested,
+    Opening(i64),
+    AwaitingFrame(i64),
+    Ready(i64),
+}
+
+struct Load {
+    source: Source,
+    generation: u64,
+    started: Instant,
+    phase: LoadPhase,
+}
+
+impl Load {
+    fn new(source: Source, generation: u64) -> Self {
+        Self {
+            source,
+            generation,
+            started: Instant::now(),
+            phase: LoadPhase::Requested,
+        }
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self.phase, LoadPhase::Ready(_))
+    }
+
+    fn open(&self, mpv: &Mpv, input: &Path, publish: &PublishState) -> Result<(), String> {
+        let directory = self.source.directory(input);
+        let video = directory.join("video.mp4");
+        let audio = directory.join("audio.m4a");
+        let video = video.to_str().ok_or("Invalid video path")?;
+        let audio = audio.to_str().ok_or("Invalid audio path")?;
+        // loadfile restores these per-file options on unload. Fixed-length
+        // quoting preserves commas, spaces, and Unicode in the filename.
+        let options = format!("pause=yes,audio-files-append=%{}%{audio}", audio.len());
+        eprintln!(
+            "fixture-source-loading generation={} source={}",
+            self.generation,
+            self.source.name()
+        );
+        publish(self.snapshot(false, 0.0, 0.0, "正在打开本地双轨样片…"));
+        mpv.command(
+            self.generation,
+            &["loadfile", video, "replace", "-1", &options],
+        )
+    }
+
+    fn check_tracks(&self, mpv: &Mpv, input: &Path) -> Result<(), String> {
+        let directory = self.source.directory(input);
+        let matches = |property, name| {
+            mpv.string(property)
+                .is_some_and(|path| Path::new(&path) == directory.join(name))
+        };
+        if !matches(c"path", "video.mp4")
+            || !matches(c"current-tracks/audio/external-filename", "audio.m4a")
+        {
+            return Err(
+                "The selected video and external audio do not match the requested fixture".into(),
+            );
+        }
+        eprintln!("fixture-external-audio-added");
+        Ok(())
+    }
+
+    fn snapshot(&self, playing: bool, duration: f64, position: f64, message: &str) -> Value {
+        json!({
+            "generation": self.generation,
+            "source": self.source.name(),
+            "ready": self.ready(),
+            "playing": playing,
+            "durationMs": duration * 1000.0,
+            "positionMs": position * 1000.0,
+            "message": message,
+        })
+    }
+}
+
 fn playback(
     device: ID3D11Device,
     swap: IDXGISwapChain1,
     input: &Path,
+    has_alternate: bool,
     commands: Receiver<Command>,
     publish: &PublishState,
+    load: &mut Load,
 ) -> Result<(), String> {
     let dll = std::env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name("libmpv-2.dll");
-    let video = input.join("video.mp4");
-    let audio = input.join("audio.m4a");
-    let video = video.to_str().ok_or("Invalid video path")?;
-    let audio = audio.to_str().ok_or("Invalid audio path")?;
+    let input = std::path::absolute(input).map_err(|error| error.to_string())?;
     let wakeup = Box::new(Wakeup {
         thread: thread::current(),
         frame: AtomicBool::new(false),
@@ -304,53 +461,94 @@ fn playback(
         Some(wake_frame),
         ptr::from_ref(wakeup.as_ref()).cast_mut().cast(),
     );
-    mpv.command(1, &["loadfile", video, "replace"])?;
-    let mut first_frame = false;
-    let mut audio_ready = false;
+    eprintln!("fixture-player-created");
+    load.open(&mpv, &input, publish)?;
+    let mut controls = Controls {
+        pending_reply: true,
+        ..Controls::default()
+    };
     let mut playing = false;
     let mut next_progress = Instant::now();
     loop {
         while let Ok(command) = commands.try_recv() {
-            match command {
-                Command::Stop => return Ok(()),
-                Command::Toggle => {
-                    if first_frame && audio_ready {
-                        playing = !playing;
-                        let pause = if playing { "no" } else { "yes" };
-                        mpv.command(3, &["set", "pause", pause])?;
-                        eprintln!("fixture-playing={playing}");
-                    }
+            let Command::Control { generation, action } = command else {
+                return Ok(());
+            };
+            if generation == load.generation && load.ready() {
+                if matches!(action, Action::SwitchSource) && !has_alternate {
+                    continue;
                 }
-                Command::Seek(position) => {
+                controls.queue(action);
+            }
+        }
+        if let Some(action) = controls.take() {
+            // mpv can reorder overlapping async requests. Wait for each
+            // command reply before admitting another one to the same client.
+            let generation = load.generation;
+            controls.pending_reply = true;
+            match action {
+                Action::Toggle => {
+                    playing = !playing;
+                    let pause = if playing { "no" } else { "yes" };
+                    mpv.command(generation, &["set", "pause", pause])?;
+                    eprintln!("fixture-playing={playing}");
+                }
+                Action::Seek(position) => {
                     let start = mpv.number(c"time-pos");
                     let end = position.clamp(0.0, mpv.number(c"duration").max(0.0));
-                    mpv.command(4, &["seek", &end.to_string(), "absolute+exact"])?;
+                    mpv.command(generation, &["seek", &end.to_string(), "absolute+exact"])?;
                     eprintln!("fixture-seek from={} to={}", start * 1000.0, end * 1000.0);
+                }
+                Action::SwitchSource => {
+                    *load = Load::new(load.source.other(), generation + 1);
+                    playing = false;
+                    load.open(&mpv, &input, publish)?;
                 }
             }
             next_progress = Instant::now();
         }
         while let Some(event) = mpv.event() {
-            let (id, error, userdata) = (event.id, event.error, event.userdata);
-            match id {
-                EVENT_FILE_LOADED => mpv.command(AUDIO_ADD, &["audio-add", audio, "select"])?,
-                EVENT_COMMAND_REPLY => {
-                    mpv.check(error, "mpv command")?;
-                    if userdata == AUDIO_ADD {
-                        audio_ready = true;
-                        eprintln!("fixture-external-audio-added");
-                        next_progress = Instant::now();
+            match event.id {
+                EVENT_START_FILE if matches!(load.phase, LoadPhase::Requested) => {
+                    if let Some(entry) = event.entry_id {
+                        load.phase = LoadPhase::Opening(entry);
                     }
                 }
-                EVENT_PLAYBACK_RESTART => {
+                EVENT_FILE_LOADED => {
+                    if let LoadPhase::Opening(entry) = load.phase {
+                        load.check_tracks(&mpv, &input)?;
+                        load.phase = LoadPhase::AwaitingFrame(entry);
+                    }
+                }
+                EVENT_COMMAND_REPLY if event.userdata == load.generation => {
+                    mpv.check(event.error, "mpv command")?;
+                    controls.pending_reply = false;
+                }
+                EVENT_PLAYBACK_RESTART
+                    if !matches!(load.phase, LoadPhase::Requested | LoadPhase::Opening(_)) =>
+                {
                     eprintln!("fixture-position-ms={}", mpv.number(c"time-pos") * 1000.0);
                     next_progress = Instant::now();
                 }
-                EVENT_END_FILE => mpv.check(error, "mpv end-file")?,
+                EVENT_END_FILE => {
+                    let entry = match load.phase {
+                        LoadPhase::Opening(entry)
+                        | LoadPhase::AwaitingFrame(entry)
+                        | LoadPhase::Ready(entry) => Some(entry),
+                        LoadPhase::Requested => None,
+                    };
+                    if entry.is_some() && entry == event.entry_id {
+                        mpv.check(event.error, "mpv end-file")?;
+                    }
+                }
                 _ => {}
             }
         }
         if wakeup.frame.swap(false, Ordering::AcqRel) && mpv.frame_pending() {
+            let first = match load.phase {
+                LoadPhase::AwaitingFrame(entry) if mpv.next_frame_is_new()? => Some(entry),
+                _ => None,
+            };
             // SAFETY: this worker is the sole renderer and presenter; the
             // compositor retains only the swap chain, not the queried buffer.
             unsafe {
@@ -362,40 +560,70 @@ fn playback(
                     .ok()
                     .map_err(|error| error.to_string())?;
             }
-            if !first_frame {
-                first_frame = true;
-                eprintln!("fixture-first-frame paused={}", !playing);
+            if let Some(entry) = first {
+                let paused = mpv.string(c"pause").as_deref() == Some("yes");
+                if !paused {
+                    return Err("The requested fixture did not open paused".into());
+                }
+                load.phase = LoadPhase::Ready(entry);
+                eprintln!("fixture-first-frame paused={paused}");
                 let decoder = mpv.string(c"hwdec-current").unwrap_or_default();
                 eprintln!("fixture-video-decoder={decoder}");
+                let position = mpv.number(c"time-pos") * 1000.0;
+                eprintln!(
+                    "fixture-source-ready generation={} source={} paused={paused} positionMs={position:.0} elapsedMs={}",
+                    load.generation,
+                    load.source.name(),
+                    load.started.elapsed().as_millis(),
+                );
                 next_progress = Instant::now();
             }
         }
-        if Instant::now() >= next_progress {
-            let ready = first_frame && audio_ready;
-            publish(state(
+        if load.ready() && Instant::now() >= next_progress {
+            publish(load.snapshot(
                 playing,
-                if ready { mpv.number(c"duration") } else { 0.0 },
+                mpv.number(c"duration"),
                 mpv.number(c"time-pos"),
-                if ready {
-                    "双轨样片已出画"
-                } else {
-                    "正在打开本地双轨样片…"
-                },
+                "双轨样片已出画",
             ));
             next_progress = Instant::now() + PROGRESS_INTERVAL;
+        }
+        if !controls.pending_reply && controls.queued.is_some() {
+            continue;
         }
         // Timeout only refreshes the scrubber while playing. Native callbacks
         // wake rendering immediately and the paused worker sleeps indefinitely.
         if playing {
             thread::park_timeout(next_progress.saturating_duration_since(Instant::now()));
-        } else if !first_frame || !audio_ready {
-            thread::park_timeout(PROGRESS_INTERVAL);
+        } else if !load.ready() {
+            let remaining = LOAD_TIMEOUT.saturating_sub(load.started.elapsed());
+            if remaining.is_zero() {
+                return Err("Timed out waiting for the requested fixture's first frame".into());
+            }
+            thread::park_timeout(remaining);
         } else {
             thread::park();
         }
     }
 }
 
-fn state(playing: bool, duration: f64, position: f64, message: &str) -> Value {
-    json!({ "playing": playing, "durationMs": duration * 1000.0, "positionMs": position * 1000.0, "message": message })
+#[cfg(test)]
+mod tests {
+    use super::{Action, Controls};
+
+    #[test]
+    fn queued_switch_discards_old_source_controls_and_waits_for_the_reply() {
+        let mut controls = Controls {
+            pending_reply: true,
+            ..Controls::default()
+        };
+        controls.queue(Action::Seek(4.5));
+        controls.queue(Action::SwitchSource);
+        controls.queue(Action::Toggle);
+        assert!(controls.take().is_none());
+
+        controls.pending_reply = false;
+        assert!(matches!(controls.take(), Some(Action::SwitchSource)));
+        assert!(controls.take().is_none());
+    }
 }

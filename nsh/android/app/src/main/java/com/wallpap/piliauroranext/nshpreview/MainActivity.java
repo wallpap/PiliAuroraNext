@@ -9,13 +9,13 @@ import androidx.media3.common.util.UnstableApi;
 import com.longbridge.nsh.NshComponent;
 import com.longbridge.nsh.NshComponentContext;
 import com.longbridge.nsh.NshView;
-import java.io.IOException;
 import java.util.Map;
 
 @UnstableApi
 public final class MainActivity extends Activity {
     private static final String TAG = "PiliAuroraNsh";
     private static final String PLAYBACK_POSITION = "preview.playbackPositionMs";
+    private static final String ALTERNATE_SOURCE = "preview.alternateSource";
 
     static {
         System.loadLibrary("preview_android");
@@ -23,16 +23,19 @@ public final class MainActivity extends Activity {
 
     private NshView nsh;
     private FixturePlayer fixturePlayer;
-    private long lastPositionMs;
+    private FixturePlayer.Bookmark bookmark;
 
     private static native int negotiateVersion(int requested);
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state != null) {
-            lastPositionMs = state.getLong(PLAYBACK_POSITION);
-        }
+        boolean hasFixture = FixturePlayer.Source.PRIMARY.available(getAssets());
+        boolean hasAlternate = hasFixture && FixturePlayer.Source.ALTERNATE.available(getAssets());
+        boolean restoreAlternate = hasAlternate && state != null && state.getBoolean(ALTERNATE_SOURCE);
+        bookmark = new FixturePlayer.Bookmark(
+                restoreAlternate ? FixturePlayer.Source.ALTERNATE : FixturePlayer.Source.PRIMARY,
+                state == null ? 0 : state.getLong(PLAYBACK_POSITION));
         nsh = new NshView(this);
         nsh.setStorageDirectory(getFilesDir());
         nsh.setErrorListener(error -> Log.e(TAG, error));
@@ -40,12 +43,13 @@ public final class MainActivity extends Activity {
         nsh.registerComponent("piliaurora.fixture-player", context -> {
             fixturePlayer = new FixturePlayer(
                     context.getContext(),
-                    lastPositionMs,
+                    bookmark,
+                    hasAlternate,
                     snapshot -> nsh.send("preview.player-state", snapshot),
                     () -> fixturePlayer = null);
             return fixturePlayer;
         });
-        nsh.setParams(Map.of("fixturePlayer", hasFixture()));
+        nsh.setParams(Map.of("fixturePlayer", hasFixture, "fixtureAlternate", hasAlternate));
         nsh.handle("preview.contract", (data, reply) -> {
             if (!(data instanceof Number number)
                     || number.doubleValue() != number.intValue()) {
@@ -64,15 +68,6 @@ public final class MainActivity extends Activity {
         nsh.loadAssetBundle("nsh");
     }
 
-    private boolean hasFixture() {
-        try (var video = getAssets().open("video.mp4");
-                var audio = getAssets().open("audio.m4a")) {
-            return true;
-        } catch (IOException missingFixture) {
-            return false;
-        }
-    }
-
     @Override
     protected void onStop() {
         if (fixturePlayer != null) {
@@ -84,8 +79,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        long position = fixturePlayer == null ? lastPositionMs : fixturePlayer.positionMs();
-        state.putLong(PLAYBACK_POSITION, position);
+        FixturePlayer.Bookmark saved = fixturePlayer == null ? bookmark : fixturePlayer.bookmark();
+        state.putLong(PLAYBACK_POSITION, saved.positionMs());
+        state.putBoolean(ALTERNATE_SOURCE, saved.source() == FixturePlayer.Source.ALTERNATE);
     }
 
     @Override

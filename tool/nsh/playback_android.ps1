@@ -8,15 +8,19 @@ param(
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [ValidateSet('1080p30', '4k60')]
     [string]$Profile = '1080p30',
-    [switch]$ExerciseRotation
+    [switch]$ExerciseRotation,
+    [ValidateRange(0, 100)]
+    [int]$SourceSwitches = 0
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$AndroidSdk) { throw 'Set ANDROID_HOME or specify -AndroidSdk.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$out = Join-Path $repo "build/nsh/preview/android-playback/$Profile"
+$fixtureName = if ($SourceSwitches) { "$Profile-source-switch" } else { $Profile }
+$out = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
 $artifact = (Resolve-Path (Join-Path $out 'piliaurora-nsh-preview.apk')).Path
+$reportName = if ($SourceSwitches) { 'playback-source-switch.json' } else { 'playback.json' }
 $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
 $target = @('-s', $Serial)
 $app = 'com.wallpap.piliauroranext.nshpreview'
@@ -91,13 +95,16 @@ try {
         & $adb @target shell am start -S -W -n "$app/.MainActivity" | Out-Null
         $previewPid = (& $adb @target shell pidof -s $app).Trim()
         if ($previewPid -notmatch '^\d+$') { throw 'Preview process did not start.' }
-        $log = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true')
+        $log = @(Wait-LogMarker $previewPid $since 'fixture-source-ready generation=1 source=primary paused=true')
         if (!($log -match 'fixture-tracks video=true audio=true') -or !($log -match 'fixture-video-decoder=.+')) {
             throw 'The paused first frame requires both selected tracks and an identified video decoder.'
         }
 
         $backwardSeek = $null
         $rotation = $null
+        $switches = @()
+        $rotationPosition = $null
+        $rotationSource = 'primary'
         $releaseCount = 1
         if ($round -eq 1) {
             $layout = Get-Layout
@@ -106,11 +113,13 @@ try {
             $layout.Save((Join-Path $out 'layout.xml'))
             & $adb @target shell screencap -p $remoteScreenshot
             & $adb @target pull $remoteScreenshot (Join-Path $out 'screen.png') | Out-Null
+            $playingCount = @($log -match 'fixture-playing=true$').Count
             Tap-Center $play
-            $null = Wait-LogMarker $previewPid $since 'fixture-playing=true'
+            $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1))
             Start-Sleep -Milliseconds 1200
+            $pausedCount = @($log -match 'fixture-playing=false$').Count
             Tap-Center $play
-            $null = Wait-LogMarker $previewPid $since 'fixture-playing=false'
+            $null = Wait-LogMarker $previewPid $since 'fixture-playing=false$' ($pausedCount + 1)
 
             # The track fills the padded root. The accessibility thumb reports
             # the track's vertical center even while it is at the left edge.
@@ -140,6 +149,50 @@ try {
             if (!$backwardSeek -or ($log -match 'fixture-first-frame paused=true').Count -lt 3) {
                 throw 'The forward/backward seek did not produce both paused frames.'
             }
+            $rotationPosition = $backwardSeek.toMs
+            if ($SourceSwitches) {
+                $switch = Get-NodeBounds $layout '切换样片'
+                $playingCount = @($log -match 'fixture-playing=true$').Count
+                Tap-Center $play
+                $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1))
+                $switches = @(for ($index = 1; $index -le $SourceSwitches; $index++) {
+                    $generation = $index + 1
+                    $source = if ($index % 2) { 'alternate' } else { 'primary' }
+                    $marker = "fixture-source-ready generation=$generation source=$source paused=true positionMs=(\d+) elapsedMs=(\d+)$"
+                    Tap-Center $switch
+                    $log = @(Wait-LogMarker $previewPid $since $marker)
+                    if (@($log -match $marker).Count -ne 1 -or
+                        !($log -match "fixture-tracks video=true audio=true generation=$generation source=$source$")) {
+                        throw "Both tracks and exactly one paused frame are required for $source generation $generation."
+                    }
+                    $frame = [regex]::Match(($log -match $marker | Select-Object -Last 1), $marker)
+                    $position = [int]$frame.Groups[1].Value
+                    if ($position -gt 100) { throw "The new source opened at $position ms." }
+                    [ordered]@{
+                        generation = $generation
+                        source = $source
+                        positionMs = $position
+                        elapsedMs = [int]$frame.Groups[2].Value
+                    }
+                })
+                if (@($log -match 'fixture-player-created$').Count -ne 1 -or
+                    @($log -match 'fixture-player-released$').Count -ne 0) {
+                    throw 'Switching must keep one player in the active Activity.'
+                }
+                $rotationSource = $switches[-1].source
+                $rotationPosition = $switches[-1].positionMs
+                if ($ExerciseRotation) {
+                    $frameCount = @($log -match 'fixture-first-frame paused=true').Count
+                    & $adb @target shell input tap ([int]($width * 0.24)) $y
+                    $log = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true' ($frameCount + 1))
+                    $lastFrame = $log -match 'fixture-first-frame paused=true' | Select-Object -Last 1
+                    if ($lastFrame -notmatch "positionMs=(\d+) generation=$($SourceSwitches + 1) source=$rotationSource$" -or
+                        [int]$Matches[1] -lt 1000) {
+                        throw 'The selected source did not confirm a nonzero position before rotation.'
+                    }
+                    $rotationPosition = [int]$Matches[1]
+                }
+            }
             if ($ExerciseRotation) {
                 $previousRotation = (& $adb @target shell wm user-rotation).Trim() -split '\s+'
                 if ($previousRotation[0] -ne 'lock' -or $previousRotation.Count -ne 2) {
@@ -152,24 +205,27 @@ try {
                 try {
                     & $adb @target shell wm user-rotation lock $to
                     $rotated = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true' ($frameCount + 1))
-                    if (($rotated -match 'fixture-first-frame paused=true' | Select-Object -Last 1) -match 'positionMs=(\d+)') {
+                    if (($rotated -match 'fixture-first-frame paused=true' | Select-Object -Last 1) -match
+                        "positionMs=(\d+) generation=1 source=$rotationSource$") {
                         $positions.Add([int]$Matches[1])
                     }
                 } finally {
                     & $adb @target shell wm user-rotation @previousRotation
                 }
                 $restored = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true' ($frameCount + 2))
-                if (($restored -match 'fixture-first-frame paused=true' | Select-Object -Last 1) -match 'positionMs=(\d+)') {
+                if (($restored -match 'fixture-first-frame paused=true' | Select-Object -Last 1) -match
+                    "positionMs=(\d+) generation=1 source=$rotationSource$") {
                     $positions.Add([int]$Matches[1])
                 }
-                $stalePositions = @($positions | Where-Object { [Math]::Abs($_ - $backwardSeek.toMs) -gt 150 })
+                $stalePositions = @($positions | Where-Object { [Math]::Abs($_ - $rotationPosition) -gt 150 })
                 if ($positions.Count -ne 2 -or $stalePositions.Count -ne 0) {
                     throw 'Playback did not return to the paused position after rotation.'
                 }
                 $rotation = @{
                     from = $from
                     to = $to
-                    requestedPositionMs = $backwardSeek.toMs
+                    source = $rotationSource
+                    requestedPositionMs = $rotationPosition
                     restoredPositionsMs = $positions.ToArray()
                 }
                 $releaseCount = 3
@@ -178,6 +234,10 @@ try {
 
         & $adb @target shell input keyevent KEYCODE_BACK
         $log = @(Wait-LogMarker $previewPid $since 'fixture-player-released' $releaseCount)
+        if (@($log -match 'fixture-player-created$').Count -ne $releaseCount -or
+            @($log -match 'fixture-player-released$').Count -ne $releaseCount) {
+            throw "Expected $releaseCount matching player lifetimes in round $round."
+        }
         $log | Set-Content -LiteralPath (Join-Path $out "round-$round.log") -Encoding utf8
         $decoderLine = $log | Where-Object { $_ -match 'fixture-video-decoder=' } | Select-Object -First 1
         $records.Add([ordered]@{
@@ -189,11 +249,12 @@ try {
             bothTracksSelected = $true
             decoder = ($decoderLine -replace '^.*fixture-video-decoder=', '')
             backwardSeek = $backwardSeek
+            switches = $switches
             rotation = $rotation
             playerReleased = $true
         })
-        ConvertTo-Json -InputObject $records -Depth 4 |
-            Set-Content -LiteralPath (Join-Path $out 'playback.json') -Encoding utf8
+        ConvertTo-Json -InputObject $records -Depth 6 |
+            Set-Content -LiteralPath (Join-Path $out $reportName) -Encoding utf8
         if ($round -eq 1 -or $round % 5 -eq 0 -or $round -eq $Rounds) {
             "Android playback rounds passed $round/$Rounds"
         }

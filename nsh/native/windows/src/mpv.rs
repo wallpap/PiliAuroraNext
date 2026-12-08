@@ -10,13 +10,15 @@ use libloading::Library;
 const FORMAT_STRING: i32 = 1;
 const FORMAT_DOUBLE: i32 = 5;
 const PARAM_API_TYPE: i32 = 1;
+const PARAM_NEXT_FRAME_INFO: i32 = 11;
 const PARAM_BLOCK_FOR_TARGET_TIME: i32 = 12;
 const PARAM_D3D11_INIT: i32 = 21;
 const PARAM_D3D11_FBO: i32 = 22;
+pub(crate) const EVENT_COMMAND_REPLY: i32 = 5;
+pub(crate) const EVENT_START_FILE: i32 = 6;
 pub(crate) const EVENT_END_FILE: i32 = 7;
 pub(crate) const EVENT_FILE_LOADED: i32 = 8;
 pub(crate) const EVENT_PLAYBACK_RESTART: i32 = 21;
-pub(crate) const EVENT_COMMAND_REPLY: i32 = 5;
 
 #[repr(C)]
 struct RenderParam {
@@ -39,11 +41,32 @@ impl RenderParam {
 }
 
 #[repr(C)]
+struct RawEvent {
+    id: i32,
+    error: i32,
+    userdata: u64,
+    data: *const c_void,
+}
+
+#[repr(C)]
+struct EndFile {
+    reason: i32,
+    error: i32,
+    entry_id: i64,
+}
+
 pub(crate) struct Event {
     pub id: i32,
     pub error: i32,
     pub userdata: u64,
-    data: *const c_void,
+    pub entry_id: Option<i64>,
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct RenderFrameInfo {
+    flags: u64,
+    target_time: i64,
 }
 
 type Handle = *mut c_void;
@@ -80,11 +103,12 @@ api! {
     set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> i32,
     command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> i32,
     get_property: unsafe extern "C" fn(Handle, *const c_char, i32, Handle) -> i32,
-    wait_event: unsafe extern "C" fn(Handle, f64) -> *const Event,
+    wait_event: unsafe extern "C" fn(Handle, f64) -> *const RawEvent,
     set_wakeup_callback: unsafe extern "C" fn(Handle, Callback, Handle),
     render_context_create: unsafe extern "C" fn(*mut Handle, Handle, *mut RenderParam) -> i32,
     render_context_set_update_callback: unsafe extern "C" fn(Handle, Callback, Handle),
     render_context_update: unsafe extern "C" fn(Handle) -> u64,
+    render_context_get_info: unsafe extern "C" fn(Handle, RenderParam) -> i32,
     render_context_render: unsafe extern "C" fn(Handle, *mut RenderParam) -> i32,
     render_context_free: unsafe extern "C" fn(Handle),
     error_string: unsafe extern "C" fn(i32) -> *const c_char,
@@ -169,11 +193,32 @@ impl Mpv {
         )
     }
 
-    pub fn event(&mut self) -> Option<&Event> {
-        // SAFETY: libmpv keeps the event alive until the next wait on this
-        // client; borrowing mutably prevents a second wait while it is used.
+    pub fn event(&mut self) -> Option<Event> {
+        // SAFETY: libmpv retains each event and its payload until the next wait.
         let event = unsafe { &*(self.api.wait_event)(self.client.as_ptr(), 0.0) };
-        (event.id != 0).then_some(event)
+        if event.id == 0 {
+            return None;
+        }
+        let (entry_id, error) = if event.data.is_null() {
+            (None, event.error)
+        } else {
+            match event.id {
+                // SAFETY: mpv_event_start_file contains one int64_t.
+                EVENT_START_FILE => (Some(unsafe { *event.data.cast::<i64>() }), event.error),
+                EVENT_END_FILE => {
+                    // SAFETY: EndFile matches the prefix of mpv_event_end_file.
+                    let end = unsafe { &*event.data.cast::<EndFile>() };
+                    (Some(end.entry_id), end.error)
+                }
+                _ => (None, event.error),
+            }
+        };
+        Some(Event {
+            id: event.id,
+            error,
+            userdata: event.userdata,
+            entry_id,
+        })
     }
 
     pub fn number(&self, property: &CStr) -> f64 {
@@ -212,6 +257,21 @@ impl Mpv {
     pub fn frame_pending(&self) -> bool {
         // SAFETY: the worker owns all render calls.
         unsafe { (self.api.render_context_update)(self.render_ptr()) & 1 != 0 }
+    }
+
+    pub fn next_frame_is_new(&self) -> Result<bool, String> {
+        const PRESENT: u64 = 1;
+        const REDRAW_OR_REPEAT: u64 = (1 << 1) | (1 << 2);
+        let mut info = RenderFrameInfo::default();
+        // SAFETY: the frame info output lives for the duration of the call.
+        let result = unsafe {
+            (self.api.render_context_get_info)(
+                self.render_ptr(),
+                RenderParam::argument(PARAM_NEXT_FRAME_INFO, &mut info),
+            )
+        };
+        self.check(result, "mpv_render_context_get_info")?;
+        Ok(info.flags & (PRESENT | REDRAW_OR_REPEAT) == PRESENT)
     }
 
     pub fn render(&self, texture: Handle) -> Result<(), String> {

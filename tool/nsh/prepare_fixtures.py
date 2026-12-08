@@ -47,7 +47,9 @@ def describe(path: Path, track_type: str, codec: str) -> dict:
     }
 
 
-def generate(destination: Path, resolution: str, fps: str, font: Path | None) -> None:
+def generate(
+    destination: Path, resolution: str, fps: str, font: Path | None, *, alternate: bool
+) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     ffmpeg = (
         "ffmpeg",
@@ -65,23 +67,23 @@ def generate(destination: Path, resolution: str, fps: str, font: Path | None) ->
         video = staging / "video.mp4"
         audio = staging / "audio.m4a"
         video_filters = []
+        if alternate:
+            video_filters.append("hue=h=120")
         if font is not None:
             staged_font = staging / "timestamp.ttf"
             shutil.copyfile(font, staged_font)
-            video_filters = [
-                "-vf",
-                (
-                    r"drawtext=fontfile=timestamp.ttf:text='%{pts\:hms}':"
-                    "x=12:y=12:fontsize=24:fontcolor=white:box=1:boxcolor=black"
-                ),
-            ]
+            video_filters.append(
+                r"drawtext=fontfile=timestamp.ttf:text='%{pts\:hms}':"
+                "x=12:y=12:fontsize=24:fontcolor=white:box=1:boxcolor=black"
+            )
+        filter_arguments = ("-vf", ",".join(video_filters)) if video_filters else ()
         run(
             *ffmpeg,
             "-f",
             "lavfi",
             "-i",
             f"testsrc2=size={resolution}:rate={fps}:duration={DURATION}",
-            *video_filters,
+            *filter_arguments,
             "-an",
             "-c:v",
             "libx264",
@@ -104,12 +106,13 @@ def generate(destination: Path, resolution: str, fps: str, font: Path | None) ->
             str(video),
             cwd=staging,
         )
+        frequency = 659 if alternate else 440
         run(
             *ffmpeg,
             "-f",
             "lavfi",
             "-i",
-            f"sine=frequency=440:sample_rate=48000:beep_factor=2:duration={DURATION}",
+            f"sine=frequency={frequency}:sample_rate=48000:beep_factor=2:duration={DURATION}",
             "-vn",
             "-c:a",
             "aac",
@@ -149,6 +152,11 @@ def main() -> None:
     parser.add_argument("--profile", choices=("1080p30", "4k60"), default="1080p30")
     parser.add_argument("--out", type=Path, default=REPO / "build/nsh/fixtures")
     parser.add_argument(
+        "--with-alternate",
+        action="store_true",
+        help="Generate a second 1080p30 pair with different colors and audio frequency.",
+    )
+    parser.add_argument(
         "--timestamp-font",
         type=Path,
         help="Burn a timecode with a local TTF font. FFmpeg must include drawtext.",
@@ -159,8 +167,14 @@ def main() -> None:
         "4k60": ("3840x2160", "60"),
     }[args.profile]
     output = args.out / args.profile
-    generate(output.resolve(), resolution, fps, args.timestamp_font)
+    if not args.with_alternate and (output / "alternate").is_dir():
+        parser.error("This output already contains an alternate. Use --with-alternate or a new --out.")
+    generate(output.resolve(), resolution, fps, args.timestamp_font, alternate=False)
     print(output / "fixture.json")
+    if args.with_alternate:
+        alternate = output / "alternate"
+        generate(alternate.resolve(), "1920x1080", "30", args.timestamp_font, alternate=True)
+        print(alternate / "fixture.json")
 
 
 if __name__ == "__main__":

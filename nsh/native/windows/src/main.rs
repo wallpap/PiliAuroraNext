@@ -61,10 +61,13 @@ fn main() -> std::process::ExitCode {
         Rc::new(|_| Box::<PreviewSurface>::default()),
     );
     if let Some(input) = fixture {
-        options.host.set_params(serde_json::Map::from_iter([(
-            "fixturePlayer".to_owned(),
-            Value::Bool(true),
-        )]));
+        let alternate = input.join("alternate");
+        let has_alternate =
+            alternate.join("video.mp4").is_file() && alternate.join("audio.m4a").is_file();
+        options.host.set_params(serde_json::Map::from_iter([
+            ("fixturePlayer".to_owned(), Value::Bool(true)),
+            ("fixtureAlternate".to_owned(), Value::Bool(has_alternate)),
+        ]));
         let host = options.host.clone();
         let publish: fixture_player::PublishState = Arc::new(move |state| {
             let _ = host.send("preview.player-state", state);
@@ -74,6 +77,7 @@ fn main() -> std::process::ExitCode {
             Rc::new(move |_| {
                 Box::new(fixture_player::FixtureSurface::new(
                     input.clone(),
+                    has_alternate,
                     publish.clone(),
                 ))
             }),

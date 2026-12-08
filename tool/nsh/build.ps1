@@ -33,12 +33,20 @@ if ($LibmpvDirectory) {
 }
 if ($PlaybackFixture) {
     $PlaybackFixture = (Resolve-Path -LiteralPath $PlaybackFixture).Path
-    foreach ($name in @('video.mp4', 'audio.m4a', 'fixture.json')) {
-        if (!(Test-Path -LiteralPath (Join-Path $PlaybackFixture $name) -PathType Leaf)) {
-            throw "Missing $name under $PlaybackFixture."
+    $alternate = Join-Path $PlaybackFixture 'alternate'
+    $fixtureDirectories = @($PlaybackFixture)
+    $fixtureName = Split-Path $PlaybackFixture -Leaf
+    if (Test-Path -LiteralPath $alternate -PathType Container) {
+        $fixtureDirectories += $alternate
+        $fixtureName += '-source-switch'
+    }
+    foreach ($directory in $fixtureDirectories) {
+        foreach ($name in @('video.mp4', 'audio.m4a', 'fixture.json')) {
+            if (!(Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf)) {
+                throw "Missing $name under $directory."
+            }
         }
     }
-    $fixtureName = Split-Path $PlaybackFixture -Leaf
     $output = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
 }
 
