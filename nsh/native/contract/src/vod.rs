@@ -1,6 +1,7 @@
 mod discovery;
 mod library;
 mod replies;
+mod social;
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -53,6 +54,22 @@ pub enum Query {
     },
     Related {
         bvid: String,
+    },
+    Following {
+        page: u32,
+    },
+    Creator {
+        mid: String,
+    },
+    CreatorVideos {
+        mid: String,
+        page: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetFollowing {
+        mid: String,
+        selected: bool,
+        role_revision: u32,
     },
     Comments {
         aid: String,
@@ -144,6 +161,7 @@ struct Part {
 #[serde(rename_all = "camelCase")]
 struct Detail {
     aid: Option<String>,
+    author_id: Option<String>,
     video: VideoCard,
     description: String,
     parts: Vec<Part>,
@@ -223,6 +241,7 @@ pub struct Catalog {
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
+    following_write: Mutex<()>,
     history_write: Mutex<()>,
 }
 
@@ -242,6 +261,7 @@ impl Default for Catalog {
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
+            following_write: Mutex::new(()),
             history_write: Mutex::new(()),
         }
     }
@@ -262,6 +282,18 @@ impl Catalog {
             Query::Popular { page } => serde_json::to_value(self.popular(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
+            Query::Following { page } => return self.following(page),
+            Query::Creator { mid } => return self.creator(&mid),
+            Query::CreatorVideos { mid, page } => {
+                serde_json::to_value(self.creator_videos(&mid, page)?)
+            }
+            Query::SetFollowing {
+                mid,
+                selected,
+                role_revision,
+            } => {
+                return self.set_following(&mid, selected, role_revision);
+            }
             Query::Comments {
                 aid,
                 page,
@@ -437,6 +469,7 @@ impl Catalog {
                 .as_u64()
                 .filter(|aid| *aid > 0)
                 .map(|aid| aid.to_string()),
+            author_id: library::number_string(&data["owner"]["mid"]),
             video,
             description: data["desc"].as_str().unwrap_or_default().to_owned(),
             parts,

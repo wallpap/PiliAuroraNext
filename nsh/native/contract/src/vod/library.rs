@@ -342,7 +342,7 @@ impl Catalog {
         self.get_data_for(path, parameters, Some(account))
     }
 
-    fn post_for(
+    pub(super) fn post_for(
         &self,
         path: &str,
         parameters: &[(&str, &str)],

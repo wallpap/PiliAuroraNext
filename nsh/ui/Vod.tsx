@@ -3,6 +3,7 @@ import { Button, Input } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
+import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { LegacyDownloads } from "./LegacyDownloads";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
@@ -11,9 +12,9 @@ import { RelatedVideos } from "./RelatedVideos";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later";
+type LibraryPage = LibraryMode | "downloads" | "later" | "following";
 const libraryTitles: Record<LibraryPage, string> = {
-  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看",
+  history: "观看历史", favorites: "收藏", downloads: "旧版下载", later: "稍后再看", following: "关注",
 };
 const feeds = [
   { id: "recommendations", label: "推荐" },
@@ -29,7 +30,10 @@ const categories = [
 ];
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string };
-type Detail = { aid: string | null; video: Video; description: string; parts: Part[]; selected: string; explicitPart: boolean };
+type Detail = {
+  aid: string | null; authorId: string | null; video: Video; description: string;
+  parts: Part[]; selected: string; explicitPart: boolean;
+};
 type Ticket = { ticket: number };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
@@ -67,11 +71,14 @@ export function Vod() {
   const fullScreen = signal(false);
   const profileOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
+  const creator = signal<string | null>(null);
+  const creatorOpen = signal(false);
   const favoriteOpen = signal(false);
   const relatedOpen = signal(false);
   const commentsOpen = signal(false);
   const commentsLoaded = signal(false);
   const accountStatus = signal<AccountStatus | null>(null);
+  const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   let initialPartIndex = 0;
   let nextPage = 1;
   let listRevision = 0;
@@ -203,7 +210,11 @@ export function Vod() {
     report();
     watched = undefined;
     profileOpen.set(false);
-    if (!keepLibrary) library.set(null);
+    if (!keepLibrary) {
+      library.set(null);
+      creator.set(null);
+    }
+    creatorOpen.set(false);
     favoriteOpen.set(false);
     relatedOpen.set(false);
     commentsOpen.set(false);
@@ -256,6 +267,10 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
+      if (creator()) {
+        creator.set(null);
+        return;
+      }
       library.set(null);
       host.post("vod.has-back", false);
       return;
@@ -323,6 +338,7 @@ export function Vod() {
     }
   });
   const openLibrary = (mode: LibraryPage) => {
+    creator.set(null);
     library.set(mode);
     host.post("vod.has-back", true);
   };
@@ -355,7 +371,7 @@ export function Vod() {
       }}>
         {(route() || profileOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
-          {profileOpen() ? "账号与备份" : route() ? "视频详情"
+          {profileOpen() ? "账号与备份" : route() ? "视频详情" : creator() ? "作者空间"
             : library() ? libraryTitles[library()!] : "PiliAurora"}
         </Text>
         {!route() && !profileOpen() && !library() && (
@@ -372,6 +388,11 @@ export function Vod() {
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
+        : !route() && library() === "following" ? creator() ? (
+          <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
+            <Creator mid={creator()!} revision={mainRevision()} open={openFromLibrary} />
+          </Scroll>
+        ) : <Following open={(mid) => creator.set(mid)} />
         : route() === null
         ? (
           <View style={{ flex: 1 }}>
@@ -397,6 +418,7 @@ export function Vod() {
                 <Action label="历史" run={() => openLibrary("history")} />}
               {accountStatus()?.roles[0] && <Action label="收藏" run={() => openLibrary("favorites")} />}
               {accountStatus()?.roles[0] && <Action label="稍后再看" run={() => openLibrary("later")} />}
+              {accountStatus()?.roles[0] && <Action label="关注" run={() => openLibrary("following")} />}
               <Action label="旧版下载" run={() => openLibrary("downloads")} />
             </View>
             <View style={{
@@ -472,7 +494,14 @@ export function Vod() {
             }} />}
             <View style={{ display: fullScreen() ? "none" : "flex", gap: 12 }}>
               <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
-              <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>
+              {detail()?.authorId ? (
+                <View style={{ alignItems: "flex-start", gap: 8 }}>
+                  <Action label={creatorOpen() ? "收起作者空间" : detail()!.video.author || "作者空间"}
+                    run={() => creatorOpen.set(!creatorOpen())} />
+                  {creatorOpen() && <Creator mid={detail()!.authorId!} revision={mainRevision()} open={openFromLibrary}
+                    currentVideo={detail()!.video.bvid} />}
+                </View>
+              ) : <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
               {detail()?.aid && accountStatus()?.roles[0] && (
                 <View style={{ gap: 8, alignItems: "flex-start" }}>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
@@ -523,8 +552,7 @@ export function Vod() {
                   }} />}
                 </View>
                 {commentsLoaded() && detail()?.aid && (
-                  <Comments aid={detail()!.aid!} visible={commentsOpen()}
-                    revision={accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined} />
+                  <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
                 )}
                 {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
               </View>
