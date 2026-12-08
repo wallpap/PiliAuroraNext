@@ -26,6 +26,7 @@ impl Catalog {
                 number: 1,
                 title: part,
                 episode_id: None,
+                episode_bvid: None,
             }],
             selected: entry.id,
             explicit_part: true,

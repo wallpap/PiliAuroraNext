@@ -102,14 +102,19 @@ impl Catalog {
                         let badge = episode["badge"].as_str().unwrap_or_default();
                         format!("{index} {name} {badge}").trim().to_owned()
                     });
-                Some((id, cid, title))
+                let bvid = episode["bvid"]
+                    .as_str()
+                    .filter(|id| valid_bvid(id))
+                    .map(str::to_owned);
+                Some((id, cid, title, bvid))
             })
             .enumerate()
-            .map(|(index, (id, cid, title))| Part {
+            .map(|(index, (id, cid, title, bvid))| Part {
                 cid,
                 number: index as u32 + 1,
                 title,
                 episode_id: Some(id),
+                episode_bvid: bvid,
             })
             .collect();
         let selected = parts

@@ -6,6 +6,7 @@ mod offline;
 mod pgc;
 mod replies;
 mod social;
+mod subtitles;
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -108,6 +109,14 @@ pub enum Query {
         cid: String,
         quality: Option<u64>,
     },
+    SubtitleTracks {
+        bvid: String,
+        cid: String,
+        episode: Option<String>,
+    },
+    SubtitleCues {
+        token: u32,
+    },
     LiveRooms {
         page: u32,
     },
@@ -187,6 +196,8 @@ struct Part {
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     episode_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode_bvid: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -305,6 +316,7 @@ pub struct Catalog {
     following_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     history_write: Mutex<()>,
+    subtitle_tracks: Mutex<VecDeque<subtitles::SubtitleSource>>,
 }
 
 impl Default for Catalog {
@@ -327,6 +339,7 @@ impl Default for Catalog {
             following_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
             history_write: Mutex::new(()),
+            subtitle_tracks: Mutex::new(VecDeque::new()),
         }
     }
 }
@@ -384,6 +397,10 @@ impl Catalog {
             Query::EpisodeMedia { id, cid, quality } => {
                 serde_json::to_value(self.episode_media(&id, cid, quality)?)
             }
+            Query::SubtitleTracks { bvid, cid, episode } => {
+                serde_json::to_value(self.subtitle_tracks(&bvid, &cid, episode.as_deref())?)
+            }
+            Query::SubtitleCues { token } => serde_json::to_value(self.subtitle_cues(token)?),
             Query::LiveRooms { page } => return self.live_rooms(page),
             Query::LiveMedia { room } => serde_json::to_value(self.live_media(&room)?),
             Query::LiveChat { room } => return self.live_chat(&room),
@@ -545,6 +562,7 @@ impl Catalog {
                     number,
                     title: value["part"].as_str().unwrap_or_default().to_owned(),
                     episode_id: None,
+                    episode_bvid: None,
                 })
             })
             .collect();

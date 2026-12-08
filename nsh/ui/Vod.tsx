@@ -12,6 +12,7 @@ import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { Seasons } from "./Seasons";
 import { Settings } from "./Settings";
+import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import { VideoRow, type Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
@@ -34,7 +35,7 @@ const categories = [
   { id: 1014, title: "时尚" }, { id: 1002, title: "娱乐" }, { id: 1001, title: "影视" },
 ];
 type Page = { items: Video[]; hasMore: boolean };
-type Part = { cid: string; number: number; title: string; episodeId?: string };
+type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
 const partKey = (part: Part) => part.episodeId ?? part.cid;
 const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number} ${part.title}`;
 type Detail = {
@@ -110,6 +111,16 @@ export function Vod() {
   let progressWrite = Promise.resolve();
   let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
     seconds: number; sent: number | null; sentAt: number } | undefined;
+
+  const subtitleTarget = (): SubtitleTarget | undefined => {
+    const video = detail();
+    if (!video || video.live || video.offline) return;
+    const part = video.parts.find((part) => partKey(part) === selectedPart());
+    const bvid = part?.episodeBvid ?? video.video.bvid;
+    if (part && bvid) return {
+      bvid, cid: part.cid, episode: part.episodeId, roleRevision: accountStatus()?.roleRevisions[3],
+    };
+  };
 
   const report = (finished = false) => {
     const last = watched;
@@ -551,6 +562,7 @@ export function Vod() {
               plan={plan()}
               live={!!detail()?.live}
               offline={!!detail()?.offline}
+              subtitles={subtitleTarget()}
               disabled={resolvingMedia()}
               speed={speed()}
               onSpeed={(rate) => speed.set(rate)}

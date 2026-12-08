@@ -2,6 +2,7 @@ import { cleanup, computed, host, nativeComponent, signal, Text, View, type Nati
 import { Slider } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Action, color } from "./Controls";
+import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
 
 export type LoadRequest = {
   ticket: number; positionMs: number; autoplay: boolean; speed: number;
@@ -53,11 +54,12 @@ export function Player(props: {
   speed?: number;
   onSpeed?: (speed: number) => void;
   onQuality?: (quality: number, state: PlayerState) => void;
+  subtitles?: SubtitleTarget;
   onState?: (state: PlayerState) => void;
 }) {
   const window = currentWindow();
   const danmaku = signal(false);
-  const panel = signal<"quality" | "speed" | "volume" | null>(null);
+  const panel = signal<"quality" | "speed" | "volume" | "subtitles" | null>(null);
   const volume = signal(100);
   let lastVolume = 100;
   const player = signal<PlayerState>({
@@ -73,6 +75,8 @@ export function Player(props: {
   const ready = computed(() => !props.disabled && player().ready &&
     (!props.live || !player().ended) &&
     (props.fixture || player().generation === props.plan?.ticket));
+  const subtitles = useSubtitles(() => props.subtitles);
+  const subtitle = () => ready() ? subtitles.textAt(player().positionMs) : "";
   const seekGeneration = computed(() => ready() ? player().generation : undefined);
   const seekGenerations = computed(() => {
     const generation = seekGeneration();
@@ -86,7 +90,7 @@ export function Player(props: {
   };
   const setDanmaku = (enabled: boolean) =>
     surface?.command("danmaku", { generation: player().generation, enabled });
-  const togglePanel = (next: "quality" | "speed" | "volume") =>
+  const togglePanel = (next: "quality" | "speed" | "volume" | "subtitles") =>
     panel.set(panel() === next ? null : next);
   const setVolume = (value: number) => {
     if (!ready()) return;
@@ -117,6 +121,13 @@ export function Player(props: {
           plan={props.plan}
           style={{ width: "100%", height: "100%" }}
         />
+        {subtitle() && (
+          <Text style={{
+            position: "absolute", bottom: 12, left: 12, right: 12,
+            alignSelf: "center", textAlign: "center", paddingHorizontal: 8,
+            color: "#ffffff", backgroundColor: "#b0000000", fontSize: 16, numberOfLines: 4,
+          }}>{subtitle()}</Text>
+        )}
         {props.fixture && (
           <>
             <Text style={{
@@ -198,6 +209,14 @@ export function Player(props: {
         {!props.fixture && !props.live &&
           <Action label={`${props.speed ?? 1}×`} accessibilityLabel="播放倍速"
             disabled={!ready()} run={() => togglePanel("speed")} />}
+        {props.subtitles &&
+          <Action label={subtitles.current()?.track ? "字幕已开" : "字幕"}
+            disabled={!ready()} run={() => {
+              togglePanel("subtitles");
+              if (panel() === "subtitles" && !subtitles.current()?.loaded && !subtitles.current()?.busy) {
+                void subtitles.load();
+              }
+            }} />}
         {!props.fixture &&
           <Action label={volume() === 0 ? "已静音" : "音量"} accessibilityLabel="播放音量"
             disabled={!ready()} run={() => togglePanel("volume")} />}
@@ -213,6 +232,8 @@ export function Player(props: {
           </Each>
         </View>
       )}
+      {panel() === "subtitles" && props.subtitles && ready() &&
+        <SubtitleMenu subtitles={subtitles} />}
       {panel() === "speed" && ready() && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>
