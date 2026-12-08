@@ -140,6 +140,8 @@ pub enum Query {
     },
     LiveMedia {
         room: String,
+        #[serde(default)]
+        line: usize,
     },
     LiveChat {
         room: String,
@@ -286,6 +288,8 @@ struct MediaTicket {
     quality: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     qualities: Vec<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
 }
 
 // Read-only projection of DmSegMobileReply and DanmakuElem in the existing
@@ -508,7 +512,7 @@ impl Catalog {
             }
             Query::SubtitleCues { token } => serde_json::to_value(self.subtitle_cues(token)?),
             Query::LiveRooms { page } => return self.live_rooms(page),
-            Query::LiveMedia { room } => serde_json::to_value(self.live_media(&room)?),
+            Query::LiveMedia { room, line } => serde_json::to_value(self.live_media(&room, line)?),
             Query::LiveChat { room } => return self.live_chat(&room),
             Query::OfflineIndex => return self.downloads.snapshot(),
             Query::OfflineMedia { id } => serde_json::to_value(self.offline_media(&id)?),
@@ -762,6 +766,7 @@ impl Catalog {
             ticket,
             quality: None,
             qualities: Vec::new(),
+            line: None,
         })
     }
 

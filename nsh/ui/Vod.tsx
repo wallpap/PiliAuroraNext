@@ -46,7 +46,7 @@ type Detail = {
   collection?: Collection;
   season?: { id: string; kind: number; lastEpisode: string | null; roleRevision: number | null };
 };
-type Ticket = { ticket: number; quality?: number; qualities?: number[] };
+type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "recommendations"; page: number }
@@ -56,7 +56,7 @@ type Query =
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
   | { action: "episodeResume"; id: string; cid: string }
-  | { action: "liveMedia"; room: string }
+  | { action: "liveMedia"; room: string; line: number }
   | { action: "offlineMedia"; id: string }
   | { action: "episodeMedia"; id: string; cid: string; quality?: number }
   | { action: "media"; bvid: string; cid: string; quality?: number };
@@ -111,6 +111,9 @@ export function Vod() {
   let attemptedPosition = 0;
   let attemptedAutoplay = true;
   let attemptedQuality: number | undefined;
+  let liveLine = 0;
+  let liveRecovery = 0;
+  let reconnect: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
   let progressWrite = Promise.resolve();
   let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
@@ -223,6 +226,7 @@ export function Vod() {
     autoplay = accountStatus()?.preferences.autoplay ?? true,
     quality?: number, changingQuality = false,
   ) => {
+    clearTimeout(reconnect);
     const part = video.parts.find((part) => partKey(part) === selected);
     if (!part) return;
     const { cid, episodeId } = part;
@@ -241,13 +245,14 @@ export function Vod() {
     playbackFailed.set(false);
     playbackStatus.set("正在获取播放地址…");
     try {
-      const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id }
+      const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id, line: liveLine }
         : video.offline ? { action: "offlineMedia", id: video.offline }
           : episodeId ? { action: "episodeMedia", id: episodeId, cid, quality }
             : { action: "media", bvid: video.video.bvid, cid, quality });
       if (revision !== playRevision) return;
       playbackStatus.set("正在缓冲…");
       attemptedQuality = result.quality;
+      liveLine = result.line ?? 0;
       const bvid = episodeId ? part.episodeBvid : video.video.bvid;
       if (!changingQuality && !video.live && !video.offline && bvid &&
           (!episodeId || video.season) && historyRevision !== undefined) {
@@ -273,7 +278,23 @@ export function Vod() {
     }
   };
 
+  const scheduleLiveRecovery = (video: Detail, state: PlayerState) => {
+    if (!video.live || !attemptedAutoplay || liveRecovery >= 1 || resolvingMedia()) return;
+    const owner = routeRevision;
+    const generation = state.generation;
+    ++liveRecovery;
+    playbackStatus.set("直播连接中断，正在尝试备用线路…");
+    reconnect = setTimeout(() => {
+      if (owner !== routeRevision || plan()?.ticket !== generation || !playbackFailed()) return;
+      ++liveLine;
+      void play(video, selectedPart(), 0, true);
+    }, 750);
+  };
+
   const open = async (address: string, restoredCid?: string, restoredPosition = 0, keepLibrary = false) => {
+    clearTimeout(reconnect);
+    liveRecovery = 0;
+    liveLine = 0;
     report();
     watched = undefined;
     profileOpen.set(false);
@@ -392,6 +413,7 @@ export function Vod() {
     chatOpen.set(false);
     ++routeRevision;
     ++playRevision;
+    clearTimeout(reconnect);
     plan.set(undefined);
     route.set(null);
     detail.set(null);
@@ -424,6 +446,7 @@ export function Vod() {
   };
   cleanup(() => {
     report();
+    clearTimeout(reconnect);
     alive = false;
     ++listRevision;
     ++routeRevision;
@@ -646,6 +669,7 @@ export function Vod() {
                   playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
                   playbackFailed.set(state.failed || streamEnded);
                 }
+                if (state.failed || streamEnded) scheduleLiveRecovery(current, state);
                 observeProgress(state);
                 if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
               }}
@@ -656,8 +680,10 @@ export function Vod() {
             {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
             {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={() => {
               const video = detail();
-              if (video) void play(video, selectedPart(), attemptedPosition, attemptedAutoplay,
-                attemptedQuality);
+              if (video) {
+                if (video.live) ++liveLine;
+                void play(video, selectedPart(), attemptedPosition, attemptedAutoplay, attemptedQuality);
+              }
             }} />}
             <View style={{ display: fullScreen() ? "none" : "flex", gap: 12 }}>
               <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>

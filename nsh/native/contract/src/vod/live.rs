@@ -93,7 +93,7 @@ impl Catalog {
         })
     }
 
-    pub(super) fn live_media(&self, id: &str) -> Result<MediaTicket> {
+    pub(super) fn live_media(&self, id: &str, line: usize) -> Result<MediaTicket> {
         check_room(id)?;
         let session = self.role_account(Role::Heartbeat);
         let revision = role_revision(&session);
@@ -120,9 +120,13 @@ impl Catalog {
         {
             return Err("直播间当前未开播".into());
         }
-        let video = flv_url(&data["playurl_info"]["playurl"]["stream"])
-            .ok_or("此直播间暂无可用的 H.264 FLV 线路")?;
-        self.store_ticket(MediaPlan {
+        let mut lines = flv_urls(&data["playurl_info"]["playurl"]["stream"]);
+        if lines.is_empty() {
+            return Err("此直播间暂无可用的 H.264 FLV 线路".into());
+        }
+        let index = line % lines.len();
+        let video = lines.swap_remove(index);
+        let mut ticket = self.store_ticket(MediaPlan {
             ticket: 0,
             bvid: format!("live{id}"),
             cid: id.to_owned(),
@@ -130,7 +134,9 @@ impl Catalog {
             audio: None,
             kind: MediaKind::Live,
             role_revision: revision,
-        })
+        })?;
+        ticket.line = Some(index);
+        Ok(ticket)
     }
 
     pub(super) fn live_chat(&self, id: &str) -> Result<Value> {
@@ -177,8 +183,11 @@ fn check_room(id: &str) -> Result<()> {
         .ok_or_else(|| "直播间编号无效".into())
 }
 
-fn flv_url(stream: &Value) -> Option<String> {
-    let streams = stream.as_array()?;
+fn flv_urls(stream: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    let Some(streams) = stream.as_array() else {
+        return lines;
+    };
     for protocol in streams
         .iter()
         .filter(|stream| stream["protocol_name"] == "http_stream")
@@ -217,11 +226,17 @@ fn flv_url(stream: &Value) -> Option<String> {
                             host.ends_with(".bilivideo.com") || host.ends_with(".bilivideo.cn")
                         })
                     {
-                        return Some(url.into());
+                        let url: String = url.into();
+                        if !lines.contains(&url) {
+                            lines.push(url);
+                        }
+                        if lines.len() == 8 {
+                            return lines;
+                        }
                     }
                 }
             }
         }
     }
-    None
+    lines
 }
