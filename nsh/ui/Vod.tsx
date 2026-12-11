@@ -53,6 +53,9 @@ type Query =
 
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
+const detailInset = 16;
+const detailColumnGap = 20;
+const detailSplitWidth = 920;
 
 export function Vod() {
   const window = currentWindow();
@@ -75,7 +78,6 @@ export function Vod() {
   const resolvingMedia = signal(false);
   const playbackStatus = signal("");
   const playbackFailed = signal(false);
-  const playerWidth = signal(0);
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
   const inPip = signal(false);
@@ -552,6 +554,16 @@ export function Vod() {
     const page = library();
     return page ? libraryTitles[page] : "PiliAurora";
   };
+  const splitDetail = () => desktopWindowAvailable && viewport().width >= detailSplitWidth &&
+    !fullScreen() && !inPip() && !detached();
+  const playbackColumnWidth = () => Math.floor((viewport().width - 2 * detailInset - detailColumnGap) * 0.62);
+  const playerWidth = () => {
+    const { width, height } = viewport();
+    if (inPip()) return Math.max(1, Math.min(width, height * 16 / 9));
+    if (fullScreen()) return Math.max(1, Math.min(width - 2 * detailInset, (height - 136) * 16 / 9));
+    if (splitDetail()) return playbackColumnWidth();
+    return Math.max(0, Math.min(width - 2 * detailInset, Math.max(172, height - 224) * 16 / 9));
+  };
   const playbackProps = {
     get plan() { return plan(); },
     get live() { return !!detail()?.live; },
@@ -573,9 +585,6 @@ export function Vod() {
     <View
       onLayout={({ bounds }) => {
         viewport.set({ width: bounds.size.width, height: bounds.size.height });
-        playerWidth.set(Math.max(0, Math.min(
-          bounds.size.width - 32, Math.max(172, bounds.size.height - 224) * 16 / 9,
-        )));
       }}
       style={{
         flex: 1, backgroundColor: inPip() ? "#000000" : color.background,
@@ -598,7 +607,7 @@ export function Vod() {
           {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
         </Scroll>
       </Window>}
-      <View style={{
+      <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
@@ -655,123 +664,131 @@ export function Vod() {
         )
         : detail() ? (
           <Scroll style={{ flex: 1 }} scrollable={!fullScreen() && !inPip()}
-            contentStyle={{ padding: inPip() ? 0 : 16, gap: inPip() ? 0 : 12 }}>
-            {detached() ? (
-              <View style={{ alignItems: "flex-start", gap: 8 }}>
-                <Action label="查看独立播放窗口" run={() => Window.get("vod-playback")?.focus()} />
-              </View>
-            ) : <Player
-              width={inPip()
-                ? Math.max(1, Math.min(viewport().width, viewport().height * 16 / 9))
-                : fullScreen()
-                ? Math.max(1, Math.min(viewport().width - 32, (viewport().height - 136) * 16 / 9))
-                : playerWidth()}
-              {...playbackProps}
-              compact={inPip()}
-              enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
-              detach={desktopWindowAvailable ? (state) => movePlayer(true, state) : undefined}
-              fullScreen={fullScreen()}
-              toggleFullscreen={() => setFullScreen(!fullScreen())}
-            />}
-            {!inPip() && <>
-            {pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
-            {!detached() && <>
-              {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-              {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
-              {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
-            </>}
-            <View style={{ display: fullScreen() ? "none" : "flex", gap: 12 }}>
-              <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
-              {detail()?.authorId ? (
-                <View style={{ alignItems: "flex-start", gap: 8 }}>
-                  <Action label={creatorOpen() ? "收起作者空间" : detail()!.video.author || "作者空间"}
-                    run={() => creatorOpen.set(!creatorOpen())} />
-                  {creatorOpen() && <Creator mid={detail()!.authorId!} revision={mainRevision()} open={openFromLibrary}
-                    currentVideo={detail()!.video.bvid} />}
-                </View>
-              ) : detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
-              {detail()?.aid && accountStatus()?.roles[0] && (
-                <View style={{ gap: 8, alignItems: "flex-start" }}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
-                    <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
-                    <AddWatchLater aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />
+            contentStyle={{ padding: inPip() ? 0 : detailInset }}>
+            <View style={{
+              flexDirection: splitDetail() ? "row" : "column",
+              alignItems: splitDetail() ? "flex-start" : "stretch",
+              gap: splitDetail() ? detailColumnGap : inPip() ? 0 : 12,
+            }}>
+              <View style={{
+                flexDirection: "column", width: splitDetail() ? playbackColumnWidth() : "100%",
+                minWidth: 0, gap: inPip() ? 0 : 12,
+              }}>
+                {detached() ? (
+                  <View style={{ alignItems: "flex-start" }}>
+                    <Action label="查看独立播放窗口" run={() => Window.get("vod-playback")?.focus()} />
                   </View>
-                  {favoriteOpen() && <FavoriteEditor aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />}
-                </View>
-              )}
-              {(detail()?.parts.length ?? 0) > 1 && (
-              <List
-                each={detail()?.parts ?? []} horizontal estimatedItemSize={156}
-                initialScrollIndex={initialPartIndex}
-                keyExtractor={partKey} style={{ height: 52 }}
-                contentStyle={{ gap: 8 }}
-              >
-                  {(part) => (
-                    <View style={{ width: 148, justifyContent: "center" }}>
-                      <Button
-                        testID={`vod-part-${part().number}`}
-                        accessibilityLabel={partTitle(part())}
-                        accessibilityState={{ selected: partKey(part()) === selectedPart() }}
-                        onPress={() => {
-                          const video = detail();
-                          if (video && partKey(part()) !== selectedPart()) void play(video, partKey(part()));
-                        }}
-                        style={{
-                          minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 6,
-                          backgroundColor: partKey(part()) === selectedPart() ? color.accent : color.surface,
-                        }}
-                      >
-                        <Text style={{
-                          numberOfLines: 2, fontSize: 13,
-                          color: partKey(part()) === selectedPart() ? color.background : color.text,
-                        }}>{partTitle(part())}</Text>
-                      </Button>
-                    </View>
-                  )}
-              </List>
-              )}
-              {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
-              {detail()?.season && mainRevision() !== undefined && (
-                <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
-                  {() => <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind}
-                    revision={mainRevision()!} />}
-                </Each>
-              )}
-              {!detail()?.live && !detail()?.offline && <DownloadVideo job={downloadTarget()} />}
-              <View style={{ alignItems: "flex-start", gap: 8 }}>
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                  {!detail()?.isSeason && !detail()?.live && !detail()?.offline && (
-                    <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
-                  )}
-                  {detail()?.collection && (
-                    <Action label={collectionOpen() ? "收起合集" : "查看合集"} run={() => collectionOpen.set(!collectionOpen())} />
-                  )}
-                  {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
-                  {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
-                    commentsLoaded.set(true);
-                    commentsOpen.set(!commentsOpen());
-                  }} />}
-                </View>
-                {commentsLoaded() && detail()?.aid && (
-                  <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
-                )}
-                {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
-                {collectionOpen() && detail()?.collection && (
-                  <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}
-                    open={(entry) => {
-                      const current = detail();
-                      if (!current) return;
-                      if (entry.bvid === current.video.bvid && (!entry.cid || current.parts.some((part) => part.cid === entry.cid))) {
-                        if (entry.cid && entry.cid !== selectedPart()) void play(current, entry.cid);
-                        return;
-                      }
-                      openFromLibrary(entry.address);
-                    }} />
-                )}
-                {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
+                ) : <Player
+                  width={playerWidth()}
+                  {...playbackProps}
+                  compact={inPip()}
+                  enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
+                  detach={desktopWindowAvailable ? (state) => movePlayer(true, state) : undefined}
+                  fullScreen={fullScreen()}
+                  toggleFullscreen={() => setFullScreen(!fullScreen())}
+                />}
+                {!inPip() && pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
+                {!inPip() && !detached() && <>
+                  {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+                  {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
+                  {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
+                </>}
               </View>
+              {!inPip() && <View accessibilityElementsHidden={fullScreen()} style={{
+                display: fullScreen() ? "none" : "flex", flex: splitDetail() ? 1 : undefined,
+                flexDirection: "column", minWidth: 0, gap: 12,
+              }}>
+                <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
+                {detail()?.authorId ? (
+                  <View style={{ alignItems: "flex-start", gap: 8 }}>
+                    <Action label={creatorOpen() ? "收起作者空间" : detail()!.video.author || "作者空间"}
+                      run={() => creatorOpen.set(!creatorOpen())} />
+                    {creatorOpen() && <Creator mid={detail()!.authorId!} revision={mainRevision()} open={openFromLibrary}
+                      currentVideo={detail()!.video.bvid} />}
+                  </View>
+                ) : detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
+                {detail()?.aid && accountStatus()?.roles[0] && (
+                  <View style={{ gap: 8, alignItems: "flex-start" }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
+                      <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
+                      <AddWatchLater aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />
+                    </View>
+                    {favoriteOpen() && <FavoriteEditor aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />}
+                  </View>
+                )}
+                {(detail()?.parts.length ?? 0) > 1 && (
+                <List
+                  each={detail()?.parts ?? []} horizontal estimatedItemSize={156}
+                  initialScrollIndex={initialPartIndex}
+                  keyExtractor={partKey} style={{ height: 52 }}
+                  contentStyle={{ gap: 8 }}
+                >
+                    {(part) => (
+                      <View style={{ width: 148, justifyContent: "center" }}>
+                        <Button
+                          testID={`vod-part-${part().number}`}
+                          accessibilityLabel={partTitle(part())}
+                          accessibilityState={{ selected: partKey(part()) === selectedPart() }}
+                          onPress={() => {
+                            const video = detail();
+                            if (video && partKey(part()) !== selectedPart()) void play(video, partKey(part()));
+                          }}
+                          style={{
+                            minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 6,
+                            backgroundColor: partKey(part()) === selectedPart() ? color.accent : color.surface,
+                          }}
+                        >
+                          <Text style={{
+                            numberOfLines: 2, fontSize: 13,
+                            color: partKey(part()) === selectedPart() ? color.background : color.text,
+                          }}>{partTitle(part())}</Text>
+                        </Button>
+                      </View>
+                    )}
+                </List>
+                )}
+                {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+                {detail()?.season && mainRevision() !== undefined && (
+                  <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
+                    {() => <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind}
+                      revision={mainRevision()!} />}
+                  </Each>
+                )}
+                {!detail()?.live && !detail()?.offline && <DownloadVideo job={downloadTarget()} />}
+                <View style={{ alignItems: "flex-start", gap: 8 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {!detail()?.isSeason && !detail()?.live && !detail()?.offline && (
+                      <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
+                    )}
+                    {detail()?.collection && (
+                      <Action label={collectionOpen() ? "收起合集" : "查看合集"} run={() => collectionOpen.set(!collectionOpen())} />
+                    )}
+                    {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
+                    {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
+                      commentsLoaded.set(true);
+                      commentsOpen.set(!commentsOpen());
+                    }} />}
+                  </View>
+                  {commentsLoaded() && detail()?.aid && (
+                    <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
+                  )}
+                  {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+                  {collectionOpen() && detail()?.collection && (
+                    <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}
+                      open={(entry) => {
+                        const current = detail();
+                        if (!current) return;
+                        if (entry.bvid === current.video.bvid && (!entry.cid || current.parts.some((part) => part.cid === entry.cid))) {
+                          if (entry.cid && entry.cid !== selectedPart()) void play(current, entry.cid);
+                          return;
+                        }
+                        openFromLibrary(entry.address);
+                      }} />
+                  )}
+                  {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
+                </View>
+              </View>}
             </View>
-            </>}
           </Scroll>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
