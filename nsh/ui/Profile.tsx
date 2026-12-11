@@ -147,58 +147,57 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
               <Text style={{ color: color.text, fontSize: 18, fontWeight: "700" }}>账号用途</Text>
               <Each of={roles}>
                 {(role, index) => (
-                  <View style={{
-                    minHeight: 48, flexDirection: "row", gap: 8, alignItems: "center",
-                    borderBottomWidth: 1, borderBottomColor: color.divider,
-                  }}>
-                    <Text style={{ color: color.text, flex: 1 }}>{role().label}</Text>
-                    <Action
-                      testID={`profile-role-${role().name}`}
-                      label={status()?.roles[index()] ?? "匿名"}
-                      disabled={busy()}
-                      run={() => roleIndex.set(roleIndex() === index() ? null : index())}
-                    />
+                  <View style={{ borderBottomWidth: 1, borderBottomColor: color.divider }}>
+                    <View style={{ minHeight: 56, flexDirection: "row", gap: 8, alignItems: "center" }}>
+                      <Text style={{ color: color.text, flex: 1, minWidth: 0 }}>{role().label}</Text>
+                      <Action testID={`profile-role-${role().name}`}
+                        label={status()?.roles[index()] ?? "匿名"}
+                        accessibilityLabel={`${role().label}，${status()?.roles[index()] ?? "匿名"}`}
+                        primary={roleIndex() === index()} disabled={busy()}
+                        run={() => roleIndex.set(roleIndex() === index() ? null : index())} />
+                    </View>
+                    {roleIndex() === index() && (
+                      <View style={{ gap: 6, paddingBottom: 8, flexDirection: "row", flexWrap: "wrap" }}>
+                        <Action label="使用匿名" primary={!status()?.roles[index()]} disabled={busy()}
+                          run={() => assign(index(), null)} />
+                        <Each of={status()?.accounts ?? []}>
+                          {(uid) => <Action label={`使用 ${uid()}`} primary={status()?.roles[index()] === uid()}
+                            disabled={busy()} run={() => assign(index(), uid())} />}
+                        </Each>
+                      </View>
+                    )}
                   </View>
                 )}
               </Each>
-              {roleIndex() !== null && (
-                <View style={{ gap: 6, flexDirection: "row", flexWrap: "wrap" }}>
-                  <Action label="使用匿名" disabled={busy()} run={() => { const index = roleIndex(); if (index !== null) assign(index, null); }} />
-                  <Each of={status()?.accounts ?? []}>
-                    {(uid) => (
-                      <Action label={`使用 ${uid()}`} disabled={busy()}
-                        run={() => { const index = roleIndex(); if (index !== null) assign(index, uid()); }} />
-                    )}
-                  </Each>
-                </View>
-              )}
             </View>
-            <View style={{ alignItems: "flex-start" }}>
-              <Action label="扫码登录" disabled={busy()} run={() => login.set({})} />
-            </View>
-            {(status()?.accounts.length ?? 0) > 0 && (
-              <View style={{ gap: 8 }}>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <Text style={{ color: color.text, fontSize: 18, fontWeight: "700" }}>本机账号</Text>
-                <Each of={status()?.accounts ?? []}>
-                  {(uid) => (
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                      <Text style={{ color: color.text, flex: 1 }}>{uid()}</Text>
-                      <Action label="更新凭据" disabled={busy()} run={() => login.set({ uid: uid() })} />
-                      <Action label="移除" disabled={busy()} run={() => remove.set(uid())} />
+                <Action label="扫码登录" primary disabled={busy()} run={() => login.set({})} />
+              </View>
+              <Each of={status()?.accounts ?? []}>
+                {(uid) => (
+                  <View style={{ gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: color.divider }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                      <Text style={{ color: color.text, flexGrow: 1 }}>{`UID ${uid()}`}</Text>
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <Action label="更新凭据" disabled={busy()} run={() => login.set({ uid: uid() })} />
+                        <Action label="移除" disabled={busy()} run={() => remove.set(uid())} />
+                      </View>
                     </View>
-                  )}
-                </Each>
-                {remove() !== null && (
-                  <View style={{ gap: 8 }}>
-                    <Text style={{ color: color.text }}>从本机移除账号 {remove()}？</Text>
-                    <View style={{ flexDirection: "row", gap: 8 }}>
-                      <Action label="确认移除" disabled={busy()} run={removeAccount} />
-                      <Action label="取消" disabled={busy()} run={() => remove.set(null)} />
-                    </View>
+                    {remove() === uid() && (
+                      <View style={{ gap: 8 }}>
+                        <Text style={{ color: color.text }}>从本机移除账号 {uid()}？</Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                          <Action label="确认移除" disabled={busy()} run={removeAccount} />
+                          <Action label="取消" disabled={busy()} run={() => remove.set(null)} />
+                        </View>
+                      </View>
+                    )}
                   </View>
                 )}
-              </View>
-            )}
+              </Each>
+            </View>
             <View style={{ gap: 10 }}>
               <Text style={{ color: color.text, fontSize: 18, fontWeight: "700" }}>备份</Text>
               <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
@@ -217,7 +216,7 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
                         ? `导入 ${summary.imported} 个账号，应用 ${summary.assigned} 项用途`
                         : `导入 ${summary.imported} 项播放设置，跳过 ${summary.skipped} 项`}
                     </Text>
-                    <View style={{ flexDirection: "row", gap: 8 }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <Action label="确认导入" testID="profile-confirm-import" primary disabled={busy()} run={commit} />
                       <Action label="取消" disabled={busy()} run={() => { discard(draft.inspection.id); pending.set(null); }} />
                     </View>

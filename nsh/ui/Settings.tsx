@@ -1,4 +1,5 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
+import { Switch } from "nsh/base";
 import { Action, color } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
@@ -36,8 +37,8 @@ export function Settings(props: { onChange: (next: AccountStatus) => void }) {
   void run();
 
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
-      <View style={{ width: "100%", maxWidth: 680, gap: 12 }}>
+    <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
+      <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
         {error() && (
           <View style={{ alignItems: "flex-start", gap: 8 }}>
             <Text style={{ color: color.text }}>{error()}</Text>
@@ -50,20 +51,26 @@ export function Settings(props: { onChange: (next: AccountStatus) => void }) {
               {(item) => {
                 const enabled = () => status()?.preferences[item().name] ?? true;
                 return (
-                  <View style={{
-                    flexDirection: "row", gap: 12, alignItems: "center", minHeight: 58,
-                    borderBottomWidth: 1, borderBottomColor: color.divider,
-                  }}>
+                  <Switch checked={enabled()} disabled={busy()}
+                    onChange={({ checked }) => void run({ [item().name]: checked })}
+                    style={{
+                      flexDirection: "row-reverse", gap: 12, alignItems: "center", minHeight: 52,
+                      borderBottomWidth: 1, borderBottomColor: color.divider,
+                    }}
+                    focusVisibleStyle={{ borderBottomColor: color.accent }}
+                    trackStyle={{
+                      width: 42, height: 24, padding: 3, borderRadius: 12, justifyContent: "center",
+                      backgroundColor: enabled() ? color.accent : color.divider,
+                      alignItems: enabled() ? "flex-end" : "flex-start",
+                    }}
+                    thumbStyle={{ width: 18, height: 18, borderRadius: 9, backgroundColor: enabled() ? color.background : color.text }}>
                     <Text style={{ flex: 1, minWidth: 0, color: color.text }}>{item().label}</Text>
-                    <Action label={enabled() ? "已开启" : "已关闭"} primary={enabled()} disabled={busy()}
-                      accessibilityLabel={`${item().label}，${enabled() ? "已开启" : "已关闭"}`}
-                      run={() => void run({ [item().name]: !enabled() })} />
-                  </View>
+                  </Switch>
                 );
               }}
             </Each>
             <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>
-              {`默认播放倍速 · ${status()?.preferences.speed ?? 1}×`}
+              默认播放倍速
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               <Each of={speeds}>
