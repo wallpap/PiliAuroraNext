@@ -3,7 +3,7 @@
 ## 开始工作
 
 1. 修改前检查工作区和暂存区，核对已暂存和未暂存的差异及未跟踪文件，保留已有改动。
-2. 涉及代码时，先用 CodeGraph 定位定义和调用链，再沿命中路径核对具体实现与测试。结合功能领域地图和路由表确认页面入口，在现有模块边界内修改。参见 [CodeGraph CLI](#codegraph-cli)、[功能领域地图](doc/development/features.md)和[路由表](lib/router/app_pages.dart)。
+2. 涉及代码时，先用 CodeGraph 定位定义和调用链，再沿命中路径核对具体实现与测试。结合功能领域地图和路由表确认页面入口，在现有模块边界内修改。[功能领域地图](doc/development/features.md)和[路由表](lib/router/app_pages.dart)。
 3. 按改动范围选择并运行检查和测试。本地 Flutter 和 Dart 命令通过 `fvm` 执行。需要验证构建时，用 `tool/build.ps1` 指定目标平台。参见[静态检查与测试](doc/development/build-and-test.md#静态检查与测试)、[构建](doc/development/build-and-test.md#构建)。
 4. 交付时列出改动、实际执行的验证命令及结果，以及仍需验证的范围。
 
