@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ffi::c_void,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -36,6 +37,7 @@ use nsh_platform_windows::{
 };
 use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaKind, MediaPlan, USER_AGENT};
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::mpv::{
     EVENT_COMMAND_REPLY, EVENT_END_FILE, EVENT_FILE_LOADED, EVENT_PLAYBACK_RESTART,
@@ -708,6 +710,22 @@ struct Load {
     volume: f64,
 }
 
+fn same_local_track(actual: &str, expected: &str) -> bool {
+    // mpv can report an opened file URL as a native path, while retaining
+    // the URL for the selected external audio track.
+    fn local_path(value: &str) -> Option<Cow<'_, Path>> {
+        if value.starts_with("file:") {
+            Url::parse(value).ok()?.to_file_path().ok().map(Cow::Owned)
+        } else {
+            Some(Cow::Borrowed(Path::new(value)))
+        }
+    }
+
+    local_path(actual)
+        .zip(local_path(expected))
+        .is_some_and(|(actual, expected)| actual == expected)
+}
+
 impl Load {
     fn new(source: Source, generation: u64, position: f64, autoplay: bool) -> Self {
         Self {
@@ -770,7 +788,7 @@ impl Load {
         let matches = |property, expected: &str| {
             mpv.string(property).is_some_and(|path| {
                 if self.source.local() {
-                    Path::new(&path) == Path::new(expected)
+                    same_local_track(&path, expected)
                 } else {
                     path == expected
                 }
@@ -1064,7 +1082,18 @@ fn playback(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Controls};
+    use super::{Action, Controls, same_local_track};
+
+    #[test]
+    fn offline_track_identity_accepts_file_urls_and_native_paths() {
+        let file = "file:///C:/NSH%20Preview/%E7%A6%BB%E7%BA%BF%20%23/video.m4s";
+        let path = r"C:\NSH Preview\离线 #\video.m4s";
+        assert!(same_local_track(path, file));
+        assert!(same_local_track(file, path));
+        assert!(same_local_track(file, file));
+        assert!(same_local_track(path, "C:/NSH Preview/离线 #/video.m4s"));
+        assert!(!same_local_track(r"C:\other\video.m4s", file));
+    }
 
     #[test]
     fn queued_switch_discards_old_source_controls_and_waits_for_the_reply() {

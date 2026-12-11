@@ -1797,6 +1797,7 @@ dependencies = [
  "nsh-platform-windows",
  "preview-contract",
  "serde_json",
+ "url",
  "windows",
  "zeroize",
 ]
