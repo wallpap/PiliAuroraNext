@@ -1,5 +1,10 @@
 import { expect, open, test } from "nsh/test";
 
+const mainProfile = {
+  revision: 1, accounts: ["1"], roles: ["1", null, null, null],
+  roleRevisions: [8, 0, 0, 0], preferences: {},
+};
+
 test("keeps the dynamic feed and detail when returning from a video", async () => {
   const post = {
     id: "903455619683459751", author: "动态作者", avatar: null, published: "",
@@ -12,10 +17,7 @@ test("keeps the dynamic feed and detail when returning from a video", async () =
     height: 760,
     host: {
       handlers: {
-        "profile.command": {
-          revision: 1, accounts: ["1"], roles: ["1", null, null, null],
-          roleRevisions: [8, 0, 0, 0], preferences: {},
-        },
+        "profile.command": mainProfile,
         "vod.query": (data: unknown) => {
           const query = data as Record<string, unknown>;
           queries.push(query);
@@ -70,10 +72,7 @@ test("refreshes an uncertain like before accepting another write", async () => {
   const app = await open("./App.tsx", {
     host: {
       handlers: {
-        "profile.command": {
-          revision: 1, accounts: ["1"], roles: ["1", null, null, null],
-          roleRevisions: [8, 0, 0, 0], preferences: {},
-        },
+        "profile.command": mainProfile,
         "vod.query": (data: unknown) => {
           const query = data as Record<string, unknown>;
           const post = {
@@ -105,5 +104,105 @@ test("refreshes an uncertain like before accepting another write", async () => {
   expect(writes).toEqual([
     { action: "setDynamicLike", id, liked: true, roleRevision: 8 },
     { action: "setDynamicLike", id, liked: false, roleRevision: 8 },
+  ]);
+});
+
+test("keeps a draft and waits for an own-feed read before resubmission", async () => {
+  const id = "903455619683459751";
+  const message = "今天的第一条动态";
+  const writes: unknown[] = [];
+  let ownReads = 0;
+  const app = await open("./App.tsx", {
+    host: {
+      handlers: {
+        "profile.command": mainProfile,
+        "vod.query": (data: unknown) => {
+          const query = data as Record<string, unknown>;
+          if (query.action === "dynamics") {
+            if (query.own && ++ownReads === 1) throw new Error("读取我的动态失败");
+            return { items: [], offset: null };
+          }
+          if (query.action === "publishDynamic") {
+            writes.push(query);
+            if (writes.length === 1) return { state: "rejected", message: "发布未成功" };
+            if (writes.length === 2) return { state: "unknown" };
+            return { state: "published", id };
+          }
+          if (query.action === "dynamicDetail" && query.id === id) {
+            return {
+              id, author: "动态作者", avatar: null, published: "", topic: null,
+              title: null, text: message, pictures: [], video: null, like: null, original: null,
+            };
+          }
+          return { items: [], hasMore: false };
+        },
+      },
+    },
+  });
+
+  await app.press("label:动态");
+  await app.press("label:写动态");
+  await app.type("label:动态正文", message);
+  expect(app.value("label:动态正文")).toBe(message);
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.press("label:动态");
+  await app.press("label:继续草稿");
+  expect(app.value("label:动态正文")).toBe(message);
+
+  await app.press("label:发布动态");
+  await app.waitFor("text:发布未成功");
+  expect(app.value("label:动态正文")).toBe(message);
+  await app.press("label:发布动态");
+  await app.press("label:查看我的动态");
+  await app.waitFor("text:读取我的动态失败");
+  await app.press("label:继续草稿");
+  expect(app.count("label:已核对，继续编辑")).toBe(0);
+  await app.press("label:查看我的动态");
+  await app.waitFor("text:暂无动态");
+  await app.press("label:继续草稿");
+  await app.press("label:已核对，继续编辑");
+  expect(app.value("label:动态正文")).toBe(message);
+  expect(writes.length).toBe(2);
+  await app.press("label:发布动态");
+  await app.press("label:查看已发布动态");
+  await app.waitFor(`text:${message}`);
+  const write = { action: "publishDynamic", message, repostId: null, roleRevision: 8 };
+  expect(writes).toEqual([write, write, write]);
+});
+
+test("reposts a dynamic with an empty message and the original string id", async () => {
+  const id = "903455619683459751";
+  const post = {
+    id, author: "动态作者", avatar: null, published: "", topic: null,
+    title: null, text: "转发源动态", pictures: [], video: null, like: null, original: null,
+  };
+  const writes: unknown[] = [];
+  const app = await open("./App.tsx", {
+    host: {
+      handlers: {
+        "profile.command": mainProfile,
+        "vod.query": (data: unknown) => {
+          const query = data as Record<string, unknown>;
+          if (query.action === "dynamics") return { items: [post], offset: null };
+          if (query.action === "dynamicDetail") return post;
+          if (query.action === "publishDynamic") {
+            writes.push(query);
+            return { state: "published", id: null };
+          }
+          return { items: [], hasMore: false };
+        },
+      },
+    },
+  });
+
+  await app.press("label:动态");
+  await app.press("label:动态作者的动态，转发源动态");
+  await app.press("label:转发");
+  await app.waitFor("text:转发 动态作者 的动态");
+  await app.press("label:确认转发");
+  await app.waitFor("text:已转发");
+  expect(writes).toEqual([
+    { action: "publishDynamic", message: "", repostId: id, roleRevision: 8 },
   ]);
 });

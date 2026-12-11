@@ -83,6 +83,8 @@ pub enum Query {
     #[serde(rename_all = "camelCase")]
     Dynamics {
         videos_only: bool,
+        #[serde(default)]
+        own: bool,
         offset: Option<String>,
         role_revision: u32,
     },
@@ -95,6 +97,12 @@ pub enum Query {
     SetDynamicLike {
         id: String,
         liked: bool,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    PublishDynamic {
+        message: String,
+        repost_id: Option<String>,
         role_revision: u32,
     },
     Comments {
@@ -424,6 +432,7 @@ pub struct Catalog {
     comment_write: Mutex<()>,
     following_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
+    dynamic_publish_write: Mutex<()>,
     season_follow_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     history_write: Mutex<()>,
@@ -450,6 +459,7 @@ impl Default for Catalog {
             comment_write: Mutex::new(()),
             following_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
+            dynamic_publish_write: Mutex::new(()),
             season_follow_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
             history_write: Mutex::new(()),
@@ -494,10 +504,12 @@ impl Catalog {
             }
             Query::Dynamics {
                 videos_only,
+                own,
                 offset,
                 role_revision,
             } => serde_json::to_value(self.dynamics(
                 videos_only,
+                own,
                 offset.as_deref(),
                 role_revision,
             )?),
@@ -509,6 +521,15 @@ impl Catalog {
                 liked,
                 role_revision,
             } => serde_json::to_value(self.set_dynamic_like(&id, liked, role_revision)?),
+            Query::PublishDynamic {
+                message,
+                repost_id,
+                role_revision,
+            } => serde_json::to_value(self.publish_dynamic(
+                &message,
+                repost_id.as_deref(),
+                role_revision,
+            )?),
             Query::Comments {
                 aid,
                 page,

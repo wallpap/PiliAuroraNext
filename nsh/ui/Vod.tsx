@@ -90,6 +90,8 @@ export function Vod() {
   const library = signal<LibraryPage | null>(null);
   const creator = signal<string | null>(null);
   const selectedDynamic = signal<string | null>(null);
+  const dynamicsVisited = signal(false);
+  const composingDynamic = signal(false);
   const cinema = signal(false);
   const creatorOpen = signal(false);
   const favoriteOpen = signal(false);
@@ -340,6 +342,7 @@ export function Vod() {
       library.set(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
       selectedDynamic.set(null);
+      composingDynamic.set(false);
     }
     creatorOpen.set(false);
     favoriteOpen.set(false);
@@ -438,6 +441,10 @@ export function Vod() {
         creator.set(null);
         return;
       }
+      if (composingDynamic()) {
+        composingDynamic.set(false);
+        return;
+      }
       if (selectedDynamic()) {
         selectedDynamic.set(null);
         return;
@@ -506,8 +513,12 @@ export function Vod() {
     if (!alive) return;
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
+    if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      dynamicsVisited.set(library() === "dynamics");
+      selectedDynamic.set(null);
+      composingDynamic.set(false);
+    }
     accountStatus.set(status);
-    if (previous?.roleRevisions[0] !== status.roleRevisions[0]) selectedDynamic.set(null);
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
         (!keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]))) {
@@ -530,6 +541,7 @@ export function Vod() {
   const openLibrary = (mode: LibraryPage) => {
     creator.set(null);
     library.set(mode);
+    if (mode === "dynamics") dynamicsVisited.set(true);
     host.post("vod.has-back", true);
   };
   const openFromLibrary = (bvid: string, cid?: string, positionMs?: number) => {
@@ -559,6 +571,7 @@ export function Vod() {
       return "视频详情";
     }
     if (creator()) return "作者空间";
+    if (composingDynamic()) return "动态编辑";
     if (selectedDynamic()) return "动态详情";
     const page = library();
     return page ? libraryTitles[page] : "PiliAurora";
@@ -638,11 +651,14 @@ export function Vod() {
           </View>
         )}
       </View>
-      {library() === "dynamics" && (
-        <View accessibilityElementsHidden={!!route()} style={{ flex: 1, display: route() ? "none" : "flex" }}>
+      {dynamicsVisited() && (
+        <View accessibilityElementsHidden={library() !== "dynamics" || !!route()} style={{
+          flex: 1, display: library() === "dynamics" && !route() ? "flex" : "none",
+        }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
             {(revision) => <Dynamics revision={revision()} selected={selectedDynamic()}
-              select={selectedDynamic.set} openVideo={openFromLibrary} />}
+              select={selectedDynamic.set} composing={composingDynamic()}
+              setComposing={composingDynamic.set} openVideo={openFromLibrary} />}
           </Each>
           {mainRevision() === undefined && (
             <Text style={{ padding: 16, color: color.secondary }}>请先在账号与备份中设置主账号</Text>

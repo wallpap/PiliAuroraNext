@@ -1,6 +1,7 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
+import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget } from "./DynamicComposer";
 import { VideoRow, type Video } from "./VideoRow";
 
 type Like = { liked: boolean; count: number | null };
@@ -19,6 +20,7 @@ type Post = {
   original: Post | null;
 };
 type Page = { items: Post[]; offset: string | null };
+type Feed = "all" | "videos" | "own";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取动态失败";
 
@@ -66,7 +68,13 @@ function PostBody(props: { post: Post; openVideo: (bvid: string) => void }) {
   );
 }
 
-function DynamicDetail(props: { id: string; revision: number; openVideo: (bvid: string) => void }) {
+function DynamicDetail(props: {
+  id: string;
+  revision: number;
+  openVideo: (bvid: string) => void;
+  hasDraft: boolean;
+  repost: (target: RepostTarget) => void;
+}) {
   const post = signal<Post | null>(null);
   const error = signal("");
   const loading = signal(false);
@@ -133,14 +141,22 @@ function DynamicDetail(props: { id: string; revision: number; openVideo: (bvid: 
                 <PostBody post={post()!.original!} openVideo={props.openVideo} />
               </View>
             )}
-            {post()?.like && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked}
-                  disabled={savingLike() || loading() || likeNeedsRefresh()} run={() => void toggleLike()} />
-                {post()!.like!.count !== null && <Text style={{ color: color.secondary }}>{`${post()!.like!.count} 赞`}</Text>}
-                {likeNeedsRefresh() && <Action label="刷新点赞状态" disabled={loading()} run={() => void load()} />}
-              </View>
-            )}
+            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              {post()?.like && (
+                <>
+                  <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked}
+                    disabled={savingLike() || loading() || likeNeedsRefresh()} run={() => void toggleLike()} />
+                  {post()!.like!.count !== null && <Text style={{ color: color.secondary }}>{`${post()!.like!.count} 赞`}</Text>}
+                  {likeNeedsRefresh() && <Action label="刷新点赞状态" disabled={loading()} run={() => void load()} />}
+                </>
+              )}
+              <Action label={props.hasDraft ? "继续草稿" : "转发"} run={() => {
+                const item = post();
+                if (item) props.repost({
+                  id: item.id, author: item.author, summary: item.title ?? item.video?.title ?? item.text,
+                });
+              }} />
+            </View>
             {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
           </>
         ) : loading() ? <Text style={{ color: color.secondary }}>正在读取动态…</Text> : !!error() && (
@@ -157,27 +173,35 @@ function DynamicDetail(props: { id: string; revision: number; openVideo: (bvid: 
 export function Dynamics(props: {
   revision: number;
   selected: string | null;
-  select: (id: string) => void;
+  select: (id: string | null) => void;
+  composing: boolean;
+  setComposing: (open: boolean) => void;
   openVideo: (bvid: string) => void;
 }) {
   const items = signal<Post[]>([]);
   const offset = signal<string | null>(null);
-  const videosOnly = signal(false);
+  const feed = signal<Feed>("all");
   const loading = signal(false);
   const error = signal<{ message: string; refresh: boolean } | null>(null);
+  const draft = signal<DynamicDraft | null>(null);
+  const publication = signal<{ id: string | null; message: string } | null>(null);
   let generation = 0;
   let seenOffsets = new Set<string>();
-  cleanup(() => { ++generation; });
+  let alive = true;
+  cleanup(() => { alive = false; ++generation; });
 
   const load = async (refresh: boolean) => {
     const cursor = refresh ? null : offset();
     if (!refresh && (loading() || !cursor)) return;
     const current = ++generation;
+    const mode = feed();
+    const verifyDraft = refresh && mode === "own" ? draft() : null;
     loading.set(true);
     error.set(null);
     try {
       const result = await host.call<Page>("vod.query", {
-        action: "dynamics", videosOnly: videosOnly(), offset: cursor, roleRevision: props.revision,
+        action: "dynamics", videosOnly: mode === "videos", own: mode === "own",
+        offset: cursor, roleRevision: props.revision,
       });
       if (current !== generation) return;
       if (refresh) seenOffsets = new Set();
@@ -192,30 +216,90 @@ export function Dynamics(props: {
         return true;
       });
       items.set([...previous, ...fresh]);
+      if (verifyDraft?.phase === "unknown" && draft() === verifyDraft) {
+        draft.set({ ...verifyDraft, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
+      }
     } catch (failure) {
       if (current === generation) error.set({ message: errorText(failure), refresh });
     } finally {
       if (current === generation) loading.set(false);
     }
   };
-  const setFilter = (onlyVideos: boolean) => {
-    if (videosOnly() === onlyVideos) return;
-    videosOnly.set(onlyVideos);
+  const setFilter = (mode: Feed) => {
+    if (feed() === mode) return;
+    feed.set(mode);
     items.set([]);
     offset.set(null);
     void load(true);
+  };
+  const viewOwn = () => {
+    props.setComposing(false);
+    props.select(null);
+    if (feed() === "own") void load(true);
+    else setFilter("own");
+  };
+  const beginDraft = (repost: RepostTarget | null) => {
+    if (!draft()) draft.set({ repost, text: "", phase: "editing", checked: false, message: "" });
+    publication.set(null);
+    props.setComposing(true);
+  };
+  const editDraft = (text: string) => {
+    const current = draft();
+    if (current?.phase === "editing") draft.set({ ...current, text, message: "" });
+  };
+  const discardDraft = () => {
+    if (draft()?.phase === "sending") return;
+    props.setComposing(false);
+    draft.set(null);
+  };
+  const resumeDraft = () => {
+    const current = draft();
+    if (current?.phase === "unknown" && current.checked) {
+      draft.set({ ...current, phase: "editing", checked: false, message: "" });
+    }
+  };
+  const publishDraft = async () => {
+    const current = draft();
+    if (current?.phase !== "editing" || (!current.repost && !current.text.trim())) return;
+    draft.set({ ...current, phase: "sending", checked: false, message: "" });
+    let result: PublishResult;
+    try {
+      result = await host.call<PublishResult>("vod.query", {
+        action: "publishDynamic", message: current.text, repostId: current.repost?.id ?? null,
+        roleRevision: props.revision,
+      });
+    } catch {
+      result = { state: "unknown" };
+    }
+    if (!alive) return;
+    switch (result.state) {
+      case "published":
+        props.setComposing(false);
+        draft.set(null);
+        publication.set({ id: result.id, message: current.repost ? "已转发" : "已发布" });
+        void load(true);
+        break;
+      case "rejected":
+        draft.set({ ...current, message: result.message });
+        break;
+      case "unknown":
+        draft.set({ ...current, phase: "unknown", message: "提交结果待确认。请在我的动态中核对这条内容。" });
+        break;
+    }
   };
   void load(true);
 
   return (
     <>
-      <View accessibilityElementsHidden={!!props.selected} style={{
+      <View accessibilityElementsHidden={!!props.selected || props.composing} style={{
         flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10,
-        display: props.selected ? "none" : "flex",
+        display: props.selected || props.composing ? "none" : "flex",
       }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <Action label="全部" primary={!videosOnly()} run={() => setFilter(false)} />
-          <Action label="视频投稿" primary={videosOnly()} run={() => setFilter(true)} />
+          <Action label="全部" primary={feed() === "all"} run={() => setFilter("all")} />
+          <Action label="视频投稿" primary={feed() === "videos"} run={() => setFilter("videos")} />
+          <Action label="我的动态" primary={feed() === "own"} run={() => setFilter("own")} />
+          <Action label={draft() ? "继续草稿" : "写动态"} run={() => beginDraft(null)} />
           <Action label="刷新" disabled={loading()} run={() => void load(true)} />
         </View>
         <List each={items()} keyExtractor={(post) => post.id} estimatedItemSize={150} style={{ flex: 1 }}>
@@ -257,8 +341,28 @@ export function Dynamics(props: {
           : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
       </View>
       <Each of={props.selected ? [props.selected] : []}>
-        {(id) => <DynamicDetail id={id()} revision={props.revision} openVideo={props.openVideo} />}
+        {(id) => (
+          <View accessibilityElementsHidden={props.composing} style={{ flex: 1, display: props.composing ? "none" : "flex" }}>
+            <DynamicDetail id={id()} revision={props.revision} openVideo={props.openVideo}
+              hasDraft={!!draft()} repost={beginDraft} />
+          </View>
+        )}
       </Each>
+      {props.composing && <DynamicComposer draft={() => draft()!} changeText={editDraft}
+        submit={() => void publishDraft()} discard={discardDraft} viewOwn={viewOwn} resume={resumeDraft} />}
+      {!props.composing && publication() && (
+        <View style={{
+          paddingHorizontal: 16, paddingBottom: 8, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8,
+        }}>
+          <Text style={{ color: color.accent }}>{publication()!.message}</Text>
+          <Action label={publication()!.id ? "查看已发布动态" : "查看我的动态"} run={() => {
+            const id = publication()?.id;
+            publication.set(null);
+            if (id) props.select(id);
+            else viewOwn();
+          }} />
+        </View>
+      )}
     </>
   );
 }

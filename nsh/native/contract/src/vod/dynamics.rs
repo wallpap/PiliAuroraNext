@@ -1,3 +1,6 @@
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::json;
+
 use super::{
     library::{MutationError, decode_mutation, number_string},
     *,
@@ -5,6 +8,7 @@ use super::{
 
 const FEATURES: &str = "itemOpusStyle,listOnlyfans,onlyfansQaCard";
 const DYNAMICS_REFERER: &str = "https://t.bilibili.com/";
+const MAX_DYNAMIC_CHARACTERS: usize = 1000;
 
 #[derive(Serialize)]
 pub(super) struct DynamicPage {
@@ -41,10 +45,19 @@ pub(super) enum DynamicLikeResult {
     Unknown,
 }
 
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub(super) enum PublishDynamicResult {
+    Published { id: Option<String> },
+    Rejected { message: String },
+    Unknown,
+}
+
 impl Catalog {
     pub(super) fn dynamics(
         &self,
         videos_only: bool,
+        own: bool,
         offset: Option<&str>,
         revision: u32,
     ) -> Result<DynamicPage> {
@@ -52,6 +65,9 @@ impl Catalog {
             return Err("动态分页位置无效".into());
         }
         let account = self.dynamics_account(revision)?;
+        if own {
+            return self.own_dynamics(offset, revision, &account);
+        }
         let mut query = vec![
             ("type", if videos_only { "video" } else { "all" }),
             ("features", FEATURES),
@@ -63,6 +79,39 @@ impl Catalog {
             self.get_data_for("/x/polymer/web-dynamic/v1/feed/all", &query, Some(&account));
         self.check_role(Role::Main, Some(revision))?;
         dynamic_page(&result?, offset)
+    }
+
+    fn own_dynamics(
+        &self,
+        offset: Option<&str>,
+        revision: u32,
+        account: &Credentials,
+    ) -> Result<DynamicPage> {
+        let path = self.signed_path(
+            "/x/polymer/web-dynamic/v1/feed/space",
+            [
+                ("host_mid", account.uid()),
+                ("offset", offset.unwrap_or_default()),
+                ("timezone_offset", "-480"),
+                ("features", FEATURES),
+                ("platform", "web"),
+                ("web_location", "333.1387"),
+                (
+                    "x-bili-device-req-json",
+                    r#"{"platform":"web","device":"pc","spmid":"333.1387"}"#,
+                ),
+            ],
+        )?;
+        let referer = format!("https://space.bilibili.com/{}/dynamic", account.uid());
+        self.check_role(Role::Main, Some(revision))?;
+        let result = self.get_url(
+            &format!("{}{path}", self.origin),
+            &referer,
+            Some(account),
+            REQUEST_TIMEOUT,
+        );
+        self.check_role(Role::Main, Some(revision))?;
+        dynamic_page(&Self::decode_data(result?)?, offset)
     }
 
     pub(super) fn dynamic_detail(&self, id: &str, revision: u32) -> Result<DynamicPost> {
@@ -148,6 +197,97 @@ impl Catalog {
             return Err("主账号已变更，请刷新动态".into());
         }
         Ok(account)
+    }
+
+    pub(super) fn publish_dynamic(
+        &self,
+        message: &str,
+        repost_id: Option<&str>,
+        revision: u32,
+    ) -> Result<PublishDynamicResult> {
+        let message = message.trim();
+        if (message.is_empty() && repost_id.is_none())
+            || message.chars().count() > MAX_DYNAMIC_CHARACTERS
+        {
+            return Err("动态正文长度无效".into());
+        }
+        if repost_id.is_some_and(|id| !positive_id(id)) {
+            return Err("转发动态的标识无效".into());
+        }
+        let _write = self
+            .dynamic_publish_write
+            .try_lock()
+            .map_err(|_| "正在发布动态，请稍候")?;
+        let account = self.dynamics_account(revision)?;
+        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+        let mut random = [0; 4];
+        SystemRandom::new()
+            .fill(&mut random)
+            .map_err(|_| "无法生成发布标识")?;
+        let sequence = 1000 + u32::from_ne_bytes(random) % 9000;
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "系统时间无效")?
+            .as_secs();
+        let upload_id = format!("{}_{timestamp}_{sequence}", account.uid());
+        let payload = publish_payload(message, repost_id, &upload_id).to_string();
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("platform", "web"),
+                ("csrf", csrf),
+                (
+                    "x-bili-device-req-json",
+                    r#"{"platform":"web","device":"pc"}"#,
+                ),
+                ("x-bili-web-req-json", r#"{"spm_id":"333.999"}"#),
+            ])
+            .finish();
+        self.check_role(Role::Main, Some(revision))?;
+        let result = decode_mutation(
+            self.agent
+                .post(format!("{}/x/dynamic/feed/create/dyn?{query}", self.origin))
+                .header("user-agent", USER_AGENT)
+                .header("referer", DYNAMICS_REFERER)
+                .header("origin", "https://t.bilibili.com")
+                .header("cookie", account.cookie_header().as_str())
+                .header("content-type", "application/json")
+                .send(payload.as_str()),
+        );
+        self.check_role(Role::Main, Some(revision))?;
+        Ok(publish_result(result))
+    }
+}
+
+fn publish_payload(message: &str, repost_id: Option<&str>, upload_id: &str) -> Value {
+    let mut payload = json!({
+        "dyn_req": {
+            "content": { "contents": [{ "raw_text": message, "type": 1, "biz_id": "" }] },
+            "scene": if repost_id.is_some() { 4 } else { 1 },
+            "attach_card": null,
+            "upload_id": upload_id,
+            "meta": { "app_meta": { "from": "create.dynamic.web", "mobi_app": "web" } },
+        }
+    });
+    if let Some(id) = repost_id {
+        payload["web_repost_src"] = json!({ "dyn_id_str": id });
+    }
+    payload
+}
+
+fn publish_result(result: std::result::Result<Value, MutationError>) -> PublishDynamicResult {
+    match result {
+        Ok(data) => match &data["dyn_id"] {
+            Value::Null => PublishDynamicResult::Published { id: None },
+            Value::String(id) if positive_id(id) => PublishDynamicResult::Published {
+                id: Some(id.to_owned()),
+            },
+            id => match number_string(id) {
+                Some(id) => PublishDynamicResult::Published { id: Some(id) },
+                None => PublishDynamicResult::Unknown,
+            },
+        },
+        Err(MutationError::Rejected(message)) => PublishDynamicResult::Rejected { message },
+        Err(MutationError::Unknown) => PublishDynamicResult::Unknown,
     }
 }
 
@@ -256,7 +396,43 @@ fn nonempty_text(value: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn encodes_text_and_repost_as_distinct_publish_scenes() {
+        let id = "903455619683459751";
+        let post = publish_payload("动态正文", None, "1_1700000000_1000");
+        assert_eq!(
+            post["dyn_req"]["content"]["contents"],
+            json!([{ "raw_text": "动态正文", "type": 1, "biz_id": "" }])
+        );
+        assert_eq!(post["dyn_req"]["scene"], 1);
+        assert_eq!(post["dyn_req"]["upload_id"], "1_1700000000_1000");
+        assert!(post.get("web_repost_src").is_none());
+        let repost = publish_payload("", Some(id), "1_1700000000_1001");
+        assert_eq!(repost["dyn_req"]["scene"], 4);
+        assert_eq!(repost["dyn_req"]["content"]["contents"][0]["raw_text"], "");
+        assert_eq!(repost["web_repost_src"]["dyn_id_str"], id);
+    }
+
+    #[test]
+    fn keeps_publish_acknowledgement_and_uncertainty_distinct() {
+        assert!(matches!(
+            publish_result(Ok(json!({ "dyn_id": 903455619683459751_u64 }))),
+            PublishDynamicResult::Published { id: Some(id) } if id == "903455619683459751"
+        ));
+        assert!(matches!(
+            publish_result(Ok(json!({}))),
+            PublishDynamicResult::Published { id: None }
+        ));
+        assert!(matches!(
+            publish_result(Ok(json!({ "dyn_id": "invalid" }))),
+            PublishDynamicResult::Unknown
+        ));
+        assert!(matches!(
+            publish_result(Err(MutationError::Rejected("发布失败".into()))),
+            PublishDynamicResult::Rejected { message } if message == "发布失败"
+        ));
+    }
 
     #[test]
     fn projects_large_ids_and_reposted_video_without_exposing_other_image_hosts() {
