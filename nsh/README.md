@@ -86,6 +86,14 @@ Windows 冒烟验证暂停首帧的 `Present` 回执、外部音轨、实际解�
 
 Windows 预览默认使用 720p 交换链。`-FixtureOutput 1440p` 和 `-FixtureOutput 2160p` 可以分别验证 1440p 和 4K 渲染输出。直接启动 EXE 时使用 `--fixture-output 1440p` 或 `--fixture-output 2160p`。报告的 `outputSize` 记录交换链像素尺寸。可见画面的物理分辨率取决于窗口和显示器。
 
+在 Windows 桌面会话中，可用已生成的双轨样片验证下载列表到独立播放窗的路径：
+
+```powershell
+pwsh -NoProfile -File tool/nsh/playback_offline_windows.ps1 -PlaybackFixture build/nsh/fixtures/1080p30
+```
+
+探针将样片放入临时预览档案，以已完成的下载打开。它检查暂停位置在两窗间保留、置顶切换、通过系统关闭按钮将播放交还主窗、返回下载列表及三次原生播放器释放。不写入现有预览档案。日志默认写入 `build/nsh/preview/windows/offline-and-detach-windows.log`，可用 `-ReportDirectory` 改变位置。
+
 Android 样片 APK 和报告默认放在 `build/nsh/preview/android-playback/<profile>/`。使用 `-ReportDirectory` 可指定独立的报告目录。设备探针首轮验证跳转出帧，每轮等待返回后的播放器释放。`-ExerciseRotation` 要求测试设备已锁定屏幕旋转，执行时切到相邻方向并恢复，检查两次重建均保留暂停位置。测试 4K60 时，构建传 `-PlaybackFixture build/nsh/fixtures/4k60`，设备探针传 `-Profile 4k60`。
 
 Flutter 夹具导出将合成账号、设置、下载目录和 DASH/弹幕协议样本写入 `build/nsh/fixtures/data/`，并用现版读取路径验证。这批数据用于后续导入及协议回归。
@@ -115,8 +123,8 @@ python tool/nsh/prepare_fixtures.py --profile 1080p30 --out build/nsh/fixtures/a
 ### 实现边界
 
 - 两端使用同一份 [TSX 控件](ui/Player.tsx) 和 Rust 握手版本。播放器按状态变更及播放中的 250 ms 间隔发布进度。Windows 和 Android 都在原生端完成解码、音频与呈现。
-- Windows 由 [NSH 独立运行器](native/windows/src/main.rs) 管理单窗口，关闭后退出进程。[播放适配器](native/windows/src/fixture_player.rs) 在独立渲染线程将 libmpv 输出写入 D3D11 交换链，并把交换链挂到 NSH 的 DirectComposition 树。交换链在启动时按指定分辨率创建，DirectComposition 根据视频区域缩放。
-- Windows 以 libmpv 的播放列表条目关联装载与失败事件，用文件级选项绑定双轨，检查选中的音频路径并提交新帧后启用控件。MPV 实例和交换链贯穿切换。
+- Windows 由 [NSH 独立运行器](native/windows/src/main.rs) 管理主窗口和一个独立播放窗口，关闭主窗口后退出进程。[播放适配器](native/windows/src/fixture_player.rs) 在独立渲染线程将 libmpv 输出写入 D3D11 交换链，并把交换链挂到 NSH 的 DirectComposition 树。交换链在启动时按指定分辨率创建，DirectComposition 根据视频区域缩放。
+- Windows 以 libmpv 的播放列表条目关联装载与失败事件，用文件级选项绑定双轨。选中的本地轨道按 Windows 路径核对，兼容下载索引的 `file:` URI 和 libmpv 返回的原生路径；在线地址仍逐字核对。提交新帧后启用控件，MPV 实例和交换链贯穿同窗切源。
 - Android [播放适配器](android/app/src/main/java/com/wallpap/piliauroranext/nshpreview/FixturePlayer.java) 以 Media3 合并两个 ProgressiveMediaSource，输出到 SurfaceView。按媒体代次和当前 Surface 处理出帧事件。Activity 进入后台时暂停，组件销毁时清除 SurfaceView、进度任务并释放 ExoPlayer。
 
 ### 依赖来源
