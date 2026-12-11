@@ -4,6 +4,7 @@ import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "ns
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
 import { Discovery, type Feed } from "./Discovery";
+import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
@@ -18,10 +19,10 @@ import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live";
+type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live" | "dynamics";
 const libraryTitles: Record<LibraryPage, string> = {
   history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
-  following: "关注", seasons: "番剧与影视", live: "直播",
+  following: "关注", seasons: "番剧与影视", live: "直播", dynamics: "动态",
 };
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
@@ -88,6 +89,7 @@ export function Vod() {
   const settingsOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
   const creator = signal<string | null>(null);
+  const selectedDynamic = signal<string | null>(null);
   const cinema = signal(false);
   const creatorOpen = signal(false);
   const favoriteOpen = signal(false);
@@ -337,6 +339,7 @@ export function Vod() {
     if (!keepLibrary) {
       library.set(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
+      selectedDynamic.set(null);
     }
     creatorOpen.set(false);
     favoriteOpen.set(false);
@@ -435,6 +438,10 @@ export function Vod() {
         creator.set(null);
         return;
       }
+      if (selectedDynamic()) {
+        selectedDynamic.set(null);
+        return;
+      }
       library.set(null);
       host.post("vod.has-back", false);
       return;
@@ -500,6 +507,7 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     accountStatus.set(status);
+    if (previous?.roleRevisions[0] !== status.roleRevisions[0]) selectedDynamic.set(null);
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
         (!keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]))) {
@@ -532,7 +540,7 @@ export function Vod() {
     const link = (page: LibraryPage, label = libraryTitles[page]) => ({ label, run: () => openLibrary(page) });
     return [
       ...(roles?.[1] || roles?.[0] ? [link("history", "历史")] : []),
-      ...(roles?.[0] ? [link("favorites"), link("later"), link("following")] : []),
+      ...(roles?.[0] ? [link("favorites"), link("later"), link("following"), link("dynamics")] : []),
       link("seasons"), link("live"), link("downloads"),
     ];
   };
@@ -551,6 +559,7 @@ export function Vod() {
       return "视频详情";
     }
     if (creator()) return "作者空间";
+    if (selectedDynamic()) return "动态详情";
     const page = library();
     return page ? libraryTitles[page] : "PiliAurora";
   };
@@ -629,6 +638,17 @@ export function Vod() {
           </View>
         )}
       </View>
+      {library() === "dynamics" && (
+        <View accessibilityElementsHidden={!!route()} style={{ flex: 1, display: route() ? "none" : "flex" }}>
+          <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
+            {(revision) => <Dynamics revision={revision()} selected={selectedDynamic()}
+              select={selectedDynamic.set} openVideo={openFromLibrary} />}
+          </Each>
+          {mainRevision() === undefined && (
+            <Text style={{ padding: 16, color: color.secondary }}>请先在账号与备份中设置主账号</Text>
+          )}
+        </View>
+      )}
       {profileOpen() ? <Profile onChange={updateProfile} />
         : settingsOpen() ? <Settings onChange={updateProfile} />
         : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
@@ -642,6 +662,7 @@ export function Vod() {
           </Each>
         )
         : !route() && library() === "live" ? <LiveRooms open={openFromLibrary} />
+        : !route() && library() === "dynamics" ? null
         : !route() && library() === "following" ? creator() ? (
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
             <Creator mid={creator()!} revision={mainRevision()} open={openFromLibrary} />

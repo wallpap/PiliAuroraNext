@@ -1,0 +1,225 @@
+use super::{library::number_string, *};
+
+const FEATURES: &str = "itemOpusStyle,listOnlyfans,onlyfansQaCard";
+
+#[derive(Serialize)]
+pub(super) struct DynamicPage {
+    items: Vec<DynamicPost>,
+    offset: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DynamicPost {
+    id: String,
+    author: String,
+    avatar: Option<String>,
+    published: String,
+    topic: Option<String>,
+    title: Option<String>,
+    text: String,
+    pictures: Vec<String>,
+    video: Option<VideoCard>,
+    original: Option<Box<DynamicPost>>,
+}
+
+impl Catalog {
+    pub(super) fn dynamics(
+        &self,
+        videos_only: bool,
+        offset: Option<&str>,
+        revision: u32,
+    ) -> Result<DynamicPage> {
+        if offset.is_some_and(|offset| !valid_offset(offset)) {
+            return Err("动态分页位置无效".into());
+        }
+        let account = self.dynamics_account(revision)?;
+        let mut query = vec![
+            ("type", if videos_only { "video" } else { "all" }),
+            ("features", FEATURES),
+        ];
+        if let Some(offset) = offset {
+            query.push(("offset", offset));
+        }
+        let result =
+            self.get_data_for("/x/polymer/web-dynamic/v1/feed/all", &query, Some(&account));
+        self.check_role(Role::Main, Some(revision))?;
+        dynamic_page(&result?, offset)
+    }
+
+    pub(super) fn dynamic_detail(&self, id: &str, revision: u32) -> Result<DynamicPost> {
+        if !positive_id(id) {
+            return Err("动态标识无效".into());
+        }
+        let account = self.dynamics_account(revision)?;
+        let mut query = vec![
+            ("id", id),
+            ("timezone_offset", "-480"),
+            ("features", FEATURES),
+            ("gaia_source", "Athena"),
+            ("web_location", "333.1330"),
+            (
+                "x-bili-device-req-json",
+                r#"{"platform":"web","device":"pc","spmid":"333.1330"}"#,
+            ),
+        ];
+        if let Some(csrf) = account.csrf() {
+            query.push(("csrf", csrf));
+        }
+        let result = self.get_data_for("/x/polymer/web-dynamic/v1/detail", &query, Some(&account));
+        self.check_role(Role::Main, Some(revision))?;
+        dynamic_post(&result?["item"], true)
+            .filter(|item| item.id == id)
+            .ok_or_else(|| "动态详情与请求目标不符".into())
+    }
+
+    fn dynamics_account(&self, revision: u32) -> Result<Arc<Credentials>> {
+        let (current, account) = self.main_account()?;
+        if current != revision {
+            return Err("主账号已变更，请刷新动态".into());
+        }
+        Ok(account)
+    }
+}
+
+fn valid_offset(offset: &str) -> bool {
+    !offset.is_empty() && offset.len() <= 512 && !offset.chars().any(char::is_control)
+}
+
+fn dynamic_page(data: &Value, previous: Option<&str>) -> Result<DynamicPage> {
+    let has_more = data["has_more"].as_bool().ok_or("动态响应缺少分页状态")?;
+    let list = match data.get("items") {
+        Some(Value::Array(items)) => items.as_slice(),
+        Some(Value::Null) if !has_more => &[],
+        _ => return Err("动态响应缺少列表".into()),
+    };
+    let offset = if has_more {
+        data["offset"]
+            .as_str()
+            .filter(|offset| valid_offset(offset))
+            .ok_or("动态响应缺少有效的分页位置")
+            .map(|offset| (Some(offset) != previous).then(|| offset.to_owned()))?
+    } else {
+        None
+    };
+    Ok(DynamicPage {
+        items: list
+            .iter()
+            .filter_map(|item| dynamic_post(item, true))
+            .collect(),
+        offset,
+    })
+}
+
+fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
+    let id = item["id_str"]
+        .as_str()
+        .filter(|id| positive_id(id))
+        .map(str::to_owned)
+        .or_else(|| number_string(&item["id"]))?;
+    let author = &item["modules"]["module_author"];
+    let body = &item["modules"]["module_dynamic"];
+    let major = &body["major"];
+    let opus = &major["opus"];
+    let pictures = opus["pics"]
+        .as_array()
+        .or_else(|| major["draw"]["items"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|image| {
+            image["url"]
+                .as_str()
+                .or_else(|| image["src"].as_str())
+                .and_then(|path| thumbnail(path, "720w"))
+        })
+        .take(9)
+        .collect();
+    let text = [
+        &opus["summary"]["text"],
+        &body["desc"]["text"],
+        &major["none"]["tips"],
+    ]
+    .into_iter()
+    .find_map(nonempty_text)
+    .unwrap_or_default();
+    Some(DynamicPost {
+        id,
+        author: nonempty_text(&author["name"])
+            .unwrap_or("未知作者")
+            .to_owned(),
+        avatar: author["face"]
+            .as_str()
+            .and_then(|path| thumbnail(path, "96w_96h_1c")),
+        published: author["pub_time"].as_str().unwrap_or_default().to_owned(),
+        topic: nonempty_text(&body["topic"]["name"]).map(str::to_owned),
+        title: nonempty_text(&opus["title"]).map(str::to_owned),
+        text: text.to_owned(),
+        pictures,
+        video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
+        original: include_original
+            .then(|| dynamic_post(&item["orig"], false))
+            .flatten()
+            .map(Box::new),
+    })
+}
+
+fn nonempty_text(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn projects_large_ids_and_reposted_video_without_exposing_other_image_hosts() {
+        let post = dynamic_post(
+            &json!({
+                "id_str": "903455619683459751",
+                "modules": { "module_dynamic": { "major": { "opus": {
+                    "summary": { "text": " 转发正文 " },
+                    "pics": [
+                        { "url": "//i0.hdslb.com/bfs/new_dyn/a.jpg" },
+                        { "url": "https://example.test/a.jpg" }
+                    ]
+                } } } },
+                "orig": {
+                    "id_str": "903455619683459750",
+                    "modules": { "module_dynamic": { "major": {
+                        "archive": { "bvid": "BV1Kb411W75N", "title": "投稿" }
+                    } } }
+                }
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(post.id, "903455619683459751");
+        assert_eq!(post.text, "转发正文");
+        assert_eq!(
+            post.pictures,
+            ["https://i0.hdslb.com/bfs/new_dyn/a.jpg@720w.webp"]
+        );
+        assert_eq!(post.original.unwrap().video.unwrap().bvid, "BV1Kb411W75N");
+    }
+
+    #[test]
+    fn retains_opaque_offsets_and_stops_repeated_pages() {
+        let data = json!({ "items": [], "has_more": true, "offset": "10_+/" });
+        assert_eq!(
+            dynamic_page(&data, None).unwrap().offset.as_deref(),
+            Some("10_+/")
+        );
+        assert_eq!(dynamic_page(&data, Some("10_+/")).unwrap().offset, None);
+        assert!(dynamic_page(&json!({ "items": [], "has_more": true }), None).is_err());
+        assert!(
+            dynamic_page(&json!({ "items": null, "has_more": false }), None)
+                .unwrap()
+                .items
+                .is_empty()
+        );
+    }
+}

@@ -1,4 +1,5 @@
 mod discovery;
+mod dynamics;
 mod filtering;
 mod library;
 mod live;
@@ -77,6 +78,17 @@ pub enum Query {
     SetFollowing {
         mid: String,
         selected: bool,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    Dynamics {
+        videos_only: bool,
+        offset: Option<String>,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    DynamicDetail {
+        id: String,
         role_revision: u32,
     },
     Comments {
@@ -471,6 +483,18 @@ impl Catalog {
                 role_revision,
             } => {
                 return self.set_following(&mid, selected, role_revision);
+            }
+            Query::Dynamics {
+                videos_only,
+                offset,
+                role_revision,
+            } => serde_json::to_value(self.dynamics(
+                videos_only,
+                offset.as_deref(),
+                role_revision,
+            )?),
+            Query::DynamicDetail { id, role_revision } => {
+                serde_json::to_value(self.dynamic_detail(&id, role_revision)?)
             }
             Query::Comments {
                 aid,
