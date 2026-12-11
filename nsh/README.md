@@ -131,4 +131,6 @@ python tool/nsh/prepare_fixtures.py --profile 1080p30 --out build/nsh/fixtures/a
 
 Native Shell `v0.8.1`（`98b97b1cca7ee1a316e22747458d11c112b44c47`）和 AndroidX Media3 `1.11.0` 采用 Apache-2.0。Windows 的 `libloading` 固定为 `0.8.9`，采用 ISC。Windows 构建默认下载并校验项目固定的 libmpv 归档，也可用 `-LibmpvDirectory` 指定经过校验的 DLL 所在目录。依赖清单与许可跟随 DLL 一并复制。各项目的来源、许可证与锁定信息分别见 [Native Shell](https://github.com/longbridge/nsh/tree/v0.8.1)、[AndroidX Media3](https://github.com/androidx/media)、[libloading](https://crates.io/crates/libloading) 和 [项目 libmpv 登记](../third_party/media_kit_libs_windows_video/UPSTREAM.md)。
 
+Windows 宿主只开启 NSH 的 `js` 与 `net` 功能。`net` 提供封面图片的原生 HTTP 加载，沿用 [应用清单](ui/nsh.json)中的 `*.hdslb.com` HTTPS GET 白名单；TLS 相关传递依赖随 Cargo 锁文件固定。
+
 点播、登录和备份的 Rust 依赖来自 crates.io，版本与摘要由 [Cargo.lock](native/Cargo.lock) 锁定。`ureq`、`url`、`md-5`、`serde`、`serde_json`、`jni`、`base64`、`windows`、`zeroize` 和 `qrcode` 采用 MIT 或 Apache-2.0 双许可。`prost` 采用 Apache-2.0，`ring` 采用 Apache-2.0 和 ISC。
