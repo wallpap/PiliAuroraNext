@@ -9,6 +9,30 @@ export type Video = {
   cover: string | null;
 };
 
+export function VideoCard(props: { video: Video; open: () => void }) {
+  const coverStyle = { width: "100%", aspectRatio: 16 / 9, borderRadius: 8, backgroundColor: color.surface } as const;
+  return (
+    <Button
+      testID={`vod-card-${props.video.bvid}`} accessibilityLabel={props.video.title} onPress={props.open}
+      style={{
+        width: "100%", minWidth: 0, alignItems: "stretch", borderRadius: 10,
+        borderWidth: 1, borderColor: "transparent",
+      }}
+      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}
+    >
+      {props.video.cover
+        ? <Image src={props.video.cover} style={coverStyle} />
+        : <View style={coverStyle} />}
+      <View style={{ minHeight: 72, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8, gap: 4 }}>
+        <Text style={{ minHeight: 38, numberOfLines: 2, lineHeight: 19, fontSize: 15, fontWeight: "600", color: color.text }}>
+          {props.video.title}
+        </Text>
+        {props.video.author && <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 12 }}>{props.video.author}</Text>}
+      </View>
+    </Button>
+  );
+}
+
 export function VideoRow(props: { video: Video; open: () => void; rank?: number }) {
   return (
     <Button

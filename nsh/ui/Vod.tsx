@@ -1,8 +1,9 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button } from "nsh/base";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
+import { Discovery, type Feed } from "./Discovery";
 import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
@@ -14,7 +15,7 @@ import { FollowSeason, Seasons } from "./Seasons";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
-import { VideoRow, type Video } from "./VideoRow";
+import type { Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
 type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live";
@@ -22,18 +23,6 @@ const libraryTitles: Record<LibraryPage, string> = {
   history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", seasons: "番剧与影视", live: "直播",
 };
-const feeds = [
-  { id: "recommendations", label: "推荐" },
-  { id: "popular", label: "热门" },
-  { id: "ranking", label: "排行榜" },
-] as const;
-const categories = [
-  { id: 0, title: "全站" }, { id: 1005, title: "动画" }, { id: 1003, title: "音乐" },
-  { id: 1004, title: "舞蹈" }, { id: 1008, title: "游戏" }, { id: 1010, title: "知识" },
-  { id: 1012, title: "科技" }, { id: 1018, title: "运动" }, { id: 1013, title: "汽车" },
-  { id: 1020, title: "美食" }, { id: 1024, title: "动物" }, { id: 1007, title: "鬼畜" },
-  { id: 1014, title: "时尚" }, { id: 1002, title: "娱乐" }, { id: 1001, title: "影视" },
-];
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
 const partKey = (part: Part) => part.episodeId ?? part.cid;
@@ -68,7 +57,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : "
 export function Vod() {
   const window = currentWindow();
   const input = signal("");
-  const feed = signal<(typeof feeds)[number]["id"]>("recommendations");
+  const feed = signal<Feed>("recommendations");
   const category = signal(0);
   const list = signal<Video[]>([]);
   const keyword = signal("");
@@ -536,7 +525,16 @@ export function Vod() {
   const openFromLibrary = (bvid: string, cid?: string, positionMs?: number) => {
     void open(bvid, cid, positionMs, true);
   };
-  const selectFeed = (next: (typeof feeds)[number]["id"]) => {
+  const discoveryShortcuts = () => {
+    const roles = accountStatus()?.roles;
+    const link = (page: LibraryPage, label = libraryTitles[page]) => ({ label, run: () => openLibrary(page) });
+    return [
+      ...(roles?.[1] || roles?.[0] ? [link("history", "历史")] : []),
+      ...(roles?.[0] ? [link("favorites"), link("later"), link("following")] : []),
+      link("seasons"), link("live"), link("downloads"),
+    ];
+  };
+  const selectFeed = (next: Feed) => {
     feed.set(next);
     input.set("");
     void loadList("", true);
@@ -642,80 +640,18 @@ export function Vod() {
         ) : <Following open={(mid) => creator.set(mid)} />
         : route() === null
         ? (
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", padding: 16, gap: 8 }}>
-              <Input
-                testID="vod-input" accessibilityLabel="搜索视频或输入链接"
-                placeholder="搜索视频、BV 号或粘贴链接"
-                returnKeyType="search"
-                value={input()} onChange={({ value }) => input.set(value)}
-                onSubmit={({ text }) => submit(text)}
-                style={{
-                  flex: 1, minHeight: 42, paddingHorizontal: 12, borderRadius: 6,
-                  color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
-                }}
-              />
-              <Action label="搜索或打开" testID="vod-submit" primary run={() => submit(input())} />
-            </View>
-            <View style={{
-              flexDirection: "row", flexWrap: "wrap", alignItems: "center",
-              paddingHorizontal: 16, paddingBottom: 8, gap: 12,
-            }}>
-              {(accountStatus()?.roles[1] || accountStatus()?.roles[0]) &&
-                <Action label="历史" run={() => openLibrary("history")} />}
-              {accountStatus()?.roles[0] && <Action label="收藏" run={() => openLibrary("favorites")} />}
-              {accountStatus()?.roles[0] && <Action label="稍后再看" run={() => openLibrary("later")} />}
-              {accountStatus()?.roles[0] && <Action label="关注" run={() => openLibrary("following")} />}
-              <Action label="番剧与影视" run={() => openLibrary("seasons")} />
-              <Action label="直播" run={() => openLibrary("live")} />
-              <Action label="下载" run={() => openLibrary("downloads")} />
-            </View>
-            <View style={{
-              flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8,
-              paddingHorizontal: 16, paddingVertical: 8, borderTopWidth: 1, borderTopColor: color.divider,
-            }}>
-              <Each of={feeds}>
-                {(tab) => <Action label={tab().label} primary={!keyword() && feed() === tab().id} run={() => selectFeed(tab().id)} />}
-              </Each>
-              <Action label="刷新" disabled={loadingList()} run={() => void loadList(keyword(), true)} />
-            </View>
-            {keyword() && <Text style={{ paddingHorizontal: 16, color: color.secondary, fontSize: 14, numberOfLines: 1 }}>
-              {`搜索结果 · ${keyword()}`}
-            </Text>}
-            {!keyword() && feed() === "ranking" && (
-              <List each={categories} horizontal estimatedItemSize={72} keyExtractor={(entry) => entry.id.toString()}
-                style={{ height: 48 }} contentStyle={{ paddingHorizontal: 16, gap: 8 }}>
-                {(entry) => <Action label={entry().title} primary={category() === entry().id} run={() => {
-                  category.set(entry().id);
-                  void loadList("", true);
-                }} />}
-              </List>
-            )}
-            <List
-              each={list()} estimatedItemSize={101} keyExtractor={(item) => item.bvid}
-              style={{ flex: 1 }}
-              contentStyle={{ paddingHorizontal: 16 }}
-            >
-              {(item, index) => (
-                <VideoRow video={item()} open={() => void open(item().bvid)}
-                  rank={!keyword() && feed() === "ranking" ? index() + 1 : undefined} />
-              )}
-            </List>
-            {listError() ? (
-              <View style={{ padding: 16, gap: 8 }}>
-                <Text style={{ color: color.text }}>{listError()}</Text>
-                <Action label="重试" run={() => void loadList(keyword(), false)} />
-              </View>
-            ) : loadingList() ? (
-              <Text style={{ padding: 16, color: color.secondary }}>正在加载视频…</Text>
-            ) : canLoadMore() ? (
-              <View style={{ padding: 12, alignItems: "center" }}>
-                <Action label="加载更多" run={() => void loadList(keyword(), false)} />
-              </View>
-            ) : !list().length ? (
-              <Text style={{ padding: 16, color: color.secondary }}>没有找到视频</Text>
-            ) : null}
-          </View>
+          <Discovery
+            input={input()} onInput={input.set} submit={submit}
+            shortcuts={discoveryShortcuts()}
+            feed={feed()} selectFeed={selectFeed}
+            category={category()} selectCategory={(id) => {
+              category.set(id);
+              void loadList("", true);
+            }}
+            keyword={keyword()} items={list()} loading={loadingList()} error={listError()} hasMore={canLoadMore()}
+            refresh={() => void loadList(keyword(), true)} loadMore={() => void loadList(keyword(), false)}
+            open={(bvid) => void open(bvid)}
+          />
         )
         : detail() ? (
           <Scroll style={{ flex: 1 }} scrollable={!fullScreen() && !inPip()}
