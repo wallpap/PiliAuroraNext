@@ -17,13 +17,17 @@ export function Action(props: {
     <Button
       testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} onPress={props.run}
       disabled={props.disabled}
+      hoverStyle={{ borderColor: props.primary ? color.text : color.secondary }}
+      activeStyle={{ borderColor: color.accent }}
+      focusVisibleStyle={{ borderColor: props.primary ? color.background : color.accent }}
+      disabledStyle={{ backgroundColor: color.background, borderColor: color.divider }}
       style={{
-        minHeight: 42, justifyContent: "center", alignItems: "center",
-        paddingHorizontal: 12, borderRadius: 6,
+        minHeight: 44, justifyContent: "center", alignItems: "center",
+        paddingHorizontal: 12, borderRadius: 8, borderWidth: 2, borderColor: "transparent",
         backgroundColor: props.primary ? color.accent : color.surface,
       }}
     >
-      <Text style={{ color: props.primary ? color.background : color.text, fontSize: 14 }}>
+      <Text style={{ color: props.disabled ? color.secondary : props.primary ? color.background : color.text, fontSize: 14 }}>
         {props.label}
       </Text>
     </Button>
