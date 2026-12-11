@@ -1,6 +1,10 @@
-use super::{library::number_string, *};
+use super::{
+    library::{MutationError, decode_mutation, number_string},
+    *,
+};
 
 const FEATURES: &str = "itemOpusStyle,listOnlyfans,onlyfansQaCard";
+const DYNAMICS_REFERER: &str = "https://t.bilibili.com/";
 
 #[derive(Serialize)]
 pub(super) struct DynamicPage {
@@ -20,7 +24,21 @@ pub(super) struct DynamicPost {
     text: String,
     pictures: Vec<String>,
     video: Option<VideoCard>,
+    like: Option<DynamicLike>,
     original: Option<Box<DynamicPost>>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct DynamicLike {
+    liked: bool,
+    count: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub(super) enum DynamicLikeResult {
+    Applied { liked: bool, count: Option<u64> },
+    Unknown,
 }
 
 impl Catalog {
@@ -71,6 +89,57 @@ impl Catalog {
         dynamic_post(&result?["item"], true)
             .filter(|item| item.id == id)
             .ok_or_else(|| "动态详情与请求目标不符".into())
+    }
+
+    pub(super) fn set_dynamic_like(
+        &self,
+        id: &str,
+        liked: bool,
+        revision: u32,
+    ) -> Result<DynamicLikeResult> {
+        if !positive_id(id) {
+            return Err("动态标识无效".into());
+        }
+        let _write = self
+            .dynamic_like_write
+            .try_lock()
+            .map_err(|_| "正在保存动态点赞，请稍候")?;
+        let account = self.dynamics_account(revision)?;
+        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", csrf)
+            .finish();
+        let result = decode_mutation(
+            self.agent
+                .post(format!("{}/x/dynamic/feed/dyn/thumb?{query}", self.origin))
+                .header("user-agent", USER_AGENT)
+                .header("referer", DYNAMICS_REFERER)
+                .header("cookie", account.cookie_header().as_str())
+                .send_form([
+                    ("dyn_id_str", id),
+                    ("up", if liked { "1" } else { "2" }),
+                    ("spmid", "333.1365.0.0"),
+                ]),
+        );
+        self.check_role(Role::Main, Some(revision))?;
+        match result {
+            Ok(_) => Ok(DynamicLikeResult::Applied { liked, count: None }),
+            Err(MutationError::Rejected(message)) => Err(message),
+            Err(MutationError::Unknown) => {
+                let observed = self
+                    .dynamic_detail(id, revision)
+                    .ok()
+                    .and_then(|post| post.like);
+                self.check_role(Role::Main, Some(revision))?;
+                Ok(match observed.filter(|state| state.liked == liked) {
+                    Some(state) => DynamicLikeResult::Applied {
+                        liked,
+                        count: state.count,
+                    },
+                    None => DynamicLikeResult::Unknown,
+                })
+            }
+        }
     }
 
     fn dynamics_account(&self, revision: u32) -> Result<Arc<Credentials>> {
@@ -156,11 +225,25 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
         text: text.to_owned(),
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
+        like: dynamic_like(&item["modules"]["module_stat"]["like"]),
         original: include_original
             .then(|| dynamic_post(&item["orig"], false))
             .flatten()
             .map(Box::new),
     })
+}
+
+fn dynamic_like(value: &Value) -> Option<DynamicLike> {
+    let liked = match &value["status"] {
+        Value::Bool(status) => *status,
+        Value::Number(status) => status.as_i64()? == 1,
+        Value::String(status) => status == "STATE_LIKE",
+        _ => return None,
+    };
+    let count = value["count"]
+        .as_u64()
+        .or_else(|| value["count"].as_str()?.parse().ok());
+    Some(DynamicLike { liked, count })
 }
 
 fn nonempty_text(value: &Value) -> Option<&str> {

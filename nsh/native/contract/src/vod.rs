@@ -91,6 +91,12 @@ pub enum Query {
         id: String,
         role_revision: u32,
     },
+    #[serde(rename_all = "camelCase")]
+    SetDynamicLike {
+        id: String,
+        liked: bool,
+        role_revision: u32,
+    },
     Comments {
         aid: String,
         page: u32,
@@ -417,6 +423,7 @@ pub struct Catalog {
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
     following_write: Mutex<()>,
+    dynamic_like_write: Mutex<()>,
     season_follow_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     history_write: Mutex<()>,
@@ -442,6 +449,7 @@ impl Default for Catalog {
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
             following_write: Mutex::new(()),
+            dynamic_like_write: Mutex::new(()),
             season_follow_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
             history_write: Mutex::new(()),
@@ -496,6 +504,11 @@ impl Catalog {
             Query::DynamicDetail { id, role_revision } => {
                 serde_json::to_value(self.dynamic_detail(&id, role_revision)?)
             }
+            Query::SetDynamicLike {
+                id,
+                liked,
+                role_revision,
+            } => serde_json::to_value(self.set_dynamic_like(&id, liked, role_revision)?),
             Query::Comments {
                 aid,
                 page,

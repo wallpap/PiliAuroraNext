@@ -378,29 +378,34 @@ impl Catalog {
         account: &Credentials,
     ) -> std::result::Result<Value, MutationError> {
         // Encode the form and bind CSRF and Cookie to the same captured account.
-        let mut response = self
-            .agent
-            .post(format!("{}{path}", self.origin))
-            .header("user-agent", USER_AGENT)
-            .header("referer", REFERER)
-            .header("cookie", account.cookie_header().as_str())
-            .send_form(parameters.iter().copied())
-            .map_err(|_| MutationError::Unknown)?;
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(RESPONSE_LIMIT)
-            .read_to_vec()
-            .map_err(|_| MutationError::Unknown)?;
-        let mut response: Value =
-            serde_json::from_slice(&bytes).map_err(|_| MutationError::Unknown)?;
-        match response["code"].as_i64() {
-            Some(0) => Ok(response["data"].take()),
-            Some(code) => Err(MutationError::Rejected(format!(
-                "账号服务拒绝了操作（{code}）"
-            ))),
-            None => Err(MutationError::Unknown),
-        }
+        decode_mutation(
+            self.agent
+                .post(format!("{}{path}", self.origin))
+                .header("user-agent", USER_AGENT)
+                .header("referer", REFERER)
+                .header("cookie", account.cookie_header().as_str())
+                .send_form(parameters.iter().copied()),
+        )
+    }
+}
+
+pub(super) fn decode_mutation(
+    response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> std::result::Result<Value, MutationError> {
+    let bytes = response
+        .map_err(|_| MutationError::Unknown)?
+        .body_mut()
+        .with_config()
+        .limit(RESPONSE_LIMIT)
+        .read_to_vec()
+        .map_err(|_| MutationError::Unknown)?;
+    let mut response: Value = serde_json::from_slice(&bytes).map_err(|_| MutationError::Unknown)?;
+    match response["code"].as_i64() {
+        Some(0) => Ok(response["data"].take()),
+        Some(code) => Err(MutationError::Rejected(format!(
+            "账号服务拒绝了操作（{code}）"
+        ))),
+        None => Err(MutationError::Unknown),
     }
 }
 

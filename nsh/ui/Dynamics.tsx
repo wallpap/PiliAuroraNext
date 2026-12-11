@@ -3,6 +3,8 @@ import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 import { VideoRow, type Video } from "./VideoRow";
 
+type Like = { liked: boolean; count: number | null };
+type LikeResult = ({ state: "applied" } & Like) | { state: "unknown" };
 type Post = {
   id: string;
   author: string;
@@ -13,6 +15,7 @@ type Post = {
   text: string;
   pictures: string[];
   video: Video | null;
+  like: Like | null;
   original: Post | null;
 };
 type Page = { items: Post[]; offset: string | null };
@@ -67,21 +70,54 @@ function DynamicDetail(props: { id: string; revision: number; openVideo: (bvid: 
   const post = signal<Post | null>(null);
   const error = signal("");
   const loading = signal(false);
+  const savingLike = signal(false);
+  const likeNeedsRefresh = signal(false);
   let alive = true;
   cleanup(() => { alive = false; });
   const load = async () => {
-    if (loading()) return;
+    if (loading() || savingLike()) return;
     loading.set(true);
     error.set("");
     try {
       const result = await host.call<Post>("vod.query", {
         action: "dynamicDetail", id: props.id, roleRevision: props.revision,
       });
-      if (alive) post.set(result);
+      if (alive) {
+        post.set(result);
+        likeNeedsRefresh.set(false);
+      }
     } catch (failure) {
       if (alive) error.set(errorText(failure));
     } finally {
       if (alive) loading.set(false);
+    }
+  };
+  const toggleLike = async () => {
+    const current = post();
+    if (!current?.like || savingLike() || loading() || likeNeedsRefresh()) return;
+    const liked = !current.like.liked;
+    savingLike.set(true);
+    error.set("");
+    try {
+      const result = await host.call<LikeResult>("vod.query", {
+        action: "setDynamicLike", id: props.id, liked, roleRevision: props.revision,
+      });
+      if (!alive) return;
+      if (result.state === "unknown") {
+        likeNeedsRefresh.set(true);
+        error.set("点赞结果待确认，请刷新动态。");
+        return;
+      }
+      const previousCount = current.like.count;
+      const count = result.count ?? (previousCount === null ? null : Math.max(0, previousCount + (liked ? 1 : -1)));
+      post.set({ ...current, like: { liked: result.liked, count } });
+    } catch (failure) {
+      if (alive) {
+        likeNeedsRefresh.set(true);
+        error.set(failure instanceof Error ? failure.message : "点赞结果待确认，请刷新动态。");
+      }
+    } finally {
+      if (alive) savingLike.set(false);
     }
   };
   void load();
@@ -97,6 +133,15 @@ function DynamicDetail(props: { id: string; revision: number; openVideo: (bvid: 
                 <PostBody post={post()!.original!} openVideo={props.openVideo} />
               </View>
             )}
+            {post()?.like && (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked}
+                  disabled={savingLike() || loading() || likeNeedsRefresh()} run={() => void toggleLike()} />
+                {post()!.like!.count !== null && <Text style={{ color: color.secondary }}>{`${post()!.like!.count} 赞`}</Text>}
+                {likeNeedsRefresh() && <Action label="刷新点赞状态" disabled={loading()} run={() => void load()} />}
+              </View>
+            )}
+            {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
           </>
         ) : loading() ? <Text style={{ color: color.secondary }}>正在读取动态…</Text> : !!error() && (
           <View style={{ alignItems: "flex-start", gap: 8 }}>
