@@ -1,6 +1,7 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
-import { Action, color } from "./Controls";
-import type { Video } from "./VideoRow";
+import { Button } from "nsh/base";
+import { Action, color, playbackTime } from "./Controls";
+import { VideoRow, type Video } from "./VideoRow";
 
 export type LibraryMode = "history" | "favorites";
 type Folder = { id: string; title: string; count: number; selected: boolean };
@@ -74,27 +75,36 @@ export function Library(props: { mode: LibraryMode; open: (bvid: string, cid?: s
   return (
     <View style={{ flex: 1, padding: 16, gap: 12 }}>
       {folder() && (
-        <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
           <Action label="收藏夹列表" run={() => browse(null)} />
-          <Text style={{ color: color.text }}>{folder()?.title}</Text>
+          <Text style={{ flexShrink: 1, minWidth: 0, color: color.text, fontSize: 18, fontWeight: "600" }}>{folder()?.title}</Text>
         </View>
       )}
       {props.mode === "favorites" && !folder() ? (
-        <List each={folders()} estimatedItemSize={51} keyExtractor={(row) => row.id} style={{ flex: 1 }}>
-          {(row) => <Action label={`${row().title}（${row().count}）`} run={() => browse(row())} />}
+        <List each={folders()} estimatedItemSize={68} keyExtractor={(row) => row.id}
+          style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
+          {(row) => (
+            <Button accessibilityLabel={`${row().title}，${row().count} 个视频`} onPress={() => browse(row())}
+              style={{
+                width: "100%", minHeight: 60, paddingHorizontal: 12, flexDirection: "row", alignItems: "center",
+                justifyContent: "space-between", gap: 12, borderRadius: 8, borderWidth: 1, borderColor: color.divider,
+              }}
+              hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}>
+              <Text style={{ flex: 1, minWidth: 0, color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
+              <Text style={{ color: color.secondary, fontSize: 13 }}>{`${row().count} 个视频`}</Text>
+            </Button>
+          )}
         </List>
       ) : (
-        <List each={entries()} estimatedItemSize={65} keyExtractor={(row) => row.video.bvid} style={{ flex: 1 }}>
-          {(row) => (
-            <View
-              role="button" accessibilityLabel={row().video.title}
-              onPress={() => props.open(row().video.bvid, row().cid ?? undefined, row().positionMs)}
-              style={{ minHeight: 65, justifyContent: "center", gap: 4, borderBottomWidth: 1, borderBottomColor: color.divider }}
-            >
-              <Text style={{ color: color.text }}>{row().video.title}</Text>
-              <Text style={{ color: color.secondary, fontSize: 13 }}>{row().video.author}</Text>
-            </View>
-          )}
+        <List each={entries()} estimatedItemSize={101} keyExtractor={(row) => row.video.bvid} style={{ flex: 1 }}>
+          {(row) => {
+            const position = () => row().positionMs ?? 0;
+            return (
+              <VideoRow video={row().video}
+                note={position() > 0 ? `上次看到 ${playbackTime(position())}` : undefined}
+                open={() => props.open(row().video.bvid, row().cid ?? undefined, row().positionMs)} />
+            );
+          }}
         </List>
       )}
       {error() ? (

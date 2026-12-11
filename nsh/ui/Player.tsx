@@ -1,7 +1,7 @@
 import { cleanup, computed, host, nativeComponent, signal, Text, View, type NativeComponentRef } from "nsh";
 import { Slider } from "nsh/base";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
-import { Action, color } from "./Controls";
+import { Action, color, playbackTime } from "./Controls";
 import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
 
 export type LoadRequest = {
@@ -166,7 +166,7 @@ export function Player(props: {
           <Text style={{
             alignSelf: "center", color: "#c8d2e4", fontSize: 13,
             fontVariant: ["tabular-nums"],
-          }}>{`${timestamp(player().positionMs)} / ${timestamp(player().durationMs)}`}</Text>
+          }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>
         )}
         {!props.fixture && !props.live && !props.offline && (
           <View
@@ -308,12 +308,4 @@ export function Player(props: {
       </>}
     </>
   );
-}
-
-function timestamp(value: number) {
-  const seconds = Math.max(0, Math.floor(value / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const tail = String(seconds % 60).padStart(2, "0");
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${tail}` : `${minutes}:${tail}`;
 }

@@ -10,6 +10,14 @@ export const color = {
   accent: "#a5ddf1",
 };
 
+export function playbackTime(value: number) {
+  const seconds = Math.max(0, Math.floor(value / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const tail = String(seconds % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${tail}` : `${minutes}:${tail}`;
+}
+
 export function Action(props: {
   label: string; run: () => void; testID?: string; primary?: boolean; disabled?: boolean; accessibilityLabel?: string;
 }) {
