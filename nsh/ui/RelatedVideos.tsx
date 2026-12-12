@@ -30,7 +30,7 @@ export function RelatedVideos(props: { bvid: string; open: (bvid: string) => voi
       <Each of={items().slice(0, visible())}>
         {(item) => <VideoRow video={item()} open={() => props.open(item().bvid)} />}
       </Each>
-      {error() && <Text style={{ color: color.text }}>{error()}</Text>}
+      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {error() ? <Action label="重试" run={() => void load()} />
         : busy() ? <Text style={{ color: color.secondary }}>正在加载相关推荐…</Text>
         : !items().length ? <Text style={{ color: color.secondary }}>暂无相关推荐</Text>

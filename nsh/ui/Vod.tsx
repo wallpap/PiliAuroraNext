@@ -1,6 +1,7 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
 import { Discovery, type Feed } from "./Discovery";
@@ -90,7 +91,8 @@ export function Vod() {
   const detached = signal(false);
   const floating = signal(false);
   const profileOpen = signal(false);
-  const settingsOpen = signal(false);
+  const settingsOpen = signal<false | "settings" | "blacklist">(false);
+  const filterRevision = signal(0);
   const library = signal<LibraryPage | null>(null);
   const inbox = signal<Inbox | null>(null);
   const creator = signal<string | null>(null);
@@ -225,6 +227,16 @@ export function Vod() {
       if (revision === listRevision) loadingList.set(false);
     }
   };
+
+  const refreshDiscovery = () => {
+    filterRevision.set(filterRevision() + 1);
+    void loadList(keyword(), true);
+  };
+  const changeBlock = blockWriter((revision) => {
+    if (alive && mainRevision() === revision && accountStatus()?.preferences.filterBlockedAuthors !== false) {
+      refreshDiscovery();
+    }
+  });
 
   const play = async (
     video: Detail, selected: string, positionMs = 0,
@@ -436,6 +448,10 @@ export function Vod() {
       host.post("vod.has-back", false);
       return;
     }
+    if (settingsOpen() === "blacklist") {
+      settingsOpen.set("settings");
+      return;
+    }
     if (settingsOpen()) {
       settingsOpen.set(false);
       host.post("vod.has-back", false);
@@ -535,7 +551,7 @@ export function Vod() {
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
         (!keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]))) {
-      void loadList(keyword(), true);
+      refreshDiscovery();
     }
   };
   const { startVideo, startCid, startPositionMs } = host.params;
@@ -585,7 +601,7 @@ export function Vod() {
   };
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
-    if (settingsOpen()) return "设置";
+    if (settingsOpen()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
     if (route()) {
       if (detail()?.live) return "直播间";
       if (detail()?.isSeason) return "剧集详情";
@@ -663,7 +679,7 @@ export function Vod() {
         {!route() && !profileOpen() && !settingsOpen() && !library() && (
           <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Action label="设置" run={() => {
-              settingsOpen.set(true);
+              settingsOpen.set("settings");
               host.post("vod.has-back", true);
             }} />
             <Action label="账号与备份" testID="profile-open" run={() => {
@@ -697,7 +713,11 @@ export function Vod() {
         </View>
       )}
       {profileOpen() ? <Profile onChange={updateProfile} />
-        : settingsOpen() ? <Settings onChange={updateProfile} />
+        : settingsOpen() === "blacklist" && mainRevision() !== undefined ? (
+          <Each of={[mainRevision()!]}>
+            {(revision) => <Blacklist revision={revision()} changeBlock={changeBlock} />}
+          </Each>
+        ) : settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
         : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
         : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
@@ -712,7 +732,9 @@ export function Vod() {
         : !route() && (library() === "dynamics" || library() === "messages") ? null
         : !route() && library() === "following" ? creator() ? (
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
-            <Creator mid={creator()!} revision={mainRevision()} open={openFromLibrary} />
+            <Each of={[`${creator()}:${mainRevision()}`]}>
+              {() => <Creator mid={creator()!} revision={mainRevision()} changeBlock={changeBlock} open={openFromLibrary} />}
+            </Each>
           </Scroll>
         ) : <Following open={(mid) => creator.set(mid)} />
         : route() === null
@@ -771,8 +793,10 @@ export function Vod() {
                   <View style={{ alignItems: "flex-start", gap: 8 }}>
                     <Action label={creatorOpen() ? "收起作者空间" : detail()!.video.author || "作者空间"}
                       run={() => creatorOpen.set(!creatorOpen())} />
-                    {creatorOpen() && <Creator mid={detail()!.authorId!} revision={mainRevision()} open={openFromLibrary}
-                      currentVideo={detail()!.video.bvid} />}
+                    <Each of={creatorOpen() ? [`${detail()!.authorId}:${mainRevision()}`] : []}>
+                      {() => <Creator mid={detail()!.authorId!} revision={mainRevision()} changeBlock={changeBlock}
+                        open={openFromLibrary} currentVideo={detail()!.video.bvid} />}
+                    </Each>
                   </View>
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
                 <Each of={detail()?.aid && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
@@ -836,7 +860,9 @@ export function Vod() {
                   {commentsLoaded() && detail()?.aid && (
                     <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
                   )}
-                  {relatedOpen() && <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+                  <Each of={relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
+                    {() => <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+                  </Each>
                   {collectionOpen() && detail()?.collection && (
                     <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}
                       open={(entry) => {

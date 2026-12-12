@@ -1,0 +1,185 @@
+import { expect, open, test } from "nsh/test";
+
+const mid = "9007199254740993";
+const author = { mid, name: "甲", face: null, signature: "" };
+const second = { ...author, mid: "42", name: "乙" };
+const third = { ...author, mid: "43", name: "丙" };
+const profile = {
+  revision: 1, accounts: ["1"], roles: ["1", null, null, null],
+  roleRevisions: [8, 0, 0, 0], preferences: {},
+};
+const card = { ...author, following: true, blocked: false, fans: 3 };
+const empty = { items: [], hasMore: false };
+type Query = Record<string, unknown>;
+
+const launch = (query: (request: Query) => unknown, signedIn = true) => open("./App.tsx", {
+  width: 400, height: 860,
+  host: { handlers: {
+    "profile.command": signedIn ? profile : { ...profile, accounts: [], roles: [null, null, null, null] },
+    "vod.query": (data: unknown) => {
+      const request = data as Query;
+      if (request.action === "following") return { ...empty, items: [author] };
+      return query(request) ?? empty;
+    },
+  } },
+});
+
+test("confirms creator blocks and refreshes discovery without restoring follow on unblock", async () => {
+  const writes: Query[] = [];
+  let feeds = 0;
+  const app = await launch((request) => {
+    if (request.action === "recommendations") ++feeds;
+    if (request.action === "creator") return card;
+    if (request.action === "setAuthorBlocked") {
+      writes.push(request);
+      return { state: "saved" };
+    }
+  });
+  await app.press("label:关注");
+  await app.press("label:查看 甲 的投稿");
+  await app.waitFor("label:取消关注");
+  await app.press("label:拉黑");
+  await app.press("label:取消");
+  expect(writes.length).toBe(0);
+  await app.press("label:拉黑");
+  await app.press("label:确认拉黑");
+  await app.waitFor("label:解除拉黑");
+  expect(app.count("label:取消关注")).toBe(0);
+  await app.press("label:解除拉黑");
+  await app.press("label:确认解除拉黑");
+  await app.waitFor("label:关注");
+  expect(writes).toEqual([true, false].map((blocked) => ({ action: "setAuthorBlocked", mid, blocked, roleRevision: 8 })));
+  expect(feeds).toBe(3);
+});
+
+test("guards both relationship buttons until an uncertain change is checked", async () => {
+  let reads = 0;
+  let writes = 0;
+  const app = await launch((request) => {
+    if (request.action === "creator") {
+      if (++reads === 1) return card;
+      return { ...card, blocked: reads === 2 ? null : true, following: false };
+    }
+    if (request.action === "setAuthorBlocked") {
+      ++writes;
+      return { state: "unknown" };
+    }
+  });
+  await app.press("label:关注");
+  await app.press("label:查看 甲 的投稿");
+  await app.press("label:拉黑");
+  await app.press("label:确认拉黑");
+  await app.waitFor("label:刷新名片");
+  expect(app.enabled("label:拉黑")).toBe(false);
+  expect(app.enabled("label:取消关注")).toBe(false);
+  await app.press("label:刷新名片");
+  await app.waitFor("text:暂时无法核对黑名单状态");
+  expect(app.enabled("label:关注")).toBe(false);
+  await app.press("label:刷新名片");
+  await app.waitFor("label:解除拉黑");
+  expect(writes).toBe(1);
+});
+
+test("replays the offset boundary after removing an earlier author and retries the same page", async () => {
+  const pages: unknown[] = [];
+  const writes: Query[] = [];
+  const app = await launch((request) => {
+    if (request.action === "blockedAuthors") {
+      pages.push(request.page);
+      if (pages.length === 3) throw new Error("补页失败");
+      if (request.page === 1) return { items: [author], total: 3, hasMore: true };
+      if (pages.length === 2) return { items: [second], total: 3, hasMore: true };
+      return { items: [second, third], total: 2, hasMore: false };
+    }
+    if (request.action === "setAuthorBlocked") {
+      writes.push(request);
+      return { state: "saved" };
+    }
+  });
+  await app.press("label:设置");
+  await app.press("label:管理黑名单");
+  await app.press("label:加载更多");
+  await app.waitFor("text:乙");
+  await app.press(`label:解除拉黑 UID ${mid}`);
+  await app.press("label:确认解除拉黑");
+  await app.waitFor("text:补页失败");
+  expect(app.count("text:甲")).toBe(0);
+  expect(app.count("text:乙")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("text:丙");
+  expect(app.count("text:乙")).toBe(1);
+  expect(pages).toEqual([1, 2, 2, 2]);
+  expect(writes).toEqual([{ action: "setAuthorBlocked", mid, blocked: false, roleRevision: 8 }]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:管理黑名单");
+  await app.press("id:vod-back");
+  await app.waitFor("id:vod-input");
+});
+
+test("retains the list across rejection and failed verification, never replays a write", async () => {
+  let requests = 0;
+  let writes = 0;
+  const app = await launch((request) => {
+    if (request.action === "blockedAuthors") {
+      if (++requests === 2) throw new Error("核对失败");
+      return { items: requests === 1 ? [author] : [], hasMore: requests === 1, total: null };
+    }
+    if (request.action === "setAuthorBlocked") {
+      if (++writes === 1) return { state: "rejected", message: "拒绝解除" };
+      throw new Error("回执丢失");
+    }
+  });
+  await app.press("label:设置");
+  await app.press("label:管理黑名单");
+  const button = `label:解除拉黑 UID ${mid}`;
+  await app.press(button);
+  await app.press("label:取消");
+  expect(writes).toBe(0);
+  await app.press(button);
+  await app.press("label:确认解除拉黑");
+  await app.waitFor("text:拒绝解除");
+  await app.press(button);
+  await app.press("label:确认解除拉黑");
+  await app.waitFor("text:操作结果待确认，请刷新黑名单核对");
+  expect(app.enabled(button)).toBe(false);
+  await app.press("label:刷新黑名单");
+  await app.waitFor("text:核对失败");
+  expect(app.enabled(button)).toBe(false);
+  await app.press("label:重试");
+  await app.waitFor("text:黑名单为空");
+  expect(writes).toBe(2);
+});
+
+test("a block from video detail replaces an already open related list", async () => {
+  const video = { bvid: "BV1Kb411W75N", title: "播放中的视频", author: "甲", cover: null };
+  let reads = 0;
+  const app = await launch((request) => {
+    switch (request.action) {
+      case "detail": return {
+        authorId: mid, description: "", selected: "44", video,
+        parts: [{ cid: "44", number: 1, title: "开头" }],
+      };
+      case "media": return { ticket: 1, quality: 64, qualities: [64] };
+      case "related": return ++reads === 1 ? [{ ...video, bvid: "BV1Kb411W75M", title: "同作者推荐" }] : [];
+      case "creator": return card;
+      case "setAuthorBlocked": return { state: "saved" };
+    }
+  });
+  await app.type("id:vod-input", video.bvid);
+  await app.press("id:vod-submit");
+  await app.press("label:相关推荐");
+  await app.waitFor("text:同作者推荐");
+  await app.press("label:甲");
+  await app.press("label:拉黑");
+  await app.press("label:确认拉黑");
+  await app.waitFor("text:暂无相关推荐");
+  expect(app.count("text:同作者推荐")).toBe(0);
+  expect(reads).toBe(2);
+});
+
+test("does not offer blacklist management to guests", async () => {
+  const app = await launch(() => empty, false);
+  await app.press("label:设置");
+  await app.waitFor("text:指定主账号后可管理黑名单");
+  expect(app.count("label:管理黑名单")).toBe(0);
+});

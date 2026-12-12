@@ -10,7 +10,7 @@ const toggles = [
 ] as const;
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-export function Settings(props: { onChange: (next: AccountStatus) => void }) {
+export function Settings(props: { onChange: (next: AccountStatus) => void; manageBlacklist: () => void }) {
   const status = signal<AccountStatus | null>(null);
   const busy = signal(false);
   const error = signal("");
@@ -39,7 +39,7 @@ export function Settings(props: { onChange: (next: AccountStatus) => void }) {
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
       <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
-        {error() && (
+        {!!error() && (
           <View style={{ alignItems: "flex-start", gap: 8 }}>
             <Text style={{ color: color.text }}>{error()}</Text>
             <Action label="刷新设置" disabled={busy()} run={() => void run()} />
@@ -69,6 +69,11 @@ export function Settings(props: { onChange: (next: AccountStatus) => void }) {
                 );
               }}
             </Each>
+            {status()?.roles[0] ? (
+              <View style={{ alignItems: "flex-start" }}>
+                <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
+              </View>
+            ) : <Text style={{ color: color.secondary }}>指定主账号后可管理黑名单</Text>}
             <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>
               默认播放倍速
             </Text>
