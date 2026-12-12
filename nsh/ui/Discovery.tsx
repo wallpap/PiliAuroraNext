@@ -1,7 +1,8 @@
-import { List, signal, Text, View } from "nsh";
+import { host, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
-import type { DiscoveryVideo } from "./DiscoveryList";
+import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
+import { defaults, filterSummary, searchParameters, type VideoFilters } from "./SearchFilters";
 import { VideoCard, VideoRow } from "./VideoRow";
 
 const feeds = [
@@ -9,7 +10,44 @@ const feeds = [
   { id: "popular", label: "热门" },
   { id: "ranking", label: "排行榜" },
 ] as const;
-export type Feed = (typeof feeds)[number]["id"];
+type Feed = (typeof feeds)[number]["id"];
+type Search = { keyword: string; filters: VideoFilters };
+
+// The window owns the query, so opening a video or settings does not discard
+// the results. Editing the input never changes the reader used by pagination.
+export function createDiscoverySession(checks: AuthorChecks) {
+  const input = signal("");
+  const feed = signal<Feed>("recommendations");
+  const category = signal(0);
+  const search = signal<Search | null>(null);
+  const editing = signal(false);
+  const list = createDiscoveryList(checks);
+
+  const refresh = () => {
+    const selected = search();
+    const query = selected
+      ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters) }
+      : feed() === "ranking" ? { action: "ranking", category: category() } : { action: feed() };
+    void list.load((page) => host.call("vod.query", query.action === "ranking" ? query : { ...query, page }));
+  };
+  const submit = (keyword: string, filters = defaults) => {
+    search.set({ keyword, filters });
+    editing.set(false);
+    refresh();
+  };
+  const selectFeed = (next: Feed) => {
+    feed.set(next);
+    input.set("");
+    search.set(null);
+    refresh();
+  };
+  return {
+    input, feed, category, search, editing, submit, refresh, selectFeed,
+    selectCategory: (id: number) => { category.set(id); refresh(); },
+    loadMore: () => void list.load(),
+    ...list,
+  };
+}
 
 const categories = [
   { id: 0, title: "全站" }, { id: 1005, title: "动画" }, { id: 1003, title: "音乐" },
@@ -32,28 +70,18 @@ export function PendingAuthors(props: { height: number }) {
 }
 
 export function Discovery(props: {
-  input: string;
-  onInput: (value: string) => void;
+  session: ReturnType<typeof createDiscoverySession>;
   submit: (value: string) => void;
   shortcuts: readonly { label: string; run: () => void }[];
-  feed: Feed;
-  selectFeed: (feed: Feed) => void;
-  category: number;
-  selectCategory: (id: number) => void;
-  keyword: string;
-  items: readonly DiscoveryVideo[];
-  loading: boolean;
-  error: string;
-  hasMore: boolean;
-  refresh: () => void;
-  loadMore: () => void;
   open: (bvid: string) => void;
 }) {
+  const { input, search, feed, category, selectFeed, selectCategory, items, loading, more, error,
+    refresh, loadMore, editing } = props.session;
   const width = signal(0);
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
-  const isRanking = () => !props.keyword && props.feed === "ranking";
-  const showGrid = () => !props.keyword && props.feed !== "ranking";
+  const isRanking = () => !search() && feed() === "ranking";
+  const showGrid = () => !search() && feed() !== "ranking";
   const gridWidth = () => Math.max(0, width() - 2 * inset());
   const columns = () => {
     const available = gridWidth();
@@ -74,16 +102,16 @@ export function Discovery(props: {
           <Input
             testID="vod-input" accessibilityLabel="搜索视频或输入链接"
             placeholder="搜索视频、BV 号或粘贴链接" returnKeyType="search"
-            value={props.input} onChange={({ value }) => props.onInput(value)}
+            value={input()} onChange={({ value }) => input.set(value)}
             onSubmit={({ text }) => props.submit(text)}
             style={{
               flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 10,
               color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
             }}
           />
-          <Action label="搜索或打开" testID="vod-submit" primary run={() => props.submit(props.input)} />
+          <Action label="搜索或打开" testID="vod-submit" primary run={() => props.submit(input())} />
         </View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        {!search() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {props.shortcuts.map((shortcut) => (
             <Button accessibilityLabel={shortcut.label} onPress={shortcut.run}
               style={{ minHeight: 44, paddingHorizontal: 10, borderRadius: 6, justifyContent: "center" }}
@@ -92,67 +120,75 @@ export function Discovery(props: {
               <Text style={{ color: color.secondary, fontSize: 14 }}>{shortcut.label}</Text>
             </Button>
           ))}
-        </View>
+        </View>}
       </View>
       <View style={{
         flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
         gap: 4, paddingHorizontal: inset(), borderBottomWidth: 1, borderBottomColor: color.divider,
       }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+        {search() ? (
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text style={{ color: color.text, numberOfLines: 1 }}>{`搜索结果 · ${search()!.keyword}`}</Text>
+              <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>{filterSummary(search()!.filters)}</Text>
+            </View>
+            <Action label="筛选" run={() => editing.set(true)} />
+          </View>
+        ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {feeds.map((tab) => (
-            <Button accessibilityLabel={tab.label} selected={!props.keyword && props.feed === tab.id}
-              onPress={() => props.selectFeed(tab.id)}
+            <Button accessibilityLabel={tab.label} selected={feed() === tab.id}
+              onPress={() => selectFeed(tab.id)}
               style={{
                 minHeight: 44, paddingHorizontal: 10, justifyContent: "center", borderBottomWidth: 2,
                 borderBottomColor: "transparent",
               }}
               hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
               selectedStyle={{ borderBottomColor: color.accent }}>
-              <Text style={{ color: !props.keyword && props.feed === tab.id ? color.accent : color.text, fontSize: 15 }}>
+              <Text style={{ color: feed() === tab.id ? color.accent : color.text, fontSize: 15 }}>
                 {tab.label}
               </Text>
             </Button>
           ))}
-        </View>
-        <Action label="刷新" disabled={props.loading} run={props.refresh} />
+        </View>}
+        <Action label="刷新" disabled={loading()} run={refresh} />
       </View>
-      {!!props.keyword && <Text style={{
-        paddingHorizontal: inset(), paddingTop: 10, color: color.secondary, fontSize: 14, numberOfLines: 1,
-      }}>{`搜索结果 · ${props.keyword}`}</Text>}
       {isRanking() && (
         <List each={categories} horizontal estimatedItemSize={72} keyExtractor={(entry) => entry.id.toString()}
           style={{ height: 48, marginTop: 8 }} contentStyle={{ paddingHorizontal: inset(), gap: 8 }}>
-          {(entry) => <Action label={entry().title} primary={props.category === entry().id}
-            run={() => props.selectCategory(entry().id)} />}
+          {(entry) => <Action label={entry().title} primary={category() === entry().id}
+            run={() => selectCategory(entry().id)} />}
         </List>
       )}
       {/* Keep the condition inside JSX: a recycled row's item can finish verification in place. */}
       {showGrid() ? (
-        <List each={props.items} keyExtractor={videoKey} numColumns={columns()} estimatedItemSize={estimatedHeight()}
+        <List each={items()} keyExtractor={videoKey} numColumns={columns()} estimatedItemSize={estimatedHeight()}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), paddingTop: 12, gap: gridGap }}>
           {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
             : <VideoCard video={item()} open={() => props.open(item().bvid)} />}</>}
         </List>
       ) : (
-        <List each={props.items} keyExtractor={videoKey} estimatedItemSize={101}
+        <List each={items()} keyExtractor={videoKey} estimatedItemSize={101}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset() }}>
           {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
             : <VideoRow video={item()} open={() => props.open(item().bvid)}
               rank={isRanking() ? item().position ?? index() + 1 : undefined} />}</>}
         </List>
       )}
-      {props.error ? (
+      {error() ? (
         <View style={{ padding: inset(), gap: 8 }}>
-          <Text style={{ color: color.text }}>{props.error}</Text>
-          <Action label="重试" run={props.loadMore} />
+          <Text style={{ color: color.text }}>{error()}</Text>
+          <Action label="重试" run={loadMore} />
         </View>
-      ) : props.loading ? (
+      ) : loading() ? (
         <Text style={{ padding: inset(), color: color.secondary }}>正在加载视频…</Text>
-      ) : props.hasMore ? (
-        <View style={{ padding: 10, alignItems: "center" }}>
-          <Action label="加载更多" run={props.loadMore} />
+      ) : more() ? (
+        <View style={{ padding: 10, alignItems: "center", gap: 6 }}>
+          {!!search() && !items().length && (
+            <Text style={{ color: color.secondary }}>前几页暂无匹配视频，可继续查找或调整筛选。</Text>
+          )}
+          <Action label="加载更多" run={loadMore} />
         </View>
-      ) : !props.items.length ? (
+      ) : !items().length ? (
         <Text style={{ padding: inset(), color: color.secondary }}>没有找到视频</Text>
       ) : null}
     </View>

@@ -4,8 +4,8 @@ import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "ns
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
-import { Discovery, type Feed } from "./Discovery";
-import { createAuthorChecks, createDiscoveryList } from "./DiscoveryList";
+import { createDiscoverySession, Discovery } from "./Discovery";
+import { createAuthorChecks } from "./DiscoveryList";
 import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
 import { Library, type LibraryMode } from "./Library";
@@ -18,6 +18,7 @@ import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { FollowSeason, Seasons } from "./Seasons";
+import { SearchFilters } from "./SearchFilters";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
@@ -61,12 +62,8 @@ const detailSplitWidth = 920;
 
 export function Vod() {
   const window = currentWindow();
-  const input = signal("");
-  const feed = signal<Feed>("recommendations");
-  const category = signal(0);
-  const keyword = signal("");
   const checks = createAuthorChecks();
-  const discovery = createDiscoveryList(checks);
+  const discovery = createDiscoverySession(checks);
   const route = signal<string | null>(null);
   const detail = signal<Detail | null>(null);
   const detailError = signal("");
@@ -183,20 +180,10 @@ export function Vod() {
     }
   };
 
-  const loadList = (search: string) => {
-    keyword.set(search);
-    const selectedFeed = feed();
-    const selectedCategory = category();
-    void discovery.load((page) => host.call("vod.query", search
-      ? { action: "search", keyword: search, page }
-      : selectedFeed === "ranking" ? { action: "ranking", category: selectedCategory }
-        : { action: selectedFeed, page }));
-  };
-
   const refreshDiscovery = () => {
     checks.invalidate();
     filterRevision.set(filterRevision() + 1);
-    loadList(keyword());
+    discovery.refresh();
   };
   const changeBlock = blockWriter((revision) => {
     if (alive && mainRevision() === revision && accountStatus()?.preferences.filterBlockedAuthors !== false) {
@@ -321,6 +308,7 @@ export function Vod() {
     watched = undefined;
     profileOpen.set(false);
     settingsOpen.set(false);
+    discovery.editing.set(false);
     if (!keepLibrary) {
       library.set(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
@@ -411,7 +399,7 @@ export function Vod() {
   const back = () => {
     if (profileOpen()) {
       profileOpen.set(false);
-      host.post("vod.has-back", false);
+      host.post("vod.has-back", !!discovery.search());
       return;
     }
     if (settingsOpen() === "blacklist") {
@@ -420,7 +408,7 @@ export function Vod() {
     }
     if (settingsOpen()) {
       settingsOpen.set(false);
-      host.post("vod.has-back", false);
+      host.post("vod.has-back", !!discovery.search());
       return;
     }
     if (library() && !route()) {
@@ -438,10 +426,17 @@ export function Vod() {
         return;
       }
       library.set(null);
-      host.post("vod.has-back", false);
+      host.post("vod.has-back", !!discovery.search());
       return;
     }
-    if (!route()) return;
+    if (!route()) {
+      if (discovery.editing()) discovery.editing.set(false);
+      else if (discovery.search()) {
+        discovery.selectFeed(discovery.feed());
+        host.post("vod.has-back", false);
+      }
+      return;
+    }
     if (fullScreen()) {
       setFullScreen(false);
       return;
@@ -466,8 +461,8 @@ export function Vod() {
     lastState = undefined;
     detail.set(null);
     resolvingMedia.set(false);
-    host.post("vod.has-back", library() !== null);
-    if (!discovery.started()) loadList(keyword());
+    host.post("vod.has-back", !!library() || !!discovery.search());
+    if (!discovery.started()) discovery.refresh();
   };
   const submit = (value: string) => {
     const text = value.trim();
@@ -475,7 +470,8 @@ export function Vod() {
     if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live)[0-9]+$)/.test(text)) {
       void open(text);
     } else {
-      loadList(text);
+      discovery.submit(text);
+      host.post("vod.has-back", true);
     }
   };
   cleanup(host.on("vod.open", (data) => {
@@ -518,8 +514,8 @@ export function Vod() {
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
         status.preferences.checkCooperativeAuthors !== previous.preferences.checkCooperativeAuthors)) {
       refreshDiscovery();
-    } else if (previous && !keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]) {
-      loadList(keyword());
+    } else if (previous && status.roleRevisions[2] !== previous.roleRevisions[2]) {
+      discovery.refresh();
     }
   };
   const { startVideo, startCid, startPositionMs } = host.params;
@@ -532,7 +528,7 @@ export function Vod() {
         typeof startPositionMs === "number" ? startPositionMs : 0,
       );
     } else {
-      loadList("");
+      discovery.refresh();
     }
   });
   const openLibrary = (mode: LibraryPage) => {
@@ -562,11 +558,6 @@ export function Vod() {
       link("seasons"), link("live"), link("downloads"),
     ];
   };
-  const selectFeed = (next: Feed) => {
-    feed.set(next);
-    input.set("");
-    loadList("");
-  };
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
@@ -580,7 +571,9 @@ export function Vod() {
     if (composingDynamic()) return "动态编辑";
     if (selectedDynamic()) return "动态详情";
     const page = library();
-    return page ? libraryTitles[page] : "PiliAurora";
+    if (page) return libraryTitles[page];
+    if (discovery.editing()) return "视频筛选";
+    return discovery.search() ? "搜索" : "PiliAurora";
   };
   const splitDetail = () => desktopWindowAvailable && viewport().width >= detailSplitWidth &&
     !fullScreen() && !inPip() && !detached();
@@ -640,12 +633,13 @@ export function Vod() {
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
       }}>
-        {(route() || profileOpen() || settingsOpen() || library()) && <Action label="返回" testID="vod-back" run={back} />}
-        <Text style={{ color: color.text, fontSize: 20, fontWeight: "700" }}>
+        {(route() || profileOpen() || settingsOpen() || library() || discovery.search()) &&
+          <Action label="返回" testID="vod-back" run={back} />}
+        <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
           {pageTitle()}
         </Text>
-        {!route() && !profileOpen() && !settingsOpen() && !library() && (
-          <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        {!route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing() && (
+          <View style={{ flexGrow: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Action label="设置" run={() => {
               settingsOpen.set("settings");
               host.post("vod.has-back", true);
@@ -705,21 +699,13 @@ export function Vod() {
             </Each>
           </Scroll>
         ) : <Following open={(mid) => creator.set(mid)} />
-        : route() === null
-        ? (
-          <Discovery
-            input={input()} onInput={input.set} submit={submit}
-            shortcuts={discoveryShortcuts()}
-            feed={feed()} selectFeed={selectFeed}
-            category={category()} selectCategory={(id) => {
-              category.set(id);
-              loadList("");
-            }}
-            keyword={keyword()} items={discovery.items()} loading={discovery.loading()}
-            error={discovery.error()} hasMore={discovery.more()}
-            refresh={() => loadList(keyword())} loadMore={() => void discovery.load()}
-            open={(bvid) => void open(bvid)}
-          />
+        : !route() && discovery.editing() && discovery.search() ? (
+          <SearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.filters}
+            apply={(filters) => discovery.submit(discovery.search()!.keyword, filters)} />
+        )
+        : route() === null ? (
+          <Discovery session={discovery} submit={submit} shortcuts={discoveryShortcuts()}
+            open={(bvid) => void open(bvid)} />
         )
         : detail() ? (
           <Scroll style={{ flex: 1 }} scrollable={!fullScreen() && !inPip()}
