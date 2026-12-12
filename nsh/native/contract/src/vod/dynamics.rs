@@ -5,6 +5,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
 
 use super::{
+    filtering::{AuthorFilter, Decision},
     library::{MutationError, decode_mutation, number_string},
     *,
 };
@@ -33,6 +34,8 @@ pub(super) struct DynamicPost {
     video: Option<VideoCard>,
     like: Option<DynamicLike>,
     original: Option<Box<DynamicPost>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    check_authors: Vec<String>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -71,6 +74,7 @@ impl Catalog {
         if own {
             return self.own_dynamics(offset, revision, &account);
         }
+        let scope = self.discovery_account();
         let mut query = vec![
             ("type", if videos_only { "video" } else { "all" }),
             ("features", FEATURES),
@@ -81,7 +85,12 @@ impl Catalog {
         let result =
             self.get_data_for("/x/polymer/web-dynamic/v1/feed/all", &query, Some(&account));
         self.check_role(Role::Main, Some(revision))?;
-        dynamic_page(&result?, offset)
+        let data = result?;
+        let filter = self.author_filter(&scope)?;
+        let page = dynamic_page(&data, offset, Some(&filter))?;
+        self.check_discovery_account(&scope)?;
+        self.check_role(Role::Main, Some(revision))?;
+        Ok(page)
     }
 
     fn own_dynamics(
@@ -114,7 +123,8 @@ impl Catalog {
             REQUEST_TIMEOUT,
         );
         self.check_role(Role::Main, Some(revision))?;
-        dynamic_page(&Self::decode_data(result?)?, offset)
+        // Publishing receipts are reconciled against the complete own feed.
+        dynamic_page(&Self::decode_data(result?)?, offset, None)
     }
 
     pub(super) fn dynamic_detail(&self, id: &str, revision: u32) -> Result<DynamicPost> {
@@ -313,7 +323,11 @@ fn valid_offset(offset: &str) -> bool {
     !offset.is_empty() && offset.len() <= 512 && !offset.chars().any(char::is_control)
 }
 
-fn dynamic_page(data: &Value, previous: Option<&str>) -> Result<DynamicPage> {
+fn dynamic_page(
+    data: &Value,
+    previous: Option<&str>,
+    filter: Option<&AuthorFilter<'_>>,
+) -> Result<DynamicPage> {
     let has_more = data["has_more"].as_bool().ok_or("动态响应缺少分页状态")?;
     let list = match data.get("items") {
         Some(Value::Array(items)) => items.as_slice(),
@@ -332,10 +346,42 @@ fn dynamic_page(data: &Value, previous: Option<&str>) -> Result<DynamicPage> {
     Ok(DynamicPage {
         items: list
             .iter()
-            .filter_map(|item| dynamic_post(item, true))
+            .filter_map(|item| feed_post(item, filter))
             .collect(),
         offset,
     })
+}
+
+fn feed_post(item: &Value, filter: Option<&AuthorFilter<'_>>) -> Option<DynamicPost> {
+    let Some(filter) = filter else {
+        return dynamic_post(item, true);
+    };
+    // Check the raw chain: an unavailable original may lack a usable post ID,
+    // and an archive can carry staff without a displayable title or BVID.
+    let mut pending = Vec::new();
+    let mut source = Some(item);
+    while let Some(entry) = source {
+        let modules = &entry["modules"];
+        if filter.contains(&modules["module_author"]["mid"]) {
+            return None;
+        }
+        let major = &modules["module_dynamic"]["major"];
+        for video in [&major["archive"], &major["ugc_season"]] {
+            match filter.coauthors(video) {
+                Decision::Hide => return None,
+                Decision::Check { bvid, .. } => {
+                    if !pending.iter().any(|id| id == bvid) {
+                        pending.push(bvid.to_owned());
+                    }
+                }
+                Decision::Allow => {}
+            }
+        }
+        source = entry.get("orig");
+    }
+    let mut post = dynamic_post(item, true)?;
+    post.check_authors = pending;
+    Some(post)
 }
 
 fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
@@ -384,6 +430,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
         like: dynamic_like(&item["modules"]["module_stat"]["like"]),
+        check_authors: Vec::new(),
         original: include_original
             .then(|| dynamic_post(&item["orig"], false))
             .flatten()
@@ -487,13 +534,16 @@ mod tests {
     fn retains_opaque_offsets_and_stops_repeated_pages() {
         let data = json!({ "items": [], "has_more": true, "offset": "10_+/" });
         assert_eq!(
-            dynamic_page(&data, None).unwrap().offset.as_deref(),
+            dynamic_page(&data, None, None).unwrap().offset.as_deref(),
             Some("10_+/")
         );
-        assert_eq!(dynamic_page(&data, Some("10_+/")).unwrap().offset, None);
-        assert!(dynamic_page(&json!({ "items": [], "has_more": true }), None).is_err());
+        assert_eq!(
+            dynamic_page(&data, Some("10_+/"), None).unwrap().offset,
+            None
+        );
+        assert!(dynamic_page(&json!({ "items": [], "has_more": true }), None, None).is_err());
         assert!(
-            dynamic_page(&json!({ "items": null, "has_more": false }), None)
+            dynamic_page(&json!({ "items": null, "has_more": false }), None, None)
                 .unwrap()
                 .items
                 .is_empty()

@@ -254,6 +254,86 @@ fn disabling_coauthor_checks_keeps_uploader_filter_and_invalidates_old_work() {
 }
 
 #[test]
+fn filters_dynamic_sources_before_projection_and_preserves_the_own_feed() {
+    let (catalog, revision, listener) = setup();
+    *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+    let server = thread::spawn(move || {
+        let hidden = json!({"id_str":"1","modules":{"module_author":{"mid":MID}}});
+        let first = json!({"code":0,"data":{"has_more":true,"offset":"next_+/","items":[
+            hidden,
+            {"id_str":"2","orig":{"orig":{"modules":{"module_author":{"mid":9007199254740993_u64}}}}},
+            {"id_str":"3","orig":{"modules":{"module_dynamic":{"major":{
+                "ugc_season":{"staff":[{"mid":MID}]}
+            }}}}}
+        ]}});
+        let (path, _) = serve(&listener, &first.to_string(), || {});
+        assert!(path.starts_with("GET /x/polymer/web-dynamic/v1/feed/all?"));
+        let list = json!({"code":0,"data":{"list":[{"mid":MID}]}});
+        serve(&listener, &list.to_string(), || {});
+        let second = json!({"code":0,"data":{"has_more":false,"items":[
+            {"id_str":"4","modules":{"module_dynamic":{"major":{
+                "archive":{"bvid":"BV1Kb411W75N","is_union_video":1}
+            }}},"orig":{"modules":{"module_dynamic":{"major":{
+                "archive":{"bvid":"BV1Kb411W75N","rights":{"is_cooperation":1}},
+                "ugc_season":{"bvid":"BV1Kb411W75M","is_cooperation":true}
+            }}}}},
+            {"id_str":"5","modules":{"module_dynamic":{"major":{
+                "archive":{"bvid":"BV1Kb411W75L","is_union_video":1,"staff":[{"mid":"42"}]}
+            }}}}
+        ]}});
+        let (path, _) = serve(&listener, &second.to_string(), || {});
+        assert!(path.contains("offset=next_%2B%2F"));
+        let (path, _) = serve(&listener, &first.to_string(), || {});
+        assert!(path.starts_with("GET /x/polymer/web-dynamic/v1/feed/space?"));
+    });
+    let read = |offset: Option<&str>, own| {
+        let query = serde_json::from_value(json!({
+            "action":"dynamics", "roleRevision":revision, "videosOnly":false, "own":own, "offset":offset,
+        })).unwrap();
+        catalog.query(query).unwrap()
+    };
+    let first = read(None, false);
+    assert_eq!(first, json!({"items":[],"offset":"next_+/"}));
+    let second = read(first["offset"].as_str(), false);
+    assert_eq!(
+        second["items"][0]["checkAuthors"],
+        json!(["BV1Kb411W75N", "BV1Kb411W75M"])
+    );
+    assert_eq!(second["items"][1]["id"], "5");
+    assert!(second["items"][1].get("checkAuthors").is_none());
+    let own = read(None, true);
+    assert_eq!(own["items"].as_array().unwrap().len(), 3);
+    server.join().unwrap();
+}
+
+#[test]
+fn discards_dynamic_feed_when_settings_change_while_reading_the_blacklist() {
+    let (catalog, revision, listener) = setup();
+    let profile = catalog.profile.clone().unwrap();
+    let server = thread::spawn(move || {
+        let page = json!({"code":0,"data":{"has_more":false,"items":[{"id_str":"1"}]}});
+        serve(&listener, &page.to_string(), || {});
+        serve(&listener, r#"{"code":0,"data":{"list":[]}}"#, || {
+            profile
+                .command(Command::SetPreferences {
+                    revision: 1,
+                    preferences: Preferences {
+                        filter_blocked_authors: Some(false),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        });
+    });
+    let query = serde_json::from_value(json!({
+        "action":"dynamics", "roleRevision":revision, "videosOnly":true,
+    }))
+    .unwrap();
+    assert!(catalog.query(query).unwrap_err().contains("内容过滤设置"));
+    server.join().unwrap();
+}
+
+#[test]
 fn mismatched_detail_falls_back_to_known_authors_without_repeated_requests() {
     let (catalog, revision, listener) = setup();
     *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));

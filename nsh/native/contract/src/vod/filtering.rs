@@ -32,10 +32,10 @@ fn cooperative(entry: &Value) -> bool {
     .any(|flag| flag.as_u64() == Some(1) || flag.as_bool() == Some(true))
 }
 
-pub(super) enum Decision {
+pub(super) enum Decision<'a> {
     Allow,
     Hide,
-    Check(u32),
+    Check { revision: u32, bvid: &'a str },
 }
 
 pub(super) struct AuthorFilter<'a> {
@@ -48,13 +48,17 @@ impl AuthorFilter<'_> {
         blacklist::uid(value).is_some_and(|mid| self.blocked.contains(&mid))
     }
 
-    pub(super) fn video(&self, entry: &Value, bvid: &str) -> Decision {
+    fn video<'a>(&self, entry: &'a Value) -> Decision<'a> {
         if self.contains(&entry["owner"]["mid"])
             || self.contains(&entry["upper"]["mid"])
             || self.contains(&entry["mid"])
         {
             return Decision::Hide;
         }
+        self.coauthors(entry)
+    }
+
+    pub(super) fn coauthors<'a>(&self, entry: &'a Value) -> Decision<'a> {
         let Some((cache, revision)) = self.cooperative else {
             return Decision::Allow;
         };
@@ -63,13 +67,15 @@ impl AuthorFilter<'_> {
             if known.any(|mid| self.blocked.contains(&mid)) {
                 return Decision::Hide;
             }
-        } else if cooperative(entry) {
+        } else if cooperative(entry)
+            && let Some(bvid) = entry["bvid"].as_str().filter(|id| valid_bvid(id))
+        {
             match cache.cached(bvid) {
                 Some(mids) if mids.iter().any(|mid| self.blocked.contains(mid)) => {
                     return Decision::Hide;
                 }
                 Some(_) => {}
-                None => return Decision::Check(revision),
+                None => return Decision::Check { revision, bvid },
             }
         }
         Decision::Allow
@@ -97,10 +103,10 @@ impl Catalog {
         let mut items = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
             let Some(video) = card(entry) else { continue };
-            let check_authors = match filter.video(entry, &video.bvid) {
+            let check_authors = match filter.video(entry) {
                 Decision::Allow => None,
                 Decision::Hide => continue,
-                Decision::Check(revision) => Some(revision),
+                Decision::Check { revision, .. } => Some(revision),
             };
             if seen.insert(video.bvid.clone()) {
                 items.push(DiscoveryCard {
