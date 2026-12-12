@@ -6,7 +6,7 @@ import { Action, color } from "./Controls";
 import { Discovery, type Feed } from "./Discovery";
 import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
-import { FavoriteEditor, Library, type LibraryMode } from "./Library";
+import { Library, type LibraryMode } from "./Library";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
@@ -20,8 +20,8 @@ import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
-import { VideoSharing } from "./VideoSharing";
-import { AddWatchLater, WatchLater } from "./WatchLater";
+import { VideoActions, type VideoPanel } from "./VideoActions";
+import { WatchLater } from "./WatchLater";
 
 type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live" | "dynamics" | "messages";
 const libraryTitles: Record<LibraryPage, string> = {
@@ -99,8 +99,7 @@ export function Vod() {
   const composingDynamic = signal(false);
   const cinema = signal(false);
   const creatorOpen = signal(false);
-  const favoriteOpen = signal(false);
-  const sharing = signal(false);
+  const videoPanel = signal<VideoPanel>(null);
   const relatedOpen = signal(false);
   const collectionOpen = signal(false);
   const commentsOpen = signal(false);
@@ -351,8 +350,7 @@ export function Vod() {
       composingDynamic.set(false);
     }
     creatorOpen.set(false);
-    sharing.set(false);
-    favoriteOpen.set(false);
+    videoPanel.set(null);
     relatedOpen.set(false);
     collectionOpen.set(false);
     commentsOpen.set(false);
@@ -469,13 +467,12 @@ export function Vod() {
       setFullScreen(false);
       return;
     }
-    if (sharing()) {
-      sharing.set(false);
+    if (videoPanel()) {
+      videoPanel.set(null);
       return;
     }
     report();
     watched = undefined;
-    favoriteOpen.set(false);
     relatedOpen.set(false);
     collectionOpen.set(false);
     commentsOpen.set(false);
@@ -530,6 +527,7 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      videoPanel.set(null);
       inbox()?.dispose();
       inbox.set(status.roles[0] ? createInbox(status.roleRevisions[0]) : null);
       dynamicsVisited.set(library() === "dynamics");
@@ -563,8 +561,8 @@ export function Vod() {
     host.post("vod.has-back", true);
   };
   const openChat = (owner: Inbox, contact: Contact) => {
-    if (!sharing() || inbox() !== owner) return;
-    sharing.set(false);
+    if (videoPanel() !== "share" || inbox() !== owner) return;
+    videoPanel.set(null);
     back();
     openLibrary("messages");
     owner.selected.set("direct");
@@ -780,24 +778,10 @@ export function Vod() {
                       currentVideo={detail()!.video.bvid} />}
                   </View>
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
-                {detail()?.aid && accountStatus()?.roles[0] && (
-                  <View style={{ gap: 8, alignItems: "flex-start" }}>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
-                      <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
-                      <AddWatchLater aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />
-                      {detail()?.authorId && inbox() && (
-                        <Action label={sharing() ? "收起分享" : "私信分享"} run={() => sharing.set(!sharing())} />
-                      )}
-                    </View>
-                    <Each of={sharing() && inbox() ? [inbox()!] : []}>
-                      {(owner) => <VideoSharing direct={owner().direct} card={{
-                        aid: detail()!.aid!, authorId: detail()!.authorId!, title: detail()!.video.title,
-                        author: detail()!.video.author, cover: detail()!.video.cover,
-                      }} openChat={(contact) => openChat(owner(), contact)} />}
-                    </Each>
-                    {favoriteOpen() && <FavoriteEditor aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />}
-                  </View>
-                )}
+                <Each of={detail()?.aid && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
+                  {() => <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
+                    revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />}
+                </Each>
                 {(detail()?.parts.length ?? 0) > 1 && (
                 <List
                   each={detail()?.parts ?? []} horizontal estimatedItemSize={156}
