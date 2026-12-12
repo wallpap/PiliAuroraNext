@@ -1,5 +1,6 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Action, color } from "./Controls";
+import { badge, createDirectMessages, DirectMessages, messageTime } from "./DirectMessages";
 
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
@@ -17,6 +18,7 @@ export function createInbox(revision: number) {
   const pending = signal(false);
   const request = <Result,>(data: Record<string, unknown>) =>
     host.call<Result>("vod.query", { action: "messages", roleRevision: revision, request: data });
+  const direct = createDirectMessages(request);
   let alive = true;
   const changes: Counts = {};
   const refresh = async () => {
@@ -35,34 +37,26 @@ export function createInbox(revision: number) {
     } catch {
       if (alive) error.set("未读数更新失败");
     } finally {
-      if (alive) pending.set(false);
+      if (alive) {
+        await direct.refreshUnread();
+        if (alive) pending.set(false);
+      }
     }
   };
   void refresh();
   return {
-    request, counts, pending, error, refresh,
-    total: () => Object.values(counts()).reduce<number>((sum, count) => sum + (count ?? 0), 0),
+    request, counts, pending, error, refresh, direct,
+    total: () => Object.values(counts()).reduce<number>((sum, count) => sum + (count ?? 0), direct.unread() ?? 0),
     read(category: Category) {
       if (!alive) return;
       changes[category] = (changes[category] ?? 0) + 1;
       counts.set({ ...counts(), [category]: 0 });
     },
-    dispose() { alive = false; },
+    dispose() { alive = false; direct.dispose(); },
   };
 }
 
 export type Inbox = ReturnType<typeof createInbox>;
-
-export function messageTime(seconds?: number) {
-  if (!seconds) return "";
-  const date = new Date(seconds * 1000);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export function badge(label: string, count?: number | null) {
-  return count ? `${label} · ${count > 99 ? "99+" : count}` : label;
-}
 
 function Notifications(props: { inbox: Inbox; category: Category; openVideo: (video: string) => void }) {
   const { inbox, category } = props;
@@ -154,16 +148,19 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
 
 export function Messages(props: { inbox: Inbox; openVideo: (video: string) => void }) {
   const inbox = props.inbox;
-  const selected = signal<Category | null>(null);
+  const selected = signal<Category | "direct" | null>(null);
   return (
     <View style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {!inbox.direct.selected() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+        <Action label={badge("私信", inbox.direct.unread())} accessibilityLabel="私信"
+          primary={selected() === "direct"} run={() => selected.set("direct")} />
         {(Object.keys(categories) as Category[]).map((category) => (
           <Action label={badge(categories[category], inbox.counts()[category])} accessibilityLabel={categories[category]}
             primary={selected() === category} run={() => selected.set(category)} />
         ))}
-      </View>
-      <Each of={selected() ? [selected()!] : []}>
+      </View>}
+      {selected() === "direct" && <DirectMessages direct={inbox.direct} />}
+      <Each of={selected() && selected() !== "direct" ? [selected() as Category] : []}>
         {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo} />}
       </Each>
       {!selected() && (

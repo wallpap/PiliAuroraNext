@@ -9,7 +9,8 @@ import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
-import { badge, createInbox, Messages, type Inbox } from "./Messages";
+import { badge } from "./DirectMessages";
+import { createInbox, Messages, type Inbox } from "./Messages";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
@@ -439,6 +440,10 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
+      if (library() === "messages" && inbox()?.direct.selected()) {
+        inbox()!.direct.selected.set(null);
+        return;
+      }
       if (creator()) {
         creator.set(null);
         return;

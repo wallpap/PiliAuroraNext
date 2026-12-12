@@ -37,6 +37,13 @@ fn inspect(profile: &Profile, kind: Kind, bytes: &[u8]) -> u32 {
     inspected["id"].as_u64().unwrap().try_into().unwrap()
 }
 
+pub(crate) fn sample_profile() -> Arc<Profile> {
+    let profile = Arc::new(Profile::new(Memory::default()));
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    profile.command(Command::Commit { id }).unwrap();
+    profile
+}
+
 #[test]
 fn export_and_reimport_preserve_ids_roles_and_credentials() {
     let profile = Profile::new(Memory::default());

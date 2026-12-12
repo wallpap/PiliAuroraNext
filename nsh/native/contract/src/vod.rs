@@ -439,6 +439,7 @@ pub struct Catalog {
     following_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     dynamic_publish_write: Mutex<()>,
+    messaging: messaging::Writes,
     season_follow_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     history_write: Mutex<()>,
@@ -466,6 +467,7 @@ impl Default for Catalog {
             following_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             dynamic_publish_write: Mutex::new(()),
+            messaging: messaging::Writes::default(),
             season_follow_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
             history_write: Mutex::new(()),
@@ -924,10 +926,10 @@ impl Catalog {
         checked_data(response)
     }
 
-    fn signed_path<const N: usize>(
+    fn signed_path<'a>(
         &self,
         path: &str,
-        parameters: [(&str, &str); N],
+        parameters: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<String> {
         let key = self.signing_key()?;
         let timestamp = SystemTime::now()
@@ -1051,7 +1053,11 @@ fn key_from_url(value: &Value) -> Option<String> {
     (name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| name.to_owned())
 }
 
-fn sign<const N: usize>(values: [(&str, &str); N], key: &str, timestamp: u64) -> String {
+fn sign<'a>(
+    values: impl IntoIterator<Item = (&'a str, &'a str)>,
+    key: &str,
+    timestamp: u64,
+) -> String {
     let mut parameters: BTreeMap<_, _> = values
         .into_iter()
         .map(|(name, value)| (name, value.replace(['!', '\'', '(', ')', '*'], "")))

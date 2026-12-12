@@ -1,3 +1,6 @@
+mod direct;
+
+pub(super) use direct::Writes;
 use serde_json::json;
 
 use super::{library::number_string, *};
@@ -9,6 +12,22 @@ const IM: &str = "https://api.vc.bilibili.com";
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Request {
     Unread,
+    PrivateUnread,
+    Sessions {
+        cursor: Option<String>,
+    },
+    Conversation {
+        peer: String,
+        cursor: Option<String>,
+    },
+    ReadConversation {
+        peer: String,
+        sequence: String,
+    },
+    SendText {
+        peer: String,
+        text: String,
+    },
     Notifications {
         category: Category,
         cursor: Option<Cursor>,
@@ -52,6 +71,13 @@ impl Catalog {
         };
         let result = match request {
             Request::Unread => session.unread(),
+            Request::PrivateUnread => session.private_unread(),
+            Request::Sessions { cursor } => session.sessions(cursor.as_deref()),
+            Request::Conversation { peer, cursor } => {
+                session.conversation(&peer, cursor.as_deref())
+            }
+            Request::ReadConversation { peer, sequence } => session.read(&peer, &sequence),
+            Request::SendText { peer, text } => session.send(&peer, &text),
             Request::Notifications { category, cursor } => {
                 session.notifications(category, cursor.as_ref())
             }
@@ -259,6 +285,64 @@ fn notification(category: Category, row: &Value, latest: bool) -> Result<Value> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::{Command, tests::sample_profile};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    #[test]
+    fn drops_an_in_flight_notification_response_after_role_change() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let revision = profile.role_account(Role::Main).unwrap().revision;
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut path = String::new();
+            reader.read_line(&mut path).unwrap();
+            assert!(path.starts_with("GET /x/msgfeed/reply?"));
+            assert!(path.contains("reply_time=456"));
+            for header in reader.lines() {
+                if header.unwrap().is_empty() {
+                    break;
+                }
+            }
+            profile
+                .command(Command::Assign {
+                    revision: 1,
+                    role: Role::Main,
+                    uid: Some("9007199254740999".into()),
+                })
+                .unwrap();
+            let body = r#"{"code":0,"data":{"items":[]}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let query = serde_json::from_value(json!({
+            "action":"messages","roleRevision":revision,
+            "request":{"kind":"notifications","category":"reply","cursor":{"id":"123","time":"456"}}
+        }))
+        .unwrap();
+        assert!(catalog.query(query).unwrap_err().contains("账号用途已变更"));
+        server.join().unwrap();
+        assert!(
+            catalog
+                .messages(Request::Unread, revision)
+                .unwrap_err()
+                .contains("主账号已变更")
+        );
+    }
 
     #[test]
     fn keeps_system_ack_separate_from_pagination_and_preserves_large_ids() {

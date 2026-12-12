@@ -312,7 +312,7 @@ fn same_credentials(left: Option<&Arc<Credentials>>, right: Option<&Arc<Credenti
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 impl Profile {
     pub fn new(storage: impl Storage + 'static) -> Self {
