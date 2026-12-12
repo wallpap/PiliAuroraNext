@@ -69,9 +69,16 @@ export function PendingAuthors(props: { height: number }) {
   );
 }
 
+// Keep identifiers as strings, including those outside JavaScript's safe integer range.
+export function creatorUid(value: string) {
+  const id = value.trim();
+  return /^[1-9][0-9]{0,19}$/.test(id) && (id.length < 20 || id <= "18446744073709551615") ? id : null;
+}
+
 export function Discovery(props: {
   session: ReturnType<typeof createDiscoverySession>;
   submit: (value: string) => void;
+  openCreator: (mid: string) => void;
   shortcuts: readonly { label: string; run: () => void }[];
   open: (bvid: string) => void;
 }) {
@@ -111,6 +118,14 @@ export function Discovery(props: {
           />
           <Action label="搜索或打开" testID="vod-submit" primary run={() => props.submit(input())} />
         </View>
+        {creatorUid(input()) && (
+          <View style={{ alignItems: "flex-start" }}>
+            <Action label={`打开 UID ${creatorUid(input())} 的空间`} run={() => {
+              const mid = creatorUid(input());
+              if (mid) props.openCreator(mid);
+            }} />
+          </View>
+        )}
         {!search() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {props.shortcuts.map((shortcut) => (
             <Button accessibilityLabel={shortcut.label} onPress={shortcut.run}

@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { creatorUid } from "./Discovery";
 import { defaults, searchParameters } from "./SearchFilters";
 
 const video = { bvid: "BV1Kb411W75N", title: "第一项", author: "甲", cover: null };
@@ -65,6 +66,111 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.press("id:vod-back");
   await app.waitFor("label:推荐");
   expect(app.value("id:vod-input")).toBe("");
+});
+
+test("only offers exact positive numeric UIDs without rounding", () => {
+  expect(creatorUid(" 9007199254740993 ")).toBe("9007199254740993");
+  expect(creatorUid("18446744073709551615")).toBe("18446744073709551615");
+  for (const invalid of ["18446744073709551616", "01", "0", "1.0", "1e9", "2 4", "-2", "av33", ""]) {
+    expect(creatorUid(invalid)).toBe(null);
+  }
+});
+
+test("numeric search and guest space navigation keep separate, retryable query snapshots", async () => {
+  const mid = "9007199254740993";
+  const reads: unknown[] = [];
+  let attempts = 0;
+  let spaceReads = 0;
+  let searches = 0;
+  const app = await open("./App.tsx", {
+    width: 400, height: 900,
+    host: { handlers: {
+      "profile.command": { ...profile, accounts: [], roles: [null, null, null, null] },
+      "vod.query": (data: unknown) => {
+        const q = data as Query & { mid?: string };
+        if (q.action === "search") {
+          ++searches;
+          return { items: [video], hasMore: false };
+        }
+        if (q.action === "creator") {
+          ++spaceReads;
+          return { name: "作者甲", signature: "", fans: 9, following: null, blocked: null };
+        }
+        if (q.action === "creatorVideos") {
+          reads.push([q.mid, q.keyword, q.page]);
+          if (!q.keyword) return empty;
+          if (q.page === 1) return { items: [video], hasMore: true };
+          if (++attempts === 1) throw new Error("投稿分页中断");
+          if (q.page === 2) return { items: [video], hasMore: true };
+          return { items: [{ ...video, title: "另一条投稿", bvid: "BV1Kb411W75M" }], hasMore: false };
+        }
+        if (q.action === "detail") throw new Error("进入作者视频");
+        return empty;
+      },
+    } },
+  });
+  await app.type("id:vod-input", mid);
+  await app.press("id:vod-submit");
+  await app.waitFor("text:第一项");
+  await app.press(`label:打开 UID ${mid} 的空间`);
+  await app.waitFor("text:作者甲");
+  expect(app.count("label:拉黑")).toBe(0);
+  expect(app.count("label:关注")).toBe(0);
+  await app.type("label:作者投稿关键词", "C++");
+  await app.press("label:搜投稿");
+  await app.waitFor("text:投稿搜索 · C++");
+  await app.type("label:作者投稿关键词", "编辑中");
+  const input = app.value("label:作者投稿关键词");
+  await app.press("label:加载更多");
+  await app.waitFor("text:投稿分页中断");
+  await app.press("label:重试");
+  await app.waitFor("text:另一条投稿");
+  expect(app.count("text:第一项")).toBe(1);
+  await app.press("id:vod-card-BV1Kb411W75M");
+  await app.waitFor("text:进入作者视频");
+  await app.press("id:vod-back");
+  await app.waitFor("text:另一条投稿");
+  expect(app.value("label:作者投稿关键词")).toBe(input);
+  await app.press("label:全部投稿");
+  await app.waitFor("text:暂无投稿");
+  expect(app.value("label:作者投稿关键词")).toBe("");
+  expect(reads).toEqual([[mid, "", 1], [mid, "C++", 1], [mid, "C++", 2], [mid, "C++", 2], [mid, "C++", 3], [mid, "", 1]]);
+  expect(spaceReads).toBe(1);
+  await app.press("id:vod-back");
+  await app.waitFor(`text:搜索结果 · ${mid}`);
+  expect(searches).toBe(1);
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
+});
+
+test("rechecks the signed-in creator relationship after playback without discarding the archive", async () => {
+  let profiles = 0;
+  let archives = 0;
+  const app = await open("./App.tsx", {
+    width: 400, height: 900,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "following") return { items: [{ mid: "42", name: "作者甲", signature: "签名" }], hasMore: false };
+        if (q.action === "creator") return { name: "作者甲", following: ++profiles === 1, blocked: false };
+        if (q.action === "creatorVideos") { ++archives; return { items: [video], hasMore: false }; }
+        if (q.action === "detail") throw new Error("测试播放");
+        return empty;
+      },
+    } },
+  });
+  await app.press("label:关注");
+  await app.press("label:查看 作者甲 的投稿");
+  await app.waitFor("label:取消关注");
+  await app.press(`id:vod-card-${video.bvid}`);
+  await app.waitFor("text:测试播放");
+  await app.press("id:vod-back");
+  await app.waitFor("label:关注");
+  expect(profiles).toBe(2);
+  expect(archives).toBe(1);
+  await app.press("id:vod-back");
+  await app.waitFor("label:查看 作者甲 的投稿");
 });
 
 test("uses complete local calendar days across a year boundary", () => {

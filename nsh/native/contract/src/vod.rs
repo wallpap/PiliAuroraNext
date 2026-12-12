@@ -97,6 +97,8 @@ pub enum Query {
     CreatorVideos {
         mid: String,
         page: u32,
+        #[serde(default)]
+        keyword: String,
     },
     #[serde(rename_all = "camelCase")]
     SetFollowing {
@@ -561,8 +563,8 @@ impl Catalog {
                 role_revision,
             } => return self.set_author_blocked(&mid, blocked, role_revision),
             Query::Creator { mid } => return self.creator(&mid),
-            Query::CreatorVideos { mid, page } => {
-                serde_json::to_value(self.creator_videos(&mid, page)?)
+            Query::CreatorVideos { mid, page, keyword } => {
+                serde_json::to_value(self.creator_videos(&mid, page, &keyword)?)
             }
             Query::SetFollowing {
                 mid,

@@ -1,7 +1,8 @@
 import { cleanup, host, List, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
 import { Action, color } from "./Controls";
+import { createNumberedList } from "./FilteredList";
 import { VideoRow, type Video } from "./VideoRow";
 
 type Followed = { mid: string; name: string; signature: string };
@@ -11,45 +12,8 @@ type CreatorCard = {
 type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
-function pageState<T>(loadPage: (page: number) => Promise<Page<T>>, key: (item: T) => string) {
-  const items = signal<T[]>([]);
-  const busy = signal(false);
-  const error = signal("");
-  const more = signal(false);
-  let page = 1;
-  let generation = 0;
-  cleanup(() => { ++generation; });
-  const load = async (reset = false) => {
-    if (busy() && !reset) return;
-    if (reset) {
-      ++generation;
-      items.set([]);
-      more.set(false);
-      page = 1;
-    }
-    const current = generation;
-    busy.set(true);
-    error.set("");
-    try {
-      const result = await loadPage(page);
-      if (current !== generation) return;
-      const merged = new Map(items().map((item) => [key(item), item]));
-      for (const item of result.items) merged.set(key(item), item);
-      items.set([...merged.values()]);
-      more.set(result.hasMore && page < 100);
-      ++page;
-    } catch (failure) {
-      if (current === generation) error.set(errorText(failure));
-    } finally {
-      if (current === generation) busy.set(false);
-    }
-  };
-  void load();
-  return { items, busy, error, more, load };
-}
-
 function PageFooter(props: { busy: boolean; error: string; more: boolean; empty: boolean; emptyLabel: string; load: () => void }) {
-  return props.error ? (
+  return <>{props.error ? (
     <View style={{ gap: 8 }}>
       <Text style={{ color: color.text }}>{props.error}</Text>
       <Action label="重试" run={props.load} />
@@ -57,18 +21,18 @@ function PageFooter(props: { busy: boolean; error: string; more: boolean; empty:
   ) : props.busy ? <Text style={{ color: color.secondary }}>正在加载…</Text>
     : props.more ? <Action label="加载更多" run={props.load} />
     : props.empty ? <Text style={{ color: color.secondary }}>{props.emptyLabel}</Text>
-    : null;
+    : null}</>;
 }
 
 export function Following(props: { open: (mid: string) => void }) {
-  const page = pageState<Followed>(
-    (page) => host.call("vod.query", { action: "following", page }),
-    (item) => item.mid,
-  );
+  const page = createNumberedList<Followed>((item) => item.mid);
+  cleanup(page.dispose);
+  const refresh = () => void page.load((page) => host.call("vod.query", { action: "following", page }));
+  refresh();
   return (
     <View style={{ flex: 1, padding: 16, gap: 12 }}>
       <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新" disabled={page.busy()} run={() => void page.load(true)} />
+        <Action label="刷新" disabled={page.loading()} run={refresh} />
       </View>
       <List each={page.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
         {(item) => (
@@ -82,15 +46,15 @@ export function Following(props: { open: (mid: string) => void }) {
           </Button>
         )}
       </List>
-      <PageFooter busy={page.busy()} error={page.error()} more={page.more()} empty={!page.items().length}
+      <PageFooter busy={page.loading()} error={page.error()} more={page.more()} empty={!page.items().length}
         emptyLabel="暂无关注" load={() => void page.load()} />
     </View>
   );
 }
 
-export function Creator(props: {
-  mid: string; revision?: number; open: (bvid: string) => void; currentVideo?: string; changeBlock: ChangeBlock;
-}) {
+type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBlock };
+
+function CreatorProfile(props: CreatorIdentity) {
   const card = signal<CreatorCard | null>(null);
   const busy = signal(false);
   const confirming = signal(false);
@@ -98,10 +62,6 @@ export function Creator(props: {
   const message = signal("");
   let alive = true;
   cleanup(() => { alive = false; });
-  const page = pageState<Video>(
-    (page) => host.call("vod.query", { action: "creatorVideos", mid: props.mid, page }),
-    (item) => item.bvid,
-  );
   const load = async () => {
     if (busy()) return;
     busy.set(true);
@@ -163,11 +123,12 @@ export function Creator(props: {
   void load();
 
   return (
-    <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
+    <>
       {card() && (
         <View style={{ gap: 6 }}>
           <Text style={{ color: color.text, fontSize: 19, fontWeight: "700" }}>{card()?.name}</Text>
-          {card()?.fans !== null && <Text style={{ color: color.secondary }}>{`${card()?.fans} 粉丝`}</Text>}
+          <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text>
+          {card()?.fans != null && <Text style={{ color: color.secondary }}>{`${card()?.fans} 粉丝`}</Text>}
           {!!card()?.signature && <Text style={{ color: color.secondary }}>{card()?.signature}</Text>}
         </View>
       )}
@@ -188,13 +149,54 @@ export function Creator(props: {
         {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
         {!!message() && <Action label="刷新名片" disabled={busy()} run={() => void load()} />}
       </View>
+    </>
+  );
+}
+
+export function Creator(props: CreatorIdentity & {
+  open: (bvid: string) => void; currentVideo?: string; hidden?: boolean;
+}) {
+  const input = signal("");
+  const submitted = signal("");
+  const page = createNumberedList<Video>((item) => item.bvid);
+  cleanup(page.dispose);
+  const search = (text: string) => {
+    const keyword = text.trim();
+    const { mid, currentVideo } = props;
+    submitted.set(keyword);
+    void page.load(async (page) => {
+      const result = await host.call<Page<Video>>("vod.query", { action: "creatorVideos", mid, page, keyword });
+      return { ...result, items: result.items.filter((item) => item.bvid !== currentVideo) };
+    });
+  };
+  search("");
+
+  return (
+    <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
+      {/* A nested video's author panel can change the relationship while the list is hidden. */}
+      {(props.revision === undefined || !props.hidden) && (
+        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock} />
+      )}
       <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
-      <List each={page.items().filter((item) => item.bvid !== props.currentVideo)} keyExtractor={(item) => item.bvid}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Input accessibilityLabel="作者投稿关键词" placeholder="搜索这位作者的投稿" returnKeyType="search"
+          value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => search(text)}
+          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 8,
+            color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
+        <Action label="搜投稿" run={() => search(input())} />
+      </View>
+      {!!submitted() && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, color: color.secondary, numberOfLines: 1 }}>{`投稿搜索 · ${submitted()}`}</Text>
+          <Action label="全部投稿" run={() => { input.set(""); search(""); }} />
+        </View>
+      )}
+      <List each={page.items()} keyExtractor={(item) => item.bvid}
         estimatedItemSize={101} viewport="parent">
         {(item) => <VideoRow video={item()} open={() => props.open(item().bvid)} />}
       </List>
-      <PageFooter busy={page.busy()} error={page.error()} more={page.more()} empty={!page.items().length}
-        emptyLabel="暂无投稿" load={() => void page.load()} />
+      <PageFooter busy={page.loading()} error={page.error()} more={page.more()} empty={!page.items().length}
+        emptyLabel={submitted() ? "没有找到匹配的投稿" : "暂无投稿"} load={() => void page.load()} />
     </View>
   );
 }

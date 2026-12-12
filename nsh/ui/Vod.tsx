@@ -26,10 +26,10 @@ import type { Video } from "./VideoRow";
 import { VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live" | "dynamics" | "messages";
+type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
 const libraryTitles: Record<LibraryPage, string> = {
   history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
-  following: "关注", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
+  following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
 type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
 const partKey = (part: Part) => part.episodeId ?? part.cid;
@@ -415,7 +415,7 @@ export function Vod() {
       if (library() === "messages" && inbox()?.direct.back()) return;
       if (creator()) {
         creator.set(null);
-        return;
+        if (library() === "following") return;
       }
       if (library() === "dynamics" && composingDynamic()) {
         composingDynamic.set(false);
@@ -674,6 +674,16 @@ export function Vod() {
           )}
         </View>
       )}
+      {creator() && (
+        <View accessibilityElementsHidden={!!route()} style={{ flex: 1, display: route() ? "none" : "flex" }}>
+          <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, alignItems: "center" }}>
+            <Each of={[`${creator()}:${mainRevision()}`]}>
+              {() => <Creator mid={creator()!} revision={mainRevision()} hidden={!!route()}
+                changeBlock={changeBlock} open={openFromLibrary} />}
+            </Each>
+          </Scroll>
+        </View>
+      )}
       {profileOpen() ? <Profile onChange={updateProfile} />
         : settingsOpen() === "blacklist" && mainRevision() !== undefined ? (
           <Each of={[mainRevision()!]}>
@@ -691,20 +701,15 @@ export function Vod() {
           </Each>
         )
         : !route() && library() === "live" ? <LiveRooms open={openFromLibrary} />
-        : !route() && (library() === "dynamics" || library() === "messages") ? null
-        : !route() && library() === "following" ? creator() ? (
-          <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
-            <Each of={[`${creator()}:${mainRevision()}`]}>
-              {() => <Creator mid={creator()!} revision={mainRevision()} changeBlock={changeBlock} open={openFromLibrary} />}
-            </Each>
-          </Scroll>
-        ) : <Following open={(mid) => creator.set(mid)} />
+        : !route() && (creator() || library() === "dynamics" || library() === "messages") ? null
+        : !route() && library() === "following" ? <Following open={creator.set} />
         : !route() && discovery.editing() && discovery.search() ? (
           <SearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.filters}
             apply={(filters) => discovery.submit(discovery.search()!.keyword, filters)} />
         )
         : route() === null ? (
           <Discovery session={discovery} submit={submit} shortcuts={discoveryShortcuts()}
+            openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
             open={(bvid) => void open(bvid)} />
         )
         : detail() ? (

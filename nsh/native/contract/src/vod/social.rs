@@ -78,8 +78,17 @@ impl Catalog {
         }))
     }
 
-    pub(super) fn creator_videos(&self, mid: &str, page: u32) -> Result<VideoPage<VideoCard>> {
+    pub(super) fn creator_videos(
+        &self,
+        mid: &str,
+        page: u32,
+        keyword: &str,
+    ) -> Result<VideoPage<VideoCard>> {
         check_mid(mid)?;
+        let keyword = keyword.trim();
+        if keyword.chars().count() > 120 {
+            return Err("投稿搜索词不能超过 120 个字符".into());
+        }
         let page = valid_page(page)?;
         let session = self.role_account(Role::Main);
         let data = self.signed_role(
@@ -89,6 +98,7 @@ impl Catalog {
                 ("pn", &page.to_string()),
                 ("ps", &PAGE_SIZE.to_string()),
                 ("tid", "0"),
+                ("keyword", keyword),
                 ("order", "pubdate"),
                 ("platform", "web"),
                 ("web_location", "333.1387"),
@@ -191,4 +201,62 @@ fn check_mid(mid: &str) -> Result<()> {
     crate::profile::valid_uid(mid)
         .then_some(())
         .ok_or_else(|| "用户标识无效".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::{Command, tests::sample_profile};
+    use crate::vod::test_http::serve;
+    use std::{net::TcpListener, thread};
+
+    #[test]
+    fn creator_search_uses_the_main_role_and_keeps_raw_pagination() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        profile
+            .command(Command::Assign {
+                role: Role::Recommend,
+                uid: None,
+                revision: 1,
+            })
+            .unwrap();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{"list":{"vlist":[
+                {"bvid":"BV1Kb411W75N","title":"<em class='keyword'>C++</em> 语言"}
+            ]},"page":{"count":41}}})
+            .to_string();
+            let (path, _) = serve(&listener, &response, || {});
+            serve(&listener, &response, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 2,
+                    })
+                    .unwrap();
+            });
+            path
+        });
+        let read = |page| {
+            catalog.query(serde_json::from_value(json!({
+            "action":"creatorVideos", "mid":"9007199254740993", "page":page, "keyword":" C++ "
+        })).unwrap())
+        };
+        let result = read(2).unwrap();
+        assert_eq!(result["items"][0]["title"], "C++ 语言");
+        assert_eq!(result["hasMore"], true);
+        assert!(read(3).unwrap_err().contains("账号用途"));
+        let path = server.join().unwrap();
+        assert!(path.starts_with("GET /x/space/wbi/arc/search?"));
+        assert!(path.contains("keyword=C%2B%2B&"));
+        assert!(path.contains("mid=9007199254740993&"));
+        assert!(path.contains("pn=2&"));
+    }
 }
