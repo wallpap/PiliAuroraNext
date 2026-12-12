@@ -7,7 +7,6 @@ use serde_json::json;
 use super::{library::number_string, *};
 
 const MESSAGE: &str = "https://message.bilibili.com";
-const IM: &str = "https://api.vc.bilibili.com";
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -16,6 +15,18 @@ pub enum Request {
     PrivateUnread,
     Sessions {
         cursor: Option<String>,
+    },
+    ContactSetting {
+        peer: String,
+        setting: direct::Setting,
+    },
+    SetContactSetting {
+        peer: String,
+        setting: direct::Setting,
+        enabled: bool,
+    },
+    RemoveSession {
+        peer: String,
     },
     Conversation {
         peer: String,
@@ -78,6 +89,13 @@ impl Catalog {
             Request::Unread => session.unread(),
             Request::PrivateUnread => session.private_unread(),
             Request::Sessions { cursor } => session.sessions(cursor.as_deref()),
+            Request::ContactSetting { peer, setting } => session.contact_setting(&peer, setting),
+            Request::SetContactSetting {
+                peer,
+                setting,
+                enabled,
+            } => session.set_contact_setting(&peer, setting, enabled),
+            Request::RemoveSession { peer } => session.remove_session(&peer),
             Request::Conversation { peer, cursor } => {
                 session.conversation(&peer, cursor.as_deref())
             }
@@ -125,8 +143,12 @@ impl Session<'_> {
         }
     }
 
+    fn im_url(&self, path: &str) -> String {
+        format!("{}{path}", self.catalog.im_origin)
+    }
+
     fn unread(&self) -> Result<Value> {
-        let data = self.get(&format!("{IM}/x/im/web/msgfeed/unread"), &[])?;
+        let data = self.get(&self.im_url("/x/im/web/msgfeed/unread"), &[])?;
         if !data.is_object() {
             return Err("未读消息响应无效".into());
         }

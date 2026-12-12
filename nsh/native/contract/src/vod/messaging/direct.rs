@@ -1,3 +1,6 @@
+mod management;
+
+pub use management::Setting;
 use ring::rand::{SecureRandom, SystemRandom};
 
 use super::*;
@@ -55,7 +58,7 @@ impl Outgoing {
 
 #[derive(Default)]
 pub(in crate::vod) struct Writes {
-    sending: Mutex<HashSet<(u32, String)>>,
+    pending: Mutex<HashSet<(u32, String)>>,
     device: Mutex<Option<(u32, String)>>,
 }
 
@@ -88,7 +91,7 @@ impl Writes {
 impl Session<'_> {
     pub(super) fn private_unread(&self) -> Result<Value> {
         let data = self.get(
-            &format!("{IM}/session_svr/v1/session_svr/single_unread"),
+            &self.im_url("/session_svr/v1/session_svr/single_unread"),
             &[("unread_type", "0")],
         )?;
         let counts = [
@@ -122,7 +125,7 @@ impl Session<'_> {
             params.push(("end_ts", cursor));
         }
         let path = self.catalog.signed_path(path, params)?;
-        let data = self.fetch(&format!("{IM}{path}"))?;
+        let data = self.fetch(&self.im_url(&path))?;
         let mut page = session_page(&data)?;
         let entries = page["items"].as_array_mut().unwrap();
         let peers = entries
@@ -187,7 +190,7 @@ impl Session<'_> {
             params.push(("end_seqno", cursor));
         }
         let path = self.catalog.signed_path(path, params)?;
-        let data = self.fetch(&format!("{IM}{path}"))?;
+        let data = self.fetch(&self.im_url(&path))?;
         conversation_page(&data, self.account.uid(), peer)
     }
 
@@ -200,21 +203,30 @@ impl Session<'_> {
             .account
             .csrf()
             .ok_or_else(|| MutationError::Rejected("主账号缺少操作凭据".into()))?;
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields.iter().copied())
+            .extend_pairs([
+                ("csrf", csrf),
+                ("csrf_token", csrf),
+                ("build", "0"),
+                ("mobi_app", "web"),
+            ])
+            .finish();
+        self.post_encoded(path, &form)
+    }
+
+    fn post_encoded(&self, path: &str, form: &str) -> std::result::Result<Value, MutationError> {
         self.check().map_err(MutationError::Rejected)?;
         decode_mutation(
             self.catalog
                 .agent
-                .post(format!("{IM}{path}"))
+                .post(self.im_url(path))
+                .header("content-type", "application/x-www-form-urlencoded")
                 .header("user-agent", USER_AGENT)
                 .header("referer", "https://message.bilibili.com/")
                 .header("origin", MESSAGE)
                 .header("cookie", self.account.cookie_header().as_str())
-                .send_form(fields.iter().copied().chain([
-                    ("csrf", csrf),
-                    ("csrf_token", csrf),
-                    ("build", "0"),
-                    ("mobi_app", "web"),
-                ])),
+                .send(form),
         )
     }
 
@@ -238,23 +250,30 @@ impl Session<'_> {
         // Once posted, send_once always returns a receipt (including unknown). Only
         // preflight failures can be safely retried without checking the timeline.
         Ok(self
-            .try_send(peer, message)
+            .with_write(peer, || {
+                let (kind, content) = message.encode()?;
+                self.send_once(peer, kind, &content)
+            })
             .unwrap_or_else(|reason| send_result(Err(MutationError::Rejected(reason)))))
     }
 
-    fn try_send(&self, peer: &str, message: Outgoing) -> Result<Value> {
+    fn with_write(&self, peer: &str, write: impl FnOnce() -> Result<Value>) -> Result<Value> {
         self.validate_peer(peer)?;
-        let (kind, content) = message.encode()?;
-        let writes = &self.catalog.messaging;
         let key = (self.revision, peer.to_owned());
-        let lock = || writes.sending.lock().map_err(|_| "无法获取发送状态");
+        let lock = || {
+            self.catalog
+                .messaging
+                .pending
+                .lock()
+                .map_err(|_| "无法获取会话状态")
+        };
         if !lock()?.insert(key.clone()) {
-            return Err("该会话正在发送私信".into());
+            return Err("该会话有操作正在进行".into());
         }
-        let result = self.send_once(peer, kind, &content);
-        // Cleanup failure must never turn an accepted send into a retryable rejection.
-        if let Ok(mut sending) = lock() {
-            sending.remove(&key);
+        let result = write();
+        // Cleanup failure must never turn an accepted write into a retryable rejection.
+        if let Ok(mut pending) = lock() {
+            pending.remove(&key);
         }
         result
     }

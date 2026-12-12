@@ -10,6 +10,8 @@ mod reactions;
 mod replies;
 mod social;
 mod subtitles;
+#[cfg(test)]
+mod test_http;
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -443,6 +445,7 @@ impl DanmakuTrack {
 pub struct Catalog {
     agent: ureq::Agent,
     origin: String,
+    im_origin: String,
     signing_key: Mutex<Option<(Instant, String)>>,
     next_ticket: AtomicU32,
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
@@ -472,6 +475,7 @@ impl Default for Catalog {
                 .build()
                 .into(),
             origin: API.into(),
+            im_origin: "https://api.vc.bilibili.com".into(),
             signing_key: Mutex::new(None),
             next_ticket: AtomicU32::new(1),
             plans: Mutex::new(VecDeque::new()),
@@ -961,13 +965,20 @@ impl Catalog {
         path: &str,
         parameters: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<String> {
+        let query = self.signed_params(parameters)?;
+        Ok(format!("{path}?{query}"))
+    }
+
+    fn signed_params<'a>(
+        &self,
+        parameters: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Result<String> {
         let key = self.signing_key()?;
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "系统时间无效")?
             .as_secs();
-        let query = sign(parameters, &key, timestamp);
-        Ok(format!("{path}?{query}"))
+        Ok(sign(parameters, &key, timestamp))
     }
 
     fn signing_key(&self) -> Result<String> {
