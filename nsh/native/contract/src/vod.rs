@@ -6,6 +6,7 @@ mod live;
 mod messaging;
 mod offline;
 mod pgc;
+mod reactions;
 mod replies;
 mod social;
 mod subtitles;
@@ -238,6 +239,12 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    VideoReaction {
+        aid: String,
+        role_revision: u32,
+        request: reactions::Request,
+    },
+    #[serde(rename_all = "camelCase")]
     Favorite {
         aid: String,
         folder: String,
@@ -277,6 +284,8 @@ struct Part {
 #[serde(rename_all = "camelCase")]
 struct Detail {
     aid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coin_limit: Option<u8>,
     author_id: Option<String>,
     is_season: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -440,6 +449,7 @@ pub struct Catalog {
     profile: Option<Arc<Profile>>,
     downloads: Arc<downloads::Library>,
     managed_downloads: Option<Arc<downloads::managed::Managed>>,
+    reaction_writes: Mutex<HashSet<(u32, u64)>>,
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
@@ -468,6 +478,7 @@ impl Default for Catalog {
             profile: None,
             downloads: Arc::default(),
             managed_downloads: None,
+            reaction_writes: Mutex::default(),
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
@@ -632,6 +643,11 @@ impl Catalog {
                 selected,
                 role_revision,
             } => return self.save_watch_later(&aid, selected, role_revision),
+            Query::VideoReaction {
+                aid,
+                role_revision,
+                request,
+            } => return self.video_reaction(&aid, role_revision, request),
             Query::Favorite {
                 aid,
                 folder,
@@ -785,6 +801,7 @@ impl Catalog {
                 .as_u64()
                 .filter(|aid| *aid > 0)
                 .map(|aid| aid.to_string()),
+            coin_limit: reactions::coin_limit(&data["copyright"]),
             author_id: library::number_string(&data["owner"]["mid"]),
             is_season: false,
             season: None,

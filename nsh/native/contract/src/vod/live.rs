@@ -65,6 +65,7 @@ impl Catalog {
             .unwrap_or_default();
         Ok(Detail {
             aid: None,
+            coin_limit: None,
             author_id: number_string(&room["uid"]),
             is_season: false,
             season: None,

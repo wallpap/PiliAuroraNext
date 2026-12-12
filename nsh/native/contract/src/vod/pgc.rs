@@ -223,6 +223,7 @@ impl Catalog {
         let title = data["title"].as_str().ok_or("番剧详情缺少标题")?;
         Ok(Detail {
             aid: None,
+            coin_limit: None,
             author_id: None,
             is_season: true,
             season: number_string(&data["season_id"])

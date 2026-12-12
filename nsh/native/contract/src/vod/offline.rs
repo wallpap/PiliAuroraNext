@@ -53,6 +53,7 @@ impl Catalog {
         let part = entry.part.unwrap_or_else(|| entry.title.clone());
         Ok(Detail {
             aid: None,
+            coin_limit: None,
             author_id: None,
             is_season: false,
             season: None,
