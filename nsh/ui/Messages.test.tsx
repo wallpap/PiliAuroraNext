@@ -157,6 +157,51 @@ test("requires a successful history check before editing an uncertain direct mes
   expect(writes[2]).toEqual([{ kind: "sendText", peer: "42", text: "保留这条私信" }, 8]);
 });
 
+test("returns from a shared video to the same chat and keeps the typed draft", async () => {
+  let reads = 0;
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
+    ++reads;
+    return { ...page, items: [{ ...message, media: "av1234", text: "视频分享" }] };
+  });
+  await app.press("label:消息");
+  await app.press("label:私信");
+  await app.press("label:与收件人的私信");
+  await app.type("label:私信正文", "留在这里");
+  await app.press("label:查看视频");
+  await app.waitFor("text:视频详情入口");
+  await app.press("id:vod-back");
+  await app.waitFor("text:视频分享");
+  expect(app.value("label:私信正文")).toBe("留在这里");
+  expect(reads).toBe(1);
+});
+
+test("never resurrects a recalled share from another page or a stale session preview", async () => {
+  let reads = 0;
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [{ ...contact, lastId: message.id }], cursor: null };
+    if (++reads === 1) return { items: [], recalls: [message.id], cursor: "31" };
+    return { ...page, items: [{ ...message, media: "ep1234", text: "已撤回的标题" }] };
+  });
+  await app.press("label:消息");
+  await app.press("label:私信");
+  await app.press("label:与收件人的私信");
+  await app.press("label:更早记录");
+  await app.waitFor("text:消息已撤回");
+  expect(app.count("label:查看剧集")).toBe(0);
+  await app.press("id:vod-back");
+  await app.press("label:刷新会话");
+  await app.waitFor("text:消息已撤回");
+  await app.press("label:与收件人的私信");
+  await app.waitFor("text:消息已撤回");
+  expect(app.count("text:已撤回的标题")).toBe(0);
+  expect(app.count("label:查看剧集")).toBe(0);
+});
+
 test("discards the old draft and history on main account change", async () => {
   const app = await launch((request, revision) => {
     if (request.kind === "unread") return {};

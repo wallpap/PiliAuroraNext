@@ -146,7 +146,7 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
   );
 }
 
-export function Messages(props: { inbox: Inbox; openVideo: (video: string) => void }) {
+export function Messages(props: { inbox: Inbox; openVideo: (video: string) => void; visible: () => boolean }) {
   const inbox = props.inbox;
   const selected = signal<Category | "direct" | null>(null);
   return (
@@ -159,7 +159,7 @@ export function Messages(props: { inbox: Inbox; openVideo: (video: string) => vo
             primary={selected() === category} run={() => selected.set(category)} />
         ))}
       </View>}
-      {selected() === "direct" && <DirectMessages direct={inbox.direct} />}
+      {selected() === "direct" && <DirectMessages direct={inbox.direct} openVideo={props.openVideo} visible={props.visible} />}
       <Each of={selected() && selected() !== "direct" ? [selected() as Category] : []}>
         {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo} />}
       </Each>

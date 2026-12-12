@@ -16,11 +16,11 @@ export function badge(label: string, count?: number | null) {
 type Request = <Result>(data: Record<string, unknown>) => Promise<Result>;
 type Contact = {
   peer: string; name?: string; avatar?: string; sequence: string | null;
-  preview: string; timestamp?: number; unread: number;
+  preview: string; lastId?: string; timestamp?: number; unread: number;
 };
 type Message = {
   id: string; sequence: string; text: string; timestamp?: number;
-  outgoing: boolean; recalled: boolean; image?: string;
+  outgoing: boolean; recalled: boolean; image?: string; media?: string;
 };
 type Page<Row> = { items: Row[]; cursor: string | null };
 type Receipt = { state: "sent" | "unknown" } | { state: "rejected"; message: string };
@@ -36,7 +36,7 @@ function chatState() {
   return {
     draft: signal(""), sending: signal(false), feedback: signal(""),
     uncertain: signal(false), checked: signal(false), ackError: signal(false),
-    confirmed: "0", rendered: "0", acknowledging: false,
+    confirmed: "0", rendered: "0", acknowledging: false, recalled: new Set<string>(),
     refresh: null as (() => void) | null,
   };
 }
@@ -80,8 +80,9 @@ export function createDirectMessages(request: Request) {
       if (ticket !== generation) return;
       const merged = new Map((first ? [] : contacts()).map((item) => [item.peer, item]));
       for (const item of result.items) {
-        const confirmed = chats.get(item.peer)?.confirmed;
-        if (confirmed && item.sequence && compare(confirmed, item.sequence) >= 0) item.unread = 0;
+        const state = chats.get(item.peer);
+        if (state && item.sequence && compare(state.confirmed, item.sequence) >= 0) item.unread = 0;
+        if (item.lastId && state?.recalled.has(item.lastId)) item.preview = "消息已撤回";
         merged.set(item.peer, item);
       }
       contacts.set([...merged.values()]);
@@ -168,7 +169,11 @@ export function createDirectMessages(request: Request) {
 
 type Direct = ReturnType<typeof createDirectMessages>;
 
-function Conversation(props: { direct: Direct; contact: Contact }) {
+type DirectProps = { direct: Direct; openVideo: (address: string) => void; visible: () => boolean };
+const mediaLabel = (address: string) => address.startsWith("live") ? "进入直播间"
+  : address.startsWith("ep") ? "查看剧集" : "查看视频";
+
+function Conversation(props: DirectProps & { contact: Contact }) {
   const { direct, contact } = props;
   const peer = contact.peer;
   const state = direct.chat(peer);
@@ -176,7 +181,7 @@ function Conversation(props: { direct: Direct; contact: Contact }) {
   const failure = signal<Failure | null>(null);
   const cursor = signal<string | null>(null);
   const loading = signal(false);
-  const recalled = new Set<string>();
+  const recalled = state.recalled;
   const seen = new Set<string>();
   let generation = 0;
   const load = async (first: boolean) => {
@@ -195,8 +200,12 @@ function Conversation(props: { direct: Direct; contact: Contact }) {
         if (message.recalled) recalled.add(message.id);
         merged.set(message.id, message);
       }
+      if (contact.lastId && recalled.has(contact.lastId)) {
+        direct.contacts.set(direct.contacts().map((row) => row.peer === peer && row.lastId === contact.lastId
+          ? { ...row, preview: "消息已撤回" } : row));
+      }
       items.set([...merged.values()].map((message) => recalled.has(message.id)
-        ? { ...message, text: "消息已撤回", image: undefined, recalled: true } : message)
+        ? { ...message, text: "消息已撤回", image: undefined, media: undefined, recalled: true } : message)
         .sort((left, right) => compare(right.sequence, left.sequence)));
       if (first) seen.clear();
       cursor.set(result.cursor && !seen.has(result.cursor) ? result.cursor : null);
@@ -221,7 +230,7 @@ function Conversation(props: { direct: Direct; contact: Contact }) {
       </View>
       <List each={items()} inverted keyExtractor={(message) => message.id} estimatedItemSize={84}
         style={{ flex: 1 }} onViewableItemsChange={({ viewableItems }) => {
-          if (!state.refresh) return;
+          if (!state.refresh || !props.visible()) return;
           for (const { item } of viewableItems) {
             if (compare(item.sequence, state.rendered) > 0) state.rendered = item.sequence;
           }
@@ -234,7 +243,20 @@ function Conversation(props: { direct: Direct; contact: Contact }) {
             <Text style={{ fontSize: 12, color: color.secondary }}>{messageTime(message().timestamp)}</Text>
             <View style={{ maxWidth: "85%", borderRadius: 10, padding: 10,
               backgroundColor: message().outgoing ? color.accent : color.surface }}>
-              {message().image ? <Image src={message().image!} style={{ width: 172, height: 144, objectFit: "contain" }} />
+              {message().media ? (
+                <Button accessibilityLabel={mediaLabel(message().media!)} onPress={() => {
+                  const address = message().media;
+                  if (address && !recalled.has(message().id)) props.openVideo(address);
+                }} style={{ width: 208, maxWidth: "100%", gap: 6 }}>
+                  {message().image && <Image src={message().image!} style={{ width: "100%", aspectRatio: 16 / 9, borderRadius: 6 }} />}
+                  <Text style={{ color: message().outgoing ? color.background : color.text, numberOfLines: 2, fontSize: 15 }}>
+                    {message().text}
+                  </Text>
+                  <Text style={{ color: message().outgoing ? color.background : color.accent, fontSize: 13 }}>
+                    {mediaLabel(message().media!)}
+                  </Text>
+                </Button>
+              ) : message().image ? <Image src={message().image!} style={{ width: 172, height: 144, objectFit: "contain" }} />
                 : <Text style={{ color: message().outgoing ? color.background : color.text, fontSize: 15 }}>{message().text}</Text>}
             </View>
           </View>
@@ -262,7 +284,7 @@ function Conversation(props: { direct: Direct; contact: Contact }) {
   );
 }
 
-export function DirectMessages(props: { direct: Direct }) {
+export function DirectMessages(props: DirectProps) {
   const direct = props.direct;
   cleanup(direct.mount());
   return (
@@ -296,7 +318,7 @@ export function DirectMessages(props: { direct: Direct }) {
         }} />
       </View>
       <Each of={direct.selected() ? [direct.selected()!] : []}>
-        {(contact) => <Conversation direct={direct} contact={contact()} />}
+        {(contact) => <Conversation direct={direct} contact={contact()} openVideo={props.openVideo} visible={props.visible} />}
       </Each>
     </>
   );

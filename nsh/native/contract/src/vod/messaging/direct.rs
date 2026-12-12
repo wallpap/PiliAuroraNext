@@ -260,7 +260,8 @@ fn session_page(data: &Value) -> Result<Value> {
         items.push(json!({
             "peer":peer, "unread":row["unread_count"].as_u64().unwrap_or_default(),
             "sequence":id(&row["max_seqno"]), "timestamp":last["timestamp"].as_u64(),
-            "preview":if last.is_null() { String::new() } else { message_body(last).0 },
+            "lastId":id(&last["msg_key"]),
+            "preview":if last.is_null() { String::new() } else { message_body(last, last["msg_status"] == 1).text },
         }));
     }
     let cursor = source
@@ -270,31 +271,86 @@ fn session_page(data: &Value) -> Result<Value> {
     Ok(json!({"items":items,"cursor":cursor}))
 }
 
-fn message_body(row: &Value) -> (String, Option<String>) {
+#[derive(Default)]
+struct MessageBody {
+    text: String,
+    image: Option<String>,
+    media: Option<String>,
+}
+
+fn shared_media(kind: u64, body: &Value) -> Option<String> {
+    // Only hand identifiers to the player, never a sender-supplied jump URL.
+    match (kind, body["source"].as_u64()) {
+        (7, Some(5)) | (11, _) => body["bvid"]
+            .as_str()
+            .filter(|bvid| valid_bvid(bvid))
+            .map(String::from)
+            .or_else(|| id(&body["id"]).map(|aid| format!("av{aid}"))),
+        (7, Some(16)) => id(&body["id"]).map(|ep| format!("ep{ep}")),
+        (14, _) if body["source"] == "直播" => {
+            id(&body["sourceID"]).map(|room| format!("live{room}"))
+        }
+        _ => None,
+    }
+}
+
+fn recall_target(row: &Value) -> Option<String> {
+    if row["msg_type"] != 5 {
+        return None;
+    }
+    let value = &row["content"];
+    if let Some(key) = id(value) {
+        return Some(key);
+    }
+    let decoded = value
+        .as_str()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let body = decoded.as_ref().unwrap_or(value);
+    id(body)
+        .or_else(|| id(&body["msg_key"]))
+        .or_else(|| id(&body["msgKey"]))
+}
+
+fn message_body(row: &Value, recalled: bool) -> MessageBody {
     let kind = row["msg_type"].as_u64().unwrap_or_default();
-    if row["msg_status"] == 1 || kind == 5 {
-        return ("消息已撤回".into(), None);
+    if recalled || kind == 5 {
+        return MessageBody {
+            text: "消息已撤回".into(),
+            ..Default::default()
+        };
     }
     let raw = row["content"].as_str().unwrap_or_default();
     let body = serde_json::from_str::<Value>(raw).unwrap_or_default();
-    if kind == 2 {
-        return (
-            "[图片]".into(),
-            body["url"].as_str().and_then(|url| thumbnail(url, "640w")),
-        );
-    }
+    let media = shared_media(kind, &body);
+    let picture = match kind {
+        2 => body["url"].as_str(),
+        7 if media.is_some() => body["thumb"].as_str(),
+        11 | 14 if media.is_some() => body["cover"].as_str(),
+        _ => None,
+    };
     let text = match kind {
         1 => body["content"].as_str(),
+        2 => Some("[图片]"),
         7 | 11..=16 => body["title"].as_str(),
         _ => None,
     };
-    (text.unwrap_or("[暂不支持的消息]").to_owned(), None)
+    MessageBody {
+        text: text
+            .unwrap_or(if media.is_some() {
+                "[分享]"
+            } else {
+                "[暂不支持的消息]"
+            })
+            .to_owned(),
+        image: picture.and_then(|url| thumbnail(url, "640w")),
+        media,
+    }
 }
 
 fn conversation_page(data: &Value, owner: &str, peer: &str) -> Result<Value> {
     let rows = rows(data.get("messages").ok_or("聊天响应缺少消息")?)?;
     let mut items = Vec::new();
-    let mut recalls = Vec::new();
+    let recalls: HashSet<_> = rows.iter().filter_map(recall_target).collect();
     for row in rows {
         let sender = id(&row["sender_uid"]).ok_or("私信缺少发送人")?;
         let outgoing = sender == owner;
@@ -307,15 +363,12 @@ fn conversation_page(data: &Value, owner: &str, peer: &str) -> Result<Value> {
         }
         let sequence = id(&row["msg_seqno"]).ok_or("私信缺少序号")?;
         let key = id(&row["msg_key"]).ok_or("私信缺少标识")?;
-        let (text, image) = message_body(row);
-        if row["msg_type"] == 5
-            && let Some(target) = id(&row["content"])
-        {
-            recalls.push(target);
-        }
+        let recalled = row["msg_status"] == 1 || recalls.contains(&key);
+        let body = message_body(row, recalled);
         items.push(json!({
-            "id":key, "sequence":sequence, "outgoing":outgoing, "text":text, "image":image,
-            "timestamp":row["timestamp"].as_u64(), "recalled": row["msg_status"] == 1,
+            "id":key, "sequence":sequence, "outgoing":outgoing, "text":body.text,
+            "image":body.image, "media":body.media,
+            "timestamp":row["timestamp"].as_u64(), "recalled":recalled,
         }));
     }
     let cursor = if more(data) {
@@ -358,6 +411,57 @@ mod tests {
         assert!(!page.to_string().contains("撤回前"));
         data["messages"][0]["receiver_id"] = json!(3);
         assert!(conversation_page(&data, "1", "2").is_err());
+    }
+
+    #[test]
+    fn resolves_only_supported_media_identifiers_and_cdn_covers() {
+        let body = message_body(
+            &json!({"msg_type":7, "content":json!({
+            "source":5, "id":9007199254740993_u64, "title":"分享视频",
+            "thumb":"//i0.hdslb.com/bfs/archive/a.jpg", "url":"https://example.org/"
+        }).to_string()}),
+            false,
+        );
+        assert_eq!(body.media.as_deref(), Some("av9007199254740993"));
+        assert_eq!(
+            body.image.as_deref(),
+            Some("https://i0.hdslb.com/bfs/archive/a.jpg@640w.webp")
+        );
+        for (kind, content, expected) in [
+            (11, json!({"bvid":"BV1Kb411W75N"}), Some("BV1Kb411W75N")),
+            (7, json!({"source":16,"id":"42"}), Some("ep42")),
+            (14, json!({"source":"直播","sourceID":77}), Some("live77")),
+            (7, json!({"source":11,"id":"42"}), None),
+            (7, json!({"source":5,"bvid":"offline:x","id":"0"}), None),
+            (14, json!({"source":"直播","sourceID":"1?jump"}), None),
+        ] {
+            assert_eq!(shared_media(kind, &content).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn suppresses_same_page_recalled_cards_in_any_order() {
+        for content in ["99", r#""99""#, r#"{"msg_key":"99"}"#, r#"{"msgKey":99}"#] {
+            let mut messages = vec![
+                json!({"sender_uid":2,"receiver_id":1,"receiver_type":1,"msg_key":99,
+                    "msg_seqno":1,"msg_type":7,"content":r#"{"source":5,"id":"33","title":"不应展示"}"#}),
+                json!({"sender_uid":2,"receiver_id":1,"receiver_type":1,"msg_key":100,
+                    "msg_seqno":2,"msg_type":5,"content":content}),
+            ];
+            for _ in 0..2 {
+                let page = conversation_page(&json!({"messages":messages}), "1", "2").unwrap();
+                assert_eq!(page["recalls"], json!(["99"]));
+                assert!(!page.to_string().contains("不应展示"));
+                assert!(
+                    page["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|item| item["media"].is_null())
+                );
+                messages.reverse();
+            }
+        }
     }
 
     #[test]
