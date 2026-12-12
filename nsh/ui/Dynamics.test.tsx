@@ -65,6 +65,101 @@ test("keeps the dynamic feed and detail when returning from a video", async () =
   ]);
 });
 
+test("checks the whole repost, retries its raw offset and stops at a cursor cycle", async () => {
+  const first = "BV1Kb411W75N";
+  const second = "BV1Kb411W75M";
+  const post = { id: "1", author: "甲", text: "可见动态", pictures: [] };
+  const offsets: unknown[] = [];
+  const checks: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 420, height: 850,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        const q = data as Record<string, unknown>;
+        if (q.action === "dynamics") {
+          offsets.push(q.offset);
+          if (!q.offset) return { items: [post], offset: "20_+/" };
+          if (q.offset === "20_+/") return { items: [post, {
+            ...post, id: "2", text: "被屏蔽的转发", checkAuthors: [first, second],
+          }], offset: "30" };
+          return { items: [{ ...post, id: "3", text: "通过补查", checkAuthors: [first] }], offset: "20_+/" };
+        }
+        if (q.action === "checkAuthors") {
+          checks.push([q.bvid, q.roleRevision]);
+          if (checks.length === 2) throw new Error("作者补查中断");
+          return q.bvid === second;
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.press("label:加载更多");
+  await app.waitFor("text:作者补查中断");
+  expect(app.count("text:可见动态")).toBe(1);
+  expect(app.count("text:被屏蔽的转发")).toBe(0);
+  await app.press("label:重试");
+  await app.waitFor("label:甲的动态，通过补查");
+  expect(app.count("text:正在核对合作作者…")).toBe(0);
+  expect(app.count("text:被屏蔽的转发")).toBe(0);
+  expect(app.count("label:加载更多")).toBe(0);
+  expect(offsets).toEqual([null, "20_+/", "20_+/", "30"]);
+  expect(checks).toEqual([[first, 8], [second, 8], [first, 8], [second, 8], [first, 8]]);
+});
+
+test("refreshes the discovery feed on filter changes without dropping an uncertain draft", async () => {
+  let revision = 1;
+  let writes = 0;
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 420, height: 850,
+    host: { handlers: {
+      "profile.command": () => ({ ...mainProfile, revision, preferences: { filterBlockedAuthors: revision % 2 === 1 } }),
+      "vod.query": (data: unknown) => {
+        const q = data as Record<string, unknown>;
+        if (q.action === "publishDynamic") { ++writes; return { state: "unknown" }; }
+        if (q.action === "dynamics") {
+          reads.push([q.own, q.offset]);
+          if (q.own && !q.offset) return { items: [], offset: "a" };
+          if (q.own && reads.length === 4) throw new Error("核对中断");
+          return { items: [{ id: "1", author: "甲", text: `第 ${revision} 版`, pictures: [] }], offset: null };
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.waitFor("text:第 1 版");
+  await app.press("label:写动态");
+  await app.type("label:动态正文", "核对前不能重发");
+  await app.press("label:发布动态");
+  await app.waitFor("label:查看我的动态");
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  ++revision;
+  await app.press("label:设置");
+  await app.press("id:vod-back");
+  await app.press("label:动态");
+  await app.waitFor("text:第 2 版");
+  await app.press("label:继续草稿");
+  expect(app.count("label:已核对，继续编辑")).toBe(0);
+  await app.press("label:查看我的动态");
+  await app.waitFor("text:核对中断");
+  await app.press("label:重试");
+  await app.waitFor("text:第 2 版");
+  await app.press("id:vod-back");
+  ++revision;
+  await app.press("label:设置");
+  await app.press("id:vod-back");
+  await app.press("label:动态");
+  await app.press("label:继续草稿");
+  await app.press("label:已核对，继续编辑");
+  expect(app.value("label:动态正文")).toBe("核对前不能重发");
+  expect(writes).toBe(1);
+  expect(reads).toEqual([[false, null], [false, null], [true, null], [true, "a"], [true, "a"]]);
+});
+
 test("refreshes an uncertain like before accepting another write", async () => {
   const id = "903455619683459751";
   const writes: unknown[] = [];

@@ -2,6 +2,8 @@ import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
+import type { AuthorChecks } from "./DiscoveryList";
+import { createFilteredList } from "./FilteredList";
 import { VideoRow, type Video } from "./VideoRow";
 
 type Like = { liked: boolean; count: number | null };
@@ -18,6 +20,7 @@ type Post = {
   video: Video | null;
   like: Like | null;
   original: Post | null;
+  checkAuthors?: string[];
 };
 type Page = { items: Post[]; offset: string | null };
 type Feed = "all" | "videos" | "own";
@@ -170,7 +173,106 @@ function DynamicDetail(props: {
   );
 }
 
+function PostRow(props: { post: Post; select: (id: string) => void }) {
+  const attachment = () => props.post.video ?? props.post.original?.video;
+  const picture = () => attachment()?.cover ?? props.post.pictures[0] ?? props.post.original?.pictures[0];
+  return (
+    <Button accessibilityLabel={`${props.post.author}的动态，${props.post.title ?? attachment()?.title ?? props.post.text.slice(0, 60)}`}
+      onPress={() => props.select(props.post.id)}
+      style={{
+        width: "100%", alignItems: "stretch", gap: 8, paddingVertical: 12, paddingHorizontal: 8,
+        borderBottomWidth: 1, borderBottomColor: color.divider,
+      }}
+      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>
+      <PostHeading post={props.post} />
+      <PostText post={props.post} short />
+      {props.post.original && !attachment() && (
+        <Text style={{ color: color.secondary, numberOfLines: 2 }}>{`转发 ${props.post.original!.author}：${props.post.original!.text}`}</Text>
+      )}
+      {(picture() || attachment()) && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          {picture() && <Image src={picture()!} style={{
+            width: 104, height: 64, objectFit: "cover", borderRadius: 6, backgroundColor: color.surface,
+          }} />}
+          {attachment() && <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{attachment()!.title}</Text>}
+        </View>
+      )}
+    </Button>
+  );
+}
+
+function DynamicTimeline(props: {
+  mode: Feed;
+  revision: number;
+  checks: AuthorChecks;
+  setFilter: (mode: Feed) => void;
+  draft: () => DynamicDraft | null;
+  verified: (draft: DynamicDraft) => void;
+  compose: () => void;
+  select: (id: string) => void;
+}) {
+  const { mode, revision, checks } = props;
+  const { items, loading, error, more, load, dispose } = createFilteredList<Post, string | null, Page>({
+    first: null,
+    key: (post) => post.id,
+    next: (page) => page.offset,
+    verify: mode === "own" ? undefined : {
+      pending: (post) => !!post.checkAuthors?.length,
+      resolve: async (post, current) => {
+        for (const bvid of post.checkAuthors!) {
+          if (!current() || await checks.check(bvid, revision, current)) return null;
+        }
+        return { ...post, checkAuthors: undefined };
+      },
+    },
+  });
+  let alive = true;
+  cleanup(() => { alive = false; dispose(); });
+  const read = (offset: string | null) => host.call<Page>("vod.query", {
+    action: "dynamics", videosOnly: mode === "videos", own: mode === "own", offset, roleRevision: revision,
+  });
+  // A retry can resume an empty first page's backfill. Keep the original draft
+  // identity until this read succeeds, never treating a later draft as checked.
+  let verifying: DynamicDraft | null = null;
+  const loadPage = async (refresh = false) => {
+    if (loading()) return;
+    if (refresh) verifying = mode === "own" ? props.draft() : null;
+    await load(refresh ? read : undefined);
+    if (!alive || error()) return;
+    if (verifying?.phase === "unknown" && props.draft() === verifying) props.verified(verifying);
+    verifying = null;
+  };
+  void loadPage(true);
+
+  return (
+    <>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <Action label="全部" primary={mode === "all"} run={() => props.setFilter("all")} />
+        <Action label="视频投稿" primary={mode === "videos"} run={() => props.setFilter("videos")} />
+        <Action label="我的动态" primary={mode === "own"} run={() => props.setFilter("own")} />
+        <Action label={props.draft() ? "继续草稿" : "写动态"} run={props.compose} />
+        <Action label="刷新" disabled={loading()} run={() => void loadPage(true)} />
+      </View>
+      <List each={items()} keyExtractor={(post) => post.id} estimatedItemSize={150} style={{ flex: 1 }}>
+        {(post) => <>{post().checkAuthors?.length
+          ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
+          : <PostRow post={post()} select={props.select} />}</>}
+      </List>
+      {error() ? (
+        <View style={{ alignItems: "flex-start", gap: 8 }}>
+          <Text style={{ color: color.text }}>{error()}</Text>
+          <Action label="重试" run={() => void loadPage()} />
+        </View>
+      ) : loading() ? <Text style={{ color: color.secondary }}>正在加载动态…</Text>
+        : more() ? <Action label="加载更多" run={() => void loadPage()} />
+        : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
+    </>
+  );
+}
+
 export function Dynamics(props: {
+  checks: AuthorChecks;
+  filterRevision: number;
   revision: number;
   selected: string | null;
   select: (id: string | null) => void;
@@ -178,68 +280,24 @@ export function Dynamics(props: {
   setComposing: (open: boolean) => void;
   openVideo: (bvid: string) => void;
 }) {
-  const items = signal<Post[]>([]);
-  const offset = signal<string | null>(null);
   const feed = signal<Feed>("all");
-  const loading = signal(false);
-  const error = signal<{ message: string; refresh: boolean } | null>(null);
+  const reload = signal(0);
   const draft = signal<DynamicDraft | null>(null);
   const publication = signal<{ id: string | null; message: string } | null>(null);
-  let generation = 0;
-  let seenOffsets = new Set<string>();
   let alive = true;
   const releasePictures = () => {
     for (const picture of draft()?.pictures ?? []) URL.revokeObjectURL(picture.preview);
   };
-  cleanup(() => { alive = false; ++generation; releasePictures(); });
+  cleanup(() => { alive = false; releasePictures(); });
 
-  const load = async (refresh: boolean) => {
-    const cursor = refresh ? null : offset();
-    if (!refresh && (loading() || !cursor)) return;
-    const current = ++generation;
-    const mode = feed();
-    const verifyDraft = refresh && mode === "own" ? draft() : null;
-    loading.set(true);
-    error.set(null);
-    try {
-      const result = await host.call<Page>("vod.query", {
-        action: "dynamics", videosOnly: mode === "videos", own: mode === "own",
-        offset: cursor, roleRevision: props.revision,
-      });
-      if (current !== generation) return;
-      if (refresh) seenOffsets = new Set();
-      const next = result.offset && !seenOffsets.has(result.offset) ? result.offset : null;
-      if (next) seenOffsets.add(next);
-      offset.set(next);
-      const previous = refresh ? [] : items();
-      const seen = new Set(previous.map((post) => post.id));
-      const fresh = result.items.filter((post) => {
-        if (seen.has(post.id)) return false;
-        seen.add(post.id);
-        return true;
-      });
-      items.set([...previous, ...fresh]);
-      if (verifyDraft?.phase === "unknown" && draft() === verifyDraft) {
-        draft.set({ ...verifyDraft, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
-      }
-    } catch (failure) {
-      if (current === generation) error.set({ message: errorText(failure), refresh });
-    } finally {
-      if (current === generation) loading.set(false);
-    }
-  };
-  const setFilter = (mode: Feed) => {
-    if (feed() === mode) return;
-    feed.set(mode);
-    items.set([]);
-    offset.set(null);
-    void load(true);
-  };
   const viewOwn = () => {
     props.setComposing(false);
     props.select(null);
-    if (feed() === "own") void load(true);
-    else setFilter("own");
+    if (feed() === "own") reload.set(reload() + 1);
+    else feed.set("own");
+  };
+  const verified = (current: DynamicDraft) => {
+    draft.set({ ...current, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
   };
   const beginDraft = (repost: RepostTarget | null) => {
     if (!draft()) draft.set({ repost, text: "", pictures: [], phase: "editing", checked: false, message: "" });
@@ -311,7 +369,7 @@ export function Dynamics(props: {
         releasePictures();
         draft.set(null);
         publication.set({ id: result.id, message: current.repost ? "已转发" : "已发布" });
-        void load(true);
+        reload.set(reload() + 1);
         break;
       case "rejected":
         draft.set({ ...prepared, message: result.message });
@@ -321,7 +379,6 @@ export function Dynamics(props: {
         break;
     }
   };
-  void load(true);
 
   return (
     <>
@@ -329,50 +386,10 @@ export function Dynamics(props: {
         flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10,
         display: props.selected || props.composing ? "none" : "flex",
       }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <Action label="全部" primary={feed() === "all"} run={() => setFilter("all")} />
-          <Action label="视频投稿" primary={feed() === "videos"} run={() => setFilter("videos")} />
-          <Action label="我的动态" primary={feed() === "own"} run={() => setFilter("own")} />
-          <Action label={draft() ? "继续草稿" : "写动态"} run={() => beginDraft(null)} />
-          <Action label="刷新" disabled={loading()} run={() => void load(true)} />
-        </View>
-        <List each={items()} keyExtractor={(post) => post.id} estimatedItemSize={150} style={{ flex: 1 }}>
-          {(post) => {
-            const attachment = () => post().video ?? post().original?.video;
-            const picture = () => attachment()?.cover ?? post().pictures[0] ?? post().original?.pictures[0];
-            return (
-              <Button accessibilityLabel={`${post().author}的动态，${post().title ?? attachment()?.title ?? post().text.slice(0, 60)}`}
-                onPress={() => props.select(post().id)}
-                style={{
-                  width: "100%", alignItems: "stretch", gap: 8, paddingVertical: 12, paddingHorizontal: 8,
-                  borderBottomWidth: 1, borderBottomColor: color.divider,
-                }}
-                hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>
-                <PostHeading post={post()} />
-                <PostText post={post()} short />
-                {post().original && !attachment() && (
-                  <Text style={{ color: color.secondary, numberOfLines: 2 }}>{`转发 ${post().original!.author}：${post().original!.text}`}</Text>
-                )}
-                {(picture() || attachment()) && (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    {picture() && <Image src={picture()!} style={{
-                      width: 104, height: 64, objectFit: "cover", borderRadius: 6, backgroundColor: color.surface,
-                    }} />}
-                    {attachment() && <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{attachment()!.title}</Text>}
-                  </View>
-                )}
-              </Button>
-            );
-          }}
-        </List>
-        {error() ? (
-          <View style={{ alignItems: "flex-start", gap: 8 }}>
-            <Text style={{ color: color.text }}>{error()!.message}</Text>
-            <Action label="重试" run={() => void load(error()!.refresh)} />
-          </View>
-        ) : loading() ? <Text style={{ color: color.secondary }}>正在加载动态…</Text>
-          : offset() ? <Action label="加载更多" run={() => void load(false)} />
-          : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
+        <Each of={[`${feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
+          {() => <DynamicTimeline mode={feed()} revision={props.revision} checks={props.checks}
+            draft={draft} verified={verified} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
+        </Each>
       </View>
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (

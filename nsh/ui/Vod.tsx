@@ -516,9 +516,10 @@ export function Vod() {
     accountStatus.set(status);
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
-        status.preferences.checkCooperativeAuthors !== previous.preferences.checkCooperativeAuthors ||
-        (!keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]))) {
+        status.preferences.checkCooperativeAuthors !== previous.preferences.checkCooperativeAuthors)) {
       refreshDiscovery();
+    } else if (previous && !keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]) {
+      loadList(keyword());
     }
   };
   const { startVideo, startCid, startPositionMs } = host.params;
@@ -670,7 +671,7 @@ export function Vod() {
           flex: 1, display: library() === "dynamics" && !route() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics revision={revision()} selected={selectedDynamic()}
+            {(revision) => <Dynamics revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
               select={selectedDynamic.set} composing={composingDynamic()}
               setComposing={composingDynamic.set} openVideo={openFromLibrary} />}
           </Each>
