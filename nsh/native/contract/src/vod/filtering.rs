@@ -32,6 +32,50 @@ fn cooperative(entry: &Value) -> bool {
     .any(|flag| flag.as_u64() == Some(1) || flag.as_bool() == Some(true))
 }
 
+pub(super) enum Decision {
+    Allow,
+    Hide,
+    Check(u32),
+}
+
+pub(super) struct AuthorFilter<'a> {
+    blocked: Arc<HashSet<u64>>,
+    cooperative: Option<(&'a Coauthors, u32)>,
+}
+
+impl AuthorFilter<'_> {
+    pub(super) fn contains(&self, value: &Value) -> bool {
+        blacklist::uid(value).is_some_and(|mid| self.blocked.contains(&mid))
+    }
+
+    pub(super) fn video(&self, entry: &Value, bvid: &str) -> Decision {
+        if self.contains(&entry["owner"]["mid"])
+            || self.contains(&entry["upper"]["mid"])
+            || self.contains(&entry["mid"])
+        {
+            return Decision::Hide;
+        }
+        let Some((cache, revision)) = self.cooperative else {
+            return Decision::Allow;
+        };
+        let mut known = staff(entry).peekable();
+        if known.peek().is_some() {
+            if known.any(|mid| self.blocked.contains(&mid)) {
+                return Decision::Hide;
+            }
+        } else if cooperative(entry) {
+            match cache.cached(bvid) {
+                Some(mids) if mids.iter().any(|mid| self.blocked.contains(mid)) => {
+                    return Decision::Hide;
+                }
+                Some(_) => {}
+                None => return Decision::Check(revision),
+            }
+        }
+        Decision::Allow
+    }
+}
+
 pub(super) struct Blacklist {
     revision: u32,
     refresh_after: Instant,
@@ -48,47 +92,16 @@ impl Catalog {
         entries: &[Value],
         scope: &Option<DiscoveryAccount>,
     ) -> Result<Vec<DiscoveryCard>> {
-        self.check_discovery_account(scope)?;
-        let filter = scope
-            .as_ref()
-            .filter(|state| state.filter)
-            .and_then(|state| {
-                let account = state.main.credentials.as_deref()?;
-                let blocked = self.blocked_authors(state.main.revision, account);
-                (!blocked.is_empty()).then_some((state, blocked))
-            });
+        let filter = self.author_filter(scope)?;
         let mut seen = HashSet::new();
         let mut items = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
             let Some(video) = card(entry) else { continue };
-            let mut check_authors = None;
-            if let Some((state, blocked)) = &filter {
-                if [
-                    &entry["owner"]["mid"],
-                    &entry["upper"]["mid"],
-                    &entry["mid"],
-                ]
-                .into_iter()
-                .filter_map(blacklist::uid)
-                .any(|mid| blocked.contains(&mid))
-                {
-                    continue;
-                }
-                if state.cooperative {
-                    let mut known = staff(entry).peekable();
-                    if known.peek().is_some() {
-                        if known.any(|mid| blocked.contains(&mid)) {
-                            continue;
-                        }
-                    } else if cooperative(entry) {
-                        match self.coauthors.cached(&video.bvid) {
-                            Some(mids) if mids.iter().any(|mid| blocked.contains(mid)) => continue,
-                            Some(_) => {}
-                            None => check_authors = Some(state.main.revision),
-                        }
-                    }
-                }
-            }
+            let check_authors = match filter.video(entry, &video.bvid) {
+                Decision::Allow => None,
+                Decision::Hide => continue,
+                Decision::Check(revision) => Some(revision),
+            };
             if seen.insert(video.bvid.clone()) {
                 items.push(DiscoveryCard {
                     video,
@@ -101,7 +114,29 @@ impl Catalog {
         Ok(items)
     }
 
-    fn check_discovery_account(&self, scope: &Option<DiscoveryAccount>) -> Result<()> {
+    pub(super) fn author_filter(
+        &self,
+        scope: &Option<DiscoveryAccount>,
+    ) -> Result<AuthorFilter<'_>> {
+        self.check_discovery_account(scope)?;
+        let enabled = scope.as_ref().filter(|state| state.filter);
+        let blocked = enabled
+            .and_then(|state| {
+                let account = state.main.credentials.as_deref()?;
+                Some(self.blocked_authors(state.main.revision, account))
+            })
+            .unwrap_or_default();
+        self.check_discovery_account(scope)?;
+        let cooperative = enabled
+            .filter(|state| state.cooperative && !blocked.is_empty())
+            .map(|state| (&self.coauthors, state.main.revision));
+        Ok(AuthorFilter {
+            blocked,
+            cooperative,
+        })
+    }
+
+    pub(super) fn check_discovery_account(&self, scope: &Option<DiscoveryAccount>) -> Result<()> {
         let key = |scope: &Option<DiscoveryAccount>| {
             scope
                 .as_ref()

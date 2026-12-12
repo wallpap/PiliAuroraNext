@@ -15,37 +15,18 @@ impl Catalog {
     pub(super) fn live_rooms(&self, page: u32) -> Result<Value> {
         let page = valid_page(page)?;
         let session = self.role_account(Role::Recommend);
+        let scope = self.discovery_account();
         let path = format!(
             "/xlive/web-interface/v1/second/getUserRecommend?page={page}&page_size={PAGE_SIZE}&platform=web"
         );
         let result = self.live_data(&path, credentials(&session));
         self.check_role(Role::Recommend, role_revision(&session))?;
         let data = result?;
-        let list = data
-            .as_array()
-            .or_else(|| data["list"].as_array())
-            .ok_or("直播推荐响应缺少房间列表")?;
-        let items: Vec<_> = list
-            .iter()
-            .filter_map(|room| {
-                let id =
-                    number_string(&room["roomid"]).or_else(|| number_string(&room["room_id"]))?;
-                let title = room["title"].as_str()?;
-                let cover = room["cover"]
-                    .as_str()
-                    .or_else(|| room["user_cover"].as_str())
-                    .and_then(|path| thumbnail(path, "480w_270h_1c"));
-                Some(json!({
-                    "id": id, "title": title, "cover": cover,
-                    "author": room["uname"].as_str().unwrap_or_default(),
-                }))
-            })
-            .collect();
-        let has_more = !list.is_empty()
-            && data["has_more"]
-                .as_bool()
-                .unwrap_or(list.len() >= PAGE_SIZE);
-        Ok(json!({ "items": items, "hasMore": has_more }))
+        let filter = self.author_filter(&scope)?;
+        let page = room_page(&data, |uid| filter.contains(uid))?;
+        self.check_discovery_account(&scope)?;
+        self.check_role(Role::Recommend, role_revision(&session))?;
+        Ok(page)
     }
 
     pub(super) fn live_detail(&self, id: &str) -> Result<Detail> {
@@ -178,6 +159,34 @@ impl Catalog {
     }
 }
 
+fn room_page(data: &Value, blocked: impl Fn(&Value) -> bool) -> Result<Value> {
+    let list = data
+        .as_array()
+        .or_else(|| data["list"].as_array())
+        .ok_or("直播推荐响应缺少房间列表")?;
+    let items: Vec<_> = list
+        .iter()
+        .filter(|room| !blocked(&room["uid"]))
+        .filter_map(|room| {
+            let id = number_string(&room["roomid"]).or_else(|| number_string(&room["room_id"]))?;
+            let title = room["title"].as_str()?;
+            let cover = room["cover"]
+                .as_str()
+                .or_else(|| room["user_cover"].as_str())
+                .and_then(|path| thumbnail(path, "480w_270h_1c"));
+            Some(json!({
+                "id": id, "title": title, "cover": cover,
+                "author": room["uname"].as_str().unwrap_or_default(),
+            }))
+        })
+        .collect();
+    let has_more = !list.is_empty()
+        && data["has_more"]
+            .as_bool()
+            .unwrap_or(list.len() >= PAGE_SIZE);
+    Ok(json!({ "items": items, "hasMore": has_more }))
+}
+
 fn check_room(id: &str) -> Result<()> {
     positive_id(id)
         .then_some(())
@@ -245,6 +254,20 @@ fn flv_urls(stream: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_by_streamer_not_room_id_and_preserves_raw_page_boundary() {
+        let data = json!({"list":[
+            {"uid":"42","roomid":77,"title":"屏蔽"},
+            {"uid":77,"roomid":42,"title":"保留"}
+        ], "has_more":true});
+        let page = room_page(&data, |uid| blacklist::uid(uid) == Some(42)).unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["title"], "保留");
+        let empty = room_page(&data, |_| true).unwrap();
+        assert_eq!(empty["items"], json!([]));
+        assert_eq!(empty["hasMore"], true);
+    }
 
     #[test]
     fn keeps_distinct_https_flv_fallbacks_in_service_order() {
