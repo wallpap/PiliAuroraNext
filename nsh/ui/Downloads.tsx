@@ -42,7 +42,7 @@ export function DownloadVideo(props: { job?: DownloadJob }) {
     <View style={{ gap: 6, alignItems: "flex-start" }}>
       <Action label={busy() ? "正在准备下载…" : "下载当前画质"}
         disabled={!props.job || busy()} run={() => void add()} />
-      {notice().key === key() && notice().text &&
+      {notice().key === key() && !!notice().text &&
         <Text style={{ color: color.secondary }}>{notice().text}</Text>}
     </View>
   );
@@ -116,8 +116,8 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
       <View style={{ alignItems: "flex-start" }}>
         <Action label="刷新下载" disabled={refreshing() || !!pending()} run={() => void refresh()} />
       </View>
-      {error() && <Text style={{ color: color.text }}>{error()}</Text>}
-      {notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
+      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
+      {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
       {!error() && !rows()?.length &&
         <Text style={{ color: color.secondary }}>{rows() ? "从视频或剧集详情添加下载" : "正在读取下载…"}</Text>}
       <List each={rows() ?? []} keyExtractor={(row) => row.id} estimatedItemSize={144}
