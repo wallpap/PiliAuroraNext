@@ -9,6 +9,7 @@ mod offline;
 mod pgc;
 mod reactions;
 mod replies;
+mod search;
 mod social;
 mod subtitles;
 #[cfg(test)]
@@ -59,6 +60,8 @@ pub enum Query {
     Search {
         keyword: String,
         page: u32,
+        #[serde(default)]
+        filters: search::Filters,
     },
     Popular {
         page: u32,
@@ -535,7 +538,11 @@ impl Catalog {
     pub fn query(&self, query: Query) -> Result<Value> {
         let response = match query {
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
-            Query::Search { keyword, page } => serde_json::to_value(self.search(&keyword, page)?),
+            Query::Search {
+                keyword,
+                page,
+                filters,
+            } => serde_json::to_value(self.search(&keyword, page, filters)?),
             Query::Popular { page } => serde_json::to_value(self.popular(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
@@ -730,7 +737,7 @@ impl Catalog {
         let session = self.role_account(Role::Recommend);
         let data = self.signed_role(
             "/x/web-interface/wbi/index/top/feed/rcmd",
-            [
+            &[
                 ("fresh_idx", &page.to_string()),
                 ("ps", &PAGE_SIZE.to_string()),
                 ("y_num", "4"),
@@ -743,32 +750,6 @@ impl Catalog {
         self.check_role(Role::Recommend, role_revision(&session))?;
         Ok(VideoPage {
             has_more: !entries.is_empty(),
-            items,
-        })
-    }
-
-    fn search(&self, keyword: &str, page: u32) -> Result<VideoPage> {
-        let keyword = keyword.trim();
-        if keyword.is_empty() || keyword.chars().count() > 120 {
-            return Err("请输入 1 至 120 个字符的搜索词".into());
-        }
-        let page = valid_page(page)?;
-        let filter = self.discovery_account();
-        let data = self.signed(
-            "/x/web-interface/wbi/search/type",
-            [
-                ("search_type", "video"),
-                ("keyword", keyword),
-                ("page", &page.to_string()),
-            ],
-        )?;
-        let items = match data.get("result") {
-            Some(Value::Array(entries)) => self.filtered_cards(entries, &filter)?,
-            Some(Value::Null) | None if data["numResults"].as_u64() == Some(0) => Vec::new(),
-            _ => return Err("搜索响应缺少结果列表".into()),
-        };
-        Ok(VideoPage {
-            has_more: data["numPages"].as_u64().unwrap_or(0) > u64::from(page),
             items,
         })
     }
@@ -915,7 +896,7 @@ impl Catalog {
     ) -> Result<Value> {
         self.signed_role(
             "/x/player/wbi/playurl",
-            [
+            &[
                 ("bvid", bvid),
                 ("cid", cid),
                 (
@@ -971,14 +952,14 @@ impl Catalog {
         Self::decode_data(self.get_bytes(&path)?)
     }
 
-    fn signed_role<const N: usize>(
+    fn signed_role(
         &self,
         path: &str,
-        parameters: [(&str, &str); N],
+        parameters: &[(&str, &str)],
         role: Role,
         session: &Option<RoleAccount>,
     ) -> Result<Value> {
-        let path = self.signed_path(path, parameters)?;
+        let path = self.signed_path(path, parameters.iter().copied())?;
         let revision = role_revision(session);
         self.check_role(role, revision)?;
         let result = self.get_bytes_for(&path, credentials(session));
@@ -1278,13 +1259,18 @@ fn cards(entries: &[Value]) -> Vec<VideoCard> {
         .collect()
 }
 
+fn strip_highlights(text: &str) -> String {
+    text.replace("<em class=\"keyword\">", "")
+        .replace("<em class='keyword'>", "")
+        .replace("</em>", "")
+}
+
 fn card(value: &Value) -> Option<VideoCard> {
     let bvid = value["bvid"].as_str().filter(|id| valid_bvid(id))?;
     let title = value["title"]
         .as_str()
-        .filter(|title| !title.trim().is_empty())?
-        .replace("<em class=\"keyword\">", "")
-        .replace("</em>", "");
+        .map(strip_highlights)
+        .filter(|title| !title.trim().is_empty())?;
     let author = value["author"]
         .as_str()
         .or_else(|| value["author_name"].as_str())
@@ -1557,10 +1543,12 @@ mod tests {
         let recommended = catalog.query(Query::Recommendations { page: 1 }).unwrap();
         assert_eq!(recommended["items"].as_array().unwrap().len(), 1);
         let search = catalog
-            .query(Query::Search {
-                keyword: "中文 ~!".into(),
-                page: 1,
-            })
+            .query(
+                serde_json::from_value(json!({
+                    "action":"search", "keyword":"中文 ~!", "page":1
+                }))
+                .unwrap(),
+            )
             .unwrap();
         assert_eq!(search["items"][0]["title"], "中文");
         assert_eq!(search["hasMore"], true);

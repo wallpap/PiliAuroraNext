@@ -84,7 +84,7 @@ impl Catalog {
         let session = self.role_account(Role::Main);
         let data = self.signed_role(
             "/x/space/wbi/arc/search",
-            [
+            &[
                 ("mid", mid),
                 ("pn", &page.to_string()),
                 ("ps", &PAGE_SIZE.to_string()),

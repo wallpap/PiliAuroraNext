@@ -39,11 +39,11 @@ impl Catalog {
         let data = match episode {
             Some(id) => self.signed_role(
                 PATH,
-                [("bvid", bvid), ("cid", cid), ("ep_id", id)],
+                &[("bvid", bvid), ("cid", cid), ("ep_id", id)],
                 Role::Video,
                 &session,
             ),
-            None => self.signed_role(PATH, [("bvid", bvid), ("cid", cid)], Role::Video, &session),
+            None => self.signed_role(PATH, &[("bvid", bvid), ("cid", cid)], Role::Video, &session),
         }?;
         let mut sources = self
             .subtitle_tracks

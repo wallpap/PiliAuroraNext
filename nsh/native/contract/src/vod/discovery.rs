@@ -95,7 +95,7 @@ impl Catalog {
         let filter = self.discovery_account();
         let data = self.signed_role(
             "/x/web-interface/ranking/v2",
-            [("rid", &category.to_string()), ("type", "all")],
+            &[("rid", &category.to_string()), ("type", "all")],
             Role::Recommend,
             &session,
         )?;

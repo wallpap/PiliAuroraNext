@@ -93,15 +93,15 @@ impl Catalog {
         self.profile.as_ref()?.discovery_account().ok()
     }
 
-    pub(super) fn filtered_cards(
+    pub(super) fn filtered_cards<'a>(
         &self,
-        entries: &[Value],
+        entries: impl IntoIterator<Item = &'a Value>,
         scope: &Option<DiscoveryAccount>,
     ) -> Result<Vec<DiscoveryCard>> {
         let filter = self.author_filter(scope)?;
         let mut seen = HashSet::new();
         let mut items = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
+        for (index, entry) in entries.into_iter().enumerate() {
             let Some(video) = card(entry) else { continue };
             let check_authors = match filter.video(entry) {
                 Decision::Allow => None,

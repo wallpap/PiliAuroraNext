@@ -9,6 +9,15 @@ pub(super) fn serve(
     response: &str,
     before_reply: impl FnOnce(),
 ) -> (String, String) {
+    serve_for(listener, "sample-a", response, before_reply)
+}
+
+pub(super) fn serve_for(
+    listener: &TcpListener,
+    sample: &str,
+    response: &str,
+    before_reply: impl FnOnce(),
+) -> (String, String) {
     let (mut stream, _) = listener.accept().unwrap();
     let mut reader = BufReader::new(&stream);
     let mut path = String::new();
@@ -24,7 +33,7 @@ pub(super) fn serve(
             length = size.parse().unwrap();
         }
         if header.starts_with("cookie: ") {
-            account_matches = header.contains("bili_jct=sample-a");
+            account_matches = header.contains(&format!("bili_jct={sample}"));
         }
     }
     assert!(account_matches);

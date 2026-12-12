@@ -214,7 +214,7 @@ impl Catalog {
         }
         let data = self.signed_role(
             "/x/v2/history/toview/web",
-            [
+            &[
                 ("pn", &page.to_string()),
                 ("ps", &PAGE_SIZE.to_string()),
                 ("viewed", &viewed.to_string()),

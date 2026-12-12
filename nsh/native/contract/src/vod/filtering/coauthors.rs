@@ -73,7 +73,7 @@ impl Catalog {
                 }
                 let result = self.signed_role(
                     "/x/web-interface/wbi/view",
-                    [("bvid", bvid)],
+                    &[("bvid", bvid)],
                     Role::Main,
                     &session,
                 );
