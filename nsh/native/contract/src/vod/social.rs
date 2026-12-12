@@ -59,20 +59,22 @@ impl Catalog {
         self.check_role(Role::Main, role_revision(&session))?;
         let data = result?;
         let card = &data["card"];
+        check_target(card, mid)?;
         let name = card["name"].as_str().ok_or("作者名片缺少昵称")?;
-        let following = credentials(&session)
-            .filter(|account| account.uid() != mid)
-            .and_then(|account| {
-                data["following"]
-                    .as_bool()
-                    .or_else(|| self.read_following(mid, account).ok())
-            });
+        let peer = credentials(&session).filter(|account| account.uid() != mid);
+        let relation = peer.and_then(|account| self.relation(mid, account).ok());
+        let following = peer.and_then(|_| {
+            relation
+                .map(|attr| matches!(attr, 2 | 6))
+                .or_else(|| data["following"].as_bool())
+        });
         self.check_role(Role::Main, role_revision(&session))?;
         Ok(json!({
             "name": name,
             "signature": card["sign"].as_str().unwrap_or_default(),
             "fans": data["follower"].as_u64().or_else(|| card["fans"].as_u64()),
             "following": following,
+            "blocked": relation.map(|attr| attr == 128),
         }))
     }
 
@@ -115,34 +117,22 @@ impl Catalog {
     pub(super) fn set_following(&self, mid: &str, selected: bool, revision: u32) -> Result<Value> {
         check_mid(mid)?;
         let _write = self
-            .following_write
+            .relation_write
             .try_lock()
             .map_err(|_| "正在保存关注状态")?;
         let (current, account) = self.main_account()?;
         if current != revision || account.uid() == mid {
             return Err("当前主账号无法修改此关注状态".into());
         }
-        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
-        let extend = json!({ "entity": "user", "entity_id": mid.parse::<u64>().map_err(|_| "用户标识无效")?, "fp": USER_AGENT });
-        let result = self.post_for(
-            "/x/relation/modify?statistics=%7B%22appId%22%3A100%2C%22platform%22%3A5%7D",
-            &[
-                ("fid", mid),
-                ("act", if selected { "1" } else { "2" }),
-                ("re_src", "11"),
-                ("gaia_source", "web_main"),
-                ("spmid", "333.1387"),
-                ("extend_content", &extend.to_string()),
-                ("csrf", csrf),
-            ],
-            &account,
-        );
+        let result = self.modify_relation(mid, if selected { "1" } else { "2" }, &account);
         self.check_role(Role::Main, Some(revision))?;
         match result {
             Ok(()) => Ok(json!(selected)),
             Err(MutationError::Rejected(message)) => Err(message),
             Err(MutationError::Unknown) => {
-                let state = self.read_following(mid, &account);
+                let state = self
+                    .relation(mid, &account)
+                    .map(|attr| matches!(attr, 2 | 6));
                 self.check_role(Role::Main, Some(revision))?;
                 if state.ok() == Some(selected) {
                     Ok(json!(selected))
@@ -153,17 +143,52 @@ impl Catalog {
         }
     }
 
-    fn read_following(&self, mid: &str, account: &Credentials) -> Result<bool> {
+    pub(super) fn modify_relation(
+        &self,
+        mid: &str,
+        act: &str,
+        account: &Credentials,
+    ) -> std::result::Result<(), MutationError> {
+        let csrf = account
+            .csrf()
+            .ok_or_else(|| MutationError::Rejected("主账号缺少操作凭据".into()))?;
+        let extend = json!({ "entity": "user", "entity_id": mid.parse::<u64>().map_err(|_| MutationError::Rejected("用户标识无效".into()))?, "fp": USER_AGENT });
+        self.post_for(
+            "/x/relation/modify?statistics=%7B%22appId%22%3A100%2C%22platform%22%3A5%7D",
+            &[
+                ("fid", mid),
+                ("act", act),
+                ("re_src", "11"),
+                ("gaia_source", "web_main"),
+                ("spmid", "333.1387"),
+                ("extend_content", &extend.to_string()),
+                ("csrf", csrf),
+            ],
+            account,
+        )
+    }
+
+    pub(super) fn relation(&self, mid: &str, account: &Credentials) -> Result<u64> {
         let data = self.get_data_for("/x/relation", &[("fid", mid)], Some(account))?;
+        check_target(&data, mid)?;
         data["attribute"]
             .as_u64()
-            .map(|attribute| matches!(attribute, 2 | 6))
-            .ok_or_else(|| "响应缺少关注状态".into())
+            .filter(|attribute| matches!(attribute, 0 | 1 | 2 | 6 | 128))
+            .ok_or_else(|| "响应缺少有效关系状态".into())
     }
 }
 
+fn check_target(data: &Value, mid: &str) -> Result<()> {
+    if let Some(target) = data.get("mid")
+        && blacklist::uid(target) != mid.parse().ok()
+    {
+        return Err("响应中的用户与请求不符".into());
+    }
+    Ok(())
+}
+
 fn check_mid(mid: &str) -> Result<()> {
-    positive_id(mid)
+    crate::profile::valid_uid(mid)
         .then_some(())
         .ok_or_else(|| "用户标识无效".into())
 }

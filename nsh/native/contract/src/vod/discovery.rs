@@ -92,6 +92,7 @@ impl Catalog {
             return Err("排行榜分区无效".into());
         }
         let session = self.role_account(Role::Recommend);
+        let filter = self.discovery_account();
         let data = self.signed_role(
             "/x/web-interface/ranking/v2",
             [("rid", &category.to_string()), ("type", "all")],
@@ -99,8 +100,10 @@ impl Catalog {
             &session,
         )?;
         let list = data["list"].as_array().ok_or("排行榜响应缺少视频列表")?;
+        let items = self.filtered_cards(list, &filter)?;
+        self.check_role(Role::Recommend, role_revision(&session))?;
         Ok(VideoPage {
-            items: cards(list),
+            items,
             has_more: false,
         })
     }

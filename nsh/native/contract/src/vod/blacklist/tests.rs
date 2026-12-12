@@ -1,0 +1,178 @@
+use super::*;
+use crate::profile::{Command, tests::sample_profile};
+use crate::vod::test_http::serve;
+use std::{net::TcpListener, thread};
+
+const MID: &str = "9007199254740993";
+
+fn setup() -> (Catalog, u32, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let profile = sample_profile();
+    let revision = profile.role_account(Role::Main).unwrap().revision;
+    let catalog = Catalog {
+        profile: Some(profile),
+        origin: format!("http://{}", listener.local_addr().unwrap()),
+        ..Catalog::default()
+    };
+    (catalog, revision, listener)
+}
+
+fn set(catalog: &Catalog, revision: u32, blocked: bool) -> Result<Value> {
+    catalog.query(
+        serde_json::from_value(json!({
+            "action":"setAuthorBlocked", "mid":MID, "roleRevision":revision, "blocked":blocked,
+        }))
+        .unwrap(),
+    )
+}
+
+#[test]
+fn separates_management_pages_from_complete_filter_and_checks_staff() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        for (page, body) in [
+            (
+                1,
+                r#"{"code":0,"data":{"total":51,"list":[{"mid":9007199254740993,"uname":"甲"}]}}"#,
+            ),
+            (
+                1,
+                r#"{"code":0,"data":{"total":2,"list":[{"mid":"9007199254740993"}]}}"#,
+            ),
+            (2, r#"{"code":0,"data":{"total":2,"list":[{"mid":42}]}}"#),
+        ] {
+            let (path, _) = serve(&listener, body, || {});
+            assert!(path.starts_with(&format!("GET /x/relation/blacks?pn={page}&ps=50&")));
+            assert!(path.contains("csrf=sample-a"));
+        }
+        serve(&listener, r#"{"code":0}"#, || {})
+    });
+    let page = catalog
+        .query(
+            serde_json::from_value(json!({
+                "action":"blockedAuthors", "page":1, "roleRevision":revision,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(page["items"][0]["mid"], MID);
+    assert_eq!(page["hasMore"], true);
+    assert!(catalog.blocked_authors.lock().unwrap().is_none());
+    let entries = [
+        json!({"bvid":"BV1Kb411W75N", "title":"合作", "staff":[{"mid":MID}]}),
+        json!({"bvid":"BV1Kb411W75M", "title":"投稿", "owner":{"mid":"42"}}),
+        json!({"bvid":"BV1Kb411W75L", "title":"保留", "mid":43}),
+    ];
+    let scope = catalog.discovery_account();
+    let cards = catalog.filtered_cards(&entries, &scope).unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].title, "保留");
+    assert_eq!(set(&catalog, revision, false).unwrap()["state"], "saved");
+    let cards = catalog.filtered_cards(&entries, &scope).unwrap();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0].title, "合作");
+    let (path, form) = server.join().unwrap();
+    assert!(path.starts_with("POST /x/relation/modify?"));
+    assert!(form.contains(&format!("fid={MID}&act=6&re_src=11")));
+    assert!(form.contains("csrf=sample-a"));
+}
+
+#[test]
+fn checks_uncertain_block_once_and_distinguishes_rejection() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        for expected in [128, 0] {
+            let (_, form) = serve(&listener, "{}", || {});
+            assert!(form.contains("&act=5&"));
+            let body = json!({"code":0,"data":{"attribute":expected}}).to_string();
+            let (path, _) = serve(&listener, &body, || {});
+            assert!(path.starts_with(&format!("GET /x/relation?fid={MID}")));
+        }
+        serve(&listener, r#"{"code":-403}"#, || {})
+    });
+    for expected in ["saved", "unknown", "rejected"] {
+        assert_eq!(set(&catalog, revision, true).unwrap()["state"], expected);
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn refuses_invalid_targets_concurrent_relation_writes_and_changed_accounts() {
+    let (catalog, revision, listener) = setup();
+    for mid in ["10001", "010001", "-1", "0", "18446744073709551616"] {
+        assert!(catalog.set_author_blocked(mid, true, revision).is_err());
+    }
+    assert!(catalog.blacklist_page(0, revision).is_err());
+    assert!(catalog.blacklist_page(1, revision + 1).is_err());
+    assert!(set(&catalog, revision + 1, true).is_err());
+    let guard = catalog.relation_write.lock().unwrap();
+    assert!(set(&catalog, revision, true).is_err());
+    assert!(catalog.set_following(MID, true, revision).is_err());
+    drop(guard);
+    assert!(catalog.set_following("010001", true, revision).is_err());
+    let profile = catalog.profile.clone().unwrap();
+    let server = thread::spawn(move || {
+        serve(&listener, r#"{"code":0}"#, || {
+            profile
+                .command(Command::Assign {
+                    revision: 1,
+                    role: Role::Main,
+                    uid: Some("9007199254740999".into()),
+                })
+                .unwrap();
+        })
+    });
+    assert!(set(&catalog, revision, true).is_err());
+    server.join().unwrap();
+    assert!(catalog.blocked_authors.lock().unwrap().is_none());
+}
+
+#[test]
+fn creator_relationship_overrides_card_but_must_match_the_target() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        let card = json!({"code":0,"data":{"card":{"name":"甲","mid":MID},"following":true}});
+        serve(&listener, &card.to_string(), || {});
+        serve(&listener, r#"{"code":0,"data":{"attribute":128}}"#, || {});
+        serve(&listener, "{}", || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"mid":42,"attribute":128}}"#,
+            || {},
+        );
+    });
+    let card = catalog.creator(MID).unwrap();
+    assert_eq!(card["blocked"], true);
+    assert_eq!(card["following"], false);
+    assert_eq!(set(&catalog, revision, true).unwrap()["state"], "unknown");
+    server.join().unwrap();
+}
+
+#[test]
+fn failed_sync_preserves_confirmed_edits_and_never_installs_partial_rows() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        serve(&listener, r#"{"code":0}"#, || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":42}],"total":2}}"#,
+            || {},
+        );
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":"bad"}],"total":2}}"#,
+            || {},
+        );
+    });
+    assert_eq!(set(&catalog, revision, true).unwrap()["state"], "saved");
+    let entries = [
+        json!({"bvid":"BV1Kb411W75N", "title":"屏蔽", "owner":{"mid":MID}}),
+        json!({"bvid":"BV1Kb411W75M", "title":"保留", "mid":42}),
+    ];
+    let cards = catalog
+        .filtered_cards(&entries, &catalog.discovery_account())
+        .unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].title, "保留");
+    server.join().unwrap();
+}

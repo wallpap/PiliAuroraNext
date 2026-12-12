@@ -36,8 +36,16 @@ impl Catalog {
                     &entry["upper"]["mid"],
                     &entry["mid"],
                 ]
-                .iter()
-                .all(|mid| mid.as_u64().is_none_or(|mid| !authors.contains(&mid)))
+                .into_iter()
+                .chain(
+                    entry["staff"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|member| &member["mid"]),
+                )
+                .filter_map(blacklist::uid)
+                .all(|mid| !authors.contains(&mid))
             })
             .filter_map(card)
             .filter(|item| seen.insert(item.bvid.clone()))
@@ -60,6 +68,10 @@ impl Catalog {
         let Ok(mut cache) = self.blocked_authors.lock() else {
             return Arc::default();
         };
+        // The account can change while another request is synchronizing the list.
+        if self.check_role(Role::Main, Some(revision)).is_err() {
+            return Arc::default();
+        }
         let previous = cache.as_ref().filter(|state| state.revision == revision);
         if let Some(previous) = previous
             && Instant::now() < previous.refresh_after
@@ -73,6 +85,9 @@ impl Catalog {
                 30,
             ),
         };
+        if self.check_role(Role::Main, Some(revision)).is_err() {
+            return Arc::default();
+        }
         *cache = Some(Blacklist {
             revision,
             refresh_after: Instant::now() + Duration::from_secs(ttl),
@@ -81,44 +96,38 @@ impl Catalog {
         authors
     }
 
-    fn load_blocked_authors(&self, revision: u32, account: &Credentials) -> Result<HashSet<u64>> {
-        let mut authors = HashSet::new();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let csrf = account.csrf().ok_or("主账号缺少过滤请求凭据")?;
-        for page in 1..=100 {
-            self.check_role(Role::Main, Some(revision))?;
-            let timeout = deadline.saturating_duration_since(Instant::now());
-            if timeout.is_zero() {
-                break;
-            }
-            let query = url::form_urlencoded::Serializer::new(String::new())
-                .extend_pairs([
-                    ("pn", page.to_string().as_str()),
-                    ("ps", "50"),
-                    ("re_version", "0"),
-                    ("jsonp", "jsonp"),
-                    ("csrf", csrf),
-                ])
-                .finish();
-            let url = format!("{}/x/relation/blacks?{query}", self.origin);
-            let data = Self::decode_data(self.get_url(&url, REFERER, Some(account), timeout)?)?;
-            let list = match data.get("list") {
-                Some(Value::Array(list)) => list.as_slice(),
-                Some(Value::Null) => &[][..],
-                _ => return Err("作者黑名单响应缺少条目".into()),
-            };
-            let original = authors.len();
-            authors.extend(list.iter().filter_map(|entry| entry["mid"].as_u64()));
-            if data["total"]
-                .as_u64()
-                .map_or(list.len() < 50, |total| authors.len() as u64 >= total)
-            {
-                return Ok(authors);
-            }
-            if authors.len() == original {
-                break;
-            }
+    pub(super) fn update_blocked_author(
+        &self,
+        revision: u32,
+        mid: u64,
+        blocked: Option<bool>,
+    ) -> Result<()> {
+        let mut cache = self
+            .blocked_authors
+            .lock()
+            .map_err(|_| "无法访问黑名单缓存")?;
+        self.check_role(Role::Main, Some(revision))?;
+        if !cache
+            .as_ref()
+            .is_some_and(|state| state.revision == revision)
+        {
+            // Seed the fallback only. The next read must still fetch the full list.
+            *cache = Some(Blacklist {
+                revision,
+                authors: Arc::default(),
+                refresh_after: Instant::now(),
+            });
         }
-        Err("未能读取完整作者黑名单".into())
+        let state = cache.as_mut().unwrap();
+        match blocked {
+            Some(true) => {
+                Arc::make_mut(&mut state.authors).insert(mid);
+            }
+            Some(false) => {
+                Arc::make_mut(&mut state.authors).remove(&mid);
+            }
+            None => state.refresh_after = Instant::now(),
+        }
+        Ok(())
     }
 }

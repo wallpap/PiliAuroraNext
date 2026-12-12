@@ -1,3 +1,4 @@
+mod blacklist;
 mod discovery;
 mod dynamics;
 mod filtering;
@@ -70,6 +71,17 @@ pub enum Query {
     },
     Following {
         page: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    BlockedAuthors {
+        page: u32,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    SetAuthorBlocked {
+        mid: String,
+        blocked: bool,
+        role_revision: u32,
     },
     Creator {
         mid: String,
@@ -456,7 +468,7 @@ pub struct Catalog {
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
     comment_write: Mutex<()>,
-    following_write: Mutex<()>,
+    relation_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     dynamic_publish_write: Mutex<()>,
     messaging: messaging::Writes,
@@ -486,7 +498,7 @@ impl Default for Catalog {
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
             comment_write: Mutex::new(()),
-            following_write: Mutex::new(()),
+            relation_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             dynamic_publish_write: Mutex::new(()),
             messaging: messaging::Writes::default(),
@@ -521,6 +533,15 @@ impl Catalog {
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
             Query::Following { page } => return self.following(page),
+            Query::BlockedAuthors {
+                page,
+                role_revision,
+            } => return self.blacklist_page(page, role_revision),
+            Query::SetAuthorBlocked {
+                mid,
+                blocked,
+                role_revision,
+            } => return self.set_author_blocked(&mid, blocked, role_revision),
             Query::Creator { mid } => return self.creator(&mid),
             Query::CreatorVideos { mid, page } => {
                 serde_json::to_value(self.creator_videos(&mid, page)?)
