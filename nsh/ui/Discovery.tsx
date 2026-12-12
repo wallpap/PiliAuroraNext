@@ -1,56 +1,22 @@
-import { host, List, signal, Text, View } from "nsh";
+import { List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
-import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
-import { creatorUid, defaults, filterSummary, searchParameters, type VideoFilters } from "./SearchFilters";
+import type { DiscoveryVideo } from "./DiscoveryList";
+import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
+import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { SearchRow } from "./SearchRow";
 import { VideoCard, VideoRow } from "./VideoRow";
 
-const feeds = [
-  { id: "recommendations", label: "推荐" },
-  { id: "popular", label: "热门" },
-  { id: "ranking", label: "排行榜" },
-] as const;
-type Feed = (typeof feeds)[number]["id"];
-type Search = { keyword: string; filters: VideoFilters };
-
-// The window owns the query, so opening a video or settings does not discard
-// the results. Editing the input never changes the reader used by pagination.
-export function createDiscoverySession(checks: AuthorChecks) {
-  const input = signal("");
-  const feed = signal<Feed>("recommendations");
-  const category = signal(0);
-  const search = signal<Search | null>(null);
-  const editing = signal(false);
-  const list = createDiscoveryList(checks);
-
-  const refresh = () => {
-    const selected = search();
-    const query = selected
-      ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters) }
-      : feed() === "ranking" ? { action: "ranking", category: category() } : { action: feed() };
-    void list.load((page) => host.call("vod.query", query.action === "ranking" ? query : { ...query, page }));
-  };
-  const submit = (keyword: string, filters = defaults) => {
-    search.set({ keyword, filters });
-    editing.set(false);
-    refresh();
-  };
-  const selectFeed = (next: Feed) => {
-    feed.set(next);
-    input.set("");
-    search.set(null);
-    refresh();
-  };
-  return {
-    input, feed, category, search, editing, submit, refresh, selectFeed,
-    searchCreator: (keyword: string, mid: string) => {
-      input.set(keyword);
-      submit(keyword, { ...defaults, creatorUid: mid });
-    },
-    selectCategory: (id: number) => { category.set(id); refresh(); },
-    loadMore: () => void list.load(),
-    ...list,
-  };
+function Tab(props: { label: string; selected: boolean; run: () => void }) {
+  return (
+    <Button accessibilityLabel={props.label} selected={props.selected} onPress={props.run}
+      style={{ minHeight: 44, paddingHorizontal: 9, justifyContent: "center", borderBottomWidth: 2,
+        borderBottomColor: "transparent" }}
+      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
+      selectedStyle={{ borderBottomColor: color.accent }}>
+      <Text style={{ color: props.selected ? color.accent : color.text, fontSize: 15 }}>{props.label}</Text>
+    </Button>
+  );
 }
 
 const categories = [
@@ -81,7 +47,9 @@ export function Discovery(props: {
   open: (bvid: string) => void;
 }) {
   const { input, search, feed, category, selectFeed, selectCategory, items, loading, more, error,
-    refresh, loadMore, editing } = props.session;
+    reload, loadMore, editing, empty, tab, selectTab, entries } = props.session;
+  const label = () => tabs.find((entry) => entry.id === tab())!.label;
+  const canFilter = () => tab() === "video" || tab() === "user";
   const width = signal(0);
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
@@ -134,6 +102,9 @@ export function Discovery(props: {
             </Button>
           ))}
         </View>}
+        {search() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+          {tabs.map((entry) => <Tab label={entry.label} selected={tab() === entry.id} run={() => selectTab(entry.id)} />)}
+        </View>}
       </View>
       <View style={{
         flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
@@ -143,27 +114,16 @@ export function Discovery(props: {
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text style={{ color: color.text, numberOfLines: 1 }}>{`搜索结果 · ${search()!.keyword}`}</Text>
-              <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>{filterSummary(search()!.filters)}</Text>
+              {canFilter() && <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>
+                {tab() === "user" ? userSummary(search()!.users) : filterSummary(search()!.filters)}
+              </Text>}
             </View>
-            <Action label="筛选" run={() => editing.set(true)} />
+            {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
           </View>
         ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-          {feeds.map((tab) => (
-            <Button accessibilityLabel={tab.label} selected={feed() === tab.id}
-              onPress={() => selectFeed(tab.id)}
-              style={{
-                minHeight: 44, paddingHorizontal: 10, justifyContent: "center", borderBottomWidth: 2,
-                borderBottomColor: "transparent",
-              }}
-              hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
-              selectedStyle={{ borderBottomColor: color.accent }}>
-              <Text style={{ color: feed() === tab.id ? color.accent : color.text, fontSize: 15 }}>
-                {tab.label}
-              </Text>
-            </Button>
-          ))}
+          {feeds.map((entry) => <Tab label={entry.label} selected={feed() === entry.id} run={() => selectFeed(entry.id)} />)}
         </View>}
-        <Action label="刷新" disabled={loading()} run={refresh} />
+        <Action label="刷新" disabled={loading()} run={reload} />
       </View>
       {isRanking() && (
         <List each={categories} horizontal estimatedItemSize={72} keyExtractor={(entry) => entry.id.toString()}
@@ -173,7 +133,12 @@ export function Discovery(props: {
         </List>
       )}
       {/* Keep the condition inside JSX: a recycled row's item can finish verification in place. */}
-      {showGrid() ? (
+      {tab() !== "video" ? (
+        <List each={entries()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`} estimatedItemSize={104}
+          style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset() }}>
+          {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
+        </List>
+      ) : showGrid() ? (
         <List each={items()} keyExtractor={videoKey} numColumns={columns()} estimatedItemSize={estimatedHeight()}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), paddingTop: 12, gap: gridGap }}>
           {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
@@ -193,16 +158,16 @@ export function Discovery(props: {
           <Action label="重试" run={loadMore} />
         </View>
       ) : loading() ? (
-        <Text style={{ padding: inset(), color: color.secondary }}>正在加载视频…</Text>
+        <Text style={{ padding: inset(), color: color.secondary }}>{`正在加载${label()}…`}</Text>
       ) : more() ? (
         <View style={{ padding: 10, alignItems: "center", gap: 6 }}>
-          {!!search() && !items().length && (
-            <Text style={{ color: color.secondary }}>前几页暂无匹配视频，可继续查找或调整筛选。</Text>
+          {!!search() && empty() && (
+            <Text style={{ color: color.secondary }}>{`前几页暂无匹配${label()}，可继续查找。`}</Text>
           )}
           <Action label="加载更多" run={loadMore} />
         </View>
-      ) : !items().length ? (
-        <Text style={{ padding: inset(), color: color.secondary }}>没有找到视频</Text>
+      ) : empty() ? (
+        <Text style={{ padding: inset(), color: color.secondary }}>{`没有找到${label()}`}</Text>
       ) : null}
     </View>
   );

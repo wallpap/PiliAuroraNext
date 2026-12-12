@@ -1,0 +1,161 @@
+import { expect, open, test } from "nsh/test";
+
+const video = { bvid: "BV1Kb411W75N", title: "视频甲", author: "甲", cover: null };
+const user = { kind: "user", id: "9007199254740993", title: "用户甲", fans: 0, videos: 7, signature: "签名", cover: null };
+const room = { kind: "live", id: "42", title: "直播甲", author: "主播", area: "游戏", cover: null };
+const season = { kind: "season", id: "42", title: "番剧甲", label: "动画", areas: "中国", progress: "全 3 集", cover: null };
+const profile = { revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [8, 0, 0, 0], preferences: {} };
+const page = (...items: unknown[]) => ({ items, hasMore: false });
+const keyword = "测试 -排除";
+type Query = { action: string; keyword: string; page: number; input: string; mid: string;
+  target?: { kind: string; group?: string; order?: string }; filters?: { titleOnly: boolean } };
+
+async function start(query: (q: Query) => unknown, status = () => profile) {
+  const app = await open("./App.tsx", {
+    width: 360, height: 800,
+    host: { handlers: {
+      "profile.command": status,
+      "vod.query": (data: unknown) => query(data as Query) ?? page(),
+    } },
+  });
+  await app.type("id:vod-input", keyword);
+  await app.press("id:vod-submit");
+  return app;
+}
+
+test("user and video filters are independent drafts, and space navigation keeps both lists", async () => {
+  const reads: Query[] = [];
+  const spaces: string[] = [];
+  const app = await start((q) => {
+    if (q.action === "creator") {
+      spaces.push(q.mid);
+      return { name: "作者名片", following: null, blocked: null };
+    }
+    if (q.action !== "search") return;
+    reads.push(q);
+    return page(q.target ? user : video);
+  });
+  await app.press("label:筛选");
+  await app.press("label:仅匹配标题");
+  await app.press("label:应用筛选");
+  await app.press("label:用户");
+  await app.waitFor(`text:UID ${user.id}`);
+  await app.waitFor("text:0 粉丝 · 7 投稿 · 签名");
+  await app.press("label:筛选");
+  await app.press("label:UP主");
+  await app.press("id:vod-back");
+  await app.waitFor("text:全部用户 · 默认排序");
+  await app.press("label:筛选");
+  await app.press("label:认证用户");
+  await app.press("label:粉丝从少到多");
+  await app.press("label:应用筛选");
+  await app.waitFor("text:认证用户 · 粉丝从少到多");
+  await app.press(`id:search-user-${user.id}`);
+  await app.waitFor("text:作者名片");
+  await app.press("id:vod-back");
+  await app.waitFor("text:用户甲");
+  await app.press("label:视频");
+  await app.waitFor("text:默认排序 · 仅匹配标题");
+  await app.waitFor("text:视频甲");
+  await app.press("label:用户");
+  await app.waitFor("text:认证用户 · 粉丝从少到多");
+  expect(spaces).toEqual([user.id]);
+  expect(reads.slice(2)).toEqual([
+    { action: "search", keyword, page: 1, target: { kind: "user", group: "all", order: "default" } },
+    { action: "search", keyword, page: 1, target: { kind: "user", group: "verified", order: "fansAsc" } },
+  ]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
+});
+
+test("season and live routes do not confuse equal numeric IDs or reuse stale rows", async () => {
+  const queries: string[] = [];
+  const opened: string[] = [];
+  const app = await start((q) => {
+    if (q.action === "detail") { opened.push(q.input); throw new Error(`详情 ${q.input}`); }
+    if (q.action !== "search" || !q.target) return;
+    queries.push(q.target.kind);
+    if (q.target.kind === "live") return page(room);
+    return page(q.target.kind === "cinema" ? { ...season, title: "影视乙" } : season);
+  });
+  for (const [tab, title, address] of [
+    ["番剧", "番剧甲", "ss42"], ["影视", "影视乙", "ss42"], ["直播间", "直播甲", "live42"], ["番剧", "番剧甲", "ss42"],
+  ]) {
+    await app.press(`label:${tab}`);
+    await app.waitFor(`text:${title}`);
+    expect(app.count("label:筛选")).toBe(0);
+    await app.press(`label:${title}`);
+    await app.waitFor(`text:详情 ${address}`);
+    await app.press("id:vod-back");
+    await app.waitFor(`text:${title}`);
+  }
+  expect(queries).toEqual(["bangumi", "cinema", "live"]);
+  expect(opened).toEqual(["ss42", "ss42", "live42", "ss42"]);
+});
+
+test("a filtered live page retries its own cursor across tabs, not the edited input", async () => {
+  const reads: Query[] = [];
+  const app = await start((q) => {
+    if (q.action !== "search") return;
+    if (!q.target) return page(video);
+    reads.push(q);
+    if (q.page === 1) return { items: [room], hasMore: true };
+    if (q.page === 2) return { items: [room], hasMore: true };
+    if (reads.length === 3) throw new Error("直播翻页中断");
+    return page({ ...room, id: "43", title: "直播乙" });
+  });
+  await app.press("label:直播间");
+  await app.waitFor("text:直播甲");
+  await app.type("id:vod-input", "编辑中");
+  const draft = app.value("id:vod-input");
+  await app.press("label:加载更多");
+  await app.waitFor("text:直播翻页中断");
+  await app.press("label:视频");
+  await app.waitFor("text:视频甲");
+  expect(app.count("label:重试")).toBe(0);
+  await app.press("label:直播间");
+  await app.press("label:重试");
+  await app.waitFor("text:直播乙");
+  expect(app.count("text:直播甲")).toBe(1);
+  expect(reads).toEqual([1, 2, 3, 3].map((page) => ({ action: "search", keyword, page, target: { kind: "live" } })));
+  await app.press("id:vod-submit");
+  expect(reads[4]).toEqual({ action: "search", keyword: draft, page: 1, target: { kind: "live" } });
+  expect(app.count("text:直播乙")).toBe(0);
+});
+
+test("account changes discard hidden tabs, whereas a manual reload only resets the active tab", async () => {
+  let revision = 1;
+  const reads: string[] = [];
+  const app = await start((q) => {
+    if (q.action !== "search") return;
+    reads.push(`${revision}:${q.target?.kind ?? "video"}`);
+    return page({ ...(q.target ? user : video), title: `第 ${revision} 代` });
+  }, () => ({ ...profile, revision, roleRevisions: [8 + revision, 0, 0, 0] }));
+  await app.press("label:用户");
+  await app.press("label:刷新");
+  await app.press("label:视频");
+  await app.press("label:用户");
+  ++revision;
+  await app.press("label:设置");
+  await app.press("id:vod-back");
+  await app.waitFor("text:第 2 代");
+  await app.press("label:视频");
+  await app.waitFor("text:第 2 代");
+  expect(app.count("text:第 1 代")).toBe(0);
+  expect(reads).toEqual(["1:video", "1:user", "1:user", "2:user", "2:video"]);
+});
+
+test("five empty user pages offer manual continuation before a confirmed end", async () => {
+  const pages: number[] = [];
+  const app = await start((q) => {
+    if (q.target?.kind !== "user") return;
+    pages.push(q.page);
+    return { items: [], hasMore: q.page < 6 };
+  });
+  await app.press("label:用户");
+  await app.waitFor("label:加载更多");
+  expect(pages).toEqual([1, 2, 3, 4, 5]);
+  await app.press("label:加载更多");
+  await app.waitFor("text:没有找到用户");
+  expect(pages).toEqual([1, 2, 3, 4, 5, 6]);
+});

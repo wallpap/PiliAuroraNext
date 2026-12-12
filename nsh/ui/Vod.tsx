@@ -4,7 +4,8 @@ import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "ns
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
-import { createDiscoverySession, Discovery } from "./Discovery";
+import { Discovery } from "./Discovery";
+import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
 import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
@@ -18,7 +19,7 @@ import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { FollowSeason, Seasons } from "./Seasons";
-import { SearchFilters } from "./SearchFilters";
+import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
@@ -572,7 +573,7 @@ export function Vod() {
     if (selectedDynamic()) return "动态详情";
     const page = library();
     if (page) return libraryTitles[page];
-    if (discovery.editing()) return "视频筛选";
+    if (discovery.editing()) return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
     return discovery.search() ? "搜索" : "PiliAurora";
   };
   const splitDetail = () => desktopWindowAvailable && viewport().width >= detailSplitWidth &&
@@ -708,8 +709,11 @@ export function Vod() {
         : !route() && (creator() || library() === "dynamics" || library() === "messages") ? null
         : !route() && library() === "following" ? <Following open={creator.set} />
         : !route() && discovery.editing() && discovery.search() ? (
-          <SearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.filters}
-            apply={(filters) => discovery.submit(discovery.search()!.keyword, filters)} />
+          discovery.tab() === "user"
+            ? <UserSearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.users}
+                apply={(users) => discovery.apply({ users })} />
+            : <SearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.filters}
+                apply={(filters) => discovery.apply({ filters })} />
         )
         : route() === null ? (
           <Discovery session={discovery} submit={submit} shortcuts={discoveryShortcuts()}

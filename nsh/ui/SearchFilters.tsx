@@ -53,6 +53,56 @@ export function filterSummary(filters: VideoFilters) {
   ].filter(Boolean).join(" · ");
 }
 
+const groups = [["all", "全部用户"], ["up", "UP主"], ["common", "普通用户"], ["verified", "认证用户"]] as const;
+const userOrders = [
+  ["default", "默认排序"], ["fansDesc", "粉丝从多到少"], ["fansAsc", "粉丝从少到多"],
+  ["levelDesc", "等级从高到低"], ["levelAsc", "等级从低到高"],
+] as const;
+export type UserFilters = { group: (typeof groups)[number][0]; order: (typeof userOrders)[number][0] };
+export const userDefaults: UserFilters = { group: "all", order: "default" };
+export const userSummary = (filters: UserFilters) => [
+  groups.find(([key]) => key === filters.group)?.[1], userOrders.find(([key]) => key === filters.order)?.[1],
+].join(" · ");
+
+const row = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+const heading = { color: color.text, fontSize: 16, fontWeight: "600" } as const;
+
+function FilterActions(props: { reset: () => void; apply: () => void; invalid?: boolean }) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, padding: 12,
+      borderTopWidth: 1, borderTopColor: color.divider }}>
+      <Action label="重置" run={props.reset} />
+      <Action label="应用筛选" primary disabled={props.invalid} run={props.apply} />
+    </View>
+  );
+}
+
+export function UserSearchFilters(props: {
+  keyword: string;
+  current: UserFilters;
+  apply: (filters: UserFilters) => void;
+}) {
+  const draft = signal(props.current);
+  return (
+    <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
+        <Text style={{ color: color.accent, fontSize: 16 }}>{`搜索结果 · ${props.keyword}`}</Text>
+        <Text style={heading}>用户类型</Text>
+        <View style={row}>
+          {groups.map(([group, label]) => <Action label={label} primary={draft().group === group}
+            run={() => draft.set({ ...draft(), group })} />)}
+        </View>
+        <Text style={heading}>排序</Text>
+        <View style={row}>
+          {userOrders.map(([order, label]) => <Action label={label} primary={draft().order === order}
+            run={() => draft.set({ ...draft(), order })} />)}
+        </View>
+      </Scroll>
+      <FilterActions reset={() => draft.set(userDefaults)} apply={() => props.apply(draft())} />
+    </View>
+  );
+}
+
 export function SearchFilters(props: {
   keyword: string;
   current: VideoFilters;
@@ -61,8 +111,6 @@ export function SearchFilters(props: {
   const draft = signal(props.current);
   const change = (patch: Partial<VideoFilters>) => draft.set({ ...draft(), ...patch });
   const invalidUid = () => !!draft().creatorUid && !creatorUid(draft().creatorUid!);
-  const row = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
-  const heading = { color: color.text, fontSize: 16, fontWeight: "600" } as const;
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
@@ -106,11 +154,7 @@ export function SearchFilters(props: {
             run={() => change({ tids })} />)}
         </View>
       </Scroll>
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, padding: 12,
-        borderTopWidth: 1, borderTopColor: color.divider }}>
-        <Action label="重置" run={() => draft.set(defaults)} />
-        <Action label="应用筛选" primary disabled={invalidUid()} run={() => props.apply(draft())} />
-      </View>
+      <FilterActions reset={() => draft.set(defaults)} apply={() => props.apply(draft())} invalid={invalidUid()} />
     </View>
   );
 }
