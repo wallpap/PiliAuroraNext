@@ -10,6 +10,7 @@ import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
+import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
@@ -19,6 +20,7 @@ import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
+import { VideoSharing } from "./VideoSharing";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
 type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live" | "dynamics" | "messages";
@@ -98,6 +100,7 @@ export function Vod() {
   const cinema = signal(false);
   const creatorOpen = signal(false);
   const favoriteOpen = signal(false);
+  const sharing = signal(false);
   const relatedOpen = signal(false);
   const collectionOpen = signal(false);
   const commentsOpen = signal(false);
@@ -348,6 +351,7 @@ export function Vod() {
       composingDynamic.set(false);
     }
     creatorOpen.set(false);
+    sharing.set(false);
     favoriteOpen.set(false);
     relatedOpen.set(false);
     collectionOpen.set(false);
@@ -448,11 +452,11 @@ export function Vod() {
         creator.set(null);
         return;
       }
-      if (composingDynamic()) {
+      if (library() === "dynamics" && composingDynamic()) {
         composingDynamic.set(false);
         return;
       }
-      if (selectedDynamic()) {
+      if (library() === "dynamics" && selectedDynamic()) {
         selectedDynamic.set(null);
         return;
       }
@@ -463,6 +467,10 @@ export function Vod() {
     if (!route()) return;
     if (fullScreen()) {
       setFullScreen(false);
+      return;
+    }
+    if (sharing()) {
+      sharing.set(false);
       return;
     }
     report();
@@ -553,6 +561,14 @@ export function Vod() {
     library.set(mode);
     if (mode === "dynamics") dynamicsVisited.set(true);
     host.post("vod.has-back", true);
+  };
+  const openChat = (owner: Inbox, contact: Contact) => {
+    if (!sharing() || inbox() !== owner) return;
+    sharing.set(false);
+    back();
+    openLibrary("messages");
+    owner.selected.set("direct");
+    owner.direct.selected.set(contact);
   };
   const openFromLibrary = (bvid: string, cid?: string, positionMs?: number) => {
     void open(bvid, cid, positionMs, true);
@@ -769,7 +785,16 @@ export function Vod() {
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
                       <Action label={favoriteOpen() ? "关闭收藏" : "收藏到…"} run={() => favoriteOpen.set(!favoriteOpen())} />
                       <AddWatchLater aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />
+                      {detail()?.authorId && inbox() && (
+                        <Action label={sharing() ? "收起分享" : "私信分享"} run={() => sharing.set(!sharing())} />
+                      )}
                     </View>
+                    <Each of={sharing() && inbox() ? [inbox()!] : []}>
+                      {(owner) => <VideoSharing direct={owner().direct} card={{
+                        aid: detail()!.aid!, authorId: detail()!.authorId!, title: detail()!.video.title,
+                        author: detail()!.video.author, cover: detail()!.video.cover,
+                      }} openChat={(contact) => openChat(owner(), contact)} />}
+                    </Each>
                     {favoriteOpen() && <FavoriteEditor aid={detail()!.aid!} revision={accountStatus()!.roleRevisions[0]} />}
                   </View>
                 )}

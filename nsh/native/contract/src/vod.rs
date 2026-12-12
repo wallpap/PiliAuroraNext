@@ -1244,14 +1244,19 @@ fn card(value: &Value) -> Option<VideoCard> {
 }
 
 fn thumbnail(path: &str, size: &str) -> Option<String> {
+    let mut image = image_source(path)?;
+    write!(&mut image, "@{size}.webp").ok()?;
+    Some(image)
+}
+
+fn image_source(path: &str) -> Option<String> {
     let url = Url::options()
         .base_url(Url::parse(REFERER).ok().as_ref())
         .parse(path)
         .ok()?;
     let host = url.host_str()?;
     let path = url.path();
-    (host.ends_with(".hdslb.com") && !path.contains('@'))
-        .then(|| format!("https://{host}{path}@{size}.webp"))
+    (host.ends_with(".hdslb.com") && !path.contains('@')).then(|| format!("https://{host}{path}"))
 }
 
 fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64>, String)> {

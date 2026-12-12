@@ -3,6 +3,56 @@ use ring::rand::{SecureRandom, SystemRandom};
 use super::*;
 use crate::vod::library::{MutationError, decode_mutation};
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoShare {
+    aid: String,
+    title: String,
+    author_id: String,
+    author: String,
+    cover: Option<String>,
+}
+
+pub(super) enum Outgoing {
+    Text(String),
+    Video(VideoShare),
+}
+
+impl Outgoing {
+    fn encode(self) -> Result<(&'static str, String)> {
+        match self {
+            Self::Text(text) => {
+                if text.trim().is_empty() || text.chars().count() > 500 {
+                    return Err("私信正文长度无效".into());
+                }
+                Ok(("1", json!({"content":text}).to_string()))
+            }
+            Self::Video(card) => {
+                if !positive_id(&card.aid)
+                    || !positive_id(&card.author_id)
+                    || card.title.trim().is_empty()
+                    || card.title.len() > 1024
+                    || card.author.len() > 256
+                {
+                    return Err("视频分享信息无效，请刷新详情".into());
+                }
+                // Detail covers are already resized. Share the original CDN path like Flutter.
+                let thumb = card
+                    .cover
+                    .as_deref()
+                    .and_then(|path| image_source(path.split('@').next()?))
+                    .filter(|path| path.len() <= 2048)
+                    .unwrap_or_default();
+                let content = json!({
+                    "id":card.aid, "source":5, "title":card.title, "headline":card.title,
+                    "thumb":thumb, "author":card.author, "author_id":card.author_id,
+                });
+                Ok(("7", content.to_string()))
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::vod) struct Writes {
     sending: Mutex<HashSet<(u32, String)>>,
@@ -184,23 +234,32 @@ impl Session<'_> {
         Ok(json!(true))
     }
 
-    pub(super) fn send(&self, peer: &str, text: &str) -> Result<Value> {
+    pub(super) fn send(&self, peer: &str, message: Outgoing) -> Result<Value> {
+        // Once posted, send_once always returns a receipt (including unknown). Only
+        // preflight failures can be safely retried without checking the timeline.
+        Ok(self
+            .try_send(peer, message)
+            .unwrap_or_else(|reason| send_result(Err(MutationError::Rejected(reason)))))
+    }
+
+    fn try_send(&self, peer: &str, message: Outgoing) -> Result<Value> {
         self.validate_peer(peer)?;
-        if text.trim().is_empty() || text.chars().count() > 500 {
-            return Err("私信正文长度无效".into());
-        }
+        let (kind, content) = message.encode()?;
         let writes = &self.catalog.messaging;
         let key = (self.revision, peer.to_owned());
         let lock = || writes.sending.lock().map_err(|_| "无法获取发送状态");
         if !lock()?.insert(key.clone()) {
             return Err("该会话正在发送私信".into());
         }
-        let result = self.send_once(peer, text);
-        lock()?.remove(&key);
+        let result = self.send_once(peer, kind, &content);
+        // Cleanup failure must never turn an accepted send into a retryable rejection.
+        if let Ok(mut sending) = lock() {
+            sending.remove(&key);
+        }
         result
     }
 
-    fn send_once(&self, peer: &str, text: &str) -> Result<Value> {
+    fn send_once(&self, peer: &str, kind: &str, content: &str) -> Result<Value> {
         let device = self.catalog.messaging.device(self.revision)?;
         let uid = self.account.uid();
         let path = self.catalog.signed_path(
@@ -216,16 +275,15 @@ impl Session<'_> {
             .map_err(|_| "系统时间无效")?
             .as_secs()
             .to_string();
-        let content = json!({"content":text}).to_string();
         let result = self.post(
             &path,
             &[
                 ("msg[sender_uid]", uid),
                 ("msg[receiver_id]", peer),
                 ("msg[receiver_type]", "1"),
-                ("msg[msg_type]", "1"),
+                ("msg[msg_type]", kind),
                 ("msg[msg_status]", "0"),
-                ("msg[content]", &content),
+                ("msg[content]", content),
                 ("msg[new_face_version]", "0"),
                 ("msg[dev_id]", &device),
                 ("msg[timestamp]", &timestamp),
@@ -462,6 +520,49 @@ mod tests {
                 messages.reverse();
             }
         }
+    }
+
+    #[test]
+    fn sends_a_flutter_compatible_video_card_without_a_jump_url() {
+        let request: Request = serde_json::from_value(json!({
+            "kind":"sendVideo", "peer":"55", "card":{
+                "aid":"9007199254740993", "authorId":"88", "author":"作者", "title":"视频",
+                "cover":"https://i0.hdslb.com/bfs/archive/a.jpg@480w_270h_1c.webp",
+                "url":"https://example.org/"
+            }
+        }))
+        .unwrap();
+        let Request::SendVideo { card, .. } = request else {
+            panic!()
+        };
+        let (kind, encoded) = Outgoing::Video(card).encode().unwrap();
+        assert_eq!(kind, "7");
+        assert_eq!(
+            serde_json::from_str::<Value>(&encoded).unwrap(),
+            json!({
+                "id":"9007199254740993", "source":5, "title":"视频", "headline":"视频",
+                "author_id":"88", "author":"作者", "thumb":"https://i0.hdslb.com/bfs/archive/a.jpg"
+            })
+        );
+        let received = message_body(&json!({"msg_type":7,"content":encoded}), false);
+        assert_eq!(received.media.as_deref(), Some("av9007199254740993"));
+        assert!(received.image.is_some());
+        assert_eq!(
+            Outgoing::Text("附言".into()).encode().unwrap(),
+            ("1", r#"{"content":"附言"}"#.to_owned())
+        );
+    }
+
+    #[test]
+    fn rejects_bad_card_ids_and_never_forwards_foreign_images() {
+        let mut card = json!({"aid":"0","title":"标题","authorId":"77","author":"作者","cover":"https://example.org/a.jpg"});
+        let encode = |value| Outgoing::Video(serde_json::from_value(value).unwrap()).encode();
+        assert!(encode(card.clone()).is_err());
+        card["aid"] = json!("123");
+        let (_, content) = encode(card).unwrap();
+        assert!(!content.contains("example.org"));
+        assert!(Outgoing::Text(" ".into()).encode().is_err());
+        assert!(Outgoing::Text("字".repeat(501)).encode().is_err());
     }
 
     #[test]

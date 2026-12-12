@@ -2,6 +2,7 @@ import { cleanup, Image, List, Text, View } from "nsh";
 import { openTimeline, type Contact, type Direct } from "./DirectSession";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
+import { ShareEditor } from "./VideoSharing";
 
 export function messageTime(seconds?: number) {
   if (!seconds) return "";
@@ -65,21 +66,28 @@ function Conversation(props: DirectProps & { contact: Contact }) {
         : failure() ? <Action label={`${failure()!.message}，重试`} run={() => void load(failure()!.first)} />
           : !items().length && <Text style={{ color: color.secondary }}>暂无聊天记录</Text>}
       {state.ackError() && <Action label="重试已读确认" run={() => void direct.acknowledge(peer, true)} />}
+      {state.share() ? <ShareEditor direct={direct} peer={peer} /> : <TextEditor direct={direct} peer={peer} />}
+    </View>
+  );
+}
+
+function TextEditor(props: { direct: Direct; peer: string }) {
+  const { direct, peer } = props;
+  const state = direct.chat(peer);
+  return (
+    <>
       {!!state.feedback() && <Text style={{ color: color.secondary }}>{state.feedback()}</Text>}
-      {state.uncertain() && state.checked() && <Action label="已核对，继续编辑" run={() => {
-        state.uncertain.set(false);
-        state.feedback.set("");
-      }} />}
+      {state.phase() === "review" && <Action label="已核对，继续编辑" run={() => state.review(false)} />}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Input accessibilityLabel="私信正文" placeholder="输入私信" multiline maxLength={500}
-          readonly={state.sending() || state.uncertain()} value={state.draft()} onChange={({ value }) => {
-            if (!state.sending() && !state.uncertain()) state.draft.set(value);
+          readonly={state.phase() !== "idle"} value={state.draft()} onChange={({ value }) => {
+            if (state.phase() === "idle") state.draft.set(value);
           }} style={{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 120, padding: 10, fontSize: 15,
             backgroundColor: color.surface, color: color.text, borderRadius: 8 }} />
         <Action label={state.sending() ? "发送中…" : "发送"} primary
-          disabled={!state.draft().trim() || state.sending() || state.uncertain()} run={() => void direct.send(peer)} />
+          disabled={!state.draft().trim() || state.phase() !== "idle"} run={() => void direct.send(peer)} />
       </View>
-    </View>
+    </>
   );
 }
 

@@ -20,6 +20,7 @@ export function createInbox(revision: number) {
   const request = <Result,>(data: Record<string, unknown>) =>
     host.call<Result>("vod.query", { action: "messages", roleRevision: revision, request: data });
   const direct = createDirectMessages(request);
+  const selected = signal<Category | "direct" | null>(null);
   let alive = true;
   const changes: Counts = {};
   const refresh = async () => {
@@ -46,7 +47,7 @@ export function createInbox(revision: number) {
   };
   void refresh();
   return {
-    request, counts, pending, error, refresh, direct,
+    request, counts, pending, error, refresh, direct, selected,
     total: () => Object.values(counts()).reduce<number>((sum, count) => sum + (count ?? 0), direct.unread() ?? 0),
     read(category: Category) {
       if (!alive) return;
@@ -149,7 +150,8 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
 
 export function Messages(props: { inbox: Inbox; openVideo: (video: string) => void; visible: () => boolean }) {
   const inbox = props.inbox;
-  const selected = signal<Category | "direct" | null>(null);
+  const selected = inbox.selected;
+  cleanup(() => selected.set(null));
   return (
     <View style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10 }}>
       {!inbox.direct.selected() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>

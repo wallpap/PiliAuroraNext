@@ -10,6 +10,8 @@ type Message = {
   outgoing: boolean; recalled: boolean; image?: string; media?: string;
 };
 type Page<Row> = { items: Row[]; cursor: string | null };
+export type VideoShare = { aid: string; title: string; author: string; authorId: string; cover: string | null };
+type ShareDraft = { card: VideoShare; cardSent: boolean };
 type Receipt = { state: "sent" | "unknown" } | { state: "rejected"; message: string };
 type Failure = { first: boolean; message: string };
 const compare = (left: string, right: string) =>
@@ -19,9 +21,40 @@ const failed = (error: unknown, first: boolean) => ({
 });
 
 function chatState() {
+  const phase = signal<"idle" | "sending" | "unknown" | "review">("idle");
+  const share = signal<ShareDraft | null>(null);
+  const note = signal("");
+  const feedback = signal("");
+  const clearShare = () => {
+    share.set(null);
+    note.set("");
+    feedback.set("");
+  };
   return {
-    draft: signal(""), sending: signal(false), feedback: signal(""),
-    uncertain: signal(false), checked: signal(false), ackError: signal(false),
+    draft: signal(""), share, note, feedback, phase, clearShare,
+    beginShare(card: VideoShare) {
+      if (share() || phase() !== "idle") return () => {};
+      const initial = { card, cardSent: false };
+      feedback.set("");
+      share.set(initial);
+      // Closing a picker without editing or sending must not replace the text composer.
+      return () => {
+        if (share() === initial && phase() === "idle" && !note() && !feedback()) clearShare();
+      };
+    },
+    review(sent: boolean) {
+      if (phase() !== "review") return;
+      const current = share();
+      if (sent && current) {
+        if (!current.cardSent && note().trim()) share.set({ ...current, cardSent: true });
+        else clearShare();
+      }
+      feedback.set("");
+      phase.set("idle");
+    },
+    sending: () => phase() === "sending",
+    uncertain: () => phase() === "unknown" || phase() === "review",
+    ackError: signal(false),
     confirmed: "0", rendered: "0", acknowledging: false, recalled: new Set<string>(),
     refresh: null as (() => void) | null,
   };
@@ -121,37 +154,58 @@ export function createDirectMessages(request: Request) {
       if (alive && compare(state.rendered, sequence) > 0) void acknowledge(peer, true);
     }
   };
-  const send = async (peer: string) => {
+  const deliver = async (data: Record<string, unknown>): Promise<Receipt> => {
+    try {
+      const result = await request<Receipt>(data);
+      if (result?.state === "sent" || result?.state === "rejected") return result;
+    } catch {
+      // A lost bridge response is not evidence that the server rejected a write.
+    }
+    return { state: "unknown" };
+  };
+  const send = async (peer: string, share?: ShareDraft) => {
     const state = chat(peer);
-    const text = state.draft();
-    if (!alive || !state.refresh || !text.trim() || state.sending() || state.uncertain()) return;
-    state.sending.set(true);
+    if (!alive || state.phase() !== "idle") return;
+    const text = share ? state.note() : state.draft();
+    if (share) {
+      if (state.share() !== share || (share.cardSent && !text.trim())) return;
+    } else if (!state.refresh || state.share() || !text.trim()) return;
+
+    // One lease across both writes. A confirmed card is never part of a note retry.
+    state.phase.set("sending");
     state.feedback.set("");
     let receipt: Receipt;
-    try {
-      receipt = await request<Receipt>({ kind: "sendText", peer, text });
-    } catch {
-      receipt = { state: "unknown" };
+    if (share && !share.cardSent) {
+      receipt = await deliver({ kind: "sendVideo", peer, card: share.card });
+      if (!alive) return;
+      if (receipt.state === "sent" && text.trim()) {
+        state.share.set({ ...share, cardSent: true });
+        receipt = await deliver({ kind: "sendText", peer, text });
+      }
+    } else {
+      receipt = await deliver({ kind: "sendText", peer, text });
     }
     if (!alive) return;
-    state.sending.set(false);
-    if (receipt.state === "rejected") {
-      state.feedback.set(receipt.message);
-      return;
-    }
+    const partial = state.share()?.cardSent;
     if (receipt.state === "sent") {
-      if (state.draft() === text) state.draft.set("");
-      state.feedback.set("已发送");
+      if (share) state.clearShare();
+      else if (state.draft() === text) state.draft.set("");
+      state.feedback.set(share ? "分享已发送" : "已发送");
+    } else if (receipt.state === "rejected") {
+      state.feedback.set(partial ? `卡片已发送，附言未发送：${receipt.message}` : receipt.message);
     } else {
-      state.uncertain.set(true);
-      state.checked.set(false);
-      state.feedback.set("发送结果待确认，请核对聊天记录。");
+      const subject = partial ? "卡片已发送，附言" : share ? "分享卡片" : "";
+      state.feedback.set(`${subject}发送结果待确认，请核对聊天记录。`);
     }
-    state.refresh?.();
-    void list.load(true);
+    state.phase.set(receipt.state === "unknown" ? "unknown" : "idle");
+    if (receipt.state !== "rejected" || partial) {
+      state.refresh?.();
+      void list.load(true);
+    }
   };
   return {
     selected, list, unread, chat, refreshUnread, request, send, acknowledge,
+    recipients: () => contactPages(request, (row) => row),
     mount() {
       const stop = list.start();
       return () => { stop(); selected.set(null); };
@@ -170,6 +224,7 @@ export type Direct = ReturnType<typeof createDirectMessages>;
 export function openTimeline(direct: Direct, contact: Contact) {
   const peer = contact.peer;
   const state = direct.chat(peer);
+  if (state.phase() === "review") state.phase.set("unknown");
   const items = signal<Message[]>([]);
   const failure = signal<Failure | null>(null);
   const cursor = signal<string | null>(null);
@@ -200,7 +255,7 @@ export function openTimeline(direct: Direct, contact: Contact) {
       if (first) seen.clear();
       cursor.set(result.cursor && !seen.has(result.cursor) ? result.cursor : null);
       if (result.cursor) seen.add(result.cursor);
-      if (first && state.uncertain()) state.checked.set(true);
+      if (first && state.phase() === "unknown") state.phase.set("review");
       if (first && state.ackError()) void direct.acknowledge(peer, true);
     } catch (error) {
       if (ticket === generation) failure.set(failed(error, first));

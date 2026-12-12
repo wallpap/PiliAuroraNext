@@ -1,4 +1,5 @@
 mod direct;
+use direct::Outgoing;
 
 pub(super) use direct::Writes;
 use serde_json::json;
@@ -27,6 +28,10 @@ pub enum Request {
     SendText {
         peer: String,
         text: String,
+    },
+    SendVideo {
+        peer: String,
+        card: direct::VideoShare,
     },
     Notifications {
         category: Category,
@@ -77,7 +82,8 @@ impl Catalog {
                 session.conversation(&peer, cursor.as_deref())
             }
             Request::ReadConversation { peer, sequence } => session.read(&peer, &sequence),
-            Request::SendText { peer, text } => session.send(&peer, &text),
+            Request::SendText { peer, text } => session.send(&peer, Outgoing::Text(text)),
+            Request::SendVideo { peer, card } => session.send(&peer, Outgoing::Video(card)),
             Request::Notifications { category, cursor } => {
                 session.notifications(category, cursor.as_ref())
             }
