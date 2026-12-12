@@ -1,6 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { creatorUid } from "./Discovery";
-import { defaults, searchParameters } from "./SearchFilters";
+import { creatorUid, defaults, searchParameters } from "./SearchFilters";
 
 const video = { bvid: "BV1Kb411W75N", title: "第一项", author: "甲", cover: null };
 const profile = {
@@ -171,6 +170,45 @@ test("rechecks the signed-in creator relationship after playback without discard
   expect(archives).toBe(1);
   await app.press("id:vod-back");
   await app.waitFor("label:查看 作者甲 的投稿");
+});
+
+test("archive errors never switch roles automatically; public results are visibly scoped", async () => {
+  const mid = "9007199254740993";
+  const requests: Query[] = [];
+  const app = await open("./App.tsx", {
+    width: 420, height: 880,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "creator") return { name: "作者甲", following: null, blocked: null };
+        if (q.action === "creatorVideos") throw new Error("HTTP 412");
+        if (q.action === "search") requests.push(q);
+        return empty;
+      },
+    } },
+  });
+  await app.type("id:vod-input", mid);
+  await app.press(`label:打开 UID ${mid} 的空间`);
+  await app.waitFor("text:HTTP 412");
+  await app.type("label:作者投稿关键词", "已提交");
+  await app.press("label:搜投稿");
+  await app.waitFor("label:转到视频搜索");
+  await app.type("label:作者投稿关键词", "未提交");
+  expect(requests).toEqual([]);
+  await app.press("label:转到视频搜索");
+  await app.waitFor(`text:UID ${mid} · 默认排序`);
+  expect(requests).toEqual([{ action: "search", page: 1, keyword: "已提交", filters: { ...initial, creatorUid: mid } }]);
+  await app.press("label:筛选");
+  expect(app.value("label:限定投稿者 UID")).toBe(mid);
+  await app.press("label:重置");
+  await app.type("label:限定投稿者 UID", "0");
+  expect(app.enabled("label:应用筛选")).toBe(false);
+  await app.press("label:重置");
+  await app.press("label:应用筛选");
+  expect(requests[1]).toEqual({ action: "search", page: 1, keyword: "已提交", filters: initial });
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
 });
 
 test("uses complete local calendar days across a year boundary", () => {

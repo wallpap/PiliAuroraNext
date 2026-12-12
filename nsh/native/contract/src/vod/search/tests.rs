@@ -129,6 +129,8 @@ fn rejects_invalid_search_options_before_network_io() {
     let catalog = Catalog::default();
     for filters in [
         json!({"duration":5}),
+        json!({"creatorUid":"0"}),
+        json!({"creatorUid":"18446744073709551616"}),
         json!({"tids":999}),
         json!({"order":"bad"}),
         json!({"pubBegin":20}),
@@ -210,6 +212,36 @@ fn sends_only_positive_words_as_recommend_and_filters_as_main_before_pagination(
         assert!(path.contains(part), "{part} missing");
     }
     assert!(!path.contains("Test"));
+}
+
+#[test]
+fn restricts_public_search_to_the_exact_uid_without_bypassing_author_checks() {
+    let (catalog, listener) = setup();
+    let server = thread::spawn(move || {
+        let data = json!({"code":0,"data":{"numPages":2,"result":[
+            {"bvid":"BV1Kb411W75A","title":"Rust","author":"甲","mid":9007199254740992_u64},
+            {"bvid":"BV1Kb411W75B","title":"Rust","author":"甲"},
+            {"bvid":"BV1Kb411W75C","title":"Rust","author":"甲","mid":"9007199254740993","staff":[{"mid":42}]},
+            {"bvid":"BV1Kb411W75D","title":"Rust","author":"甲","mid":9007199254740993_u64,"is_union_video":1},
+            {"bvid":"BV1Kb411W75E","title":"Rust","author":"乙","mid":"9007199254740993"}
+        ]}});
+        let (path, _) = serve_for(&listener, "sample-b", &data.to_string(), || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":42}],"total":1}}"#,
+            || {},
+        );
+        path
+    });
+    let result = catalog.query(serde_json::from_value(json!({
+        "action":"search","keyword":"Rust","page":1,"filters":{"creatorUid":"9007199254740993"}
+    })).unwrap()).unwrap();
+    assert_eq!(result["hasMore"], true);
+    assert_eq!(result["items"].as_array().unwrap().len(), 2);
+    assert_eq!(result["items"][0]["bvid"], "BV1Kb411W75D");
+    assert_eq!(result["items"][0]["checkAuthors"], 1);
+    assert_eq!(result["items"][1]["bvid"], "BV1Kb411W75E");
+    assert!(!server.join().unwrap().contains("9007199254740993"));
 }
 
 #[test]

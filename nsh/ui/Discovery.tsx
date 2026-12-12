@@ -2,7 +2,7 @@ import { host, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
-import { defaults, filterSummary, searchParameters, type VideoFilters } from "./SearchFilters";
+import { creatorUid, defaults, filterSummary, searchParameters, type VideoFilters } from "./SearchFilters";
 import { VideoCard, VideoRow } from "./VideoRow";
 
 const feeds = [
@@ -43,6 +43,10 @@ export function createDiscoverySession(checks: AuthorChecks) {
   };
   return {
     input, feed, category, search, editing, submit, refresh, selectFeed,
+    searchCreator: (keyword: string, mid: string) => {
+      input.set(keyword);
+      submit(keyword, { ...defaults, creatorUid: mid });
+    },
     selectCategory: (id: number) => { category.set(id); refresh(); },
     loadMore: () => void list.load(),
     ...list,
@@ -67,12 +71,6 @@ export function PendingAuthors(props: { height: number }) {
       <Text style={{ color: color.secondary, fontSize: 13 }}>正在核对合作作者…</Text>
     </View>
   );
-}
-
-// Keep identifiers as strings, including those outside JavaScript's safe integer range.
-export function creatorUid(value: string) {
-  const id = value.trim();
-  return /^[1-9][0-9]{0,19}$/.test(id) && (id.length < 20 || id <= "18446744073709551615") ? id : null;
 }
 
 export function Discovery(props: {

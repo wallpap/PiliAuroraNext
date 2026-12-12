@@ -679,7 +679,11 @@ export function Vod() {
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, alignItems: "center" }}>
             <Each of={[`${creator()}:${mainRevision()}`]}>
               {() => <Creator mid={creator()!} revision={mainRevision()} hidden={!!route()}
-                changeBlock={changeBlock} open={openFromLibrary} />}
+                changeBlock={changeBlock} open={openFromLibrary} searchPublic={(keyword, mid) => {
+                  discovery.searchCreator(keyword, mid);
+                  creator.set(null);
+                  library.set(null);
+                }} />}
             </Each>
           </Scroll>
         </View>

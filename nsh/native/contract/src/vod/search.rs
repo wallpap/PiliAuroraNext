@@ -13,7 +13,13 @@ pub struct Filters {
     pub_begin: Option<u64>,
     pub_end: Option<u64>,
     title_only: bool,
+    creator_uid: Option<String>,
 }
+
+// Search zone IDs are distinct from ranking categories.
+const SEARCH_ZONES: &[u16] = &[
+    0, 1, 13, 167, 3, 129, 4, 36, 188, 234, 223, 160, 221, 217, 119, 115, 202, 5, 181, 177, 23, 11,
+];
 
 impl Filters {
     fn validate(&self) -> Result<()> {
@@ -21,30 +27,11 @@ impl Filters {
             self.order.as_str(),
             "" | "totalrank" | "click" | "pubdate" | "dm" | "stow" | "scores"
         ) || self.duration > 4
-            || !matches!(
-                self.tids,
-                0 | 1
-                    | 13
-                    | 167
-                    | 3
-                    | 129
-                    | 4
-                    | 36
-                    | 188
-                    | 234
-                    | 223
-                    | 160
-                    | 221
-                    | 217
-                    | 119
-                    | 115
-                    | 202
-                    | 5
-                    | 181
-                    | 177
-                    | 23
-                    | 11
-            )
+            || self
+                .creator_uid
+                .as_deref()
+                .is_some_and(|id| !crate::profile::valid_uid(id))
+            || !SEARCH_ZONES.contains(&self.tids)
         {
             return Err("视频搜索筛选条件无效".into());
         }
@@ -105,6 +92,15 @@ impl Catalog {
         let direct = keyword.parse::<i64>().is_ok() || video_id(keyword);
         let rank = !direct && matches!(filters.order.as_str(), "" | "totalrank");
         let rows = expression.order(entries, !direct && filters.title_only, rank);
+        // A public keyword match is not proof of authorship. Never match by
+        // nickname, reuse the search text as an id, or accept a missing mid.
+        let creator = filters
+            .creator_uid
+            .as_deref()
+            .and_then(|id| id.parse::<u64>().ok());
+        let rows = rows
+            .into_iter()
+            .filter(|row| creator.is_none_or(|id| blacklist::uid(&row["mid"]) == Some(id)));
         let items = self.filtered_cards(rows, &scope)?;
         self.check_role(Role::Recommend, role_revision(&session))?;
         // Never derive continuation from the client-filtered length.

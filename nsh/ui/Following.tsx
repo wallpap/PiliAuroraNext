@@ -54,7 +54,7 @@ export function Following(props: { open: (mid: string) => void }) {
 
 type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBlock };
 
-function CreatorProfile(props: CreatorIdentity) {
+function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => void }) {
   const card = signal<CreatorCard | null>(null);
   const busy = signal(false);
   const confirming = signal(false);
@@ -70,6 +70,7 @@ function CreatorProfile(props: CreatorIdentity) {
       const result = await host.call<CreatorCard>("vod.query", { action: "creator", mid: props.mid });
       if (alive) {
         card.set(result);
+        props.onName(result.name);
         const missing = result.blocked == null && result.following != null;
         needsRefresh.set(missing);
         if (missing) message.set("暂时无法核对黑名单状态");
@@ -155,9 +156,12 @@ function CreatorProfile(props: CreatorIdentity) {
 
 export function Creator(props: CreatorIdentity & {
   open: (bvid: string) => void; currentVideo?: string; hidden?: boolean;
+  searchPublic?: (keyword: string, mid: string) => void;
 }) {
+  const name = signal("");
   const input = signal("");
   const submitted = signal("");
+  const publicKeyword = () => submitted() || name().trim();
   const page = createNumberedList<Video>((item) => item.bvid);
   cleanup(page.dispose);
   const search = (text: string) => {
@@ -175,7 +179,7 @@ export function Creator(props: CreatorIdentity & {
     <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
       {/* A nested video's author panel can change the relationship while the list is hidden. */}
       {(props.revision === undefined || !props.hidden) && (
-        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock} />
+        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock} onName={name.set} />
       )}
       <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -197,6 +201,14 @@ export function Creator(props: CreatorIdentity & {
       </List>
       <PageFooter busy={page.loading()} error={page.error()} more={page.more()} empty={!page.items().length}
         emptyLabel={submitted() ? "没有找到匹配的投稿" : "暂无投稿"} load={() => void page.load()} />
+      {!!page.error() && !!props.searchPublic && !!publicKeyword() && (
+        <View style={{ alignItems: "flex-start", gap: 8 }}>
+          <Text style={{ color: color.secondary, fontSize: 14 }}>
+            {`也可以用推荐账号搜索「${publicKeyword()}」，仅显示 UID ${props.mid} 的公开视频。搜索结果不代表完整投稿列表。`}
+          </Text>
+          <Action label="转到视频搜索" run={() => props.searchPublic?.(publicKeyword(), props.mid)} />
+        </View>
+      )}
     </View>
   );
 }

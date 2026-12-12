@@ -1,4 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Action, color } from "./Controls";
 
 const orders = [
@@ -15,12 +16,19 @@ const zones = [
   [181, "影视"], [177, "记录"], [23, "电影"], [11, "电视"],
 ] as const;
 
+// Keep identifiers as strings, including those outside JavaScript's safe integer range.
+export function creatorUid(value: string) {
+  const id = value.trim();
+  return /^[1-9][0-9]{0,19}$/.test(id) && (id.length < 20 || id <= "18446744073709551615") ? id : null;
+}
+
 export type VideoFilters = {
   order: (typeof orders)[number][0];
   duration: number;
   days: (typeof periods)[number][0];
   tids: number;
   titleOnly: boolean;
+  creatorUid?: string;
 };
 export const defaults: VideoFilters = { order: "totalrank", duration: 0, days: 0, tids: 0, titleOnly: false };
 
@@ -36,6 +44,7 @@ export function searchParameters(filters: VideoFilters, now = new Date()) {
 
 export function filterSummary(filters: VideoFilters) {
   return [
+    filters.creatorUid && `UID ${filters.creatorUid}`,
     orders.find(([key]) => key === filters.order)?.[1],
     filters.titleOnly && "仅匹配标题",
     !!filters.days && periods.find(([value]) => value === filters.days)?.[1],
@@ -51,6 +60,7 @@ export function SearchFilters(props: {
 }) {
   const draft = signal(props.current);
   const change = (patch: Partial<VideoFilters>) => draft.set({ ...draft(), ...patch });
+  const invalidUid = () => !!draft().creatorUid && !creatorUid(draft().creatorUid!);
   const row = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
   const heading = { color: color.text, fontSize: 16, fontWeight: "600" } as const;
   return (
@@ -84,6 +94,12 @@ export function SearchFilters(props: {
           {durations.map((label, duration) => <Action label={label} primary={draft().duration === duration}
             run={() => change({ duration })} />)}
         </View>
+        <Text style={heading}>投稿者 UID</Text>
+        <Input accessibilityLabel="限定投稿者 UID" placeholder="留空不限，只在搜索结果内匹配"
+          value={draft().creatorUid ?? ""} onChange={({ value }) => change({ creatorUid: value.trim() || undefined })}
+          style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8,
+            color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
+        {invalidUid() && <Text style={{ color: color.secondary }}>请输入有效的数字 UID</Text>}
         <Text style={heading}>分区</Text>
         <View style={row}>
           {zones.map(([tids, label]) => <Action label={label} primary={draft().tids === tids}
@@ -93,7 +109,7 @@ export function SearchFilters(props: {
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, padding: 12,
         borderTopWidth: 1, borderTopColor: color.divider }}>
         <Action label="重置" run={() => draft.set(defaults)} />
-        <Action label="应用筛选" primary run={() => props.apply(draft())} />
+        <Action label="应用筛选" primary disabled={invalidUid()} run={() => props.apply(draft())} />
       </View>
     </View>
   );
