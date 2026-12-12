@@ -9,6 +9,7 @@ import { Creator, Following } from "./Following";
 import { FavoriteEditor, Library, type LibraryMode } from "./Library";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
+import { badge, createInbox, Messages, type Inbox } from "./Messages";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
@@ -19,10 +20,10 @@ import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
 import { AddWatchLater, WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live" | "dynamics";
+type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "seasons" | "live" | "dynamics" | "messages";
 const libraryTitles: Record<LibraryPage, string> = {
   history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
-  following: "关注", seasons: "番剧与影视", live: "直播", dynamics: "动态",
+  following: "关注", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
 type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
@@ -88,6 +89,7 @@ export function Vod() {
   const profileOpen = signal(false);
   const settingsOpen = signal(false);
   const library = signal<LibraryPage | null>(null);
+  const inbox = signal<Inbox | null>(null);
   const creator = signal<string | null>(null);
   const selectedDynamic = signal<string | null>(null);
   const dynamicsVisited = signal(false);
@@ -505,6 +507,7 @@ export function Vod() {
     report();
     clearTimeout(reconnect);
     alive = false;
+    inbox()?.dispose();
     ++listRevision;
     ++routeRevision;
     ++playRevision;
@@ -514,6 +517,8 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      inbox()?.dispose();
+      inbox.set(status.roles[0] ? createInbox(status.roleRevisions[0]) : null);
       dynamicsVisited.set(library() === "dynamics");
       selectedDynamic.set(null);
       composingDynamic.set(false);
@@ -552,7 +557,8 @@ export function Vod() {
     const link = (page: LibraryPage, label = libraryTitles[page]) => ({ label, run: () => openLibrary(page) });
     return [
       ...(roles?.[1] || roles?.[0] ? [link("history", "历史")] : []),
-      ...(roles?.[0] ? [link("favorites"), link("later"), link("following"), link("dynamics")] : []),
+      ...(roles?.[0] ? [link("favorites"), link("later"), link("following"), link("dynamics"),
+        link("messages", badge("消息", inbox()?.total()))] : []),
       link("seasons"), link("live"), link("downloads"),
     ];
   };
@@ -651,6 +657,15 @@ export function Vod() {
           </View>
         )}
       </View>
+      {library() === "messages" && (
+        <View accessibilityElementsHidden={!!route()} style={{
+          flex: 1, flexDirection: "column", display: route() ? "none" : "flex",
+        }}>
+          <Each of={inbox() ? [inbox()!] : []}>
+            {(owner) => <Messages inbox={owner()} openVideo={openFromLibrary} />}
+          </Each>
+        </View>
+      )}
       {dynamicsVisited() && (
         <View accessibilityElementsHidden={library() !== "dynamics" || !!route()} style={{
           flex: 1, display: library() === "dynamics" && !route() ? "flex" : "none",
@@ -678,7 +693,7 @@ export function Vod() {
           </Each>
         )
         : !route() && library() === "live" ? <LiveRooms open={openFromLibrary} />
-        : !route() && library() === "dynamics" ? null
+        : !route() && (library() === "dynamics" || library() === "messages") ? null
         : !route() && library() === "following" ? creator() ? (
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16 }}>
             <Creator mid={creator()!} revision={mainRevision()} open={openFromLibrary} />

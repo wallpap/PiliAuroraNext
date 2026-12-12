@@ -3,6 +3,7 @@ mod dynamics;
 mod filtering;
 mod library;
 mod live;
+mod messaging;
 mod offline;
 mod pgc;
 mod replies;
@@ -103,6 +104,11 @@ pub enum Query {
     PublishDynamic {
         message: String,
         repost_id: Option<String>,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    Messages {
+        request: messaging::Request,
         role_revision: u32,
     },
     Comments {
@@ -530,6 +536,10 @@ impl Catalog {
                 repost_id.as_deref(),
                 role_revision,
             )?),
+            Query::Messages {
+                request,
+                role_revision,
+            } => return self.messages(request, role_revision),
             Query::Comments {
                 aid,
                 page,
