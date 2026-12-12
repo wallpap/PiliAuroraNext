@@ -127,7 +127,7 @@ export function Player(props: {
           plan={props.plan}
           style={{ width: "100%", height: "100%" }}
         />
-        {subtitle() && (
+        {!!subtitle() && (
           <Text style={{
             position: "absolute", bottom: 12, left: 12, right: 12,
             alignSelf: "center", textAlign: "center", paddingHorizontal: 8,

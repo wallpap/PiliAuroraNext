@@ -133,7 +133,7 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
       <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
-        {message() && <Text style={{ color: color.accent, fontSize: 14 }}>{message()}</Text>}
+        {!!message() && <Text style={{ color: color.accent, fontSize: 14 }}>{message()}</Text>}
         {login() ? (
           <AccountLogin uid={login()?.uid} onClose={() => login.set(null)} onSave={(next) => {
             update(next);

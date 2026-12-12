@@ -101,7 +101,7 @@ export function WatchLater(props: { revision: number; open: (bvid: string) => vo
           </View>
         )}
       </List>
-      {mutationError() && <Text style={{ color: color.text }}>{mutationError()}</Text>}
+      {!!mutationError() && <Text style={{ color: color.text }}>{mutationError()}</Text>}
       {error() ? (
         <>
           <Text style={{ color: color.text }}>{error()}</Text>
@@ -136,7 +136,7 @@ export function AddWatchLater(props: { aid: string; revision: number }) {
   return (
     <View style={{ alignItems: "flex-start", gap: 6 }}>
       <Action label={added() ? "已加入稍后再看" : "加入稍后再看"} disabled={busy() || added()} run={() => void add()} />
-      {message() && <Text style={{ color: color.text }}>{message()}</Text>}
+      {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
     </View>
   );
 }

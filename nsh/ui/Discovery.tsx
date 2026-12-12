@@ -106,7 +106,7 @@ export function Discovery(props: {
         </View>
         <Action label="刷新" disabled={props.loading} run={props.refresh} />
       </View>
-      {props.keyword && <Text style={{
+      {!!props.keyword && <Text style={{
         paddingHorizontal: inset(), paddingTop: 10, color: color.secondary, fontSize: 14, numberOfLines: 1,
       }}>{`搜索结果 · ${props.keyword}`}</Text>}
       {isRanking() && (

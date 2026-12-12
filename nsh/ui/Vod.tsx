@@ -636,8 +636,8 @@ export function Vod() {
             <Action label={floating() ? "取消置顶" : "置顶"} primary={floating()} run={() => floating.set(!floating())} />
             {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
           </View>
-          {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-          {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
+          {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+          {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
         </Scroll>
       </Window>}
       <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
@@ -744,10 +744,10 @@ export function Vod() {
                   fullScreen={fullScreen()}
                   toggleFullscreen={() => setFullScreen(!fullScreen())}
                 />}
-                {!inPip() && pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
+                {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
                 {!inPip() && !detached() && <>
-                  {qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-                  {playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
+                  {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+                  {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
                   {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
                 </>}
               </View>
@@ -763,7 +763,7 @@ export function Vod() {
                     {creatorOpen() && <Creator mid={detail()!.authorId!} revision={mainRevision()} open={openFromLibrary}
                       currentVideo={detail()!.video.bvid} />}
                   </View>
-                ) : detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
+                ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
                 {detail()?.aid && accountStatus()?.roles[0] && (
                   <View style={{ gap: 8, alignItems: "flex-start" }}>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
@@ -804,7 +804,7 @@ export function Vod() {
                     )}
                 </List>
                 )}
-                {detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+                {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
                 {detail()?.season && mainRevision() !== undefined && (
                   <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
                     {() => <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind}
@@ -850,7 +850,7 @@ export function Vod() {
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
             <Text style={{ color: color.secondary }}>{detailError() || "正在打开视频…"}</Text>
-            {detailError() && <Action label="重试" run={() => { const address = route(); if (address) void open(address, undefined, 0, !!library()); }} />}
+            {!!detailError() && <Action label="重试" run={() => { const address = route(); if (address) void open(address, undefined, 0, !!library()); }} />}
           </View>
         )}
     </View>
