@@ -1,7 +1,8 @@
 import { List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
-import { VideoCard, VideoRow, type Video } from "./VideoRow";
+import type { DiscoveryVideo } from "./DiscoveryList";
+import { VideoCard, VideoRow } from "./VideoRow";
 
 const feeds = [
   { id: "recommendations", label: "推荐" },
@@ -19,7 +20,16 @@ const categories = [
 ];
 
 const gridGap = 12;
-const videoKey = (video: Video) => video.bvid;
+const videoKey = (video: DiscoveryVideo) => video.bvid;
+
+export function PendingAuthors(props: { height: number }) {
+  return (
+    <View style={{ height: props.height, justifyContent: "center", alignItems: "center",
+      backgroundColor: color.surface, borderRadius: 8 }}>
+      <Text style={{ color: color.secondary, fontSize: 13 }}>正在核对合作作者…</Text>
+    </View>
+  );
+}
 
 export function Discovery(props: {
   input: string;
@@ -31,7 +41,7 @@ export function Discovery(props: {
   category: number;
   selectCategory: (id: number) => void;
   keyword: string;
-  items: readonly Video[];
+  items: readonly DiscoveryVideo[];
   loading: boolean;
   error: string;
   hasMore: boolean;
@@ -119,13 +129,15 @@ export function Discovery(props: {
       {showGrid() ? (
         <List each={props.items} keyExtractor={videoKey} numColumns={columns()} estimatedItemSize={estimatedHeight()}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), paddingTop: 12, gap: gridGap }}>
-          {(item) => <VideoCard video={item()} open={() => props.open(item().bvid)} />}
+          {(item) => item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
+            : <VideoCard video={item()} open={() => props.open(item().bvid)} />}
         </List>
       ) : (
         <List each={props.items} keyExtractor={videoKey} estimatedItemSize={101}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset() }}>
-          {(item, index) => <VideoRow video={item()} open={() => props.open(item().bvid)}
-            rank={isRanking() ? index() + 1 : undefined} />}
+          {(item, index) => item().checkAuthors !== undefined ? <PendingAuthors height={101} />
+            : <VideoRow video={item()} open={() => props.open(item().bvid)}
+              rank={isRanking() ? item().position ?? index() + 1 : undefined} />}
         </List>
       )}
       {props.error ? (

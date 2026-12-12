@@ -7,6 +7,7 @@ export type Preferences = {
   resumePart: boolean | null;
   speed: number | null;
   filterBlockedAuthors: boolean | null;
+  checkCooperativeAuthors: boolean | null;
 };
 export type AccountStatus = {
   revision: number;

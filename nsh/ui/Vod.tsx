@@ -5,6 +5,7 @@ import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { Action, color } from "./Controls";
 import { Discovery, type Feed } from "./Discovery";
+import { createAuthorChecks, createDiscoveryList } from "./DiscoveryList";
 import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
 import { Library, type LibraryMode } from "./Library";
@@ -29,7 +30,6 @@ const libraryTitles: Record<LibraryPage, string> = {
   history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
-type Page = { items: Video[]; hasMore: boolean };
 type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
 const partKey = (part: Part) => part.episodeId ?? part.cid;
 const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number} ${part.title}`;
@@ -44,10 +44,6 @@ type Detail = {
 type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
-  | { action: "recommendations"; page: number }
-  | { action: "popular"; page: number }
-  | { action: "ranking"; category: number }
-  | { action: "search"; keyword: string; page: number }
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
   | { action: "episodeResume"; id: string; cid: string }
@@ -68,11 +64,9 @@ export function Vod() {
   const input = signal("");
   const feed = signal<Feed>("recommendations");
   const category = signal(0);
-  const list = signal<Video[]>([]);
   const keyword = signal("");
-  const loadingList = signal(false);
-  const canLoadMore = signal(false);
-  const listError = signal("");
+  const checks = createAuthorChecks();
+  const discovery = createDiscoveryList(checks);
   const route = signal<string | null>(null);
   const detail = signal<Detail | null>(null);
   const detailError = signal("");
@@ -110,8 +104,6 @@ export function Vod() {
   const accountStatus = signal<AccountStatus | null>(null);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   let initialPartIndex = 0;
-  let nextPage = 1;
-  let listRevision = 0;
   let routeRevision = 0;
   let playRevision = 0;
   let attemptedPosition = 0;
@@ -191,46 +183,20 @@ export function Vod() {
     }
   };
 
-  const loadList = async (search: string, reset: boolean) => {
-    if (reset) {
-      ++listRevision;
-      nextPage = 1;
-      keyword.set(search);
-      list.set([]);
-      canLoadMore.set(false);
-    } else if (loadingList()) {
-      return;
-    }
-    const revision = listRevision;
-    const page = nextPage;
-    loadingList.set(true);
-    listError.set("");
-    try {
-      const selectedFeed = feed();
-      const response = await query<Page>(search
-        ? { action: "search", keyword: search, page }
-        : selectedFeed === "ranking" ? { action: "ranking", category: category() }
-          : { action: selectedFeed, page });
-      if (revision !== listRevision) return;
-      const seen = new Set(list().map((video) => video.bvid));
-      const added = response.items.filter((video) => {
-        if (seen.has(video.bvid)) return false;
-        seen.add(video.bvid);
-        return true;
-      });
-      list.set([...list(), ...added]);
-      canLoadMore.set(response.hasMore && page < 100);
-      nextPage = page + 1;
-    } catch (error) {
-      if (revision === listRevision) listError.set(errorText(error));
-    } finally {
-      if (revision === listRevision) loadingList.set(false);
-    }
+  const loadList = (search: string) => {
+    keyword.set(search);
+    const selectedFeed = feed();
+    const selectedCategory = category();
+    void discovery.load((page) => host.call("vod.query", search
+      ? { action: "search", keyword: search, page }
+      : selectedFeed === "ranking" ? { action: "ranking", category: selectedCategory }
+        : { action: selectedFeed, page }));
   };
 
   const refreshDiscovery = () => {
+    checks.invalidate();
     filterRevision.set(filterRevision() + 1);
-    void loadList(keyword(), true);
+    loadList(keyword());
   };
   const changeBlock = blockWriter((revision) => {
     if (alive && mainRevision() === revision && accountStatus()?.preferences.filterBlockedAuthors !== false) {
@@ -501,7 +467,7 @@ export function Vod() {
     detail.set(null);
     resolvingMedia.set(false);
     host.post("vod.has-back", library() !== null);
-    if (!list().length && !loadingList() && !listError()) void loadList(keyword(), true);
+    if (!discovery.started()) loadList(keyword());
   };
   const submit = (value: string) => {
     const text = value.trim();
@@ -509,7 +475,7 @@ export function Vod() {
     if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live)[0-9]+$)/.test(text)) {
       void open(text);
     } else {
-      void loadList(text, true);
+      loadList(text);
     }
   };
   cleanup(host.on("vod.open", (data) => {
@@ -531,7 +497,7 @@ export function Vod() {
     clearTimeout(reconnect);
     alive = false;
     inbox()?.dispose();
-    ++listRevision;
+    discovery.dispose();
     ++routeRevision;
     ++playRevision;
   });
@@ -550,13 +516,14 @@ export function Vod() {
     accountStatus.set(status);
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
+        status.preferences.checkCooperativeAuthors !== previous.preferences.checkCooperativeAuthors ||
         (!keyword() && status.roleRevisions[2] !== previous.roleRevisions[2]))) {
       refreshDiscovery();
     }
   };
   const { startVideo, startCid, startPositionMs } = host.params;
   void profileStatus().then(updateProfile, () => {}).then(() => {
-    if (!alive || routeRevision !== 0 || listRevision !== 0) return;
+    if (!alive || routeRevision !== 0 || discovery.started()) return;
     if (typeof startVideo === "string") {
       void open(
         startVideo,
@@ -564,7 +531,7 @@ export function Vod() {
         typeof startPositionMs === "number" ? startPositionMs : 0,
       );
     } else {
-      void loadList("", true);
+      loadList("");
     }
   });
   const openLibrary = (mode: LibraryPage) => {
@@ -597,7 +564,7 @@ export function Vod() {
   const selectFeed = (next: Feed) => {
     feed.set(next);
     input.set("");
-    void loadList("", true);
+    loadList("");
   };
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
@@ -745,10 +712,11 @@ export function Vod() {
             feed={feed()} selectFeed={selectFeed}
             category={category()} selectCategory={(id) => {
               category.set(id);
-              void loadList("", true);
+              loadList("");
             }}
-            keyword={keyword()} items={list()} loading={loadingList()} error={listError()} hasMore={canLoadMore()}
-            refresh={() => void loadList(keyword(), true)} loadMore={() => void loadList(keyword(), false)}
+            keyword={keyword()} items={discovery.items()} loading={discovery.loading()}
+            error={discovery.error()} hasMore={discovery.more()}
+            refresh={() => loadList(keyword())} loadMore={() => void discovery.load()}
             open={(bvid) => void open(bvid)}
           />
         )
@@ -861,7 +829,7 @@ export function Vod() {
                     <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
                   )}
                   <Each of={relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
-                    {() => <RelatedVideos bvid={detail()!.video.bvid} open={openFromLibrary} />}
+                    {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
                   </Each>
                   {collectionOpen() && detail()?.collection && (
                     <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}

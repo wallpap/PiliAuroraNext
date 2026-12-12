@@ -7,6 +7,7 @@ const toggles = [
   { name: "autoplay", label: "打开视频时自动播放" },
   { name: "resumePart", label: "恢复上次播放的分 P" },
   { name: "filterBlockedAuthors", label: "按主账号黑名单过滤作者" },
+  { name: "checkCooperativeAuthors", label: "检查合作视频作者" },
 ] as const;
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
@@ -51,7 +52,8 @@ export function Settings(props: { onChange: (next: AccountStatus) => void; manag
               {(item) => {
                 const enabled = () => status()?.preferences[item().name] ?? true;
                 return (
-                  <Switch checked={enabled()} disabled={busy()}
+                  <Switch checked={enabled()} disabled={busy() || (item().name === "checkCooperativeAuthors" &&
+                    status()?.preferences.filterBlockedAuthors === false)}
                     onChange={({ checked }) => void run({ [item().name]: checked })}
                     style={{
                       flexDirection: "row-reverse", gap: 12, alignItems: "center", minHeight: 52,
@@ -69,6 +71,9 @@ export function Settings(props: { onChange: (next: AccountStatus) => void; manag
                 );
               }}
             </Each>
+            <Text style={{ color: color.secondary, fontSize: 13 }}>
+              合作视频缺少作者名单时会额外查询详情。关闭检查后只过滤主投稿者。
+            </Text>
             {status()?.roles[0] ? (
               <View style={{ alignItems: "flex-start" }}>
                 <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
