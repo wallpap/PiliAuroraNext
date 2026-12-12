@@ -1,3 +1,6 @@
+mod pictures;
+
+pub use pictures::Picture;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
 
@@ -203,10 +206,17 @@ impl Catalog {
         &self,
         message: &str,
         repost_id: Option<&str>,
+        pictures: &[Picture],
         revision: u32,
     ) -> Result<PublishDynamicResult> {
         let message = message.trim();
-        if (message.is_empty() && repost_id.is_none())
+        if pictures.len() > 9
+            || (!pictures.is_empty() && repost_id.is_some())
+            || pictures.iter().any(|picture| !picture.valid())
+        {
+            return Err("动态配图无效".into());
+        }
+        if (message.is_empty() && repost_id.is_none() && pictures.is_empty())
             || message.chars().count() > MAX_DYNAMIC_CHARACTERS
         {
             return Err("动态正文长度无效".into());
@@ -230,7 +240,7 @@ impl Catalog {
             .map_err(|_| "系统时间无效")?
             .as_secs();
         let upload_id = format!("{}_{timestamp}_{sequence}", account.uid());
-        let payload = publish_payload(message, repost_id, &upload_id).to_string();
+        let payload = publish_payload(message, repost_id, &upload_id, pictures).to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("platform", "web"),
@@ -258,7 +268,12 @@ impl Catalog {
     }
 }
 
-fn publish_payload(message: &str, repost_id: Option<&str>, upload_id: &str) -> Value {
+fn publish_payload(
+    message: &str,
+    repost_id: Option<&str>,
+    upload_id: &str,
+    pictures: &[Picture],
+) -> Value {
     let mut payload = json!({
         "dyn_req": {
             "content": { "contents": [{ "raw_text": message, "type": 1, "biz_id": "" }] },
@@ -270,6 +285,9 @@ fn publish_payload(message: &str, repost_id: Option<&str>, upload_id: &str) -> V
     });
     if let Some(id) = repost_id {
         payload["web_repost_src"] = json!({ "dyn_id_str": id });
+    } else if !pictures.is_empty() {
+        payload["dyn_req"]["scene"] = json!(2);
+        payload["dyn_req"]["pics"] = json!(pictures);
     }
     payload
 }
@@ -400,7 +418,7 @@ mod tests {
     #[test]
     fn encodes_text_and_repost_as_distinct_publish_scenes() {
         let id = "903455619683459751";
-        let post = publish_payload("动态正文", None, "1_1700000000_1000");
+        let post = publish_payload("动态正文", None, "1_1700000000_1000", &[]);
         assert_eq!(
             post["dyn_req"]["content"]["contents"],
             json!([{ "raw_text": "动态正文", "type": 1, "biz_id": "" }])
@@ -408,7 +426,7 @@ mod tests {
         assert_eq!(post["dyn_req"]["scene"], 1);
         assert_eq!(post["dyn_req"]["upload_id"], "1_1700000000_1000");
         assert!(post.get("web_repost_src").is_none());
-        let repost = publish_payload("", Some(id), "1_1700000000_1001");
+        let repost = publish_payload("", Some(id), "1_1700000000_1001", &[]);
         assert_eq!(repost["dyn_req"]["scene"], 4);
         assert_eq!(repost["dyn_req"]["content"]["contents"][0]["raw_text"], "");
         assert_eq!(repost["web_repost_src"]["dyn_id_str"], id);

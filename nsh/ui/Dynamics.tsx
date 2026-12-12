@@ -1,7 +1,7 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
-import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget } from "./DynamicComposer";
+import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import { VideoRow, type Video } from "./VideoRow";
 
 type Like = { liked: boolean; count: number | null };
@@ -188,7 +188,10 @@ export function Dynamics(props: {
   let generation = 0;
   let seenOffsets = new Set<string>();
   let alive = true;
-  cleanup(() => { alive = false; ++generation; });
+  const releasePictures = () => {
+    for (const picture of draft()?.pictures ?? []) URL.revokeObjectURL(picture.preview);
+  };
+  cleanup(() => { alive = false; ++generation; releasePictures(); });
 
   const load = async (refresh: boolean) => {
     const cursor = refresh ? null : offset();
@@ -239,7 +242,7 @@ export function Dynamics(props: {
     else setFilter("own");
   };
   const beginDraft = (repost: RepostTarget | null) => {
-    if (!draft()) draft.set({ repost, text: "", phase: "editing", checked: false, message: "" });
+    if (!draft()) draft.set({ repost, text: "", pictures: [], phase: "editing", checked: false, message: "" });
     publication.set(null);
     props.setComposing(true);
   };
@@ -247,9 +250,14 @@ export function Dynamics(props: {
     const current = draft();
     if (current?.phase === "editing") draft.set({ ...current, text, message: "" });
   };
+  const editPictures = (pictures: DynamicDraft["pictures"]) => {
+    const current = draft();
+    if (current?.phase === "editing" && !current.repost) draft.set({ ...current, pictures, message: "" });
+  };
   const discardDraft = () => {
     if (draft()?.phase === "sending") return;
     props.setComposing(false);
+    releasePictures();
     draft.set(null);
   };
   const resumeDraft = () => {
@@ -260,13 +268,38 @@ export function Dynamics(props: {
   };
   const publishDraft = async () => {
     const current = draft();
-    if (current?.phase !== "editing" || (!current.repost && !current.text.trim())) return;
+    if (current?.phase !== "editing" || (!current.repost && !current.text.trim() && !current.pictures.length)) return;
     draft.set({ ...current, phase: "sending", checked: false, message: "" });
+    const pictures: UploadedPicture[] = [];
+    const attachments = current.pictures.slice();
+    for (const [index, picture] of attachments.entries()) {
+      if (picture.uploaded) {
+        pictures.push(picture.uploaded);
+        continue;
+      }
+      draft.set({ ...current, phase: "sending", message: `正在上传图片 ${index + 1}/${attachments.length}…` });
+      try {
+        const bytes = await picture.file.arrayBuffer();
+        if (!alive) return;
+        const uploaded = await host.call<UploadedPicture>("vod.query", {
+          action: "uploadDynamicPicture", data: Buffer.from(bytes).toString("base64"), roleRevision: props.revision,
+        });
+        if (!alive) return;
+        attachments[index] = { ...picture, uploaded };
+        pictures.push(uploaded);
+      } catch {
+        if (alive) draft.set({ ...current, pictures: attachments,
+          message: `第 ${index + 1} 张图片上传未确认，动态尚未提交。请重试或移除图片。` });
+        return;
+      }
+    }
+    const prepared = { ...current, pictures: attachments };
+    draft.set({ ...prepared, phase: "sending", message: "" });
     let result: PublishResult;
     try {
       result = await host.call<PublishResult>("vod.query", {
         action: "publishDynamic", message: current.text, repostId: current.repost?.id ?? null,
-        roleRevision: props.revision,
+        roleRevision: props.revision, ...(pictures.length ? { pictures } : {}),
       });
     } catch {
       result = { state: "unknown" };
@@ -275,15 +308,16 @@ export function Dynamics(props: {
     switch (result.state) {
       case "published":
         props.setComposing(false);
+        releasePictures();
         draft.set(null);
         publication.set({ id: result.id, message: current.repost ? "已转发" : "已发布" });
         void load(true);
         break;
       case "rejected":
-        draft.set({ ...current, message: result.message });
+        draft.set({ ...prepared, message: result.message });
         break;
       case "unknown":
-        draft.set({ ...current, phase: "unknown", message: "提交结果待确认。请在我的动态中核对这条内容。" });
+        draft.set({ ...prepared, phase: "unknown", message: "提交结果待确认。请在我的动态中核对这条内容。" });
         break;
     }
   };
@@ -348,7 +382,7 @@ export function Dynamics(props: {
           </View>
         )}
       </Each>
-      {props.composing && <DynamicComposer draft={() => draft()!} changeText={editDraft}
+      {props.composing && <DynamicComposer draft={() => draft()!} changeText={editDraft} changePictures={editPictures}
         submit={() => void publishDraft()} discard={discardDraft} viewOwn={viewOwn} resume={resumeDraft} />}
       {!props.composing && publication() && (
         <View style={{

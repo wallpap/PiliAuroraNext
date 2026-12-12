@@ -101,9 +101,16 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    UploadDynamicPicture {
+        data: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     PublishDynamic {
         message: String,
         repost_id: Option<String>,
+        #[serde(default)]
+        pictures: Vec<dynamics::Picture>,
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
@@ -529,13 +536,19 @@ impl Catalog {
                 liked,
                 role_revision,
             } => serde_json::to_value(self.set_dynamic_like(&id, liked, role_revision)?),
+            Query::UploadDynamicPicture {
+                data,
+                role_revision,
+            } => serde_json::to_value(self.upload_dynamic_picture(&data, role_revision)?),
             Query::PublishDynamic {
                 message,
                 repost_id,
+                pictures,
                 role_revision,
             } => serde_json::to_value(self.publish_dynamic(
                 &message,
                 repost_id.as_deref(),
+                &pictures,
                 role_revision,
             )?),
             Query::Messages {

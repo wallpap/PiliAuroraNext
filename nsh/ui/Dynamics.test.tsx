@@ -200,9 +200,62 @@ test("reposts a dynamic with an empty message and the original string id", async
   await app.press("label:动态作者的动态，转发源动态");
   await app.press("label:转发");
   await app.waitFor("text:转发 动态作者 的动态");
+  expect(app.count("label:添加图片")).toBe(0);
   await app.press("label:确认转发");
   await app.waitFor("text:已转发");
   expect(writes).toEqual([
     { action: "publishDynamic", message: "", repostId: id, roleRevision: 8 },
   ]);
+});
+
+test("keeps local picks, retries only missing uploads and publishes an image-only post", async () => {
+  const uploads: unknown[] = [];
+  const writes: unknown[] = [];
+  const picture = (index: number) => ({
+    img_src: `https://i0.hdslb.com/bfs/new_dyn/${index}.png`, img_width: 1, img_height: 1,
+  });
+  const app = await open("./App.tsx", {
+    width: 420, height: 820,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        const query = data as Record<string, unknown>;
+        if (query.action === "dynamics") return { items: [], offset: null };
+        if (query.action === "uploadDynamicPicture") {
+          uploads.push(query);
+          if (uploads.length === 2) throw new Error("上传中断");
+          return picture(uploads.length);
+        }
+        if (query.action === "publishDynamic") {
+          writes.push(query);
+          return { state: "published", id: null };
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  await app.press("label:动态");
+  await app.press("label:写动态");
+  await app.press("label:添加图片");
+  expect(app.enabled("label:发布动态")).toBe(false);
+  app.onPick(() => [1, 2, 3].map((index) => ({
+    name: `${index}.png`, type: "image/png", data: Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0)),
+  })));
+  await app.press("label:添加图片");
+  await app.press("label:移除第 2 张图片");
+  await app.press("id:vod-back");
+  await app.press("label:继续草稿");
+  expect(uploads.length).toBe(0);
+  expect(app.count("label:移除第 2 张图片")).toBe(1);
+  await app.press("label:发布动态");
+  await app.waitFor("text:第 2 张图片上传未确认，动态尚未提交。请重试或移除图片。");
+  expect(writes.length).toBe(0);
+  await app.press("label:发布动态");
+  await app.waitFor("text:已发布");
+  expect(uploads.length).toBe(3);
+  expect(uploads[0]).toEqual({ action: "uploadDynamicPicture", data: png, roleRevision: 8 });
+  expect(writes).toEqual([{
+    action: "publishDynamic", message: "", repostId: null, roleRevision: 8, pictures: [picture(1), picture(3)],
+  }]);
 });
