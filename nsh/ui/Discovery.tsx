@@ -126,18 +126,19 @@ export function Discovery(props: {
             run={() => props.selectCategory(entry().id)} />}
         </List>
       )}
+      {/* Keep the condition inside JSX: a recycled row's item can finish verification in place. */}
       {showGrid() ? (
         <List each={props.items} keyExtractor={videoKey} numColumns={columns()} estimatedItemSize={estimatedHeight()}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), paddingTop: 12, gap: gridGap }}>
-          {(item) => item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
-            : <VideoCard video={item()} open={() => props.open(item().bvid)} />}
+          {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
+            : <VideoCard video={item()} open={() => props.open(item().bvid)} />}</>}
         </List>
       ) : (
         <List each={props.items} keyExtractor={videoKey} estimatedItemSize={101}
           style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset() }}>
-          {(item, index) => item().checkAuthors !== undefined ? <PendingAuthors height={101} />
+          {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
             : <VideoRow video={item()} open={() => props.open(item().bvid)}
-              rank={isRanking() ? item().position ?? index() + 1 : undefined} />}
+              rank={isRanking() ? item().position ?? index() + 1 : undefined} />}</>}
         </List>
       )}
       {props.error ? (

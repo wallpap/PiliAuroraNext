@@ -16,8 +16,8 @@ export function RelatedVideos(props: { bvid: string; checks: AuthorChecks; open:
   return (
     <View style={{ width: "100%", gap: 8 }}>
       <Each of={items().slice(0, visible())} key={(item) => item.bvid}>
-        {(item) => item().checkAuthors !== undefined ? <PendingAuthors height={101} />
-          : <VideoRow video={item()} open={() => props.open(item().bvid)} />}
+        {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
+          : <VideoRow video={item()} open={() => props.open(item().bvid)} />}</>}
       </Each>
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {error() ? <Action label="重试" run={() => void load()} />

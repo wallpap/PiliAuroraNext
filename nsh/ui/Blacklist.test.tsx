@@ -160,7 +160,8 @@ test("a block from video detail replaces an already open related list", async ()
         parts: [{ cid: "44", number: 1, title: "开头" }],
       };
       case "media": return { ticket: 1, quality: 64, qualities: [64] };
-      case "related": return ++reads === 1 ? [{ ...video, bvid: "BV1Kb411W75M", title: "同作者推荐" }] : [];
+      case "related": return ++reads === 1 ? [{ ...video, bvid: "BV1Kb411W75M", title: "同作者推荐", checkAuthors: 8 }] : [];
+      case "checkAuthors": return false;
       case "creator": return card;
       case "setAuthorBlocked": return { state: "saved" };
     }

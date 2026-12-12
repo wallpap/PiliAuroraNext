@@ -45,6 +45,10 @@ test("replaces the grid placeholder with an accessible card after a passing chec
   });
   await app.waitFor("label:合作视频");
   expect(app.count("text:正在核对合作作者…")).toBe(0);
+  await app.type("id:vod-input", "合作");
+  await app.press("id:vod-submit");
+  await app.waitFor("text:合作视频");
+  expect(app.count("text:正在核对合作作者…")).toBe(0);
 });
 
 test("limits empty-page reads and retries only the failed search page", async () => {
