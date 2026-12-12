@@ -1,4 +1,36 @@
 use super::*;
+use crate::profile::DiscoveryAccount;
+
+mod coauthors;
+pub(super) use coauthors::Coauthors;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DiscoveryCard {
+    #[serde(flatten)]
+    pub(super) video: VideoCard,
+    pub(super) position: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) check_authors: Option<u32>,
+}
+
+fn staff(entry: &Value) -> impl Iterator<Item = u64> + '_ {
+    entry["staff"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|member| blacklist::uid(&member["mid"]))
+}
+
+fn cooperative(entry: &Value) -> bool {
+    [
+        &entry["rights"]["is_cooperation"],
+        &entry["is_union_video"],
+        &entry["is_cooperation"],
+    ]
+    .iter()
+    .any(|flag| flag.as_u64() == Some(1) || flag.as_bool() == Some(true))
+}
 
 pub(super) struct Blacklist {
     revision: u32,
@@ -7,56 +39,73 @@ pub(super) struct Blacklist {
 }
 
 impl Catalog {
-    pub(super) fn discovery_account(&self) -> Option<(RoleAccount, bool)> {
+    pub(super) fn discovery_account(&self) -> Option<DiscoveryAccount> {
         self.profile.as_ref()?.discovery_account().ok()
     }
 
     pub(super) fn filtered_cards(
         &self,
         entries: &[Value],
-        scope: &Option<(RoleAccount, bool)>,
-    ) -> Result<Vec<VideoCard>> {
-        let Some((session, true)) = scope else {
-            self.check_discovery_account(scope)?;
-            return Ok(cards(entries));
-        };
-        let Some(account) = session.credentials.as_deref() else {
-            self.check_discovery_account(scope)?;
-            return Ok(cards(entries));
-        };
+        scope: &Option<DiscoveryAccount>,
+    ) -> Result<Vec<DiscoveryCard>> {
         self.check_discovery_account(scope)?;
-        let authors = self.blocked_authors(session.revision, account);
-        self.check_discovery_account(scope)?;
+        let filter = scope
+            .as_ref()
+            .filter(|state| state.filter)
+            .and_then(|state| {
+                let account = state.main.credentials.as_deref()?;
+                let blocked = self.blocked_authors(state.main.revision, account);
+                (!blocked.is_empty()).then_some((state, blocked))
+            });
         let mut seen = HashSet::new();
-        Ok(entries
-            .iter()
-            .filter(|entry| {
-                [
+        let mut items = Vec::new();
+        for (index, entry) in entries.iter().enumerate() {
+            let Some(video) = card(entry) else { continue };
+            let mut check_authors = None;
+            if let Some((state, blocked)) = &filter {
+                if [
                     &entry["owner"]["mid"],
                     &entry["upper"]["mid"],
                     &entry["mid"],
                 ]
                 .into_iter()
-                .chain(
-                    entry["staff"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|member| &member["mid"]),
-                )
                 .filter_map(blacklist::uid)
-                .all(|mid| !authors.contains(&mid))
-            })
-            .filter_map(card)
-            .filter(|item| seen.insert(item.bvid.clone()))
-            .collect())
+                .any(|mid| blocked.contains(&mid))
+                {
+                    continue;
+                }
+                if state.cooperative {
+                    let mut known = staff(entry).peekable();
+                    if known.peek().is_some() {
+                        if known.any(|mid| blocked.contains(&mid)) {
+                            continue;
+                        }
+                    } else if cooperative(entry) {
+                        match self.coauthors.cached(&video.bvid) {
+                            Some(mids) if mids.iter().any(|mid| blocked.contains(mid)) => continue,
+                            Some(_) => {}
+                            None => check_authors = Some(state.main.revision),
+                        }
+                    }
+                }
+            }
+            if seen.insert(video.bvid.clone()) {
+                items.push(DiscoveryCard {
+                    video,
+                    position: index + 1,
+                    check_authors,
+                });
+            }
+        }
+        self.check_discovery_account(scope)?;
+        Ok(items)
     }
 
-    fn check_discovery_account(&self, scope: &Option<(RoleAccount, bool)>) -> Result<()> {
-        let key = |scope: &Option<(RoleAccount, bool)>| {
+    fn check_discovery_account(&self, scope: &Option<DiscoveryAccount>) -> Result<()> {
+        let key = |scope: &Option<DiscoveryAccount>| {
             scope
                 .as_ref()
-                .map(|(session, enabled)| (session.revision, *enabled))
+                .map(|s| (s.main.revision, s.filter, s.cooperative))
         };
         if key(&self.discovery_account()) != key(scope) {
             return Err("内容过滤设置或主账号已变更，请刷新".into());

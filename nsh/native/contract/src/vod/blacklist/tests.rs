@@ -1,5 +1,5 @@
 use super::*;
-use crate::profile::{Command, tests::sample_profile};
+use crate::profile::{Command, Preferences, tests::sample_profile};
 use crate::vod::test_http::serve;
 use std::{net::TcpListener, thread};
 
@@ -66,11 +66,12 @@ fn separates_management_pages_from_complete_filter_and_checks_staff() {
     let scope = catalog.discovery_account();
     let cards = catalog.filtered_cards(&entries, &scope).unwrap();
     assert_eq!(cards.len(), 1);
-    assert_eq!(cards[0].title, "保留");
+    assert_eq!(cards[0].video.title, "保留");
+    assert_eq!(cards[0].position, 3);
     assert_eq!(set(&catalog, revision, false).unwrap()["state"], "saved");
     let cards = catalog.filtered_cards(&entries, &scope).unwrap();
     assert_eq!(cards.len(), 2);
-    assert_eq!(cards[0].title, "合作");
+    assert_eq!(cards[0].video.title, "合作");
     let (path, form) = server.join().unwrap();
     assert!(path.starts_with("POST /x/relation/modify?"));
     assert!(form.contains(&format!("fid={MID}&act=6&re_src=11")));
@@ -173,6 +174,105 @@ fn failed_sync_preserves_confirmed_edits_and_never_installs_partial_rows() {
         .filtered_cards(&entries, &catalog.discovery_account())
         .unwrap();
     assert_eq!(cards.len(), 1);
-    assert_eq!(cards[0].title, "保留");
+    assert_eq!(cards[0].video.title, "保留");
     server.join().unwrap();
+}
+
+#[test]
+fn checks_only_missing_staff_and_reuses_identities_after_unblocking() {
+    let (catalog, revision, listener) = setup();
+    let bvid = "BV1Kb411W75N";
+    *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+    let server = thread::spawn(move || {
+        let list = json!({"code":0, "data":{"list":[{"mid":MID}]}});
+        serve(&listener, &list.to_string(), || {});
+        let detail = json!({"code":0, "data":{"bvid":bvid, "staff":[{"mid":MID}]}});
+        let (path, _) = serve(&listener, &detail.to_string(), || {});
+        assert!(path.starts_with("GET /x/web-interface/wbi/view?"));
+        assert!(path.contains(bvid));
+        serve(&listener, r#"{"code":0}"#, || {});
+    });
+    let entries = [
+        json!({"bvid":bvid, "title":"待核对", "rights":{"is_cooperation":1}}),
+        json!({"bvid":"BV1Kb411W75M", "title":"普通", "mid":42}),
+        json!({"bvid":"BV1Kb411W75L", "title":"已知", "is_union_video":1, "staff":[{"mid":42}]}),
+    ];
+    let scope = catalog.discovery_account();
+    let cards = catalog.filtered_cards(&entries, &scope).unwrap();
+    assert_eq!(cards[0].check_authors, Some(revision));
+    assert!(cards[1..].iter().all(|item| item.check_authors.is_none()));
+    let query = serde_json::from_value(json!({
+        "action":"checkAuthors", "bvid":bvid, "roleRevision":revision,
+    }))
+    .unwrap();
+    assert_eq!(catalog.query(query).unwrap(), true);
+    assert_eq!(catalog.filtered_cards(&entries, &scope).unwrap().len(), 2);
+    assert_eq!(set(&catalog, revision, false).unwrap()["state"], "saved");
+    server.join().unwrap();
+    catalog
+        .update_blocked_author(revision, 55, Some(true))
+        .unwrap();
+    let cards = catalog.filtered_cards(&entries, &scope).unwrap();
+    assert_eq!(cards.len(), 3);
+    assert!(cards[0].check_authors.is_none());
+    assert!(!catalog.check_authors(bvid, revision).unwrap());
+}
+
+#[test]
+fn disabling_coauthor_checks_keeps_uploader_filter_and_invalidates_old_work() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        let list = json!({"code":0, "data":{"list":[{"mid":MID}]}});
+        serve(&listener, &list.to_string(), || {});
+    });
+    let previous = catalog.discovery_account();
+    catalog
+        .profile
+        .as_ref()
+        .unwrap()
+        .command(Command::SetPreferences {
+            revision: 1,
+            preferences: Preferences {
+                check_cooperative_authors: Some(false),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let entries = [
+        json!({"bvid":"BV1Kb411W75N", "title":"合作", "staff":[{"mid":MID}]}),
+        json!({"bvid":"BV1Kb411W75M", "title":"投稿", "owner":{"mid":MID}}),
+        json!({"bvid":"BV1Kb411W75L", "title":"未知", "is_cooperation":true}),
+    ];
+    assert!(catalog.filtered_cards(&entries, &previous).is_err());
+    assert!(catalog.check_authors("BV1Kb411W75N", revision).is_err());
+    let cards = catalog
+        .filtered_cards(&entries, &catalog.discovery_account())
+        .unwrap();
+    assert_eq!(cards.len(), 2);
+    assert!(cards.iter().all(|item| item.check_authors.is_none()));
+    server.join().unwrap();
+}
+
+#[test]
+fn mismatched_detail_falls_back_to_known_authors_without_repeated_requests() {
+    let (catalog, revision, listener) = setup();
+    *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+    let server = thread::spawn(move || {
+        let list = json!({"code":0, "data":{"list":[{"mid":MID}]}});
+        serve(&listener, &list.to_string(), || {});
+        let other = json!({"code":0, "data":{"bvid":"BV1Kb411W75L", "staff":[{"mid":MID}]}});
+        serve(&listener, &other.to_string(), || {});
+    });
+    let bvid = "BV1Kb411W75N";
+    let entries = [json!({"bvid":bvid, "title":"未知", "is_union_video":1})];
+    let scope = catalog.discovery_account();
+    let cards = catalog.filtered_cards(&entries, &scope).unwrap();
+    assert_eq!(cards[0].check_authors, Some(revision));
+    assert!(!catalog.check_authors(bvid, revision).unwrap());
+    server.join().unwrap();
+    assert!(
+        catalog.filtered_cards(&entries, &scope).unwrap()[0]
+            .check_authors
+            .is_none()
+    );
 }

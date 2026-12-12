@@ -73,6 +73,11 @@ pub enum Query {
         page: u32,
     },
     #[serde(rename_all = "camelCase")]
+    CheckAuthors {
+        bvid: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     BlockedAuthors {
         page: u32,
         role_revision: u32,
@@ -277,8 +282,8 @@ pub struct VideoCard {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct VideoPage {
-    items: Vec<VideoCard>,
+struct VideoPage<T = filtering::DiscoveryCard> {
+    items: Vec<T>,
     has_more: bool,
 }
 
@@ -474,6 +479,7 @@ pub struct Catalog {
     messaging: messaging::Writes,
     season_follow_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
+    coauthors: filtering::Coauthors,
     history_write: Mutex<()>,
     subtitle_tracks: Mutex<VecDeque<subtitles::SubtitleSource>>,
 }
@@ -504,6 +510,7 @@ impl Default for Catalog {
             messaging: messaging::Writes::default(),
             season_follow_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
+            coauthors: filtering::Coauthors::default(),
             history_write: Mutex::new(()),
             subtitle_tracks: Mutex::new(VecDeque::new()),
         }
@@ -533,6 +540,10 @@ impl Catalog {
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
             Query::Following { page } => return self.following(page),
+            Query::CheckAuthors {
+                bvid,
+                role_revision,
+            } => serde_json::to_value(self.check_authors(&bvid, role_revision)?),
             Query::BlockedAuthors {
                 page,
                 role_revision,

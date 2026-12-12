@@ -108,7 +108,7 @@ impl Catalog {
         })
     }
 
-    pub(super) fn related(&self, bvid: &str) -> Result<Vec<VideoCard>> {
+    pub(super) fn related(&self, bvid: &str) -> Result<Vec<filtering::DiscoveryCard>> {
         if !valid_bvid(bvid) {
             return Err("视频标识无效".into());
         }

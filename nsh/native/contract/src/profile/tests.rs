@@ -111,7 +111,7 @@ fn failed_write_and_restart_preserve_both_snapshot_and_import_receipt() {
 fn invalid_backup_leaves_saved_values_and_clears_the_old_confirmation() {
     let profile = Profile::new(Memory::default());
     let valid =
-        br#"{"setting":{"themeMode":2,"autoPlayEnable":false},"video":{"playSpeedDefault":1.25}}"#;
+        br#"{"setting":{"themeMode":2,"autoPlayEnable":false,"checkCooperativeAuthors":false},"video":{"playSpeedDefault":1.25}}"#;
     let id = inspect(&profile, Kind::Settings, valid);
     assert!(
         profile
@@ -123,6 +123,10 @@ fn invalid_backup_leaves_saved_values_and_clears_the_old_confirmation() {
     let status = profile.command(Command::Commit { id }).unwrap();
     assert_eq!(status["preferences"]["speed"], 1.25);
     assert_eq!(status["preferences"]["autoplay"], false);
+    assert_eq!(status["preferences"]["checkCooperativeAuthors"], false);
+    let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(exported["setting"]["checkCooperativeAuthors"], false);
+    assert!(exported["setting"].get("filterBlockedAuthors").is_none());
     let invalid = br#"{"10001":{"cookies":"piliaurora:credential:v1:invalid"} }"#;
     assert!(profile.inspect(Kind::Accounts, invalid).is_err());
     let foreign = br#"{"10001":{"cookies":"piliaurora:credential:v2:invalid"} }"#;

@@ -78,7 +78,7 @@ impl Catalog {
         }))
     }
 
-    pub(super) fn creator_videos(&self, mid: &str, page: u32) -> Result<VideoPage> {
+    pub(super) fn creator_videos(&self, mid: &str, page: u32) -> Result<VideoPage<VideoCard>> {
         check_mid(mid)?;
         let page = valid_page(page)?;
         let session = self.role_account(Role::Main);

@@ -58,6 +58,7 @@ pub struct Preferences {
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
     pub filter_blocked_authors: Option<bool>,
+    pub check_cooperative_authors: Option<bool>,
 }
 
 impl Preferences {
@@ -67,6 +68,7 @@ impl Preferences {
             self.resume_part.is_some(),
             self.speed.is_some(),
             self.filter_blocked_authors.is_some(),
+            self.check_cooperative_authors.is_some(),
         ]
         .into_iter()
         .filter(|defined| *defined)
@@ -80,6 +82,9 @@ impl Preferences {
         self.filter_blocked_authors = imported
             .filter_blocked_authors
             .or(self.filter_blocked_authors);
+        self.check_cooperative_authors = imported
+            .check_cooperative_authors
+            .or(self.check_cooperative_authors);
     }
 }
 
@@ -301,6 +306,12 @@ pub(crate) struct RoleAccount {
     pub credentials: Option<Arc<Credentials>>,
 }
 
+pub(crate) struct DiscoveryAccount {
+    pub main: RoleAccount,
+    pub filter: bool,
+    pub cooperative: bool,
+}
+
 type HistoryAccount = ((u32, Option<u32>), Option<Arc<Credentials>>);
 
 fn same_credentials(left: Option<&Arc<Credentials>>, right: Option<&Arc<Credentials>>) -> bool {
@@ -473,16 +484,20 @@ impl Profile {
         })
     }
 
-    pub(crate) fn discovery_account(&self) -> Result<(RoleAccount, bool)> {
+    pub(crate) fn discovery_account(&self) -> Result<DiscoveryAccount> {
         let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
         let snapshot = self.load(&mut state)?;
-        Ok((
-            RoleAccount {
+        Ok(DiscoveryAccount {
+            main: RoleAccount {
                 revision: snapshot.role_revisions[Role::Main as usize],
                 credentials: snapshot.account(Role::Main),
             },
-            snapshot.preferences.filter_blocked_authors.unwrap_or(true),
-        ))
+            filter: snapshot.preferences.filter_blocked_authors.unwrap_or(true),
+            cooperative: snapshot
+                .preferences
+                .check_cooperative_authors
+                .unwrap_or(true),
+        })
     }
 
     pub(crate) fn history_account(&self) -> Result<HistoryAccount> {
