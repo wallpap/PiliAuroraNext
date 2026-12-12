@@ -1,6 +1,7 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Action, color } from "./Controls";
-import { badge, createDirectMessages, DirectMessages, messageTime } from "./DirectMessages";
+import { badge, DirectMessages, messageTime } from "./DirectMessages";
+import { createDirectMessages } from "./DirectSession";
 
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
