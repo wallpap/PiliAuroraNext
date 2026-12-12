@@ -9,7 +9,8 @@ import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
 import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
-import { Library, type LibraryMode } from "./Library";
+import { Library } from "./Library";
+import { createLibrarySession, type LibraryMode, type LibrarySession } from "./LibrarySession";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
@@ -86,6 +87,12 @@ export function Vod() {
   const settingsOpen = signal<false | "settings" | "blacklist">(false);
   const filterRevision = signal(0);
   const library = signal<LibraryPage | null>(null);
+  const shelf = signal<LibrarySession | null>(null);
+  const selectLibrary = (page: LibraryPage | null) => {
+    shelf()?.dispose();
+    shelf.set(page === "history" || page === "favorites" ? createLibrarySession(page) : null);
+    library.set(page);
+  };
   const inbox = signal<Inbox | null>(null);
   const creator = signal<string | null>(null);
   const selectedDynamic = signal<string | null>(null);
@@ -301,7 +308,9 @@ export function Vod() {
     void play(video, selectedPart(), video.live ? 0 : position, playing, quality, true);
   };
 
-  const open = async (address: string, restoredCid?: string, restoredPosition = 0, keepLibrary = false) => {
+  let retryDetail: (() => void) | undefined;
+  const open = async (address: string, restoredCid?: string, restoredPosition?: number, keepLibrary = false) => {
+    retryDetail = undefined;
     clearTimeout(reconnect);
     liveRecovery = 0;
     liveLine = 0;
@@ -311,7 +320,7 @@ export function Vod() {
     settingsOpen.set(false);
     discovery.editing.set(false);
     if (!keepLibrary) {
-      library.set(address.startsWith("offline:") ? "downloads" : null);
+      selectLibrary(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
       selectedDynamic.set(null);
       composingDynamic.set(false);
@@ -349,9 +358,13 @@ export function Vod() {
       if (revision !== routeRevision) return;
       const restored = restoredCid && result.parts.find((part) =>
         part.cid === restoredCid && (!result.isSeason || !result.explicitPart || partKey(part) === result.selected));
-      const restore = !!restored;
+      // History belongs to the heartbeat role. Never replace a completed or
+      // missing part with another account's resume point, even on detail retry.
+      const history = keepLibrary && library() === "history" && restoredPosition !== undefined && !result.live;
+      const restore = !!restored || history;
       let selected = restored ? partKey(restored) : result.selected;
-      let position = restore && !result.live ? restoredPosition : 0;
+      const unambiguous = !restoredCid && (result.explicitPart || result.parts.length === 1);
+      let position = !result.live && (restored || (history && unambiguous)) ? restoredPosition ?? 0 : 0;
       const status = accountStatus();
       if (result.season && !restore && status?.roles[0] &&
           status.roleRevisions[0] === result.season.roleRevision) {
@@ -393,7 +406,9 @@ export function Vod() {
       void play(result, selected, position,
         restore ? false : !!result.live || (accountStatus()?.preferences.autoplay ?? true));
     } catch (error) {
-      if (revision === routeRevision) detailError.set(errorText(error));
+      if (revision !== routeRevision) return;
+      retryDetail = () => void open(address, restoredCid, restoredPosition, keepLibrary);
+      detailError.set(errorText(error));
     }
   };
 
@@ -413,6 +428,7 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
+      if (shelf()?.back()) return;
       if (library() === "messages" && inbox()?.direct.back()) return;
       if (creator()) {
         creator.set(null);
@@ -426,7 +442,7 @@ export function Vod() {
         selectedDynamic.set(null);
         return;
       }
-      library.set(null);
+      selectLibrary(null);
       host.post("vod.has-back", !!discovery.search());
       return;
     }
@@ -457,6 +473,7 @@ export function Vod() {
     ++playRevision;
     clearTimeout(reconnect);
     plan.set(undefined);
+    retryDetail = undefined;
     route.set(null);
     detached.set(false);
     lastState = undefined;
@@ -495,6 +512,7 @@ export function Vod() {
     alive = false;
     inbox()?.dispose();
     discovery.dispose();
+    shelf()?.dispose();
     ++routeRevision;
     ++playRevision;
   });
@@ -511,6 +529,11 @@ export function Vod() {
       composingDynamic.set(false);
     }
     accountStatus.set(status);
+    if (previous && shelf()) {
+      const mainChanged = previous.roleRevisions[0] !== status.roleRevisions[0];
+      const historyChanged = previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged);
+      if (library() === "history" ? historyChanged : mainChanged) selectLibrary(library());
+    }
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
         status.preferences.checkCooperativeAuthors !== previous.preferences.checkCooperativeAuthors)) {
@@ -534,7 +557,7 @@ export function Vod() {
   });
   const openLibrary = (mode: LibraryPage) => {
     creator.set(null);
-    library.set(mode);
+    selectLibrary(mode);
     if (mode === "dynamics") dynamicsVisited.set(true);
     host.post("vod.has-back", true);
   };
@@ -683,7 +706,7 @@ export function Vod() {
                 changeBlock={changeBlock} open={openFromLibrary} searchPublic={(keyword, mid) => {
                   discovery.searchCreator(keyword, mid);
                   creator.set(null);
-                  library.set(null);
+                  selectLibrary(null);
                 }} />}
             </Each>
           </Scroll>
@@ -696,8 +719,9 @@ export function Vod() {
           </Each>
         ) : settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
-        : !route() && library() === "history" ? <Library mode="history" open={openFromLibrary} />
-        : !route() && library() === "favorites" ? <Library mode="favorites" open={openFromLibrary} />
+        : !route() && shelf() ? (
+          <Each of={[shelf()!]}>{(session) => <Library session={session()} open={openFromLibrary} />}</Each>
+        )
         : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
         : !route() && library() === "seasons" ? (
           <Each of={[mainRevision() ?? -1]}>
@@ -769,7 +793,7 @@ export function Vod() {
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
                 <Each of={detail()?.aid && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
                   {() => <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
-                    coinLimit={detail()!.coinLimit}
+                    coinLimit={detail()!.coinLimit} favoritesChanged={shelf()?.favoritesChanged}
                     revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />}
                 </Each>
                 {(detail()?.parts.length ?? 0) > 1 && (
@@ -851,7 +875,7 @@ export function Vod() {
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
             <Text style={{ color: color.secondary }}>{detailError() || "正在打开视频…"}</Text>
-            {!!detailError() && <Action label="重试" run={() => { const address = route(); if (address) void open(address, undefined, 0, !!library()); }} />}
+            {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}
     </View>

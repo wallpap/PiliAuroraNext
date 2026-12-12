@@ -2,6 +2,10 @@ use serde_json::json;
 
 use super::*;
 
+mod browse;
+#[cfg(test)]
+mod tests;
+
 pub(super) fn number_string(value: &Value) -> Option<String> {
     value
         .as_u64()
@@ -23,60 +27,6 @@ impl Catalog {
             "cid": number_string(&data["last_play_cid"]),
             "positionMs": data["last_play_time"].as_u64().unwrap_or_default(),
         }))
-    }
-
-    pub(super) fn history(&self, max: &str, viewed: &str) -> Result<Value> {
-        if ![max, viewed]
-            .iter()
-            .all(|value| *value == "0" || positive_id(value))
-        {
-            return Err("观看历史游标无效".into());
-        }
-        let profile = self.profile.as_ref().ok_or("请先配置观看历史账号")?;
-        let (owner, account) = profile.history_account()?;
-        let account = account.ok_or("请先配置观看历史账号")?;
-        let response = self.account_data(
-            "/x/web-interface/history/cursor",
-            &[
-                ("type", "archive"),
-                ("ps", "20"),
-                ("max", max),
-                ("view_at", viewed),
-            ],
-            &account,
-        );
-        if profile.history_account()?.0 != owner {
-            return Err("观看历史账号已变更，请刷新".into());
-        }
-        let data = response?;
-        let list = match data.get("list") {
-            Some(Value::Null) => return Ok(json!({ "items": [], "cursor": null })),
-            Some(Value::Array(list)) => list,
-            _ => return Err("观看历史响应缺少条目".into()),
-        };
-        let items: Vec<_> = list.iter().filter_map(|entry| {
-            let history = &entry["history"];
-            let bvid = history["bvid"].as_str().filter(|id| valid_bvid(id))?;
-            let mut value = entry.clone();
-            value["bvid"] = json!(bvid);
-            let video = card(&value)?;
-            Some(json!({
-                "video": video,
-                "cid": number_string(&history["cid"]),
-                "positionMs": entry["progress"].as_u64().unwrap_or_default().saturating_mul(1000),
-            }))
-        }).collect();
-        let next_max = number_string(&data["cursor"]["max"]);
-        let next_viewed = number_string(&data["cursor"]["view_at"]);
-        let cursor = match (next_max, next_viewed) {
-            (Some(next_max), Some(next_viewed))
-                if !list.is_empty() && (next_max != max || next_viewed != viewed) =>
-            {
-                json!({"max": next_max, "viewed": next_viewed})
-            }
-            _ => Value::Null,
-        };
-        Ok(json!({ "items": items, "cursor": cursor }))
     }
 
     pub(super) fn report(
@@ -166,35 +116,6 @@ impl Catalog {
                 }))
             })
             .collect())
-    }
-
-    pub(super) fn folder(&self, id: &str, page: u32) -> Result<Value> {
-        if !positive_id(id) {
-            return Err("收藏夹标识无效".into());
-        }
-        let page = valid_page(page)?.to_string();
-        let (revision, account) = self.main_account()?;
-        let result = self.account_data(
-            "/x/v3/fav/resource/list",
-            &[
-                ("media_id", id),
-                ("pn", &page),
-                ("ps", "20"),
-                ("order", "mtime"),
-                ("platform", "web"),
-            ],
-            &account,
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        let data = result?;
-        let items: Vec<_> = data["medias"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry["type"].as_u64() == Some(2))
-            .filter_map(card)
-            .collect();
-        Ok(json!({ "items": items, "hasMore": data["has_more"].as_bool().unwrap_or_default() }))
     }
 
     pub(super) fn watch_later(

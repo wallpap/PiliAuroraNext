@@ -236,6 +236,10 @@ pub enum Query {
         max: String,
         viewed: String,
     },
+    SearchHistory {
+        keyword: String,
+        page: u32,
+    },
     #[serde(rename_all = "camelCase")]
     Report {
         bvid: String,
@@ -250,6 +254,10 @@ pub enum Query {
     Folder {
         id: String,
         page: u32,
+        #[serde(default)]
+        keyword: String,
+        #[serde(default)]
+        order: String,
     },
     WatchLater {
         page: u32,
@@ -670,6 +678,7 @@ impl Catalog {
             }
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
             Query::History { max, viewed } => return self.history(&max, &viewed),
+            Query::SearchHistory { keyword, page } => return self.search_history(&keyword, page),
             Query::Report {
                 bvid,
                 cid,
@@ -678,7 +687,12 @@ impl Catalog {
                 season,
             } => return self.report(&bvid, &cid, seconds, role_revision, season.as_ref()),
             Query::Folders { aid } => return self.folders(aid.as_deref()),
-            Query::Folder { id, page } => return self.folder(&id, page),
+            Query::Folder {
+                id,
+                page,
+                keyword,
+                order,
+            } => return self.folder(&id, page, &keyword, &order),
             Query::WatchLater {
                 page,
                 keyword,
@@ -1271,6 +1285,10 @@ fn strip_highlights(text: &str) -> String {
 
 fn card(value: &Value) -> Option<VideoCard> {
     let bvid = value["bvid"].as_str().filter(|id| valid_bvid(id))?;
+    media_card(value, bvid)
+}
+
+fn media_card(value: &Value, bvid: &str) -> Option<VideoCard> {
     let title = value["title"]
         .as_str()
         .map(strip_highlights)

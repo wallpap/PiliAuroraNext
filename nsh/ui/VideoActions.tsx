@@ -12,7 +12,7 @@ export type VideoPanel = "favorite" | "share" | "coin" | "triple" | null;
 
 type Props = {
   aid: string; authorId: string | null; video: Video; coinLimit?: number;
-  revision: number; inbox: Inbox;
+  revision: number; inbox: Inbox; favoritesChanged?: () => void;
   panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
   openChat: (owner: Inbox, contact: Contact) => void;
 };
@@ -53,10 +53,17 @@ function summary(s: Reactions) {
 
 // Mounted per video and main-account revision, independently of part and quality changes.
 export function VideoActions(props: Props) {
-  const { aid, authorId, video, revision, inbox, coinLimit } = props;
-  const reactions = createReactions((request) => host.call<Receipt>("vod.query", {
-    action: "videoReaction", aid, roleRevision: revision, request,
-  }));
+  const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged } = props;
+  const reactions = createReactions(async (request) => {
+    const receipt = await host.call<Receipt>("vod.query", {
+      action: "videoReaction", aid, roleRevision: revision, request,
+    });
+    if (request.kind === "triple" && !request.expected.favorite &&
+        (receipt.state === "confirmed" || receipt.state === "partial") && receipt.snapshot.favorite) {
+      favoritesChanged?.();
+    }
+    return receipt;
+  });
   cleanup(reactions.dispose);
   const { phase, message, snapshot } = reactions;
   const limit = coinLimit === 1 || coinLimit === 2 ? coinLimit : 0;
@@ -105,7 +112,7 @@ export function VideoActions(props: Props) {
         aid, authorId, title: video.title, author: video.author, cover: video.cover,
       }} openChat={(contact) => props.openChat(inbox, contact)} />}
       {props.panel === "favorite" && <FavoriteEditor aid={aid} revision={revision}
-        onMembership={reactions.membership} onSaving={savingFavorite.set} />}
+        onMembership={reactions.membership} onSaving={savingFavorite.set} onChanged={favoritesChanged} />}
     </View>
   );
 }

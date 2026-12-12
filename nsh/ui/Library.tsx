@@ -1,127 +1,88 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Input } from "nsh/base";
 import { Action, color, playbackTime } from "./Controls";
-import { VideoRow, type Video } from "./VideoRow";
-
-export type LibraryMode = "history" | "favorites";
-type Folder = { id: string; title: string; count: number; selected: boolean };
-type Entry = { video: Video; cid?: string | null; positionMs?: number };
-type Cursor = { max: string; viewed: string };
-type HistoryPage = { items: Entry[]; cursor: Cursor | null };
-type FavoritePage = { items: Video[]; hasMore: boolean };
+import { orders, type Folder, type LibrarySession } from "./LibrarySession";
+import { VideoRow } from "./VideoRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 
-export function Library(props: { mode: LibraryMode; open: (bvid: string, cid?: string, positionMs?: number) => void }) {
-  const folders = signal<Folder[]>([]);
-  const folder = signal<Folder | null>(null);
-  const entries = signal<Entry[]>([]);
-  const busy = signal(false);
-  const error = signal("");
-  const more = signal(false);
-  let page = 1;
-  let cursor: Cursor = { max: "0", viewed: "0" };
-  let revision = 0;
-  cleanup(() => { ++revision; });
-
-  const load = async () => {
-    if (busy()) return;
-    const current = revision;
-    const selected = folder();
-    busy.set(true);
-    error.set("");
-    try {
-      let items: Entry[];
-      if (props.mode === "history") {
-        const result = await host.call<HistoryPage>("vod.query", { action: "history", ...cursor });
-        if (current !== revision) return;
-        items = result.items;
-        if (result.cursor) cursor = result.cursor;
-        more.set(result.cursor !== null);
-      } else if (selected) {
-        const result = await host.call<FavoritePage>("vod.query", { action: "folder", id: selected.id, page });
-        if (current !== revision) return;
-        items = result.items.map((video) => ({ video }));
-        more.set(result.hasMore && ++page <= 100);
-      } else {
-        const result = await host.call<Folder[]>("vod.query", { action: "folders" });
-        if (current === revision) folders.set(result);
-        return;
-      }
-      const seen = new Set(entries().map((item) => item.video.bvid));
-      entries.set([...entries(), ...items.filter((item) => {
-        if (seen.has(item.video.bvid)) return false;
-        seen.add(item.video.bvid);
-        return true;
-      })]);
-    } catch (failure) {
-      if (current === revision) error.set(errorText(failure));
-    } finally {
-      if (current === revision) busy.set(false);
-    }
-  };
-  const browse = (next: Folder | null) => {
-    ++revision;
-    page = 1;
-    entries.set([]);
-    more.set(false);
-    folder.set(next);
-    error.set("");
-    busy.set(false);
-    if (next) void load();
-  };
-  void load();
-
+export function Library(props: {
+  session: LibrarySession;
+  open: (address: string, cid?: string, positionMs?: number) => void;
+}) {
+  const { favorites, directory, folders, folder, browse, input, keyword, submit, order, sort,
+    items, loading, more, error, empty, loadMore, reload } = props.session;
+  const placeholder = favorites ? "搜索当前收藏夹" : "搜索观看历史";
   return (
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
+    <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
+      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        {directory() ? (
+          <Text style={{ flex: 1, color: color.text, fontWeight: "600" }}>我的收藏夹</Text>
+        ) : (
+          <>
+            <Input accessibilityLabel={placeholder} placeholder={placeholder} returnKeyType="search"
+              value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => submit(text)}
+              style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 10, borderRadius: 8,
+                color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
+            <Action label="搜索" primary run={() => submit(input())} />
+          </>
+        )}
+        <Action label="刷新" disabled={loading()} run={reload} />
+      </View>
       {folder() && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-          <Action label="收藏夹列表" run={() => browse(null)} />
-          <Text style={{ flexShrink: 1, minWidth: 0, color: color.text, fontSize: 18, fontWeight: "600" }}>{folder()?.title}</Text>
+        <>
+          <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+            <Action label="收藏夹列表" run={() => browse(null)} />
+            <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.text, fontWeight: "600" }}>{folder()?.title}</Text>
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+            {orders.map(([value, label]) => <Action label={label} primary={order() === value} run={() => sort(value)} />)}
+          </View>
+        </>
+      )}
+      {!!keyword() && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, color: color.secondary }}>{`搜索结果 · ${keyword()}`}</Text>
+          <Action label="清除搜索" run={() => submit("")} />
         </View>
       )}
-      {props.mode === "favorites" && !folder() ? (
+      {directory() ? (
         <List each={folders()} estimatedItemSize={68} keyExtractor={(row) => row.id}
           style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
           {(row) => (
-            <Button accessibilityLabel={`${row().title}，${row().count} 个视频`} onPress={() => browse(row())}
+            <Button accessibilityLabel={`${row().title}，${row().count} 项`} onPress={() => browse(row())}
               style={{
                 width: "100%", minHeight: 60, paddingHorizontal: 12, flexDirection: "row", alignItems: "center",
                 justifyContent: "space-between", gap: 12, borderRadius: 8, borderWidth: 1, borderColor: color.divider,
               }}
               hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}>
               <Text style={{ flex: 1, minWidth: 0, color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
-              <Text style={{ color: color.secondary, fontSize: 13 }}>{`${row().count} 个视频`}</Text>
+              <Text style={{ color: color.secondary, fontSize: 13 }}>{`${row().count} 项`}</Text>
             </Button>
           )}
         </List>
       ) : (
-        <List each={entries()} estimatedItemSize={101} keyExtractor={(row) => row.video.bvid} style={{ flex: 1 }}>
-          {(row) => {
-            const position = () => row().positionMs ?? 0;
-            return (
-              <VideoRow video={row().video}
-                note={position() > 0 ? `上次看到 ${playbackTime(position())}` : undefined}
-                open={() => props.open(row().video.bvid, row().cid ?? undefined, row().positionMs)} />
-            );
-          }}
+        <List each={items()} estimatedItemSize={101} keyExtractor={(row) => row.key} style={{ flex: 1 }}>
+          {(row) => <VideoRow video={row().video} testID={`library-${row().key}`}
+            note={row().completed ? "已看完" : row().positionMs ? `上次看到 ${playbackTime(row().positionMs!)}` : undefined}
+            open={() => props.open(row().address, row().cid ?? undefined, row().positionMs)} />}
         </List>
       )}
       {error() ? (
         <>
           <Text style={{ color: color.text }}>{error()}</Text>
-          <Action label="重试" run={() => void load()} />
+          <Action label="重试" run={loadMore} />
         </>
-      ) : busy() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
-        : more() ? <Action label="加载更多" run={() => void load()} />
-        : (folder() || props.mode === "history" ? !entries().length : !folders().length) &&
-          <Text style={{ color: color.secondary }}>暂无条目</Text>}
+      ) : loading() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
+        : more() ? <Action label="加载更多" run={loadMore} />
+        : empty() && <Text style={{ color: color.secondary }}>{keyword() ? "没有找到可播放的条目" : "暂无条目"}</Text>}
     </View>
   );
 }
 
 export function FavoriteEditor(props: {
   aid: string; revision: number; onMembership: (favorite: boolean) => void; onSaving: (busy: boolean) => void;
+  onChanged?: () => void;
 }) {
   const folders = signal<Folder[]>([]);
   const busy = signal(false);
@@ -132,6 +93,7 @@ export function FavoriteEditor(props: {
 
   const load = async (folder?: Folder) => {
     if (!alive || busy()) return;
+    const changed = folder ? props.onChanged : undefined;
     if (folder) props.onSaving(true);
     busy.set(true);
     message.set("");
@@ -140,6 +102,7 @@ export function FavoriteEditor(props: {
         action: "favorite", aid: props.aid, folder: folder.id, selected: !folder.selected, roleRevision: props.revision,
       } : { action: "folders", aid: props.aid };
       const result = await host.call<Folder[]>("vod.query", request);
+      changed?.();
       if (!alive) return;
       folders.set(result);
       props.onMembership(result.some((item) => item.selected));

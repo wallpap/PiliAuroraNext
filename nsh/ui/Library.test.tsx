@@ -1,0 +1,188 @@
+import { expect, open, test } from "nsh/test";
+import { createLibrarySession } from "./LibrarySession";
+
+const video = { bvid: "BV1Kb411W75N", title: "第一条", author: "甲", cover: null };
+const next = { ...video, bvid: "BV1Kb411W75A", title: "第二条" };
+const folder = { id: "9007199254740993", title: "音乐夹", count: 2, selected: true };
+const entry = { key: "archive:33", video, address: video.bvid, cid: "77", positionMs: 60000 };
+const episode = { key: "pgc:33", video: next, address: "ep22", cid: null, completed: true, positionMs: 0 };
+const detail = {
+  aid: "33", authorId: "42", video, selected: "66", description: "视频介绍", coinLimit: 1,
+  parts: [{ cid: "66", number: 1, title: "开头" }, { cid: "77", number: 2, title: "结尾" }],
+};
+type Request = { action: string; max: string; viewed: string; keyword: string; page: number;
+  id: string; order: string; aid?: string; cid: string; input: string };
+const page = (...items: unknown[]) => ({ items, hasMore: false });
+const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
+  width: 380, height: 850,
+  host: { handlers: {
+    "profile.command": { revision: 1, accounts: ["1", "2"], roles: ["1", "2", null, null],
+      roleRevisions: [1, 2, 0, 0], preferences: {} },
+    "vod.query": (data: unknown) => query(data as Request) ?? page(),
+  } },
+});
+
+test("history retries an opaque cursor, stops on a cycle, and keeps the requested part after detail retry", async () => {
+  const cursors: string[] = [];
+  const play: string[] = [];
+  let attempts = 0;
+  const app = await launch((q) => {
+    if (q.action === "history") {
+      cursors.push(`${q.max}:${q.viewed}`);
+      const first = { max: "9007199254740993", viewed: "12" };
+      if (q.max === "0") return { items: [entry], cursor: first };
+      if (cursors.length === 2) throw new Error("中断");
+      if (q.viewed === "12") return { items: [entry], cursor: { max: "33", viewed: "10" } };
+      return { items: [episode], cursor: first };
+    }
+    if (q.action === "detail") {
+      if (++attempts === 1) throw new Error("详情中断");
+      return { ...detail, aid: null };
+    }
+    if (q.action === "resume") play.push("wrong account");
+    if (q.action === "media") { play.push(q.cid); return { ticket: 1 }; }
+  });
+  await app.press("label:历史");
+  await app.waitFor("text:上次看到 1:00");
+  await app.press("label:加载更多");
+  await app.waitFor("text:中断");
+  await app.press("label:重试");
+  await app.waitFor("text:已看完");
+  expect(app.count("text:第一条")).toBe(1);
+  expect(app.count("label:加载更多")).toBe(0);
+  await app.press("id:library-archive:33");
+  await app.waitFor("text:详情中断");
+  await app.press("label:重试");
+  await app.waitFor("text:视频介绍");
+  expect(play).toEqual(["77"]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:已看完");
+  expect(cursors).toEqual(["0:0", "9007199254740993:12", "9007199254740993:12", "33:10"]);
+});
+
+test("history search has a separate page number, draft, episode route and back step", async () => {
+  const searches: Request[] = [];
+  const opens: string[] = [];
+  const app = await launch((q) => {
+    if (q.action === "history") return { items: [entry], cursor: null };
+    if (q.action === "searchHistory") {
+      searches.push(q);
+      if (q.page === 1) return { items: [], hasMore: true };
+      if (searches.length === 2) throw new Error("第二页中断");
+      return page(episode);
+    }
+    if (q.action === "detail") {
+      opens.push(q.input);
+      return { ...detail, aid: null, isSeason: true, explicitPart: true, selected: "22",
+        season: { id: "55", kind: 1, roleRevision: 1 }, parts: [{ cid: "66", episodeId: "22", title: "第 1 集" }] };
+    }
+    if (q.action === "episodeResume" || q.action === "episodeMedia") opens.push(q.action);
+  });
+  await app.press("label:历史");
+  await app.type("label:搜索观看历史", "  测试  ");
+  await app.press("label:搜索");
+  await app.waitFor("text:第二页中断");
+  await app.type("label:搜索观看历史", "新词");
+  const draft = app.value("label:搜索观看历史");
+  await app.press("label:重试");
+  await app.press("id:library-pgc:33");
+  await app.waitFor("text:视频介绍");
+  expect(opens).toEqual(["ep22", "episodeMedia"]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:搜索结果 · 测试");
+  expect(app.value("label:搜索观看历史")).toBe(draft);
+  expect(searches).toEqual([1, 2, 2].map((page) => ({ action: "searchHistory", page, keyword: "测试" })));
+  await app.press("id:vod-back");
+  await app.waitFor("text:第一条");
+  expect(app.value("label:搜索观看历史")).toBe("");
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
+});
+
+test("folder sort and retries freeze the submitted term, and back unwinds search and folder", async () => {
+  const requests: Request[] = [];
+  let attempts = 0;
+  const app = await launch((q) => {
+    if (q.action === "folders") return [folder];
+    if (q.action === "folder") {
+      requests.push(q);
+      if (!q.keyword) return page(video);
+      if (q.page === 1) return { items: [video], hasMore: true };
+      if (!attempts++) throw new Error("收藏翻页中断");
+      return page(video, next);
+    }
+    if (q.action === "detail") throw new Error("进入收藏视频");
+  });
+  await app.press("label:收藏");
+  await app.press("label:音乐夹，2 项");
+  await app.type("label:搜索当前收藏夹", "演奏");
+  await app.press("label:搜索");
+  await app.type("label:搜索当前收藏夹", "输入中");
+  const draft = app.value("label:搜索当前收藏夹");
+  await app.press("label:最多播放");
+  await app.press("label:加载更多");
+  await app.waitFor("text:收藏翻页中断");
+  await app.press("label:重试");
+  await app.waitFor("text:第二条");
+  await app.press(`id:library-${next.bvid}`);
+  await app.waitFor("text:进入收藏视频");
+  await app.press("id:vod-back");
+  await app.waitFor("text:第二条");
+  expect(app.value("label:搜索当前收藏夹")).toBe(draft);
+  expect(app.count("text:第一条")).toBe(1);
+  expect(requests.slice(2)).toEqual([1, 2, 2].map((page) => ({
+    action: "folder", id: folder.id, keyword: "演奏", order: "view", page,
+  })));
+  await app.press("id:vod-back");
+  await app.waitFor("text:第一条");
+  expect(requests[5].keyword).toBe("");
+  expect(requests[5].order).toBe("view");
+  await app.press("id:vod-back");
+  await app.waitFor("label:音乐夹，2 项");
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
+});
+
+test("a confirmed membership change invalidates both the open folder boundary and directory count", async () => {
+  let removed = false;
+  const pages: number[] = [];
+  const app = await launch((q) => {
+    if (q.action === "folders") return [{ ...folder, count: removed ? 1 : 2 }];
+    if (q.action === "favorite") { removed = true; return [{ ...folder, selected: false }]; }
+    if (q.action === "folder") { pages.push(q.page); return removed ? page(next) : page(video, next); }
+    if (q.action === "detail") return detail;
+    if (q.action === "media") return { ticket: 1 };
+    if (q.action === "videoReaction") return { state: "current", snapshot: { favorite: true, like: false, coin: 0 } };
+  });
+  await app.press("label:收藏");
+  await app.press("label:音乐夹，2 项");
+  await app.press(`id:library-${video.bvid}`);
+  await app.press("label:已收藏");
+  await app.press("label:移出 音乐夹");
+  await app.waitFor("text:已移出收藏夹");
+  await app.press("label:关闭收藏");
+  await app.press("id:vod-back");
+  await app.waitFor("text:第二条");
+  expect(app.count("text:第一条")).toBe(0);
+  expect(pages).toEqual([1, 1]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:音乐夹，1 项");
+});
+
+test("discarded history reads cannot refill a replacement search or a released session", async () => {
+  const pending: Array<(value: unknown) => void> = [];
+  const library = createLibrarySession("history", <T,>() => new Promise<T>((resolve) => pending.push((v) => resolve(v as T))));
+  library.submit("旧词");
+  library.submit("新词");
+  pending[2](page(episode));
+  pending[1]({ items: [entry], hasMore: true });
+  pending[0]({ items: [], cursor: { max: "33", viewed: "11" } });
+  await Promise.resolve();
+  expect(library.items()).toEqual([episode]);
+  expect(pending.length).toBe(3);
+  library.reload();
+  library.dispose();
+  pending[3]({ items: [], hasMore: true });
+  await Promise.resolve();
+  expect(pending.length).toBe(4);
+});

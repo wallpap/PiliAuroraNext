@@ -76,12 +76,12 @@ export function Seasons(props: {
             <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
               <Text style={{ color: color.text, fontSize: 17, fontWeight: "600", numberOfLines: 2 }}>{item().title}</Text>
               <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{item().status}</Text>
-              {item().badge && <Text style={{ color: color.accent, fontSize: 12 }}>{item().badge}</Text>}
+              {!!item().badge && <Text style={{ color: color.accent, fontSize: 12 }}>{item().badge}</Text>}
             </View>
           </Button>
         )}
       </List>
-      {error() && <Text style={{ color: color.text }}>{error()}</Text>}
+      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {error() ? <Action label="重试" run={() => void load(props.cinema)} />
         : busy() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
         : more() ? <Action label="加载更多" run={() => void load(props.cinema)} />
@@ -123,7 +123,7 @@ export function FollowSeason(props: { id: string; kind: number; revision: number
       <Action label={busy() ? "正在更新…" : following() === null ? "刷新追更状态"
         : following() ? `取消${verb()}` : verb()} primary={following() === false}
         disabled={busy()} run={() => void request(following() === null ? undefined : !following())} />
-      {error() && <Text style={{ color: color.secondary }}>{error()}</Text>}
+      {!!error() && <Text style={{ color: color.secondary }}>{error()}</Text>}
     </View>
   );
 }

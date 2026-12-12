@@ -27,16 +27,16 @@ export function VideoCard(props: { video: Video; open: () => void }) {
         <Text style={{ minHeight: 38, numberOfLines: 2, lineHeight: 19, fontSize: 15, fontWeight: "600", color: color.text }}>
           {props.video.title}
         </Text>
-        {props.video.author && <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 12 }}>{props.video.author}</Text>}
+        {!!props.video.author && <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 12 }}>{props.video.author}</Text>}
       </View>
     </Button>
   );
 }
 
-export function VideoRow(props: { video: Video; open: () => void; rank?: number; note?: string }) {
+export function VideoRow(props: { video: Video; open: () => void; rank?: number; note?: string; testID?: string }) {
   return (
     <Button
-      testID={`vod-card-${props.video.bvid}`}
+      testID={props.testID ?? `vod-card-${props.video.bvid}`}
       accessibilityLabel={[props.rank ? `第 ${props.rank} 名 ${props.video.title}` : props.video.title, props.note].filter(Boolean).join("，")}
       onPress={props.open}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}
@@ -51,8 +51,8 @@ export function VideoRow(props: { video: Video; open: () => void; rank?: number;
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
         <Text style={{ numberOfLines: 2, color: color.text, fontSize: 16, fontWeight: "600" }}>{props.video.title}</Text>
-        {props.video.author && <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 13 }}>{props.video.author}</Text>}
-        {props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12 }}>{props.note}</Text>}
+        {!!props.video.author && <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 13 }}>{props.video.author}</Text>}
+        {!!props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12 }}>{props.note}</Text>}
       </View>
     </Button>
   );
