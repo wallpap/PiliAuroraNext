@@ -120,16 +120,19 @@ export function Library(props: { mode: LibraryMode; open: (bvid: string, cid?: s
   );
 }
 
-export function FavoriteEditor(props: { aid: string; revision: number }) {
+export function FavoriteEditor(props: {
+  aid: string; revision: number; onMembership: (favorite: boolean) => void; onSaving: (busy: boolean) => void;
+}) {
   const folders = signal<Folder[]>([]);
   const busy = signal(false);
   const message = signal("");
   const refreshRequired = signal(false);
   let alive = true;
-  cleanup(() => { alive = false; });
+  cleanup(() => { alive = false; props.onSaving(false); });
 
   const load = async (folder?: Folder) => {
-    if (busy()) return;
+    if (!alive || busy()) return;
+    if (folder) props.onSaving(true);
     busy.set(true);
     message.set("");
     try {
@@ -139,6 +142,7 @@ export function FavoriteEditor(props: { aid: string; revision: number }) {
       const result = await host.call<Folder[]>("vod.query", request);
       if (!alive) return;
       folders.set(result);
+      props.onMembership(result.some((item) => item.selected));
       refreshRequired.set(false);
       if (folder) message.set(folder.selected ? "已移出收藏夹" : "已添加到收藏夹");
     } catch (error) {
@@ -146,13 +150,16 @@ export function FavoriteEditor(props: { aid: string; revision: number }) {
       message.set(errorText(error));
       refreshRequired.set(true);
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        busy.set(false);
+        if (folder) props.onSaving(false);
+      }
     }
   };
   void load();
   return (
     <View style={{ width: "100%", maxWidth: 520, padding: 12, gap: 8, backgroundColor: color.surface }}>
-      {message() && <Text style={{ color: color.text }}>{message()}</Text>}
+      {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
       {refreshRequired() && <Action label="刷新收藏状态" disabled={busy()} run={() => void load()} />}
       {busy() && <Text style={{ color: color.secondary }}>正在处理…</Text>}
       {!busy() && !refreshRequired() && !folders().length && <Text style={{ color: color.secondary }}>没有收藏夹</Text>}

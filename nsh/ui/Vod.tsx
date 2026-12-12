@@ -33,7 +33,7 @@ type Part = { cid: string; number: number; title: string; episodeId?: string; ep
 const partKey = (part: Part) => part.episodeId ?? part.cid;
 const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number} ${part.title}`;
 type Detail = {
-  aid: string | null; authorId: string | null; video: Video; description: string;
+  aid: string | null; authorId: string | null; video: Video; description: string; coinLimit?: number;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
   live?: { id: string; status: number | null };
   offline?: string;
@@ -780,6 +780,7 @@ export function Vod() {
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
                 <Each of={detail()?.aid && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
                   {() => <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
+                    coinLimit={detail()!.coinLimit}
                     revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />}
                 </Each>
                 {(detail()?.parts.length ?? 0) > 1 && (
