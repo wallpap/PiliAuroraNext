@@ -1,8 +1,18 @@
 use super::*;
 
+mod categories;
 mod relevance;
 #[cfg(test)]
 mod tests;
+
+pub use categories::Target;
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Results {
+    Videos(VideoPage),
+    Category(VideoPage<categories::Entry>),
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -44,39 +54,56 @@ impl Filters {
 }
 
 impl Catalog {
-    pub(super) fn search(&self, keyword: &str, page: u32, filters: Filters) -> Result<VideoPage> {
+    pub(super) fn search(
+        &self,
+        keyword: &str,
+        page: u32,
+        target: Target,
+        filters: Option<Filters>,
+    ) -> Result<Results> {
         let keyword = keyword.trim();
         if keyword.is_empty() || keyword.chars().count() > 120 {
             return Err("请输入 1 至 120 个字符的搜索词".into());
         }
-        filters.validate()?;
+        let video = match (&target, filters) {
+            (Target::Video, filters) => Some(filters.unwrap_or_default()),
+            (_, Some(_)) => return Err("视频筛选仅适用于视频搜索".into()),
+            (_, None) => None,
+        };
         let page = valid_page(page)?;
         let scope = self.discovery_account();
         let session = self.role_account(Role::Recommend);
         let expression = relevance::Expression::parse(keyword);
         let page_number = page.to_string();
-        let duration = filters.duration.to_string();
-        let zone = filters.tids.to_string();
-        let mut params = vec![
-            ("search_type", "video"),
+        let size = PAGE_SIZE.to_string();
+        let mut params = target.parameters();
+        params.extend([
             ("keyword", expression.keyword.as_str()),
             ("page", &page_number),
-            ("duration", &duration),
-        ];
-        if !filters.order.is_empty() {
-            params.push(("order", &filters.order));
-        }
-        if filters.tids != 0 {
-            params.push(("tids", &zone));
-        }
-        let (begin, end);
-        if let (Some(first), Some(last)) = (filters.pub_begin, filters.pub_end) {
-            begin = first.to_string();
-            end = last.to_string();
-            params.extend([
-                ("pubtime_begin_s", begin.as_str()),
-                ("pubtime_end_s", end.as_str()),
-            ]);
+            ("page_size", &size),
+            ("platform", "pc"),
+            ("web_location", "1430654"),
+        ]);
+        let (duration, zone, begin, end);
+        if let Some(filters) = &video {
+            filters.validate()?;
+            duration = filters.duration.to_string();
+            params.push(("duration", &duration));
+            if !filters.order.is_empty() {
+                params.push(("order", &filters.order));
+            }
+            if filters.tids != 0 {
+                zone = filters.tids.to_string();
+                params.push(("tids", &zone));
+            }
+            if let (Some(first), Some(last)) = (filters.pub_begin, filters.pub_end) {
+                begin = first.to_string();
+                end = last.to_string();
+                params.extend([
+                    ("pubtime_begin_s", begin.as_str()),
+                    ("pubtime_end_s", end.as_str()),
+                ]);
+            }
         }
         let data = self.signed_role(
             "/x/web-interface/wbi/search/type",
@@ -84,38 +111,52 @@ impl Catalog {
             Role::Recommend,
             &session,
         )?;
+        if !data["v_voucher"].is_null() {
+            return Err("搜索需要额外验证，当前预览暂不支持，请稍后重试".into());
+        }
         let entries = match data.get("result") {
             Some(Value::Array(entries)) => entries.as_slice(),
             Some(Value::Null) | None if data["numResults"].as_u64() == Some(0) => &[],
             _ => return Err("搜索响应缺少结果列表".into()),
         };
-        let direct = keyword.parse::<i64>().is_ok() || video_id(keyword);
-        let rank = !direct && matches!(filters.order.as_str(), "" | "totalrank");
-        let rows = expression.order(entries, !direct && filters.title_only, rank);
-        // A public keyword match is not proof of authorship. Never match by
-        // nickname, reuse the search text as an id, or accept a missing mid.
-        let creator = filters
-            .creator_uid
-            .as_deref()
-            .and_then(|id| id.parse::<u64>().ok());
-        let rows = rows
-            .into_iter()
-            .filter(|row| creator.is_none_or(|id| blacklist::uid(&row["mid"]) == Some(id)));
-        let items = self.filtered_cards(rows, &scope)?;
-        self.check_role(Role::Recommend, role_revision(&session))?;
-        // Never derive continuation from the client-filtered length.
-        let has_more = match data["numPages"].as_u64() {
-            Some(pages) => u64::from(page) < pages,
-            None => {
-                let size = data["pagesize"]
-                    .as_u64()
-                    .filter(|&n| n > 0)
-                    .unwrap_or(PAGE_SIZE as u64);
-                data["numResults"]
-                    .as_u64()
-                    .is_some_and(|total| total > size.saturating_mul(u64::from(page)))
-            }
+        let has_more = has_more(&data, page);
+        let results = if let Some(filters) = video {
+            let direct = keyword.parse::<i64>().is_ok() || video_id(keyword);
+            let rank = !direct && matches!(filters.order.as_str(), "" | "totalrank");
+            let rows = expression.order(entries, !direct && filters.title_only, rank);
+            // A public keyword match is not proof of authorship. Never match by
+            // nickname, reuse the search text as an id, or accept a missing mid.
+            let creator = filters
+                .creator_uid
+                .as_deref()
+                .and_then(|id| id.parse::<u64>().ok());
+            let rows = rows
+                .into_iter()
+                .filter(|row| creator.is_none_or(|id| blacklist::uid(&row["mid"]) == Some(id)));
+            let items = self.filtered_cards(rows, &scope)?;
+            Results::Videos(VideoPage { items, has_more })
+        } else {
+            let items = self.category_entries(&target, entries, &scope)?;
+            self.check_discovery_account(&scope)?;
+            Results::Category(VideoPage { items, has_more })
         };
-        Ok(VideoPage { items, has_more })
+        self.check_role(Role::Recommend, role_revision(&session))?;
+        Ok(results)
+    }
+}
+
+// Never derive continuation from the client-filtered length.
+fn has_more(data: &Value, page: u32) -> bool {
+    match data["numPages"].as_u64() {
+        Some(pages) => u64::from(page) < pages,
+        None => {
+            let size = data["pagesize"]
+                .as_u64()
+                .filter(|&n| n > 0)
+                .unwrap_or(PAGE_SIZE as u64);
+            data["numResults"]
+                .as_u64()
+                .is_some_and(|total| total > size.saturating_mul(u64::from(page)))
+        }
     }
 }

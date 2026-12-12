@@ -61,7 +61,8 @@ pub enum Query {
         keyword: String,
         page: u32,
         #[serde(default)]
-        filters: search::Filters,
+        target: search::Target,
+        filters: Option<search::Filters>,
     },
     Popular {
         page: u32,
@@ -543,8 +544,9 @@ impl Catalog {
             Query::Search {
                 keyword,
                 page,
+                target,
                 filters,
-            } => serde_json::to_value(self.search(&keyword, page, filters)?),
+            } => serde_json::to_value(self.search(&keyword, page, target, filters)?),
             Query::Popular { page } => serde_json::to_value(self.popular(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),

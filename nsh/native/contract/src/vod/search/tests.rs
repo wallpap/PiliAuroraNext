@@ -244,6 +244,168 @@ fn restricts_public_search_to_the_exact_uid_without_bypassing_author_checks() {
     assert!(!server.join().unwrap().contains("9007199254740993"));
 }
 
+fn category(catalog: &Catalog, target: Value) -> Result<Value> {
+    catalog.query(
+        serde_json::from_value(json!({
+            "action":"search", "keyword":"“Test Room” -skip", "page":2, "target":target
+        }))
+        .unwrap(),
+    )
+}
+
+#[test]
+fn user_and_live_search_apply_the_main_blacklist_to_the_right_identity() {
+    let (catalog, listener) = setup();
+    let server = thread::spawn(move || {
+        let users = json!({"code":0,"data":{"numPages":3,"result":[
+            {"mid":"42","uname":"blocked"},
+            {"mid":9007199254740993_u64,"uname":"<em class='keyword'>skip</em>","upic":"//i0.hdslb.com/a.jpg",
+             "fans":123,"videos":6,"usign":"介绍","res":[{"title":"private"}]},
+            {"mid":"9007199254740993","uname":"duplicate"},
+            {"mid":0,"uname":"invalid"},
+            {"mid":"01","uname":"invalid"},
+            {"type":"picture_ad_0","mid":67,"uname":"ad"}
+        ]}});
+        let (user, _) = serve_for(&listener, "sample-b", &users.to_string(), || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":42}],"total":1}}"#,
+            || {},
+        );
+        let rooms = json!({"code":0,"data":{"numResults":40,"pagesize":20,"result":[
+            {"roomid":99,"uid":42,"title":"blocked"},
+            {"roomid":"42","uid":99,"title":"<em class=\"keyword\">直播</em>",
+             "uname":"主播","cate_name":"游戏","cover":"https://invalid.example/a.jpg",
+             "user_cover":"//i1.hdslb.com/b.jpg"},
+            {"roomid":42,"uid":99,"title":"duplicate"},
+            {"uid":3,"title":"missing room"}
+        ]}});
+        let (live, _) = serve_for(&listener, "sample-b", &rooms.to_string(), || {});
+        (user, live)
+    });
+    let users = category(
+        &catalog,
+        json!({"kind":"user","order":"fansAsc","group":"verified"}),
+    )
+    .unwrap();
+    assert_eq!(
+        users,
+        json!({"hasMore":true,"items":[{
+            "kind":"user","id":"9007199254740993","title":"skip","signature":"介绍","fans":123,"videos":6,
+            "cover":"https://i0.hdslb.com/a.jpg@160w_160h_1c.webp"
+        }]})
+    );
+    let rooms = category(&catalog, json!({"kind":"live"})).unwrap();
+    assert_eq!(
+        rooms,
+        json!({"hasMore":false,"items":[{
+            "kind":"live","id":"42","title":"直播","author":"主播","area":"游戏",
+            "cover":"https://i1.hdslb.com/b.jpg@480w_270h_1c.webp"
+        }]})
+    );
+    let (user, live) = server.join().unwrap();
+    for path in [&user, &live] {
+        assert!(path.contains("keyword=Test%20Room&"));
+        assert!(path.contains("page=2&"));
+        assert!(!path.contains("skip") && !path.contains("duration="));
+    }
+    for field in [
+        "search_type=bili_user&",
+        "order=fans&",
+        "order_sort=1&",
+        "user_type=3&",
+    ] {
+        assert!(user.contains(field));
+    }
+    assert!(live.contains("search_type=live_room&") && !live.contains("order="));
+}
+
+#[test]
+fn season_search_opens_only_season_ids_and_never_uses_title_filters_or_the_blacklist() {
+    let (catalog, listener) = setup();
+    let server = thread::spawn(move || {
+        for kind in ["media_bangumi", "media_ft"] {
+            let reply = json!({"code":0,"data":{"numResults":41,"result":[
+                {"media_id":90,"title":"no season","url":"https://example.org/"},
+                {"season_id":42,"title":"<em class='keyword'>skip</em>","season_type_name":"节目",
+                 "areas":"中国","index_show":"全 3 集","cover":"//bad.example/other.jpg"},
+                {"season_id":"42","title":"duplicate"},
+                {"season_id":46,"title":"另一季","media_id":90}
+            ]}});
+            let (path, _) = serve_for(&listener, "sample-b", &reply.to_string(), || {});
+            assert!(path.contains(&format!("search_type={kind}&")));
+        }
+    });
+    for kind in ["bangumi", "cinema"] {
+        let data = category(&catalog, json!({"kind":kind})).unwrap();
+        assert_eq!(data["items"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            data["items"][0],
+            json!({"kind":"season","id":"42","title":"skip",
+            "cover":null,"label":"节目","areas":"中国","progress":"全 3 集"})
+        );
+        assert_eq!(data["items"][1]["id"], "46");
+        assert_eq!(data["hasMore"], true);
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn rejects_unknown_categories_and_mixed_filters_and_surfaces_verification() {
+    for target in [
+        json!({"kind":"other"}),
+        json!({"kind":"user","order":"bad"}),
+        json!({"kind":"user","group":1}),
+    ] {
+        assert!(
+            serde_json::from_value::<Query>(json!({
+                "action":"search", "keyword":"test", "page":1, "target":target
+            }))
+            .is_err()
+        );
+    }
+    let (catalog, listener) = setup();
+    let mixed = serde_json::from_value(json!({"action":"search", "keyword":"test", "page":1,
+        "target":{"kind":"live"}, "filters":{"creatorUid":"42"}}))
+    .unwrap();
+    assert!(catalog.query(mixed).unwrap_err().contains("仅适用于视频"));
+    let server = thread::spawn(move || {
+        serve_for(
+            &listener,
+            "sample-b",
+            r#"{"code":0,"data":{"v_voucher":"private","numResults":0}}"#,
+            || {},
+        );
+    });
+    let message = category(&catalog, json!({"kind":"live"})).unwrap_err();
+    assert!(message.contains("验证") && !message.contains("private"));
+    server.join().unwrap();
+}
+
+#[test]
+fn discards_category_if_main_changes_during_the_recommend_request() {
+    let (catalog, listener) = setup();
+    let profile = catalog.profile.clone().unwrap();
+    let server = thread::spawn(move || {
+        serve_for(
+            &listener,
+            "sample-b",
+            r#"{"code":0,"data":{"result":[{"uname":"old","mid":42}]}}"#,
+            || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 2,
+                    })
+                    .unwrap();
+            },
+        );
+    });
+    assert!(category(&catalog, json!({"kind":"user"})).is_err());
+    server.join().unwrap();
+}
+
 #[test]
 fn discards_search_if_recommend_changes_during_main_blacklist_read() {
     let (catalog, listener) = setup();
@@ -267,7 +429,7 @@ fn discards_search_if_recommend_changes_during_main_blacklist_read() {
     });
     assert!(
         catalog
-            .search("词", 1, Filters::default())
+            .search("词", 1, Target::Video, None)
             .err()
             .unwrap()
             .contains("账号用途")

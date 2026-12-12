@@ -106,7 +106,7 @@ impl Expression {
     }
 }
 
-fn is_ad(entry: &Value) -> bool {
+pub(super) fn is_ad(entry: &Value) -> bool {
     let Some(kind) = entry["type"].as_str() else {
         return false;
     };
