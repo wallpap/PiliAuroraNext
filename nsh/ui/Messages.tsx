@@ -154,7 +154,7 @@ export function Messages(props: { inbox: Inbox; openVideo: (video: string) => vo
   cleanup(() => selected.set(null));
   return (
     <View style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10 }}>
-      {!inbox.direct.selected() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      {!inbox.direct.selected() && !inbox.direct.management.contact() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <Action label={badge("私信", inbox.direct.unread())} accessibilityLabel="私信"
           primary={selected() === "direct"} run={() => selected.set("direct")} />
         {(Object.keys(categories) as Category[]).map((category) => (

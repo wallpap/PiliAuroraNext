@@ -1,9 +1,10 @@
 import { signal } from "nsh";
+import { createContactManagement } from "./ContactManagement";
 
-type Request = <Result>(data: Record<string, unknown>) => Promise<Result>;
+export type Request = <Result>(data: Record<string, unknown>) => Promise<Result>;
 export type Contact = {
   peer: string; name?: string; avatar?: string; sequence: string | null;
-  preview: string; lastId?: string; timestamp?: number; unread: number;
+  preview: string; muted?: boolean; lastId?: string; timestamp?: number; unread: number;
 };
 type Message = {
   id: string; sequence: string; text: string; timestamp?: number;
@@ -99,6 +100,13 @@ function contactPages(request: Request, project: (row: Contact) => Contact) {
   return {
     contacts, loading, failure, cursor, load, stop,
     start() { active = true; void load(true); return stop; },
+    removed(peer: string, confirmed: boolean) {
+      // A page requested before the removal must never restore that row.
+      ++generation;
+      loading.set(false);
+      if (confirmed) contacts.set(contacts().filter((item) => item.peer !== peer));
+      if (active && !confirmed) void load(true);
+    },
     reconcile(peer: string) {
       if (active) contacts.set(contacts().map((item) => item.peer === peer ? project(item) : item));
     },
@@ -115,12 +123,16 @@ export function createDirectMessages(request: Request) {
     if (!chats.has(peer)) chats.set(peer, chatState());
     return chats.get(peer)!;
   };
+  const muted = new Set<string>();
+  const notice = signal("");
+  const pickers = new Set<ReturnType<typeof contactPages>>();
   const list = contactPages(request, (row) => {
     const state = chats.get(row.peer);
-    if (!state) return row;
+    const settings = { muted: muted.has(row.peer) };
+    if (!state) return { ...row, ...settings };
     const read = row.sequence && compare(state.confirmed, row.sequence) >= 0;
     const recalled = row.lastId && state.recalled.has(row.lastId);
-    return { ...row, unread: read ? 0 : row.unread, preview: recalled ? "消息已撤回" : row.preview };
+    return { ...row, ...settings, unread: read ? 0 : row.unread, preview: recalled ? "消息已撤回" : row.preview };
   });
   const refreshUnread = async () => {
     const ticket = ++overview;
@@ -134,6 +146,28 @@ export function createDirectMessages(request: Request) {
       return;
     }
   };
+  const management = createContactManagement(request, {
+    sending: (peer) => !!chats.get(peer)?.sending(),
+    hasDraft(peer) {
+      const state = chats.get(peer);
+      return !!state && (!!state.draft() || !!state.share() || state.uncertain());
+    },
+    muted(peer, value) {
+      if (value) muted.add(peer);
+      else muted.delete(peer);
+      list.reconcile(peer);
+    },
+    removed({ peer, name }, confirmed) {
+      if (confirmed) {
+        chats.delete(peer);
+        muted.delete(peer);
+      }
+      list.removed(peer, confirmed);
+      for (const picker of pickers) picker.removed(peer, confirmed);
+      notice.set(confirmed ? "已移除会话" : `移除结果待确认，请核对会话列表（${name || peer}）。`);
+      void refreshUnread();
+    },
+  });
   const acknowledge = async (peer: string, retry = false) => {
     const state = chat(peer);
     const sequence = state.rendered;
@@ -165,7 +199,7 @@ export function createDirectMessages(request: Request) {
   };
   const send = async (peer: string, share?: ShareDraft) => {
     const state = chat(peer);
-    if (!alive || state.phase() !== "idle") return;
+    if (!alive || management.pending() === peer || state.phase() !== "idle") return;
     const text = share ? state.note() : state.draft();
     if (share) {
       if (state.share() !== share || (share.cardSent && !text.trim())) return;
@@ -205,14 +239,34 @@ export function createDirectMessages(request: Request) {
   };
   return {
     selected, list, unread, chat, refreshUnread, request, send, acknowledge,
-    recipients: () => contactPages(request, (row) => row),
+    management, notice,
+    recipients() {
+      const picker = contactPages(request, (row) => row);
+      return {
+        ...picker,
+        start() {
+          pickers.add(picker);
+          const stop = picker.start();
+          return () => { stop(); pickers.delete(picker); };
+        },
+      };
+    },
+    back() {
+      if (management.back()) return true;
+      if (!selected()) return false;
+      selected.set(null);
+      return true;
+    },
     mount() {
       const stop = list.start();
-      return () => { stop(); selected.set(null); };
+      return () => { stop(); selected.set(null); management.close(); };
     },
     dispose() {
       alive = false;
       list.stop();
+      for (const picker of pickers) picker.stop();
+      pickers.clear();
+      management.dispose();
       chats.clear();
     },
   };

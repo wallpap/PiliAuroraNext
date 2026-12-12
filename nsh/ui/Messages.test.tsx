@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { createDirectMessages, type Request as DirectRequest } from "./DirectSession";
 
 const profile = {
   revision: 1, accounts: ["1", "2"], roles: ["1", null, null, null],
@@ -200,6 +201,134 @@ test("never resurrects a recalled share from another page or a stale session pre
   await app.waitFor("text:消息已撤回");
   expect(app.count("text:已撤回的标题")).toBe(0);
   expect(app.count("label:查看剧集")).toBe(0);
+});
+
+test("manages notifications without marking a chat as read and checks an uncertain switch", async () => {
+  let muteReads = 0;
+  const writes: unknown[] = [];
+  const app = await launch((request, revision) => {
+    if (request.kind === "sessions") return { items: [{ ...contact, unread: 5 }], cursor: null };
+    if (request.kind === "contactSetting") {
+      if (request.setting === "contentPush") return true;
+      if (++muteReads === 1) throw new Error("读取失败");
+      return muteReads >= 3;
+    }
+    if (request.kind === "privateUnread" || request.kind === "unread") return null;
+    writes.push([request, revision]);
+    return { state: request.setting === "mute" ? "unknown" : "saved" };
+  });
+  await app.press("label:消息");
+  await app.press("label:私信");
+  await app.press("label:管理收件人的私信");
+  await app.waitFor("text:UID 42");
+  await app.press("label:重试读取消息免打扰");
+  await app.press("label:开启消息免打扰");
+  await app.waitFor("label:关闭消息免打扰");
+  expect(muteReads).toBe(3);
+  await app.press("label:关闭内容推送");
+  await app.press("id:vod-back");
+  expect(writes.length).toBe(1);
+  await app.press("label:关闭内容推送");
+  await app.press("label:确认关闭推送");
+  await app.waitFor("label:开启内容推送");
+  await app.press("id:vod-back");
+  await app.waitFor("text:免打扰");
+  await app.waitFor("text:收件人 · 5");
+  expect(writes).toEqual([
+    [{ kind: "setContactSetting", peer: "42", setting: "mute", enabled: true }, 8],
+    [{ kind: "setContactSetting", peer: "42", setting: "contentPush", enabled: false }, 8],
+  ]);
+});
+
+test("requires confirmation, keeps rejected sessions and refreshes only after uncertain removal", async () => {
+  let reads = 0;
+  let removes = 0;
+  const app = await launch((request) => {
+    if (request.kind === "sessions") return { items: ++reads === 1 ? [contact] : [], cursor: null };
+    if (request.kind === "removeSession") {
+      if (++removes === 1) return { state: "rejected", message: "拒绝移除" };
+      throw new Error("回执丢失");
+    }
+    return null;
+  });
+  await app.press("label:消息");
+  await app.press("label:私信");
+  await app.press("label:管理收件人的私信");
+  await app.press("label:移除会话");
+  await app.press("label:取消");
+  expect(removes).toBe(0);
+  await app.press("label:移除会话");
+  await app.press("label:确认移除");
+  await app.waitFor("text:拒绝移除");
+  expect(reads).toBe(1);
+  await app.press("label:移除会话");
+  await app.press("label:确认移除");
+  await app.waitFor("text:移除结果待确认，请核对会话列表（收件人）。");
+  await app.waitFor("text:暂无一对一私信");
+  expect(removes).toBe(2);
+  expect(reads).toBe(2);
+});
+
+test("protects a draft while allowing removal of another session", async () => {
+  const writes: unknown[] = [];
+  const app = await launch((request) => {
+    if (request.kind === "sessions") return { items: [contact, { ...contact, peer: "43", name: "乙" }], cursor: null };
+    if (request.kind === "conversation") return page;
+    if (request.kind === "removeSession") {
+      writes.push(request);
+      return { state: "saved" };
+    }
+    return null;
+  });
+  await app.press("label:消息");
+  await app.press("label:私信");
+  await app.press("label:与收件人的私信");
+  await app.type("label:私信正文", "保留草稿");
+  await app.press("id:vod-back");
+  await app.press("label:管理收件人的私信");
+  expect(app.enabled("label:移除会话")).toBe(false);
+  await app.press("id:vod-back");
+  await app.press("label:管理乙的私信");
+  await app.press("label:移除会话");
+  await app.press("label:确认移除");
+  await app.waitFor("text:已移除会话");
+  expect(app.count("label:与乙的私信")).toBe(0);
+  await app.press("label:与收件人的私信");
+  expect(app.value("label:私信正文")).toBe("保留草稿");
+  expect(writes).toEqual([{ kind: "removeSession", peer: "43" }]);
+});
+
+test("invalidates stale inbox and picker reads after leaving a pending removal", async () => {
+  const replies: Array<(value: unknown) => void> = [];
+  const direct = createDirectMessages(((request: Request) => {
+    if (request.kind === "sessions" || request.kind === "removeSession") {
+      return new Promise<unknown>((resolve) => replies.push(resolve));
+    }
+    return Promise.resolve(null);
+  }) as DirectRequest);
+  const leave = direct.mount();
+  const stale = { items: [contact], cursor: null };
+  replies[0](stale);
+  await Promise.resolve();
+  const panel = direct.management;
+  panel.open(contact);
+  await panel.change("remove");
+  const write = panel.change("remove");
+  direct.back();
+  void direct.list.load(true);
+  const picker = direct.recipients();
+  const stop = picker.start();
+  expect(panel.pending()).toBe(contact.peer);
+  replies[1]({ state: "saved" });
+  await write;
+  replies[2](stale);
+  replies[3](stale);
+  await Promise.resolve();
+  expect(direct.list.contacts()).toEqual([]);
+  expect(picker.contacts()).toEqual([]);
+  leave();
+  stop();
+  direct.dispose();
 });
 
 test("discards the old draft and history on main account change", async () => {

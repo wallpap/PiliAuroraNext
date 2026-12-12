@@ -83,7 +83,8 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
           <List each={list.contacts()} keyExtractor={(row) => row.peer} estimatedItemSize={64}
             style={{ height: Math.min(240, list.contacts().length * 64) }}>
             {(row) => (
-              <Button accessibilityLabel={`分享给${row().name || row().peer}`} onPress={() => selected.set(row())}
+              <Button accessibilityLabel={`分享给${row().name || row().peer}`} disabled={props.direct.management.pending() === row().peer}
+                onPress={() => selected.set(row())}
                 style={{ width: "100%", height: 64, flexDirection: "row", gap: 10, paddingHorizontal: 8,
                   alignItems: "center", borderBottomWidth: 1, borderBottomColor: color.divider }}
                 hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>

@@ -2,6 +2,7 @@ import { cleanup, Image, List, Text, View } from "nsh";
 import { openTimeline, type Contact, type Direct } from "./DirectSession";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
+import { ContactSettings } from "./ContactSettings";
 import { ShareEditor } from "./VideoSharing";
 
 export function messageTime(seconds?: number) {
@@ -95,26 +96,37 @@ export function DirectMessages(props: DirectProps) {
   const direct = props.direct;
   cleanup(direct.mount());
   const list = direct.list;
+  const hidden = () => !!direct.selected() || !!direct.management.contact();
   return (
     <>
-      <View accessibilityElementsHidden={!!direct.selected()} style={{
-        flex: 1, flexDirection: "column", gap: 8, display: direct.selected() ? "none" : "flex",
+      <View accessibilityElementsHidden={hidden()} style={{
+        flex: 1, flexDirection: "column", gap: 8, display: hidden() ? "none" : "flex",
       }}>
         <List each={list.contacts()} estimatedItemSize={80} keyExtractor={(item) => item.peer} style={{ flex: 1 }}>
           {(item) => (
-            <Button accessibilityLabel={`与${name(item())}的私信`} onPress={() => direct.selected.set(item())}
-              style={{ width: "100%", minHeight: 72, alignItems: "center", flexDirection: "row", padding: 8,
-                gap: 10, borderBottomWidth: 1, borderBottomColor: color.divider }}
-              hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>
-              {item().avatar && <Image src={item().avatar!} style={{ width: 42, height: 42, borderRadius: 21 }} />}
-              <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-                <Text style={{ color: color.text, fontWeight: "600", numberOfLines: 1 }}>{badge(name(item()), item().unread)}</Text>
-                <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>{item().preview || "暂无消息"}</Text>
-              </View>
-              <Text style={{ color: color.secondary, fontSize: 12 }}>{messageTime(item().timestamp).slice(5)}</Text>
-            </Button>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, width: "100%",
+              borderBottomWidth: 1, borderBottomColor: color.divider }}>
+              <Button accessibilityLabel={`与${name(item())}的私信`} disabled={direct.management.pending() === item().peer}
+                onPress={() => direct.selected.set(item())}
+                style={{ flex: 1, minWidth: 0, minHeight: 72, alignItems: "center", flexDirection: "row", padding: 8,
+                  gap: 10 }}
+                hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>
+                {item().avatar && <Image src={item().avatar!} style={{ width: 42, height: 42, borderRadius: 21 }} />}
+                <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+                  <Text style={{ color: color.text, fontWeight: "600", numberOfLines: 1 }}>{badge(name(item()), item().unread)}</Text>
+                  <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>{item().preview || "暂无消息"}</Text>
+                </View>
+                <View style={{ alignItems: "flex-end", gap: 4 }}>
+                  <Text style={{ color: color.secondary, fontSize: 12 }}>{messageTime(item().timestamp).slice(5)}</Text>
+                  {item().muted && <Text style={{ color: color.secondary, fontSize: 12 }}>免打扰</Text>}
+                </View>
+              </Button>
+              <Action label="管理" accessibilityLabel={`管理${name(item())}的私信`} disabled={!!direct.management.pending()}
+                run={() => { direct.notice.set(""); direct.management.open(item()); }} />
+            </View>
           )}
         </List>
+        {!!direct.notice() && <Text style={{ color: color.secondary }}>{direct.notice()}</Text>}
         {list.loading() ? <Text style={{ color: color.secondary }}>正在读取会话…</Text>
           : list.failure() ? <Action label={`${list.failure()!.message}，重试`}
               run={() => void list.load(list.failure()!.first)} />
@@ -125,6 +137,7 @@ export function DirectMessages(props: DirectProps) {
           void direct.refreshUnread();
         }} />
       </View>
+      {direct.management.contact() && <ContactSettings panel={direct.management} />}
       <Each of={direct.selected() ? [direct.selected()!] : []}>
         {(contact) => <Conversation direct={direct} contact={contact()} openVideo={props.openVideo} visible={props.visible} />}
       </Each>

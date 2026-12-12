@@ -442,10 +442,7 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
-      if (library() === "messages" && inbox()?.direct.selected()) {
-        inbox()!.direct.selected.set(null);
-        return;
-      }
+      if (library() === "messages" && inbox()?.direct.back()) return;
       if (creator()) {
         creator.set(null);
         return;
