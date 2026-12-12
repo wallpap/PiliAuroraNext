@@ -74,6 +74,41 @@ test("limits empty-page reads and retries only the failed search page", async ()
   expect(pages).toEqual([1, 2, 3, 4, 5, 6, 6]);
 });
 
+test("live rooms skip filtered and duplicate pages, then retry from the failed page", async () => {
+  const pages: number[] = [];
+  const first = { id: "42", title: "第一间", author: "主播", cover: null };
+  const app = await open("./App.tsx", {
+    width: 420, height: 850,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action, page } = data as { action: string; page: number };
+        if (action !== "liveRooms") return { items: [], hasMore: false };
+        pages.push(page);
+        if (page === 8 && pages.length === 8) throw new Error("直播补页失败");
+        if (page === 8) return { items: [{ ...first, id: "43", title: "第二间" }], hasMore: false };
+        return { items: page % 2 ? [] : [first, first], hasMore: true };
+      },
+    } },
+  });
+  await app.press("label:直播");
+  await app.waitFor("label:第一间");
+  await app.press("label:加载更多");
+  await app.waitFor("label:加载更多");
+  expect(pages).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  await app.press("label:加载更多");
+  await app.waitFor("text:直播补页失败");
+  expect(app.count("label:第一间")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("label:第二间");
+  expect(pages.slice(-2)).toEqual([8, 8]);
+  expect(app.count("label:加载更多")).toBe(0);
+  await app.press("label:刷新推荐");
+  await app.waitFor("label:第一间");
+  expect(pages.slice(-2)).toEqual([1, 2]);
+  expect(app.count("label:第二间")).toBe(0);
+});
+
 test("shows ordinary cards immediately, resolves in place and backfills pages with no growth", async () => {
   let reply!: (blocked: boolean) => void;
   const checks = createAuthorChecks(() => new Promise<boolean>((resolve) => { reply = resolve; }));

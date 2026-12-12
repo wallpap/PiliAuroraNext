@@ -1,6 +1,7 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
+import { createNumberedList } from "./FilteredList";
 
 type Room = { id: string; title: string; author: string; cover: string | null };
 type Page = { items: Room[]; hasMore: boolean };
@@ -9,44 +10,14 @@ const errorText = (failure: unknown) => failure instanceof Error ? failure.messa
 
 export function LiveRooms(props: { open: (address: string) => void }) {
   const input = signal("");
-  const rooms = signal<Room[]>([]);
-  const busy = signal(false);
-  const more = signal(false);
-  const error = signal("");
-  let page = 1;
-  let generation = 0;
-  cleanup(() => { ++generation; });
-
-  const load = async (reset = false) => {
-    if (busy()) return;
-    if (reset) {
-      ++generation;
-      page = 1;
-      more.set(false);
-      rooms.set([]);
-    }
-    const current = generation;
-    busy.set(true);
-    error.set("");
-    try {
-      const result = await host.call<Page>("vod.query", { action: "liveRooms", page });
-      if (current !== generation) return;
-      const merged = new Map(rooms().map((room) => [room.id, room]));
-      for (const room of result.items) merged.set(room.id, room);
-      rooms.set([...merged.values()]);
-      more.set(result.hasMore && page < 100);
-      ++page;
-    } catch (failure) {
-      if (current === generation) error.set(errorText(failure));
-    } finally {
-      if (current === generation) busy.set(false);
-    }
-  };
+  const { items: rooms, loading: busy, more, error, load, dispose } = createNumberedList<Room>((room) => room.id);
+  cleanup(dispose);
+  const refresh = () => void load((page) => host.call<Page>("vod.query", { action: "liveRooms", page }));
   const open = () => {
     const address = input().trim();
     if (address) props.open(/^\d+$/.test(address) ? `live${address}` : address);
   };
-  void load();
+  refresh();
 
   return (
     <View style={{ flex: 1, padding: 16, gap: 12 }}>
@@ -57,7 +28,7 @@ export function LiveRooms(props: { open: (address: string) => void }) {
         <Action label="打开直播间" primary disabled={!input().trim()} run={open} />
       </View>
       <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新推荐" disabled={busy()} run={() => void load(true)} />
+        <Action label="刷新推荐" disabled={busy()} run={refresh} />
       </View>
       <List each={rooms()} keyExtractor={(room) => room.id} estimatedItemSize={101} style={{ flex: 1 }}>
         {(room) => (
@@ -76,7 +47,7 @@ export function LiveRooms(props: { open: (address: string) => void }) {
           </Button>
         )}
       </List>
-      {error() && <Text style={{ color: color.text }}>{error()}</Text>}
+      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {error() ? <Action label="重试" run={() => void load()} />
         : busy() ? <Text style={{ color: color.secondary }}>正在加载直播推荐…</Text>
         : more() ? <Action label="加载更多" run={() => void load()} />
