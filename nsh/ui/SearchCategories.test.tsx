@@ -1,4 +1,6 @@
 import { expect, open, test } from "nsh/test";
+import { createAuthorChecks } from "./DiscoveryList";
+import { createDiscoverySession } from "./DiscoverySession";
 
 const video = { bvid: "BV1Kb411W75N", title: "视频甲", author: "甲", cover: null };
 const user = { kind: "user", id: "9007199254740993", title: "用户甲", fans: 0, videos: 7, signature: "签名", cover: null };
@@ -143,6 +145,42 @@ test("account changes discard hidden tabs, whereas a manual reload only resets t
   await app.waitFor("text:第 2 代");
   expect(app.count("text:第 1 代")).toBe(0);
   expect(reads).toEqual(["1:video", "1:user", "1:user", "2:user", "2:video"]);
+});
+
+test("only the front tab acquires a free read slot, including during automatic backfill", async () => {
+  const reads: unknown[] = [];
+  const pending: Array<(data: unknown) => void> = [];
+  const session = createDiscoverySession(createAuthorChecks(), <T,>(q: Record<string, unknown>) => {
+    reads.push([q.keyword, (q.target as { kind: string } | undefined)?.kind ?? "video", q.page]);
+    return new Promise<T>((resolve) => pending.push((data) => resolve(data as T)));
+  });
+  const finish = async (index: number, result: unknown) => {
+    pending[index](result);
+    await Promise.resolve(); // host reply
+    await Promise.resolve(); // page commit / admission
+  };
+  session.submit("旧");
+  session.selectTab("user");
+  session.selectTab("bangumi");
+  session.selectTab("live");
+  expect(reads).toEqual([["旧", "video", 1], ["旧", "user", 1]]);
+  await finish(1, { items: [], hasMore: true });
+  expect(reads[2]).toEqual(["旧", "live", 1]);
+  await finish(2, page(room));
+  expect(session.entries()).toEqual([room]);
+  expect(reads.length).toBe(3);
+  session.selectTab("user");
+  await Promise.resolve();
+  expect(reads[3]).toEqual(["旧", "user", 2]);
+  session.submit("新");
+  expect(reads.length).toBe(4);
+  await finish(0, page(video));
+  expect(reads[4]).toEqual(["新", "user", 1]);
+  await finish(4, page(user));
+  await finish(3, page({ ...user, title: "旧结果" }));
+  expect(session.entries()).toEqual([user]);
+  expect(reads.length).toBe(5);
+  session.dispose();
 });
 
 test("five empty user pages offer manual continuation before a confirmed end", async () => {
