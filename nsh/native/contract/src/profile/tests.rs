@@ -134,7 +134,10 @@ fn disabled_recording_only_allows_management_and_failed_edits_do_not_change_the_
     );
     let settings =
         br#"{"setting":{"recordSearchHistory":false,"searchSuggestion":true},"video":{}}"#;
-    let id = inspect(&profile, Kind::Settings, settings);
+    let preview = profile.inspect(Kind::Settings, settings).unwrap();
+    assert_eq!(preview["summary"]["recordSearchHistory"], false);
+    assert_eq!(preview["summary"]["searchSuggestion"], true);
+    let id = preview["id"].as_u64().unwrap().try_into().unwrap();
     let status = profile.command(Command::Commit { id }).unwrap();
     assert_eq!(status["preferences"]["recordSearchHistory"], false);
     assert_eq!(status["preferences"]["searchSuggestion"], true);

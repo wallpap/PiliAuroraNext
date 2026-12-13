@@ -1,6 +1,7 @@
 import { host, signal } from "nsh";
 import { createDiscoveryList, type AuthorChecks } from "./DiscoveryList";
 import { createNumberedList } from "./FilteredList";
+import { createSearchAssist } from "./SearchAssist";
 import { defaults, searchParameters, userDefaults, type UserFilters, type VideoFilters } from "./SearchFilters";
 
 export const feeds = [
@@ -60,13 +61,17 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     waiting.delete(owner);
     resume?.();
   };
+  const run = async <T>(query: Record<string, unknown>) => {
+    ++running;
+    try { return await read<T>(query); }
+    finally { --running; wake(active()); }
+  };
+  // Hints share the discovery budget, but never wait ahead of a result page.
+  const assist = createSearchAssist(async (draft) =>
+    running < 2 ? run<string[]>({ action: "searchSuggestions", ...draft }) : []);
   const request = async <T>(owner: Panel, query: Record<string, unknown>) => {
     while (panels.get(owner.tab) === owner) {
-      if (running < 2 && owner === active()) {
-        ++running;
-        try { return await read<T>(query); }
-        finally { --running; wake(active()); }
-      }
+      if (running < 2 && owner === active()) return run<T>(query);
       await new Promise<void>((resolve) => waiting.set(owner, resolve));
     }
     // The list has already revoked this reader's delivery rights.
@@ -86,6 +91,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     void next.list.load((page) => request(next, query.action === "ranking" ? query : { ...query, page }));
   };
   const selectTab = (id: Tab) => {
+    assist.cancel();
     const next = panel(id);
     active.set(next);
     if (next.list.started()) wake(next);
@@ -97,10 +103,12 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     wake(page);
   };
   const reload = () => { discard(active()); selectTab(tab()); };
-  const dispose = () => { for (const page of panels.values()) discard(page); };
+  const reset = () => { for (const page of panels.values()) discard(page); };
+  const dispose = () => { assist.dispose(); reset(); };
   // A new expression, account or blacklist invalidates even the hidden tabs.
-  const refresh = (id = tab()) => { dispose(); selectTab(id); };
-  const submit = (keyword: string, filters = defaults, id = tab()) => {
+  const refresh = (id = tab()) => { reset(); selectTab(id); };
+  const searchFor = (keyword: string, filters: VideoFilters, id: Tab) => {
+    input.set(keyword);
     search.set({ keyword, filters, users: userDefaults });
     editing.set(false);
     refresh(id);
@@ -119,11 +127,13 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     refresh("video");
   };
   return {
-    input, feed, category, search, editing, tab, selectTab, apply, submit, refresh, selectFeed, dispose,
-    searchCreator: (keyword: string, mid: string) => {
-      input.set(keyword);
-      submit(keyword, { ...defaults, creatorUid: mid }, "video");
+    input, assist, feed, category, search, editing, tab, selectTab, apply, refresh, selectFeed, dispose,
+    submit: (keyword: string) => {
+      searchFor(keyword, defaults, tab());
+      assist.remember(keyword);
     },
+    // A creator fallback may be an automatically supplied nickname, not user input.
+    searchCreator: (keyword: string, mid: string) => searchFor(keyword, { ...defaults, creatorUid: mid }, "video"),
     selectCategory: (id: number) => { category.set(id); reload(); },
     reload,
     loadMore: () => void current().load(),

@@ -21,6 +21,7 @@ import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { FollowSeason, Seasons } from "./Seasons";
 import { SearchFilters, UserSearchFilters } from "./SearchFilters";
+import { SearchHistory } from "./SearchHistory";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
 import { VideoCollection, type Collection } from "./VideoCollection";
@@ -28,9 +29,9 @@ import type { Video } from "./VideoRow";
 import { VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 
-type LibraryPage = LibraryMode | "downloads" | "later" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
+type LibraryPage = LibraryMode | "searchHistory" | "downloads" | "later" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
 const libraryTitles: Record<LibraryPage, string> = {
-  history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
+  searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
 type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
@@ -529,6 +530,7 @@ export function Vod() {
       composingDynamic.set(false);
     }
     accountStatus.set(status);
+    discovery.assist.configure(status);
     if (previous && shelf()) {
       const mainChanged = previous.roleRevisions[0] !== status.roleRevisions[0];
       const historyChanged = previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged);
@@ -579,7 +581,7 @@ export function Vod() {
       ...(roles?.[1] || roles?.[0] ? [link("history", "历史")] : []),
       ...(roles?.[0] ? [link("favorites"), link("later"), link("following"), link("dynamics"),
         link("messages", badge("消息", inbox()?.total()))] : []),
-      link("seasons"), link("live"), link("downloads"),
+      link("seasons"), link("live"), link("downloads"), link("searchHistory"),
     ];
   };
   const pageTitle = () => {
@@ -718,6 +720,9 @@ export function Vod() {
             {(revision) => <Blacklist revision={revision()} changeBlock={changeBlock} />}
           </Each>
         ) : settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
+        : !route() && library() === "searchHistory" ? (
+          <SearchHistory assist={discovery.assist} submit={(word) => { selectLibrary(null); submit(word); }} />
+        )
         : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
         : !route() && shelf() ? (
           <Each of={[shelf()!]}>{(session) => <Library session={session()} open={openFromLibrary} />}</Each>

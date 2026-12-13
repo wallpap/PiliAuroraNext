@@ -8,6 +8,8 @@ export type Preferences = {
   speed: number | null;
   filterBlockedAuthors: boolean | null;
   checkCooperativeAuthors: boolean | null;
+  recordSearchHistory: boolean | null;
+  searchSuggestion: boolean | null;
 };
 export type AccountStatus = {
   revision: number;
@@ -20,7 +22,7 @@ export type AccountStatus = {
 type Kind = "accounts" | "settings";
 type Inspection =
   | { alreadyImported: true }
-  | { id: number; summary: { imported: number; skipped: number; assigned: number } };
+  | { id: number; summary: { imported: number; skipped: number; assigned: number; searchSuggestion?: boolean; recordSearchHistory?: boolean } };
 
 const roles = [
   { name: "main", label: "主账号" },
@@ -215,8 +217,14 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
                     <Text style={{ color: color.text }}>
                       {draft.kind === "accounts"
                         ? `导入 ${summary.imported} 个账号，应用 ${summary.assigned} 项用途`
-                        : `导入 ${summary.imported} 项播放设置，跳过 ${summary.skipped} 项`}
+                        : `导入 ${summary.imported} 项设置，跳过 ${summary.skipped} 项`}
                     </Text>
+                    {summary.recordSearchHistory === true && (
+                      <Text style={{ color: color.secondary }}>将开启本机搜索记录。</Text>
+                    )}
+                    {summary.searchSuggestion === true && (
+                      <Text style={{ color: color.secondary }}>将开启在线搜索联想，输入时会向哔哩哔哩发送普通关键词。</Text>
+                    )}
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <Action label="确认导入" testID="profile-confirm-import" primary disabled={busy()} run={commit} />
                       <Action label="取消" disabled={busy()} run={() => { discard(draft.inspection.id); pending.set(null); }} />

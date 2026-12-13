@@ -1,9 +1,10 @@
-import { List, signal, Text, View } from "nsh";
+import { cleanup, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
 import { VideoCard, VideoRow } from "./VideoRow";
 
@@ -46,8 +47,9 @@ export function Discovery(props: {
   shortcuts: readonly { label: string; run: () => void }[];
   open: (bvid: string) => void;
 }) {
-  const { input, search, feed, category, selectFeed, selectCategory, items, loading, more, error,
+  const { input, assist, search, feed, category, selectFeed, selectCategory, items, loading, more, error,
     reload, loadMore, editing, empty, tab, selectTab, entries } = props.session;
+  cleanup(assist.cancel);
   const label = () => tabs.find((entry) => entry.id === tab())!.label;
   const canFilter = () => tab() === "video" || tab() === "user";
   const width = signal(0);
@@ -75,7 +77,7 @@ export function Discovery(props: {
           <Input
             testID="vod-input" accessibilityLabel="搜索视频或输入链接"
             placeholder="搜索视频、BV 号或粘贴链接" returnKeyType="search"
-            value={input()} onChange={({ value }) => input.set(value)}
+            value={input()} onChange={({ value }) => { input.set(value); assist.change(value); }}
             onSubmit={({ text }) => props.submit(text)}
             style={{
               flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 10,
@@ -84,6 +86,8 @@ export function Discovery(props: {
           />
           <Action label="搜索或打开" testID="vod-submit" primary run={() => props.submit(input())} />
         </View>
+        <SearchHints assist={assist} submit={props.submit} />
+        {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
         {creatorUid(input()) && (
           <View style={{ alignItems: "flex-start" }}>
             <Action label={`打开 UID ${creatorUid(input())} 的空间`} run={() => {

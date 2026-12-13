@@ -39,10 +39,15 @@ impl Kind {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Summary {
     pub imported: usize,
     pub skipped: usize,
     pub assigned: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search_suggestion: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_search_history: Option<bool>,
 }
 
 pub(super) enum Backup {

@@ -463,6 +463,8 @@ impl Profile {
                 imported: accounts.len(),
                 skipped: 0,
                 assigned: roles.0.iter().filter(|owner| owner.is_some()).count(),
+                search_suggestion: None,
+                record_search_history: None,
             },
             Backup::Settings {
                 preferences,
@@ -471,6 +473,8 @@ impl Profile {
                 imported: preferences.count(),
                 skipped: *skipped,
                 assigned: 0,
+                search_suggestion: preferences.search_suggestion,
+                record_search_history: preferences.record_search_history,
             },
         };
         let revision = current.revision;

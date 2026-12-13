@@ -8,6 +8,8 @@ const toggles = [
   { name: "resumePart", label: "恢复上次播放的分 P" },
   { name: "filterBlockedAuthors", label: "按主账号黑名单过滤作者" },
   { name: "checkCooperativeAuthors", label: "检查合作视频作者" },
+  { name: "recordSearchHistory", label: "记录本机搜索历史" },
+  { name: "searchSuggestion", label: "在线搜索联想" },
 ] as const;
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
@@ -50,9 +52,9 @@ export function Settings(props: { onChange: (next: AccountStatus) => void; manag
           <>
             <Each of={toggles}>
               {(item) => {
-                const enabled = () => status()?.preferences[item().name] ?? true;
+                const enabled = () => status()?.preferences[item().name] ?? (item().name !== "searchSuggestion");
                 return (
-                  <Switch checked={enabled()} disabled={busy() || (item().name === "checkCooperativeAuthors" &&
+                  <Switch accessibilityLabel={item().label} checked={enabled()} disabled={busy() || (item().name === "checkCooperativeAuthors" &&
                     status()?.preferences.filterBlockedAuthors === false)}
                     onChange={({ checked }) => void run({ [item().name]: checked })}
                     style={{
@@ -73,6 +75,12 @@ export function Settings(props: { onChange: (next: AccountStatus) => void; manag
             </Each>
             <Text style={{ color: color.secondary, fontSize: 13 }}>
               合作视频缺少作者名单时会额外查询详情。关闭检查后只过滤主投稿者。
+            </Text>
+            <Text style={{ color: color.secondary, fontSize: 13 }}>
+              搜索历史由本机账号共用，关闭记录不会删除旧词。可在首页「搜索历史」中清空。
+            </Text>
+            <Text style={{ color: color.secondary, fontSize: 13 }}>
+              在线联想默认关闭。开启后，输入普通关键词时会在提交前使用推荐账号向哔哩哔哩查询。
             </Text>
             {status()?.roles[0] ? (
               <View style={{ alignItems: "flex-start" }}>
