@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default)]
 struct Disk {
     bytes: Option<Vec<u8>>,
+    searches: Option<Vec<u8>>,
     fail: bool,
 }
 
@@ -12,16 +13,25 @@ struct Disk {
 struct Memory(Arc<Mutex<Disk>>);
 
 impl Storage for Memory {
-    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>> {
-        Ok(self.0.lock().unwrap().bytes.clone().map(Zeroizing::new))
+    fn read(&self, document: Document) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        let disk = self.0.lock().unwrap();
+        let bytes = match document {
+            Document::Profile => &disk.bytes,
+            Document::SearchHistory => &disk.searches,
+        };
+        Ok(bytes.clone().map(Zeroizing::new))
     }
 
-    fn replace(&self, plaintext: &[u8]) -> Result<()> {
+    fn replace(&self, document: Document, plaintext: &[u8]) -> Result<()> {
         let mut disk = self.0.lock().unwrap();
         if disk.fail {
             return Err("disk full".into());
         }
-        disk.bytes = Some(plaintext.to_vec());
+        let bytes = match document {
+            Document::Profile => &mut disk.bytes,
+            Document::SearchHistory => &mut disk.searches,
+        };
+        *bytes = Some(plaintext.to_vec());
         Ok(())
     }
 }
@@ -42,6 +52,119 @@ pub(crate) fn sample_profile() -> Arc<Profile> {
     let id = inspect(&profile, Kind::Accounts, LEGACY);
     profile.command(Command::Commit { id }).unwrap();
     profile
+}
+
+fn history(profile: &Profile, edit: Value) -> Result<Value> {
+    let mut request = edit;
+    request["action"] = json!("searchHistory");
+    profile.command(serde_json::from_value(request).unwrap())
+}
+
+#[test]
+fn search_history_is_local_bounded_and_independent_of_backup_and_account_revisions() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    let record = |term: &str| {
+        history(
+            &profile,
+            json!({"operation":"record","keyword":term,"revision":0}),
+        )
+        .unwrap()
+    };
+    for term in [
+        "",
+        "BV1Kb411W75N",
+        "av23",
+        "ss1",
+        "ep4",
+        "live12",
+        "分享 https://b23.tv/s?key=1",
+        "www.bilibili.com",
+        &"字".repeat(121),
+    ] {
+        assert_eq!(record(term), Value::Null);
+    }
+    assert!(disk.0.lock().unwrap().searches.is_none());
+    for n in 0..55 {
+        record(&format!("term {n}"));
+    }
+    let words = record(" Term 33 ");
+    assert_eq!(words.as_array().unwrap().len(), 50);
+    assert_eq!(words[0], "Term 33");
+    assert_eq!(words[1], "term 54");
+    assert_eq!(words[49], "term 5");
+    assert!(disk.0.lock().unwrap().bytes.is_none());
+    assert_eq!(
+        profile.command(Command::Commit { id }).unwrap()["revision"],
+        1
+    );
+    assert_eq!(record("obsolete"), Value::Null);
+    let restarted = Profile::new(disk);
+    assert_eq!(
+        history(&restarted, json!({"operation":"list"})).unwrap(),
+        words
+    );
+    for kind in [Kind::Accounts, Kind::Settings] {
+        assert!(
+            !String::from_utf8(restarted.export(kind).unwrap())
+                .unwrap()
+                .contains("Term 33")
+        );
+    }
+    assert!(
+        !restarted
+            .command(Command::Status)
+            .unwrap()
+            .to_string()
+            .contains("Term 33")
+    );
+}
+
+#[test]
+fn disabled_recording_only_allows_management_and_failed_edits_do_not_change_the_cache() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let edit = |op| history(&profile, op);
+    let keyword = "AV1 “编码 教程” -测评";
+    let expected = json!([keyword]);
+    assert_eq!(
+        edit(json!({"operation":"record","keyword":keyword,"revision":0})).unwrap(),
+        expected
+    );
+    let settings =
+        br#"{"setting":{"recordSearchHistory":false,"searchSuggestion":true},"video":{}}"#;
+    let id = inspect(&profile, Kind::Settings, settings);
+    let status = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(status["preferences"]["recordSearchHistory"], false);
+    assert_eq!(status["preferences"]["searchSuggestion"], true);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(settings).unwrap()
+    );
+    assert_eq!(
+        edit(json!({"operation":"record","keyword":"新词","revision":1})).unwrap(),
+        Value::Null
+    );
+    disk.0.lock().unwrap().fail = true;
+    assert!(edit(json!({"operation":"clear"})).is_err());
+    assert_eq!(edit(json!({"operation":"list"})).unwrap(), expected);
+    disk.0.lock().unwrap().fail = false;
+    assert_eq!(
+        edit(json!({"operation":"remove","keyword":keyword})).unwrap(),
+        json!([])
+    );
+    disk.0.lock().unwrap().searches = Some(b"broken".to_vec());
+    let restarted = Profile::new(disk.clone());
+    assert!(history(&restarted, json!({"operation":"list"})).is_err());
+    assert_eq!(
+        history(&restarted, json!({"operation":"clear"})).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        history(&Profile::new(disk), json!({"operation":"list"})).unwrap(),
+        json!([])
+    );
 }
 
 #[test]

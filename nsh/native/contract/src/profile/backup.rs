@@ -138,6 +138,11 @@ impl Backup {
             ("autoPlayEnable", &mut preferences.autoplay),
             ("continuePlayingPart", &mut preferences.resume_part),
             (
+                "recordSearchHistory",
+                &mut preferences.record_search_history,
+            ),
+            ("searchSuggestion", &mut preferences.search_suggestion),
+            (
                 "filterBlockedAuthors",
                 &mut preferences.filter_blocked_authors,
             ),
@@ -204,6 +209,8 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     for (key, value) in [
         ("autoPlayEnable", preferences.autoplay),
         ("continuePlayingPart", preferences.resume_part),
+        ("recordSearchHistory", preferences.record_search_history),
+        ("searchSuggestion", preferences.search_suggestion),
         ("filterBlockedAuthors", preferences.filter_blocked_authors),
         (
             "checkCooperativeAuthors",

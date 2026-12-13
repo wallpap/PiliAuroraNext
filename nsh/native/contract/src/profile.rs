@@ -1,5 +1,8 @@
 mod auth;
 mod backup;
+mod search_history;
+
+pub use search_history::HistoryEdit;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,9 +25,14 @@ const IMPORT_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub type Result<T> = std::result::Result<T, String>;
 
+pub enum Document {
+    Profile,
+    SearchHistory,
+}
+
 pub trait Storage: Send + Sync {
-    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>>;
-    fn replace(&self, plaintext: &[u8]) -> Result<()>;
+    fn read(&self, document: Document) -> Result<Option<Zeroizing<Vec<u8>>>>;
+    fn replace(&self, document: Document, plaintext: &[u8]) -> Result<()>;
 }
 
 pub fn read_backup(reader: impl Read) -> Result<Zeroizing<Vec<u8>>> {
@@ -59,6 +67,8 @@ pub struct Preferences {
     pub speed: Option<f64>,
     pub filter_blocked_authors: Option<bool>,
     pub check_cooperative_authors: Option<bool>,
+    pub record_search_history: Option<bool>,
+    pub search_suggestion: Option<bool>,
 }
 
 impl Preferences {
@@ -69,6 +79,8 @@ impl Preferences {
             self.speed.is_some(),
             self.filter_blocked_authors.is_some(),
             self.check_cooperative_authors.is_some(),
+            self.record_search_history.is_some(),
+            self.search_suggestion.is_some(),
         ]
         .into_iter()
         .filter(|defined| *defined)
@@ -79,6 +91,10 @@ impl Preferences {
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
         self.speed = imported.speed.or(self.speed);
+        self.record_search_history = imported
+            .record_search_history
+            .or(self.record_search_history);
+        self.search_suggestion = imported.search_suggestion.or(self.search_suggestion);
         self.filter_blocked_authors = imported
             .filter_blocked_authors
             .or(self.filter_blocked_authors);
@@ -255,6 +271,10 @@ struct Runtime {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
     Status,
+    SearchHistory {
+        #[serde(flatten)]
+        edit: HistoryEdit,
+    },
     Commit {
         id: u32,
     },
@@ -298,6 +318,7 @@ impl Command {
 pub struct Profile {
     storage: Box<dyn Storage>,
     runtime: Mutex<Runtime>,
+    searches: Mutex<Option<Vec<String>>>,
     passport: auth::Passport,
 }
 
@@ -330,6 +351,7 @@ impl Profile {
         Self {
             storage: Box::new(storage),
             runtime: Mutex::new(Runtime::default()),
+            searches: Mutex::default(),
             passport: auth::Passport::default(),
         }
     }
@@ -338,6 +360,7 @@ impl Profile {
         match command {
             Command::BeginLogin { id, uid } => return self.begin_login(id, uid.as_deref()),
             Command::PollLogin { id } => return self.poll_login(id),
+            Command::SearchHistory { edit } => return self.search_history(edit),
             _ => {}
         }
         let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
@@ -413,8 +436,10 @@ impl Profile {
                 Ok(Value::Null)
             }
             Command::CompleteLogin { id } => self.complete_login(&mut state, id),
-            Command::BeginLogin { .. } | Command::PollLogin { .. } => {
-                unreachable!("network commands run without the profile lock")
+            Command::BeginLogin { .. }
+            | Command::PollLogin { .. }
+            | Command::SearchHistory { .. } => {
+                unreachable!("handled before acquiring the profile lock")
             }
         }
     }
@@ -518,7 +543,7 @@ impl Profile {
 
     fn load<'a>(&self, state: &'a mut Runtime) -> Result<&'a Snapshot> {
         if state.snapshot.is_none() {
-            let snapshot = match self.storage.read()? {
+            let snapshot = match self.storage.read(Document::Profile)? {
                 Some(bytes) => {
                     let snapshot: Snapshot =
                         serde_json::from_slice(&bytes).map_err(|_| "本机数据格式无效")?;
@@ -582,7 +607,7 @@ impl Profile {
         if bytes.len() > BACKUP_LIMIT {
             return Err("本机数据超过 2 MiB".into());
         }
-        self.storage.replace(&bytes)?;
+        self.storage.replace(Document::Profile, &bytes)?;
         let overview = next.overview();
         state.snapshot = Some(next);
         Ok(overview)

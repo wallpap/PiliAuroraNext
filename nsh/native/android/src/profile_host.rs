@@ -9,7 +9,7 @@ use jni::{
     sys::{jbyteArray, jstring},
 };
 use preview_contract::downloads;
-use preview_contract::profile::{BACKUP_LIMIT, Kind, Profile, Result, Storage};
+use preview_contract::profile::{BACKUP_LIMIT, Document, Kind, Profile, Result, Storage};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -18,17 +18,27 @@ pub(super) static DOWNLOADS: LazyLock<Arc<downloads::Library>> = LazyLock::new(A
 
 struct Vault {
     vm: JavaVM,
-    object: GlobalRef,
+    profile: GlobalRef,
+    searches: GlobalRef,
+}
+
+impl Vault {
+    fn file(&self, document: Document) -> &JObject<'_> {
+        match document {
+            Document::Profile => self.profile.as_obj(),
+            Document::SearchHistory => self.searches.as_obj(),
+        }
+    }
 }
 
 impl Storage for Vault {
-    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    fn read(&self, document: Document) -> Result<Option<Zeroizing<Vec<u8>>>> {
         let mut env = self
             .vm
             .attach_current_thread()
             .map_err(|_| "无法打开 Android 安全存储")?;
         let value = env
-            .call_method(self.object.as_obj(), "read", "()[B", &[])
+            .call_method(self.file(document), "read", "()[B", &[])
             .and_then(|value| value.l());
         let object = vault_result(&mut env, value)?;
         if object.is_null() {
@@ -43,7 +53,7 @@ impl Storage for Vault {
         Ok(Some(Zeroizing::new(vault_result(&mut env, bytes)?)))
     }
 
-    fn replace(&self, plaintext: &[u8]) -> Result<()> {
+    fn replace(&self, document: Document, plaintext: &[u8]) -> Result<()> {
         let mut env = self
             .vm
             .attach_current_thread()
@@ -51,7 +61,7 @@ impl Storage for Vault {
         let bytes = env.byte_array_from_slice(plaintext);
         let bytes = vault_result(&mut env, bytes)?;
         let value = env.call_method(
-            self.object.as_obj(),
+            self.file(document),
             "write",
             "([B)V",
             &[JValue::Object(bytes.as_ref())],
@@ -93,12 +103,21 @@ fn respond(env: &JNIEnv<'_>, result: Result<Value>) -> jstring {
 pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_ProfileHost_initialize(
     env: JNIEnv<'_>,
     _class: JClass<'_>,
-    vault: JObject<'_>,
+    profile: JObject<'_>,
+    searches: JObject<'_>,
 ) {
     if PROFILE.get().is_none()
-        && let (Ok(vm), Ok(object)) = (env.get_java_vm(), env.new_global_ref(&vault))
+        && let (Ok(vm), Ok(profile), Ok(searches)) = (
+            env.get_java_vm(),
+            env.new_global_ref(&profile),
+            env.new_global_ref(&searches),
+        )
     {
-        let _ = PROFILE.set(Arc::new(Profile::new(Vault { vm, object })));
+        let _ = PROFILE.set(Arc::new(Profile::new(Vault {
+            vm,
+            profile,
+            searches,
+        })));
     }
 }
 

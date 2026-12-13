@@ -1,5 +1,6 @@
 pub mod downloads;
 pub mod profile;
+mod search_input;
 pub mod vod;
 
 const VERSION: u32 = 1;

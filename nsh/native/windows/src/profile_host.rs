@@ -6,13 +6,14 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{TrySendError, sync_channel},
     },
     thread,
 };
 
 use preview_contract::downloads::{self, DIRECTORY_LIMIT, RECORD_LIMIT};
 use preview_contract::profile::{
-    BACKUP_LIMIT, Command, Kind, Profile, Result, Storage, read_backup,
+    BACKUP_LIMIT, Command, Document, Kind, Profile, Result, Storage, read_backup,
 };
 use serde_json::{Value, json};
 use windows::{
@@ -39,7 +40,7 @@ use windows::{
 use zeroize::{Zeroize, Zeroizing};
 
 pub struct ProfileFile {
-    path: PathBuf,
+    folder: PathBuf,
     _session_lock: File,
 }
 
@@ -57,7 +58,7 @@ impl ProfileFile {
         lock.try_lock()
             .map_err(|_| "本机账号数据已由另一个预览窗口打开")?;
         Ok(Self {
-            path: folder.join("profile.dat"),
+            folder,
             _session_lock: lock,
         })
     }
@@ -67,9 +68,18 @@ pub(super) fn data_directory() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("PiliAuroraNext.NSHPreview"))
 }
 
+impl ProfileFile {
+    fn path(&self, document: Document) -> PathBuf {
+        self.folder.join(match document {
+            Document::Profile => "profile.dat",
+            Document::SearchHistory => "search.dat",
+        })
+    }
+}
+
 impl Storage for ProfileFile {
-    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>> {
-        let file = match File::open(&self.path) {
+    fn read(&self, document: Document) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        let file = match File::open(self.path(document)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("无法打开本机数据".into()),
@@ -85,15 +95,16 @@ impl Storage for ProfileFile {
         dpapi(&data, false).map(Some)
     }
 
-    fn replace(&self, plaintext: &[u8]) -> Result<()> {
+    fn replace(&self, document: Document, plaintext: &[u8]) -> Result<()> {
         let encrypted = dpapi(plaintext, true)?;
-        let temporary = self.path.with_extension("new");
+        let path = self.path(document);
+        let temporary = path.with_extension("new");
         let saved = (|| -> io::Result<()> {
             let mut file = File::create(&temporary)?;
             file.write_all(&encrypted)?;
             file.sync_all()?;
             drop(file);
-            fs::rename(&temporary, &self.path)
+            fs::rename(&temporary, path)
         })();
         if saved.is_err() {
             let _ = fs::remove_file(&temporary);
@@ -151,6 +162,9 @@ pub fn install(
     let profile = ProfileFile::open().map(|file| Arc::new(Profile::new(file)));
     let state = profile.clone();
     let signing_in = Arc::new(AtomicBool::new(false));
+    // Match Android's FIFO for local edits. DPAPI and sync_all must not block
+    // the window, nor can a later clear overtake a submitted search.
+    let (io, tasks) = sync_channel(16);
     options.host.handle("profile.command", move |mut call| {
         let Ok(command) = serde_json::from_value::<Command>(call.take_data()) else {
             return call.reject("账号操作格式无效");
@@ -160,7 +174,12 @@ pub fn install(
             Err(error) => return call.reject(error.clone()),
         };
         if !command.calls_passport() {
-            return call.reply(profile.command(command));
+            match io.try_send((profile.clone(), command, call)) {
+                Ok(()) => {}
+                Err(TrySendError::Full((_, _, call))) => call.reject("本机操作较多，请重试"),
+                Err(TrySendError::Disconnected((_, _, call))) => call.reject("本机存储不可用"),
+            }
+            return;
         }
         if signing_in.swap(true, Ordering::AcqRel) {
             return call.reject("正在查询登录状态，请重试");
@@ -179,6 +198,14 @@ pub fn install(
             signing_in.store(false, Ordering::Release);
         }
     });
+    thread::Builder::new()
+        .name("profile-io".into())
+        .spawn(move || {
+            for (profile, command, call) in tasks {
+                call.reply(profile.command(command));
+            }
+        })
+        .map_err(|_| "无法启动本机存储")?;
     let picking = Arc::new(AtomicBool::new(false));
     for (channel, pick) in [("legacy.downloads", true), ("legacy.restore", false)] {
         let busy = picking.clone();

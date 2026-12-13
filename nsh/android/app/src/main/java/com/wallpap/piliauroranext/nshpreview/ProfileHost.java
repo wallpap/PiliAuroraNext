@@ -47,7 +47,9 @@ final class ProfileHost {
 
     ProfileHost(Activity activity, NshView nsh) {
         this.activity = activity;
-        initialize(new Vault(new File(activity.getFilesDir(), "profile.dat")));
+        initialize(
+                new Vault(new File(activity.getFilesDir(), "profile.dat"), KEY_ALIAS),
+                new Vault(new File(activity.getFilesDir(), "search.dat"), KEY_ALIAS + ".search"));
         nsh.handle("profile.command", (data, reply) -> {
             if (!(data instanceof Map<?, ?> arguments)) {
                 reply.reject("账号操作格式无效");
@@ -239,7 +241,7 @@ final class ProfileHost {
         }
     }
 
-    private static native void initialize(Vault vault);
+    private static native void initialize(Vault profile, Vault searches);
     private static native String request(String command);
     private static native String inspect(String kind, byte[] contents);
     private static native byte[] export(String kind);
@@ -247,9 +249,11 @@ final class ProfileHost {
 
     private static final class Vault {
         private final AtomicFile file;
+        private final String keyAlias;
 
-        Vault(File path) {
+        Vault(File path, String keyAlias) {
             file = new AtomicFile(path);
+            this.keyAlias = keyAlias;
         }
 
         public byte[] read() throws GeneralSecurityException, IOException {
@@ -304,7 +308,7 @@ final class ProfileHost {
         private SecretKey getKey(boolean create) throws GeneralSecurityException, IOException {
             KeyStore store = KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
-            if (store.getKey(KEY_ALIAS, null) instanceof SecretKey existing) {
+            if (store.getKey(keyAlias, null) instanceof SecretKey existing) {
                 return existing;
             }
             if (!create) {
@@ -312,7 +316,7 @@ final class ProfileHost {
             }
             var generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
             generator.init(new KeyGenParameterSpec.Builder(
-                    KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    keyAlias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                     .setKeySize(256)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
