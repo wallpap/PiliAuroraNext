@@ -1,4 +1,5 @@
 mod blacklist;
+mod curated;
 mod discovery;
 mod dynamics;
 mod filtering;
@@ -69,6 +70,14 @@ pub enum Query {
         filters: Option<search::Filters>,
     },
     Popular {
+        page: u32,
+    },
+    WeeklyIssues,
+    Weekly {
+        number: u32,
+        revision: Option<u32>,
+    },
+    Precious {
         page: u32,
     },
     Ranking {
@@ -563,6 +572,11 @@ impl Catalog {
                 filters,
             } => serde_json::to_value(self.search(&keyword, page, target, filters)?),
             Query::Popular { page } => serde_json::to_value(self.popular(page)?),
+            Query::WeeklyIssues => serde_json::to_value(self.weekly_issues()?),
+            Query::Weekly { number, revision } => {
+                serde_json::to_value(self.weekly(number, revision)?)
+            }
+            Query::Precious { page } => serde_json::to_value(self.precious(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
             Query::Following { page } => return self.following(page),

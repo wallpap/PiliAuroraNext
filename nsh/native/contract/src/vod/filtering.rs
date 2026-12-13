@@ -11,7 +11,36 @@ pub(super) struct DiscoveryCard {
     pub(super) video: VideoCard,
     pub(super) position: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    duration: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    views: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) check_authors: Option<u32>,
+}
+
+// The feeds give seconds and stat.view, while search uses M:SS or H:MM:SS
+// and play. Don't turn missing counts or malformed timecodes into zeros.
+fn duration(value: &Value) -> Option<u32> {
+    if let Some(seconds) = value.as_u64() {
+        return u32::try_from(seconds).ok().filter(|&n| n > 0);
+    }
+    let mut parts = value.as_str()?.split(':');
+    let mut seconds = parts.next()?.parse::<u32>().ok()?;
+    for (index, part) in parts.enumerate() {
+        let n = part.parse::<u32>().ok()?;
+        if index >= 2 || n >= 60 {
+            return None;
+        }
+        seconds = seconds.checked_mul(60)?.checked_add(n)?;
+    }
+    (seconds > 0).then_some(seconds)
+}
+
+fn views(entry: &Value) -> Option<u64> {
+    [&entry["stat"]["view"], &entry["play"]]
+        .into_iter()
+        .find_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        .filter(|&n| n <= 9_007_199_254_740_991)
 }
 
 fn staff(entry: &Value) -> impl Iterator<Item = u64> + '_ {
@@ -112,6 +141,8 @@ impl Catalog {
                 items.push(DiscoveryCard {
                     video,
                     position: index + 1,
+                    duration: duration(&entry["duration"]),
+                    views: views(entry),
                     check_authors,
                 });
             }
