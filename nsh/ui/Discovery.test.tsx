@@ -140,6 +140,36 @@ test("live rooms skip filtered and duplicate pages, then retry from the failed p
   expect(app.count("label:第二间")).toBe(0);
 });
 
+test("live room back restores the input and viewport and continues from the next page", async () => {
+  const pages: number[] = [];
+  const rooms = Array.from({ length: 40 }, (_, i) => ({ id: `${i + 1}`, title: `房间${i}`, author: "主播", cover: null }));
+  const app = await open("./App.tsx", {
+    width: 380, height: 820, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action, page } = data as { action: string; page: number };
+        if (action === "detail") throw new Error("直播间暂不可用");
+        if (action !== "liveRooms") return { items: [], hasMore: false };
+        pages.push(page);
+        return page === 1 ? { items: rooms, hasMore: true } : { items: [{ ...rooms[0], id: "99", title: "最后一间" }], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:直播");
+  await app.type("label:直播间链接或房间号", "123");
+  await app.scroll("label:房间0", 1515);
+  await app.press("label:房间16");
+  await app.waitFor("text:直播间暂不可用");
+  await app.press("id:vod-back");
+  expect(app.layout("label:房间16")?.clipped).toBe(false);
+  expect(app.value("label:直播间链接或房间号")).toBe("123");
+  expect(pages).toEqual([1]);
+  await app.scroll("label:房间16", 3600);
+  await app.waitFor("label:最后一间");
+  expect(pages).toEqual([1, 2]);
+});
+
 test("shows ordinary cards immediately, resolves in place and backfills pages with no growth", async () => {
   let reply!: (blocked: boolean) => void;
   const checks = createAuthorChecks(() => new Promise<boolean>((resolve) => { reply = resolve; }));

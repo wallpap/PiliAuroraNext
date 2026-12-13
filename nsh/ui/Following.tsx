@@ -2,7 +2,8 @@ import { cleanup, host, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
 import { Action, color } from "./Controls";
-import { createNumberedList } from "./FilteredList";
+import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
+import { LibraryFooter } from "./LibraryControls";
 import { VideoRow, type Video } from "./VideoRow";
 
 type Followed = { mid: string; name: string; signature: string };
@@ -12,47 +13,48 @@ type CreatorCard = {
 type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
-function PageFooter(props: { busy: boolean; error: string; more: boolean; empty: boolean; emptyLabel: string; load: () => void }) {
-  return <>{props.error ? (
-    <View style={{ gap: 8 }}>
-      <Text style={{ color: color.text }}>{props.error}</Text>
-      <Action label="重试" run={props.load} />
-    </View>
-  ) : props.busy ? <Text style={{ color: color.secondary }}>正在加载…</Text>
-    : props.more ? <Action label="加载更多" run={props.load} />
-    : props.empty ? <Text style={{ color: color.secondary }}>{props.emptyLabel}</Text>
-    : null}</>;
+export function createFollowingSession() {
+  const feed = createRouteList<Followed>((item) => item.mid, (page) => host.call("vod.query", { action: "following", page }));
+  return { mode: "following" as const, ...feed };
 }
 
-export function Following(props: { open: (mid: string) => void }) {
-  const page = createNumberedList<Followed>((item) => item.mid);
-  cleanup(page.dispose);
-  const refresh = () => void page.load((page) => host.call("vod.query", { action: "following", page }));
-  refresh();
+type FollowingProps = { session: ReturnType<typeof createFollowingSession>; open: (mid: string) => void };
+
+export function Following(props: FollowingProps) {
+  const { list, reload, setVisible } = props.session;
+  setVisible(true);
+  cleanup(() => setVisible(false));
   return (
     <View style={{ flex: 1, padding: 16, gap: 12 }}>
       <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新" disabled={page.loading()} run={refresh} />
+        <Action label="刷新" disabled={list.loading()} run={reload} />
       </View>
-      <List each={page.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
-        {(item) => (
-          <Button accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}
-            style={{
-              minHeight: 72, alignItems: "flex-start", justifyContent: "center", gap: 5,
-              borderBottomWidth: 1, borderBottomColor: color.divider,
-            }}>
-            <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>{item().name}</Text>
-            <Text style={{ color: color.secondary, numberOfLines: 1 }}>{item().signature}</Text>
-          </Button>
-        )}
-      </List>
-      <PageFooter busy={page.loading()} error={page.error()} more={page.more()} empty={!page.items().length}
-        emptyLabel="暂无关注" load={() => void page.load()} />
+      <Each of={[list.position()]}>{() => <FollowingRows session={props.session} open={props.open} />}</Each>
+      <LibraryFooter list={list} empty="暂无关注" />
     </View>
   );
 }
 
-type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBlock };
+function FollowingRows(props: FollowingProps) {
+  const { list } = props.session;
+  const viewport = listViewport(list);
+  return (
+    <List {...viewport} each={list.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
+      {(item) => (
+        <Button accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}
+          style={{
+            minHeight: 72, alignItems: "flex-start", justifyContent: "center", gap: 5,
+            borderBottomWidth: 1, borderBottomColor: color.divider,
+          }}>
+          <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>{item().name}</Text>
+          <Text style={{ color: color.secondary, numberOfLines: 1 }}>{item().signature}</Text>
+        </Button>
+      )}
+    </List>
+  );
+}
+
+type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBlock; followingChanged?: () => void };
 
 function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => void }) {
   const card = signal<CreatorCard | null>(null);
@@ -84,6 +86,7 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
   const toggle = async () => {
     const current = card();
     const roleRevision = props.revision;
+    const changed = props.followingChanged;
     if (!current || current.following === null || current.blocked !== false || roleRevision === undefined ||
         busy() || needsRefresh() || confirming()) return;
     busy.set(true);
@@ -99,6 +102,8 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
         message.set(errorText(failure));
       }
     } finally {
+      // The server may have applied the change even if its reply was lost.
+      changed?.();
       if (alive) busy.set(false);
     }
   };
@@ -179,7 +184,8 @@ export function Creator(props: CreatorIdentity & {
     <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
       {/* A nested video's author panel can change the relationship while the list is hidden. */}
       {(props.revision === undefined || !props.hidden) && (
-        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock} onName={name.set} />
+        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
+          followingChanged={props.followingChanged} onName={name.set} />
       )}
       <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -199,8 +205,7 @@ export function Creator(props: CreatorIdentity & {
         estimatedItemSize={101} viewport="parent">
         {(item) => <VideoRow video={item()} open={() => props.open(item().bvid)} />}
       </List>
-      <PageFooter busy={page.loading()} error={page.error()} more={page.more()} empty={!page.items().length}
-        emptyLabel={submitted() ? "没有找到匹配的投稿" : "暂无投稿"} load={() => void page.load()} />
+      <LibraryFooter list={page} empty={submitted() ? "没有找到匹配的投稿" : "暂无投稿"} />
       {!!page.error() && !!props.searchPublic && !!publicKeyword() && (
         <View style={{ alignItems: "flex-start", gap: 8 }}>
           <Text style={{ color: color.secondary, fontSize: 14 }}>

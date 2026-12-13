@@ -1,23 +1,28 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
-import { createNumberedList } from "./FilteredList";
+import { createRouteList, listViewport } from "./FilteredList";
+import { LibraryFooter } from "./LibraryControls";
 
 type Room = { id: string; title: string; author: string; cover: string | null };
-type Page = { items: Room[]; hasMore: boolean };
 type Message = { user: string; message: string };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
-export function LiveRooms(props: { open: (address: string) => void }) {
-  const input = signal("");
-  const { items: rooms, loading: busy, more, error, load, dispose } = createNumberedList<Room>((room) => room.id);
-  cleanup(dispose);
-  const refresh = () => void load((page) => host.call<Page>("vod.query", { action: "liveRooms", page }));
+export function createLiveSession() {
+  const feed = createRouteList<Room>((room) => room.id, (page) => host.call("vod.query", { action: "liveRooms", page }));
+  return { mode: "live" as const, input: signal(""), ...feed };
+}
+
+type LiveProps = { session: ReturnType<typeof createLiveSession>; open: (address: string) => void };
+
+export function LiveRooms(props: LiveProps) {
+  const { input, list, reload, setVisible } = props.session;
+  setVisible(true);
+  cleanup(() => setVisible(false));
   const open = () => {
     const address = input().trim();
     if (address) props.open(/^\d+$/.test(address) ? `live${address}` : address);
   };
-  refresh();
 
   return (
     <View style={{ flex: 1, padding: 16, gap: 12 }}>
@@ -28,31 +33,35 @@ export function LiveRooms(props: { open: (address: string) => void }) {
         <Action label="打开直播间" primary disabled={!input().trim()} run={open} />
       </View>
       <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新推荐" disabled={busy()} run={refresh} />
+        <Action label="刷新推荐" disabled={list.loading()} run={reload} />
       </View>
-      <List each={rooms()} keyExtractor={(room) => room.id} estimatedItemSize={101} style={{ flex: 1 }}>
-        {(room) => (
-          <Button accessibilityLabel={room().title} onPress={() => props.open(`live${room().id}`)}
-            style={{
-              height: 101, flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 12,
-              borderBottomWidth: 1, borderBottomColor: color.divider,
-            }}>
-            <View style={{ width: 116, height: 65, borderRadius: 6, overflow: "hidden", backgroundColor: color.surface }}>
-              {room().cover && <Image src={room().cover!} style={{ width: "100%", height: "100%" }} />}
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-              <Text style={{ color: color.text, fontSize: 16, fontWeight: "600", numberOfLines: 2 }}>{room().title}</Text>
-              <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{room().author}</Text>
-            </View>
-          </Button>
-        )}
-      </List>
-      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
-      {error() ? <Action label="重试" run={() => void load()} />
-        : busy() ? <Text style={{ color: color.secondary }}>正在加载直播推荐…</Text>
-        : more() ? <Action label="加载更多" run={() => void load()} />
-        : !rooms().length && <Text style={{ color: color.secondary }}>暂无推荐直播间</Text>}
+      <Each of={[list.position()]}>{() => <RoomRows session={props.session} open={props.open} />}</Each>
+      <LibraryFooter list={list} empty="暂无推荐直播间" loading="正在加载直播推荐…" />
     </View>
+  );
+}
+
+function RoomRows(props: LiveProps) {
+  const { list } = props.session;
+  const viewport = listViewport(list);
+  return (
+    <List {...viewport} each={list.items()} keyExtractor={(room) => room.id} estimatedItemSize={101} style={{ flex: 1 }}>
+      {(room) => (
+        <Button accessibilityLabel={room().title} onPress={() => props.open(`live${room().id}`)}
+          style={{
+            height: 101, flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 12,
+            borderBottomWidth: 1, borderBottomColor: color.divider,
+          }}>
+          <View style={{ width: 116, height: 65, borderRadius: 6, overflow: "hidden", backgroundColor: color.surface }}>
+            {room().cover && <Image src={room().cover!} style={{ width: "100%", height: "100%" }} />}
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+            <Text style={{ color: color.text, fontSize: 16, fontWeight: "600", numberOfLines: 2 }}>{room().title}</Text>
+            <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{room().author}</Text>
+          </View>
+        </Button>
+      )}
+    </List>
   );
 }
 

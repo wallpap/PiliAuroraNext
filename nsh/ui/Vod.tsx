@@ -8,13 +8,13 @@ import { Discovery } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
 import { Dynamics } from "./Dynamics";
-import { Creator, Following } from "./Following";
+import { createFollowingSession, Creator, Following } from "./Following";
 import { History } from "./History";
 import { createHistorySession, type HistorySession } from "./HistorySession";
 import { Favorites } from "./Favorites";
 import { createFavoritesSession, type FavoritesSession } from "./FavoritesSession";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
-import { LiveRooms, RecentLiveChat } from "./Live";
+import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
@@ -32,8 +32,24 @@ import { VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
-type Shelf = HistorySession | FavoritesSession | WatchLaterSession;
-type LibraryPage = Shelf["mode"] | "searchHistory" | "downloads" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
+type Shelf = HistorySession | FavoritesSession | WatchLaterSession
+  | ReturnType<typeof createFollowingSession> | ReturnType<typeof createLiveSession>;
+type StaticPage = "searchHistory" | "downloads" | "creator" | "seasons" | "dynamics" | "messages";
+type LibraryPage = Shelf["mode"] | StaticPage;
+
+function libraryRoute(page: LibraryPage | null, status: AccountStatus | null): Shelf | StaticPage | null {
+  if (page === "live") return createLiveSession();
+  if (page === "history") {
+    if (!status || (!status.roles[1] && !status.roles[0])) return null;
+    return createHistorySession([status.roleRevisions[1], status.roles[1] ? null : status.roleRevisions[0]]);
+  }
+  if (page === "later" || page === "favorites" || page === "following") {
+    if (!status?.roles[0]) return null;
+    if (page === "following") return createFollowingSession();
+    return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0]);
+  }
+  return page;
+}
 const libraryTitles: Record<LibraryPage, string> = {
   searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
@@ -91,23 +107,24 @@ export function Vod() {
   const profileOpen = signal(false);
   const settingsOpen = signal<false | "settings" | "blacklist">(false);
   const filterRevision = signal(0);
-  const library = signal<LibraryPage | null>(null);
+  const currentLibrary = signal<Shelf | StaticPage | null>(null);
+  const shelf = () => {
+    const current = currentLibrary();
+    return typeof current === "string" ? null : current;
+  };
+  const library = () => {
+    const current = currentLibrary();
+    return typeof current === "string" ? current : current?.mode;
+  };
   const accountStatus = signal<AccountStatus | null>(null);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
-  const shelf = signal<Shelf | null>(null);
+  const followingChanged = () => {
+    const owner = shelf();
+    return owner?.mode === "following" ? owner.reload : undefined;
+  };
   const selectLibrary = (page: LibraryPage | null) => {
     shelf()?.dispose();
-    const revision = mainRevision();
-    const status = accountStatus();
-    if (page === "later" && revision !== undefined) shelf.set(createWatchLaterSession(revision));
-    else if (page === "favorites" && revision !== undefined) shelf.set(createFavoritesSession(revision));
-    else if (page === "history" && status && (status.roles[1] || status.roles[0])) {
-      shelf.set(createHistorySession([status.roleRevisions[1], status.roles[1] ? null : status.roleRevisions[0]]));
-    } else {
-      if (page === "later" || page === "history" || page === "favorites") page = null;
-      shelf.set(null);
-    }
-    library.set(page);
+    currentLibrary.set(libraryRoute(page, accountStatus()));
   };
   const inbox = signal<Inbox | null>(null);
   const creator = signal<string | null>(null);
@@ -208,7 +225,11 @@ export function Vod() {
     discovery.refresh();
   };
   const changeBlock = blockWriter((revision) => {
-    if (alive && mainRevision() === revision && accountStatus()?.preferences.filterBlockedAuthors !== false) {
+    if (!alive || mainRevision() !== revision) return;
+    const owner = shelf();
+    if (owner?.mode === "following") owner.reload();
+    if (accountStatus()?.preferences.filterBlockedAuthors !== false) {
+      if (owner?.mode === "live") owner.reload();
       refreshDiscovery();
     }
   });
@@ -442,7 +463,8 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
-      if (shelf()?.back()) return;
+      const owner = shelf();
+      if (owner && "back" in owner && owner.back()) return;
       if (library() === "messages" && inbox()?.direct.back()) return;
       if (creator()) {
         creator.set(null);
@@ -544,10 +566,18 @@ export function Vod() {
     }
     accountStatus.set(status);
     discovery.assist.configure(status);
-    if (previous && shelf()) {
+    const owner = shelf();
+    if (previous && owner) {
       const mainChanged = previous.roleRevisions[0] !== status.roleRevisions[0];
-      const historyChanged = previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged);
-      if (library() === "history" ? historyChanged : mainChanged) selectLibrary(library());
+      if (owner.mode === "live") {
+        if (mainChanged || previous.roleRevisions[2] !== status.roleRevisions[2] ||
+            status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors) owner.reload();
+      } else if (owner.mode === "history") {
+        if (previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged)) selectLibrary(owner.mode);
+      } else if (mainChanged) {
+        if (owner.mode === "following") creator.set(null);
+        selectLibrary(owner.mode);
+      }
     }
     if (previous && (status.roleRevisions[0] !== previous.roleRevisions[0] ||
         status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors ||
@@ -718,7 +748,7 @@ export function Vod() {
           <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, alignItems: "center" }}>
             <Each of={[`${creator()}:${mainRevision()}`]}>
               {() => <Creator mid={creator()!} revision={mainRevision()} hidden={!!route()}
-                changeBlock={changeBlock} open={openFromLibrary} searchPublic={(keyword, mid) => {
+                changeBlock={changeBlock} followingChanged={followingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
                   discovery.searchCreator(keyword, mid);
                   creator.set(null);
                   selectLibrary(null);
@@ -737,12 +767,17 @@ export function Vod() {
           <SearchHistory assist={discovery.assist} submit={(word) => { selectLibrary(null); submit(word); }} />
         )
         : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
+        : !route() && (creator() || library() === "dynamics" || library() === "messages") ? null
         : !route() && shelf() ? (
           <Each of={[shelf()!]}>{(session) => {
             const owner = session();
-            return owner.mode === "later" ? <WatchLater session={owner} open={openFromLibrary} />
-              : owner.mode === "history" ? <History session={owner} open={openFromLibrary} />
-              : <Favorites session={owner} open={openFromLibrary} />;
+            switch (owner.mode) {
+              case "following": return <Following session={owner} open={creator.set} />;
+              case "live": return <LiveRooms session={owner} open={openFromLibrary} />;
+              case "later": return <WatchLater session={owner} open={openFromLibrary} />;
+              case "history": return <History session={owner} open={openFromLibrary} />;
+              case "favorites": return <Favorites session={owner} open={openFromLibrary} />;
+            }
           }}</Each>
         )
         : !route() && library() === "seasons" ? (
@@ -751,9 +786,6 @@ export function Vod() {
               revision={owner() < 0 ? undefined : owner()} />}
           </Each>
         )
-        : !route() && library() === "live" ? <LiveRooms open={openFromLibrary} />
-        : !route() && (creator() || library() === "dynamics" || library() === "messages") ? null
-        : !route() && library() === "following" ? <Following open={creator.set} />
         : !route() && discovery.editing() && discovery.search() ? (
           discovery.tab() === "user"
             ? <UserSearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.users}
@@ -809,7 +841,7 @@ export function Vod() {
                       run={() => creatorOpen.set(!creatorOpen())} />
                     <Each of={creatorOpen() ? [`${detail()!.authorId}:${mainRevision()}`] : []}>
                       {() => <Creator mid={detail()!.authorId!} revision={mainRevision()} changeBlock={changeBlock}
-                        open={openFromLibrary} currentVideo={detail()!.video.bvid} />}
+                        followingChanged={followingChanged()} open={openFromLibrary} currentVideo={detail()!.video.bvid} />}
                     </Each>
                   </View>
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}

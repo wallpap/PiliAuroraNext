@@ -163,3 +163,20 @@ export function createNumberedList<Item>(key: (item: Item) => string, verify?: V
     first: 1, next: (page, index) => page.hasMore && index < 100 ? index + 1 : null, key, verify,
   });
 }
+
+// Live and following each have one route-owned query. Invalidations while a
+// detail covers the list replace its reader without starting a background page.
+export function createRouteList<Item>(
+  key: (item: Item) => string,
+  read: (page: number) => Promise<{ items: Item[]; hasMore: boolean }>,
+) {
+  const list = createNumberedList(key);
+  let alive = true;
+  const reload = () => { if (alive) void list.load(read); };
+  list.setVisible(false);
+  reload();
+  return {
+    list, reload, setVisible: list.setVisible,
+    dispose() { alive = false; list.dispose(); },
+  };
+}

@@ -20,7 +20,7 @@ export function LibrarySearch(props: {
 
 export function LibraryFooter(props: {
   list: { error: () => string; loading: () => boolean; more: () => boolean; items: () => readonly unknown[]; load: () => Promise<void> };
-  empty: string;
+  empty: string; loading?: string;
 }) {
   const load = () => void props.list.load();
   return (
@@ -30,7 +30,7 @@ export function LibraryFooter(props: {
           <Text style={{ color: color.text }}>{props.list.error()}</Text>
           <Action label="重试" run={load} />
         </>
-      ) : props.list.loading() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
+      ) : props.list.loading() ? <Text style={{ color: color.secondary }}>{props.loading ?? "正在加载…"}</Text>
         : props.list.more() ? <Action label="加载更多" run={load} />
         : !props.list.items().length && <Text style={{ color: color.secondary }}>{props.empty}</Text>}
     </>

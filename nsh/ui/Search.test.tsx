@@ -172,6 +172,43 @@ test("rechecks the signed-in creator relationship after playback without discard
   await app.waitFor("label:查看 作者甲 的投稿");
 });
 
+test("following retains the viewport on a visit and re-reads page one only after a relationship write", async () => {
+  const reads: number[] = [];
+  const authors = Array.from({ length: 32 }, (_, i) => ({ mid: String(i + 1), name: `作者${i}`, signature: "签名" }));
+  let followed = true;
+  const app = await open("./App.tsx", {
+    width: 390, height: 800, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "following") {
+          reads.push(q.page);
+          return { items: followed ? authors : authors.filter((_, i) => i !== 16), hasMore: false };
+        }
+        if (q.action === "creator") return { ...authors[16], following: followed, blocked: false };
+        if (q.action === "setFollowing") { followed = false; return false; }
+        return empty;
+      },
+    } },
+  });
+  const target = "label:查看 作者16 的投稿";
+  await app.press("label:关注");
+  await app.scroll("label:查看 作者0 的投稿", 1080);
+  await app.press(target);
+  await app.waitFor("label:取消关注");
+  await app.press("id:vod-back");
+  expect(app.layout(target)?.clipped).toBe(false);
+  await app.press(target);
+  await app.press("label:取消关注");
+  await app.waitFor("label:关注");
+  expect(reads).toEqual([1]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:查看 作者0 的投稿");
+  expect(reads).toEqual([1, 1]);
+  expect(app.layout("label:查看 作者0 的投稿")?.clipped).toBe(false);
+});
+
 test("archive errors never switch roles automatically; public results are visibly scoped", async () => {
   const mid = "9007199254740993";
   const requests: Query[] = [];
