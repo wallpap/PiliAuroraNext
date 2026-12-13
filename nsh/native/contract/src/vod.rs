@@ -1250,6 +1250,15 @@ fn sign<'a>(
     format!("{query}&w_rid={:x}", digest.finalize())
 }
 
+// Offsets advance by the requested page size, even when the last page is
+// short or some raw entries cannot be rendered as cards.
+fn has_next_page(page: u32, raw_len: usize, total: Option<u64>) -> bool {
+    raw_len > 0
+        && total.map_or(raw_len >= PAGE_SIZE, |count| {
+            u64::from(page) * (PAGE_SIZE as u64) < count
+        })
+}
+
 fn valid_page(page: u32) -> Result<u32> {
     (1..=100)
         .contains(&page)
@@ -1501,6 +1510,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn followed_seasons_stop_at_the_short_final_page() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            profile: Some(crate::profile::tests::sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let data =
+                json!({"code":0,"data":{"total":21,"list":[{"season_id":42,"title":"剧集"}]}});
+            test_http::serve(&listener, &data.to_string(), || {}).0
+        });
+        let page = catalog.followed_seasons(true, 2).unwrap();
+        assert_eq!(page["items"][0]["id"], "42");
+        assert_eq!(page["hasMore"], false);
+        let path = server.join().unwrap();
+        for field in ["/bangumi/follow/list?", "type=2", "pn=2", "ps=20"] {
+            assert!(path.contains(field));
+        }
+    }
 
     #[test]
     fn uses_explicit_playable_h264_quality_and_retains_default() {

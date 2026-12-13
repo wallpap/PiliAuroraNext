@@ -39,12 +39,7 @@ impl Catalog {
                 }))
             })
             .collect();
-        let has_more = !list.is_empty()
-            && data["total"]
-                .as_u64()
-                .map_or(list.len() >= PAGE_SIZE, |total| {
-                    u64::from(page) * (PAGE_SIZE as u64) < total
-                });
+        let has_more = has_next_page(page, list.len(), data["total"].as_u64());
         Ok(json!({ "items": items, "hasMore": has_more }))
     }
 
@@ -112,12 +107,7 @@ impl Catalog {
             Some(Value::Null) => &[][..],
             _ => return Err("作者投稿响应缺少列表".into()),
         };
-        let has_more = !list.is_empty()
-            && data["page"]["count"]
-                .as_u64()
-                .map_or(list.len() >= PAGE_SIZE, |count| {
-                    u64::from(page) * (PAGE_SIZE as u64) < count
-                });
+        let has_more = has_next_page(page, list.len(), data["page"]["count"].as_u64());
         Ok(VideoPage {
             items: cards(list),
             has_more,

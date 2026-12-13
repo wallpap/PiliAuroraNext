@@ -25,6 +25,7 @@ impl Catalog {
     pub(super) fn seasons(&self, cinema: bool, page: u32) -> Result<Value> {
         let page = valid_page(page)?.to_string();
         let session = self.role_account(Role::Recommend);
+        let size = PAGE_SIZE.to_string();
         let mut parameters = vec![
             ("st", "1"),
             ("order", "3"),
@@ -39,7 +40,7 @@ impl Catalog {
             ("style_id", "-1"),
             ("sort", "0"),
             ("season_type", "1"),
-            ("pagesize", "20"),
+            ("pagesize", &size),
             ("type", "1"),
             ("page", page.as_str()),
         ];
@@ -74,7 +75,7 @@ impl Catalog {
                 ("vmid", account.uid()),
                 ("type", if cinema { "2" } else { "1" }),
                 ("pn", &page.to_string()),
-                ("ps", "20"),
+                ("ps", &PAGE_SIZE.to_string()),
             ],
             Some(&account),
         );
@@ -86,12 +87,7 @@ impl Catalog {
             _ => return Err("追番列表响应缺少条目".into()),
         };
         let items: Vec<_> = list.iter().filter_map(season_card).collect();
-        let has_more = !list.is_empty()
-            && data["total"]
-                .as_u64()
-                .map_or(list.len() == PAGE_SIZE, |total| {
-                    u64::from(page) * (list.len() as u64) < total
-                });
+        let has_more = has_next_page(page, list.len(), data["total"].as_u64());
         Ok(json!({ "items": items, "hasMore": has_more }))
     }
 

@@ -36,10 +36,7 @@ fn watch_later_page(data: &Value, page: u32) -> Result<Value> {
         .collect();
     // The count covers raw entries, including those without a playable card.
     let count = data["count"].as_u64();
-    let has_more = !list.is_empty()
-        && count.map_or(list.len() >= PAGE_SIZE, |total| {
-            total > u64::from(page) * PAGE_SIZE as u64
-        });
+    let has_more = has_next_page(page, list.len(), count);
     Ok(json!({ "items": items, "hasMore": has_more, "count": count }))
 }
 
