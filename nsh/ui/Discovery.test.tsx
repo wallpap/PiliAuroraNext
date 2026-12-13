@@ -51,6 +51,32 @@ test("replaces the grid placeholder with an accessible card after a passing chec
   expect(app.count("text:正在核对合作作者…")).toBe(0);
 });
 
+test("cards and rows keep real zero plays, omit unknown stats and announce the exact view count", async () => {
+  const app = await open("./App.tsx", {
+    width: 400, height: 800,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "ranking") return { items: [{ ...video, views: 123456789, duration: 61 }], hasMore: false };
+        if (action === "popular") return { items: [video], hasMore: false };
+        return { items: [{ ...video, views: 0, duration: 3723 }, { ...last, views: 12001 }], hasMore: false };
+      },
+    } },
+  });
+  await app.waitFor("text:1:02:03");
+  expect(app.count("text:0 播放")).toBe(1);
+  expect(app.count("text:1.2万 播放")).toBe(1);
+  await app.press("label:热门");
+  await app.waitFor("text:普通视频");
+  expect(app.count("text:0 播放")).toBe(0);
+  expect(app.count("text:1:02:03")).toBe(0);
+  await app.press("label:排行榜");
+  await app.waitFor("text:1.2亿 播放");
+  expect(app.count("text:1:01")).toBe(1);
+  expect(app.accessibility("label:第 1 名 普通视频")?.description).toBe("作者，123456789 次播放，时长 1:01");
+});
+
 test("limits empty-page reads and retries only the failed search page", async () => {
   const pages: unknown[] = [];
   const app = await open("./App.tsx", {
