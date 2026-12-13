@@ -24,6 +24,62 @@ const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
   } },
 });
 
+test("downloads poll only the running transfer, then reconcile once after the worker stops", async () => {
+  const mib = 1024 * 1024;
+  const row = { id: "nsh-1", job: { title: "点播下载", part: "第一集" }, total: 5 * mib, bytes: mib,
+    running: true, stopping: false, completed: false, error: null };
+  const paused = { ...row, id: "nsh-2", job: { title: "另一项", part: "第二集" }, running: false };
+  let lists = 0;
+  let ticks = 0;
+  const app = await launch((q) => {
+    if (q.action === "downloadJobs") {
+      ++lists;
+      return [{ ...row }, paused];
+    }
+    if (q.action === "downloadProgress") {
+      expect(q.id).toBe("nsh-1");
+      if (++ticks < 3) return { bytes: (ticks + 1) * mib, total: row.total };
+      row.running = false;
+      row.completed = true;
+      return Promise.resolve(null);
+    }
+  });
+  await app.press("label:下载");
+  await app.waitFor("text:下载中");
+  await app.clock!.runFor(2100);
+  expect(app.count("text:3.0 MiB / 5.0 MiB")).toBe(1);
+  expect(app.count("text:1.0 MiB / 5.0 MiB")).toBe(1);
+  expect(lists).toBe(1);
+  await app.clock!.runFor(5000);
+  expect(app.count("label:离线播放")).toBe(1);
+  expect(ticks).toBe(3);
+  expect(lists).toBe(2);
+});
+
+test("pausing and leaving downloads cancel scheduled progress reads", async () => {
+  let running = true;
+  const calls: string[] = [];
+  const app = await launch((q) => {
+    if (q.action === "downloadJobs") {
+      calls.push(q.action);
+      return [{ id: "nsh-1", job: { title: "下载项", part: "第一集" }, total: 0, bytes: 0, running }];
+    }
+    if (q.action === "pauseDownload" || q.action === "startDownload" || q.action === "downloadProgress") {
+      calls.push(q.action);
+      running = q.action === "startDownload";
+    }
+  });
+  await app.press("label:下载");
+  await app.press("label:暂停");
+  await app.waitFor("text:已暂停");
+  await app.clock!.runFor(2000);
+  await app.press("label:继续下载");
+  await app.waitFor("text:下载中");
+  await app.press("id:vod-back");
+  await app.clock!.runFor(2000);
+  expect(calls).toEqual(["downloadJobs", "pauseDownload", "downloadJobs", "startDownload", "downloadJobs"]);
+});
+
 test("season catalogs and subscriptions retain independent scroll positions and invalidate only after a write", async () => {
   const reads: string[] = [];
   const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `追剧${i}`, status: "更新中" }));

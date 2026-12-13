@@ -234,6 +234,9 @@ pub enum Query {
         id: String,
     },
     DownloadJobs,
+    DownloadProgress {
+        id: String,
+    },
     CreateDownload {
         job: downloads::managed::Job,
     },
@@ -730,6 +733,7 @@ impl Catalog {
             Query::OfflineIndex => return self.downloads.snapshot(),
             Query::OfflineMedia { id } => serde_json::to_value(self.offline_media(&id)?),
             Query::DownloadJobs => serde_json::to_value(self.managed()?.snapshot()?),
+            Query::DownloadProgress { id } => serde_json::to_value(self.managed()?.progress(&id)?),
             Query::CreateDownload { job } => serde_json::to_value(self.create_download(job)?),
             Query::StartDownload { id } => return self.start_download(&id),
             Query::PauseDownload { id } => {

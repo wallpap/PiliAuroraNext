@@ -44,22 +44,81 @@ impl Job {
 pub struct Row {
     id: String,
     job: Job,
-    bytes: u64,
-    total: u64,
-    completed: bool,
+    #[serde(flatten)]
+    progress: Progress,
     running: bool,
     stopping: bool,
     error: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct Progress {
+    bytes: u64,
+    total: u64,
+    completed: bool,
+}
+
+impl Progress {
+    fn track(folder: &Path, track: &str) -> Self {
+        let total =
+            Resume::read(&folder.join(format!("{track}.resume"))).map_or(0, |known| known.total);
+        let completed = total > 0 && file_length(&folder.join(track)) == total;
+        let bytes = if completed {
+            total
+        } else {
+            file_length(&folder.join(format!("{track}.partial"))).min(total)
+        };
+        Self {
+            bytes,
+            total,
+            completed,
+        }
+    }
+
+    fn combined(self, other: Self) -> Self {
+        Self {
+            bytes: self.bytes + other.bytes,
+            total: if self.total > 0 && other.total > 0 {
+                self.total + other.total
+            } else {
+                0
+            },
+            completed: self.completed && other.completed,
+        }
+    }
+
+    fn read(folder: &Path) -> Self {
+        Self::track(folder, VIDEO).combined(Self::track(folder, AUDIO))
+    }
+}
+
 struct Active {
     id: String,
-    stop: Arc<AtomicBool>,
+    stop: AtomicBool,
+    progress: Mutex<Progress>,
+}
+
+impl Active {
+    fn new(id: String, progress: Progress) -> Self {
+        Self {
+            id,
+            stop: AtomicBool::new(false),
+            progress: Mutex::new(progress),
+        }
+    }
+
+    fn progress(&self) -> Progress {
+        *self.progress.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn publish(&self, progress: Progress) {
+        *self.progress.lock().unwrap_or_else(|e| e.into_inner()) = progress;
+    }
 }
 
 #[derive(Default)]
 struct State {
-    active: Option<Active>,
+    active: Option<Arc<Active>>,
     errors: HashMap<String, String>,
 }
 
@@ -157,19 +216,12 @@ impl Managed {
             .map(|(id, job)| {
                 let folder = self.folder(&id)?;
                 let running = state.active.as_ref().filter(|active| active.id == id);
-                let (video_bytes, video_total) = track_progress(&folder, VIDEO);
-                let (audio_bytes, audio_total) = track_progress(&folder, AUDIO);
                 Ok(Row {
-                    completed: complete(&folder),
+                    progress: running
+                        .map_or_else(|| Progress::read(&folder), |active| active.progress()),
                     running: running.is_some(),
                     stopping: running.is_some_and(|active| active.stop.load(Ordering::Relaxed)),
                     error: state.errors.get(&id).cloned(),
-                    bytes: video_bytes + audio_bytes,
-                    total: if video_total != 0 && audio_total != 0 {
-                        video_total + audio_total
-                    } else {
-                        0
-                    },
                     id,
                     job,
                 })
@@ -177,11 +229,23 @@ impl Managed {
             .collect()
     }
 
+    // A missing active job tells the page to reconcile its list, including
+    // the final file commit, a pause, or an error reported by the worker.
+    pub fn progress(&self, id: &str) -> Result<Option<Progress>> {
+        let state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        Ok(state
+            .active
+            .as_ref()
+            .filter(|active| active.id == id)
+            .map(|active| active.progress()))
+    }
+
     pub fn start(self: &Arc<Self>, id: &str, plan: MediaPlan) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
         self.job(id)?;
         let folder = self.folder(id)?;
-        if complete(&folder) {
+        let progress = Progress::read(&folder);
+        if progress.completed {
             return Ok(());
         }
         if let Some(active) = &state.active {
@@ -192,26 +256,21 @@ impl Managed {
             };
         }
         let audio = plan.audio.as_ref().ok_or("下载源缺少音频轨")?.clone();
-        let stop = Arc::new(AtomicBool::new(false));
-        let worker_stop = stop.clone();
+        let active = Arc::new(Active::new(id.to_owned(), progress));
         let worker = self.clone();
-        let id = id.to_owned();
-        state.errors.remove(&id);
-        state.active = Some(Active {
-            id: id.clone(),
-            stop,
-        });
+        state.errors.remove(id);
+        state.active = Some(active.clone());
         if thread::Builder::new()
             .name("nsh-download".into())
             .spawn(move || {
                 let result = worker
-                    .transfer(&folder, VIDEO, &plan.video, &worker_stop)
-                    .and_then(|_| worker.transfer(&folder, AUDIO, &audio, &worker_stop));
+                    .transfer(&folder, VIDEO, &plan.video, &active)
+                    .and_then(|_| worker.transfer(&folder, AUDIO, &audio, &active));
                 if let Ok(mut state) = worker.state.lock() {
                     if let Err(error) = result
-                        && !worker_stop.load(Ordering::Relaxed)
+                        && !active.stop.load(Ordering::Relaxed)
                     {
-                        state.errors.insert(id, error);
+                        state.errors.insert(active.id.clone(), error);
                     }
                     state.active = None;
                 }
@@ -264,7 +323,7 @@ impl Managed {
         let _state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
         let job = self.job(id)?;
         let folder = self.folder(id)?;
-        if !complete(&folder) {
+        if !Progress::read(&folder).completed {
             return Err("下载完成后可离线播放".into());
         }
         let uri = |name| {
@@ -286,9 +345,9 @@ impl Managed {
         })
     }
 
-    fn transfer(&self, folder: &Path, track: &str, url: &str, stop: &AtomicBool) -> Result<()> {
+    fn transfer(&self, folder: &Path, track: &str, url: &str, active: &Active) -> Result<()> {
         let final_path = folder.join(track);
-        if finished_length(folder, track) > 0 || stop.load(Ordering::Relaxed) {
+        if active.stop.load(Ordering::Relaxed) || Progress::track(folder, track).completed {
             return Ok(());
         }
         // A process exit may leave an uncommitted full response on disk.
@@ -296,7 +355,7 @@ impl Managed {
         remove_file(&replacement).map_err(|_| "无法清理上次下载的临时文件")?;
         let partial = folder.join(format!("{track}.partial"));
         let metadata = folder.join(format!("{track}.resume"));
-        let prior: Option<Resume> = read_metadata(&metadata);
+        let prior = Resume::read(&metadata);
         let offset = file_length(&partial);
         if prior
             .as_ref()
@@ -346,7 +405,7 @@ impl Managed {
         if !(1..=MAX_TRACK_BYTES).contains(&total) {
             return Err("媒体文件大小超出下载范围".into());
         }
-        if stop.load(Ordering::Relaxed) {
+        if active.stop.load(Ordering::Relaxed) {
             return Ok(());
         }
         // A full response to If-Range may be a different object. Keep the old
@@ -365,11 +424,18 @@ impl Managed {
             remove_file(&final_path).map_err(|_| "无法清理损坏的下载文件")?;
             write_metadata(&metadata, &version)?;
         }
+        let other = Progress::track(folder, if track == VIDEO { AUDIO } else { VIDEO });
+        let progress = other.combined(Progress {
+            bytes: start,
+            total,
+            completed: false,
+        });
         let result = receive(
             &mut file,
             response.into_body().into_reader(),
             total - start,
-            stop,
+            active,
+            progress,
         );
         drop(file);
         if replacing && !matches!(result, Ok(true)) {
@@ -391,10 +457,12 @@ fn receive(
     file: &mut File,
     mut reader: impl Read,
     mut remaining: u64,
-    stop: &AtomicBool,
+    active: &Active,
+    mut progress: Progress,
 ) -> Result<bool> {
+    active.publish(progress);
     let mut buffer = vec![0; 128 * 1024];
-    while remaining > 0 && !stop.load(Ordering::Relaxed) {
+    while remaining > 0 && !active.stop.load(Ordering::Relaxed) {
         let limit = remaining.min(buffer.len() as u64) as usize;
         let count = reader
             .read(&mut buffer[..limit])
@@ -405,6 +473,8 @@ fn receive(
         file.write_all(&buffer[..count])
             .map_err(|_| "写入下载文件失败")?;
         remaining -= count as u64;
+        progress.bytes += count as u64;
+        active.publish(progress);
     }
     file.sync_all().map_err(|_| "无法保存下载文件")?;
     Ok(remaining == 0)
@@ -414,6 +484,12 @@ fn receive(
 struct Resume {
     total: u64,
     validator: Option<String>,
+}
+
+impl Resume {
+    fn read(path: &Path) -> Option<Self> {
+        read_metadata::<Self>(path).filter(|known| (1..=MAX_TRACK_BYTES).contains(&known.total))
+    }
 }
 
 fn read_metadata<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -447,33 +523,6 @@ fn file_length(path: &Path) -> u64 {
         .ok()
         .filter(|data| data.is_file())
         .map_or(0, |data| data.len())
-}
-
-fn complete(folder: &Path) -> bool {
-    [VIDEO, AUDIO]
-        .iter()
-        .all(|track| finished_length(folder, track) > 0)
-}
-
-fn finished_length(folder: &Path, track: &str) -> u64 {
-    let length = file_length(&folder.join(track));
-    let resume = read_metadata::<Resume>(&folder.join(format!("{track}.resume")));
-    if resume.is_some_and(|known| known.total == length) {
-        length
-    } else {
-        0
-    }
-}
-
-fn track_progress(folder: &Path, track: &str) -> (u64, u64) {
-    let complete = finished_length(folder, track);
-    if complete > 0 {
-        return (complete, complete);
-    }
-    let bytes = file_length(&folder.join(format!("{track}.partial")));
-    let total = read_metadata::<Resume>(&folder.join(format!("{track}.resume")))
-        .map_or(0, |known| known.total);
-    (bytes, total)
 }
 
 fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
@@ -553,6 +602,28 @@ mod tests {
     }
 
     #[test]
+    fn progress_follows_the_active_worker_until_commit_or_pause() {
+        let root = Scratch::new();
+        let storage = Managed::open(root.0.clone()).unwrap();
+        let active = Arc::new(Active::new("nsh-current".into(), Progress::default()));
+        storage.state.lock().unwrap().active = Some(active.clone());
+        let mut file = File::create(root.0.join("transfer")).unwrap();
+        let initial = Progress {
+            bytes: 2,
+            total: 5,
+            completed: false,
+        };
+        assert!(receive(&mut file, &b"abc"[..], 3, &active, initial).unwrap());
+        let progress = storage.progress("nsh-current").unwrap().unwrap();
+        assert_eq!(progress.bytes, 5);
+        assert_eq!(progress.total, 5);
+        assert!(!progress.completed);
+        assert!(storage.progress("nsh-other").unwrap().is_none());
+        storage.state.lock().unwrap().active = None;
+        assert!(storage.progress("nsh-current").unwrap().is_none());
+    }
+
+    #[test]
     fn resumes_persisted_track_and_exposes_only_complete_dual_tracks() {
         let root = Scratch::new();
         let storage = Managed::open(root.0.clone()).unwrap();
@@ -577,14 +648,14 @@ mod tests {
         .unwrap();
         drop(storage);
         let storage = Managed::open(root.0.clone()).unwrap();
-        assert_eq!(storage.snapshot().unwrap()[0].bytes, 3);
+        assert_eq!(storage.snapshot().unwrap()[0].progress.bytes, 3);
         assert!(storage.entry(&id).is_err());
-        let stop = AtomicBool::new(false);
+        let active = Active::new(id.clone(), Progress::read(&folder));
         let (url, worker) = server(
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 2-4/6\r\nETag: \"v1\"\r\nConnection: close\r\n\r\nbad",
             "3",
         );
-        assert!(storage.transfer(&folder, VIDEO, &url, &stop).is_err());
+        assert!(storage.transfer(&folder, VIDEO, &url, &active).is_err());
         worker.join().unwrap();
         assert_eq!(fs::read(folder.join("video.m4s.partial")).unwrap(), b"abc");
 
@@ -593,7 +664,7 @@ mod tests {
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"v1\"\r\nConnection: close\r\n\r\ndef",
             "3",
         );
-        storage.transfer(&folder, VIDEO, &url, &stop).unwrap();
+        storage.transfer(&folder, VIDEO, &url, &active).unwrap();
         worker.join().unwrap();
         assert_eq!(fs::read(folder.join(VIDEO)).unwrap(), b"abcdef");
         assert!(!folder.join("video.m4s.replacement").exists());
@@ -613,21 +684,27 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"v2\"\r\nConnection: close\r\n\r\nfr",
             "3",
         );
-        assert!(storage.transfer(&folder, AUDIO, &url, &stop).is_err());
+        assert!(storage.transfer(&folder, AUDIO, &url, &active).is_err());
         worker.join().unwrap();
         drop(storage);
         let storage = Managed::open(root.0.clone()).unwrap();
         assert_eq!(fs::read(folder.join("audio.m4s.partial")).unwrap(), b"old");
         assert!(!folder.join("audio.m4s.replacement").exists());
         assert!(storage.entry(&id).is_err());
-        assert_eq!(storage.snapshot().unwrap()[0].bytes, 9);
+        assert_eq!(storage.snapshot().unwrap()[0].progress.bytes, 9);
 
         let (url, worker) = server(
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"v2\"\r\nConnection: close\r\n\r\nfresh",
             "3",
         );
-        storage.transfer(&folder, AUDIO, &url, &stop).unwrap();
+        storage.transfer(&folder, AUDIO, &url, &active).unwrap();
+        assert_eq!(active.progress().bytes, 11);
+        assert_eq!(active.progress().total, 11);
         worker.join().unwrap();
+        let rows = serde_json::to_value(storage.snapshot().unwrap()).unwrap();
+        assert_eq!(rows[0]["bytes"], 11);
+        assert_eq!(rows[0]["total"], 11);
+        assert_eq!(rows[0]["completed"], true);
         assert_eq!(fs::read(folder.join(AUDIO)).unwrap(), b"fresh");
         assert!(!folder.join("audio.m4s.partial").exists());
         let tracks = storage.entry(&id).unwrap().tracks.unwrap();

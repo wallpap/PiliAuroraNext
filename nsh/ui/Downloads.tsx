@@ -4,8 +4,9 @@ import { Action, color } from "./Controls";
 import { LegacyDownloads } from "./LegacyDownloads";
 
 export type DownloadJob = { source: string; cid: string; quality: number; title: string; part: string };
-type Row = {
-  id: string; job: DownloadJob; bytes: number; total: number;
+type Transfer = { bytes: number; total: number };
+type Row = Transfer & {
+  id: string; job: DownloadJob;
   completed: boolean; running: boolean; stopping: boolean; error: string | null;
 };
 type Command = "startDownload" | "pauseDownload" | "removeDownload";
@@ -63,6 +64,9 @@ export function Downloads(props: { open: (address: string) => void }) {
 
 function ManagedDownloads(props: { open: (address: string) => void }) {
   const rows = signal<Row[] | null>(null);
+  const active = signal<Row | undefined>(undefined);
+  const progress = signal<Transfer | null>(null);
+  const transfer = (row: Row) => row.running ? progress() ?? row : row;
   const error = signal("");
   const notice = signal("");
   const pending = signal("");
@@ -71,31 +75,47 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
   let alive = true;
   let revision = 0;
   let next: ReturnType<typeof setTimeout> | undefined;
-  cleanup(() => { alive = false; clearTimeout(next); });
-  const refresh = async () => {
-    if (!alive || refreshing() || pending()) return;
+  const invalidate = () => {
+    ++revision;
     clearTimeout(next);
-    refreshing.set(true);
+  };
+  cleanup(() => { alive = false; invalidate(); });
+  const refresh = async (running?: Row) => {
+    if (!alive || pending()) return;
+    invalidate();
     const request = revision;
+    if (!running) refreshing.set(true);
     try {
+      if (running) {
+        const update = await query<Transfer | null>({ action: "downloadProgress", id: running.id });
+        if (request !== revision) return;
+        if (update) {
+          progress.set(update);
+          error.set("");
+          return;
+        }
+        // The worker has stopped. Reconcile completion, pause or failure once.
+        refreshing.set(true);
+      }
       const result = await query<Row[]>({ action: "downloadJobs" });
-      if (!alive || request !== revision) return;
+      if (request !== revision) return;
+      progress.set(null);
+      active.set(result.find((row) => row.running));
       rows.set(result);
       error.set("");
     } catch (failure) {
-      if (alive && request === revision) error.set(message(failure));
+      if (request === revision) error.set(message(failure));
     } finally {
-      if (alive) {
+      if (request === revision) {
         refreshing.set(false);
-        if (request !== revision || rows()?.some((row) => row.running)) {
-          next = setTimeout(() => void refresh(), 1000);
-        }
+        const current = active();
+        if (current) next = setTimeout(() => void refresh(current), 1000);
       }
     }
   };
   const command = async (action: Command, id: string) => {
-    if (pending()) return;
-    ++revision;
+    if (!alive || pending()) return;
+    invalidate();
     pending.set(id);
     confirm.set("");
     notice.set("");
@@ -135,13 +155,13 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
             </View>
             {!row().completed && (
               <View style={{ gap: 4 }}>
-                {row().total > 0 && <Progress
-                  value={row().bytes / row().total * 100} accessibilityLabel="下载进度"
+                {transfer(row()).total > 0 && <Progress
+                  value={transfer(row()).bytes / transfer(row()).total * 100} accessibilityLabel="下载进度"
                   trackStyle={{ height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: color.divider }}
                   indicatorStyle={{ height: "100%", backgroundColor: color.accent }}
                 />}
                 <Text style={{ color: color.secondary, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-                  {`${size(row().bytes)}${row().total > 0 ? ` / ${size(row().total)}` : ""}`}
+                  {`${size(transfer(row()).bytes)}${transfer(row()).total > 0 ? ` / ${size(transfer(row()).total)}` : ""}`}
                 </Text>
               </View>
             )}
@@ -150,7 +170,7 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
               {row().completed ? <Action label="离线播放" primary run={() => props.open(`offline:${row().id}`)} />
                 : row().running ? <Action label="暂停" disabled={!!pending() || row().stopping}
                   run={() => void command("pauseDownload", row().id)} />
-                : <Action label="继续下载" disabled={!!pending() || !!rows()?.some((item) => item.running)}
+                : <Action label="继续下载" disabled={!!pending() || !!active()}
                   run={() => void command("startDownload", row().id)} />}
               {!row().running && (confirm() === row().id
                 ? <>
