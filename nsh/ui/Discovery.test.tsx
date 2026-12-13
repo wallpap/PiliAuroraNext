@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createAuthorChecks, createDiscoveryList } from "./DiscoveryList";
+import { createNumberedList } from "./FilteredList";
 
 const video = { bvid: "BV1Kb411W75N", title: "普通视频", author: "作者", cover: null };
 const collab = { ...video, bvid: "BV1Kb411W75M", title: "合作视频", checkAuthors: 8 };
@@ -221,4 +222,38 @@ test("a failed author check cannot expose the video or advance the cursor", asyn
   await list.load();
   expect(list.items().map((item) => item.bvid)).toEqual([video.bvid, collab.bvid]);
   expect(pages).toEqual([1, 1]);
+});
+
+test("long lists index only new pages, defer hidden backfill and discard failed provisional keys", async () => {
+  let keys = 0;
+  let fail = true;
+  const pages: number[] = [];
+  const list = createNumberedList<number>((id) => { ++keys; return String(id); }, {
+    pending: (id) => id === 2000,
+    resolve: async (id) => {
+      if (fail) throw new Error("重试");
+      return id + 1;
+    },
+  });
+  const first = Array.from({ length: 1000 }, (_, i) => i);
+  await list.load(async (page) => {
+    pages.push(page);
+    if (page === 1) return { items: first, hasMore: true };
+    if (page === 2) return { items: [999], hasMore: true };
+    return { items: [0, 1000, 2000], hasMore: false };
+  });
+  keys = 0;
+  const loading = list.load();
+  list.setVisible(false);
+  await Promise.resolve();
+  expect(pages).toEqual([1, 2]);
+  list.setVisible(true);
+  await loading;
+  expect(list.error()).toBe("重试");
+  expect(list.items().slice(-2)).toEqual([999, 1000]);
+  fail = false;
+  await list.load();
+  expect(list.items().slice(-3)).toEqual([999, 1000, 2001]);
+  expect(pages).toEqual([1, 2, 3, 3]);
+  expect(keys < 20).toBe(true);
 });

@@ -29,10 +29,9 @@ export type SearchEntry = { id: string; title: string; cover: string | null } & 
 const createCategoryList = () => createNumberedList<SearchEntry>((item) => item.id);
 type Issue = { number: number; name: string };
 type Directory = { revision: number | null; issues: Issue[] };
-type Panel = { firstVisible: number } & (
+type Panel =
   | { key: Feed | "video"; tab: "video"; list: ReturnType<typeof createDiscoveryList> }
-  | { key: Exclude<Tab, "video">; tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> }
-);
+  | { key: Exclude<Tab, "video">; tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> };
 
 type Read = <T>(query: Record<string, unknown>) => Promise<T>;
 
@@ -51,8 +50,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     const cached = panels.get(key);
     if (cached) return cached;
     const next: Panel = key === "user" || key === "bangumi" || key === "cinema" || key === "live"
-      ? { key, tab: key, list: createCategoryList(), firstVisible: 0 }
-      : { key, tab: "video", list: createDiscoveryList(checks), firstVisible: 0 };
+      ? { key, tab: key, list: createCategoryList() }
+      : { key, tab: "video", list: createDiscoveryList(checks) };
     panels.set(key, next);
     return next;
   };
@@ -63,6 +62,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   // rapid tab changes, or keep paging empty results in a hidden tab. Each
   // list is serial, so it can have at most one page waiting for admission.
   let running = 0;
+  let visible = true;
   const waiting = new Map<Panel, () => void>();
   const wake = (owner: Panel) => {
     const resume = waiting.get(owner);
@@ -79,7 +79,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     running < 2 ? run<string[]>({ action: "searchSuggestions", ...draft }) : []);
   const request = async <T>(owner: Panel, query: Record<string, unknown>) => {
     while (panels.get(owner.key) === owner) {
-      if (running < 2 && owner === active()) return run<T>(query);
+      if (visible && running < 2 && owner === active()) return run<T>(query);
       await new Promise<void>((resolve) => waiting.set(owner, resolve));
     }
     // The list has already revoked this reader's delivery rights.
@@ -174,6 +174,11 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   return {
     input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
     active, issue, issues: () => directory()?.issues ?? [],
+    setVisible(value: boolean) {
+      visible = value;
+      if (visible) wake(active());
+      else assist.cancel();
+    },
     selectTab: (id: Tab) => { if (search()) activate(id); },
     selectIssue: (number: number) => {
       if (active().key !== "weekly" || number === issue() ||

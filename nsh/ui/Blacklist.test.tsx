@@ -49,7 +49,11 @@ test("confirms creator blocks and refreshes discovery without restoring follow o
   await app.press("label:确认解除拉黑");
   await app.waitFor("label:关注");
   expect(writes).toEqual([true, false].map((blocked) => ({ action: "setAuthorBlocked", mid, blocked, roleRevision: 8 })));
-  expect(feeds).toBe(3);
+  expect(feeds).toBe(1);
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
+  expect(feeds).toBe(2);
 });
 
 test("guards both relationship buttons until an uncertain change is checked", async () => {

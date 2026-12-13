@@ -35,7 +35,15 @@ export function createLibrarySession(mode: LibraryMode, read: Read = (request) =
   const results = () => favorites || keyword() ? numbered : timeline;
   const active = () => directory() ? folders : results();
   let alive = true;
+  let visible = true;
   let directoryDirty = false;
+
+  const setVisible = (value: boolean) => {
+    visible = value;
+    folders.setVisible(value && directory());
+    timeline.setVisible(value && !favorites && !keyword());
+    numbered.setVisible(value && !directory() && (favorites || !!keyword()));
+  };
 
   const reload = () => {
     if (!alive) return;
@@ -60,9 +68,13 @@ export function createLibrarySession(mode: LibraryMode, read: Read = (request) =
     }
   };
   const submit = (value: string) => {
-    results().dispose();
     input.set(value);
     keyword.set(value.trim());
+    setVisible(visible);
+    if (!favorites && !keyword()) {
+      numbered.dispose();
+      return;
+    }
     reload();
   };
   const browse = (selected: Folder | null) => {
@@ -71,11 +83,12 @@ export function createLibrarySession(mode: LibraryMode, read: Read = (request) =
     input.set("");
     keyword.set("");
     order.set("mtime");
+    setVisible(visible);
     if (selected || directoryDirty) reload();
   };
   reload();
   return {
-    favorites, folders: folders.items, folder, directory, input, keyword, order, browse, submit, reload,
+    favorites, folders: folders.items, folder, directory, input, keyword, order, browse, submit, reload, active, setVisible,
     items: () => results().items(),
     loading: () => active().loading(), error: () => active().error(), more: () => active().more(),
     empty: () => !active().items().length,

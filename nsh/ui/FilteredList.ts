@@ -5,6 +5,33 @@ type Verification<Item> = {
   resolve: (item: Item, current: () => boolean) => Promise<Item | null>;
 };
 
+// A query owns its position even while the native cells are unmounted. Bind
+// once per mount. A late viewability event belongs to the old query only.
+type Position = { firstVisible: number };
+export function listViewport(list: {
+  position: () => Position;
+  items: () => readonly unknown[];
+  prefetch: () => void;
+}, columns?: () => number) {
+  const position = list.position();
+  return {
+    initialScrollIndex: Math.min(position.firstVisible, Math.max(0, list.items().length - 1)),
+    onViewableItemsChange({ viewableItems }: { viewableItems: readonly { index: number }[] }) {
+      if (position !== list.position() || !viewableItems.length) return;
+      let first = Infinity;
+      let last = -1;
+      for (const { index } of viewableItems) {
+        first = Math.min(first, index);
+        last = Math.max(last, index);
+      }
+      const advancing = first > position.firstVisible;
+      position.firstVisible = first;
+      // A short page or a restored list is not a request for another page.
+      if (advancing && last + (columns?.() ?? 1) >= list.items().length - 1) list.prefetch();
+    },
+  };
+}
+
 // Publish ordinary items immediately. Pending items are placeholders until verified.
 // Commit the cursor only when every verification on its page has settled successfully.
 export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>(options: {
@@ -18,23 +45,36 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   const loading = signal(false);
   const more = signal(false);
   const error = signal("");
+  const position = signal<Position>({ firstVisible: 0 });
   let generation = 0;
   let reader: Reader | undefined;
   let cursor = options.first;
   const visited = new Set<Cursor>();
+  const committedKeys = new Set<string>();
   let committed: Item[] = [];
   let canPrefetch = false;
+  let visible = true;
+  let pending: (() => void) | undefined;
   const { key, verify } = options;
+
+  const resume = () => {
+    const wake = pending;
+    pending = undefined;
+    wake?.();
+  };
 
   const load = async (replace?: Reader) => {
     if (replace) {
       ++generation;
+      resume();
       cursor = options.first;
       visited.clear();
+      committedKeys.clear();
       committed = [];
       reader = replace;
       items.set([]);
       more.set(false);
+      if (generation > 1) position.set({ firstVisible: 0 });
     } else if (loading() || (!more() && !error())) return;
     if (!reader) return;
     canPrefetch = false;
@@ -43,18 +83,24 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
     loading.set(true);
     error.set("");
     try {
-      // Retry from the last committed prefix, even if a failed page showed some items.
-      const seen = new Set(committed.map(key));
+      // Keep provisional keys local. A failed verification must allow the
+      // same items on retry, without re-indexing all previous pages.
+      const seen = new Set<string>();
       for (let attempt = 0; attempt < 5; ++attempt) {
+        // Allow an in-flight page to finish, but defer the next host call
+        // while a detail route covers the list. Keep the same read budget.
+        while (!visible && current()) await new Promise<void>((wake) => { pending = wake; });
+        if (!current()) return;
         const page = await reader(cursor);
         if (!current()) return;
         const added = page.items.filter((item) => {
           const id = key(item);
-          if (seen.has(id)) return false;
+          if (committedKeys.has(id) || seen.has(id)) return false;
           seen.add(id);
           return true;
         });
-        items.set([...committed, ...added]);
+        if (added.length) items.set(committed.concat(added));
+        else if (items() !== committed) items.set(committed);
         if (verify) {
           const unresolved = added.filter(verify.pending);
           const worker = async () => {
@@ -62,24 +108,26 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
               const item = unresolved.shift()!;
               const resolved = await verify.resolve(item, current);
               if (!current()) return;
-              items.set(resolved === null ? items().filter((v) => v !== item)
-                : items().map((v) => v === item ? resolved : v));
+              const index = added.indexOf(item);
+              if (resolved === null) added.splice(index, 1);
+              else added[index] = resolved;
+              items.set(committed.concat(added));
             }
           };
           if (unresolved.length) await Promise.all([worker(), worker()]);
           if (!current()) return;
         }
-        const grew = items().length > committed.length;
+        const next = options.next(page, cursor);
+        for (const item of added) committedKeys.add(key(item));
         committed = items();
         visited.add(cursor);
-        const next = options.next(page, cursor);
         if (next === null || visited.has(next)) {
           more.set(false);
           break;
         }
         cursor = next;
         more.set(true);
-        if (grew) {
+        if (added.length) {
           canPrefetch = true;
           break;
         }
@@ -87,7 +135,10 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
     } catch (failure) {
       if (!current()) return;
       ++generation; // Stop the sibling worker before allowing an explicit retry.
-      if (verify) items.set(items().filter((item) => !verify.pending(item)));
+      if (verify && items() !== committed) {
+        const accepted = items().slice(committed.length).filter((item) => !verify.pending(item));
+        items.set([...committed, ...accepted]);
+      }
       error.set(failure instanceof Error ? failure.message : "读取列表失败，请重试");
       loading.set(false);
     } finally {
@@ -95,11 +146,15 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
     }
   };
   return {
-    items, loading, more, error, load,
+    items, loading, more, error, load, position,
     // Errors and five pages without growth require an explicit user action.
-    prefetch: () => { if (canPrefetch) void load(); },
+    prefetch: () => { if (visible && canPrefetch) void load(); },
+    setVisible(value: boolean) {
+      visible = value;
+      if (value) resume();
+    },
     started: () => reader !== undefined,
-    dispose: () => { ++generation; reader = undefined; },
+    dispose: () => { ++generation; reader = undefined; resume(); },
   };
 }
 

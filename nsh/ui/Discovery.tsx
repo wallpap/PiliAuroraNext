@@ -3,6 +3,7 @@ import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
+import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
 import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
@@ -64,24 +65,7 @@ function Results(props: {
     const cellWidth = (gridWidth() - (columns() - 1) * gridGap) / columns();
     return Math.max(150, cellWidth * 9 / 16 + 74);
   };
-  const viewport = {
-    initialScrollIndex: Math.min(panel.firstVisible, Math.max(0, panel.list.items().length - 1)),
-    onViewableItemsChange({ viewableItems }: { viewableItems: { index: number }[] }) {
-      if (!viewableItems.length) return;
-      let first = Infinity;
-      let last = -1;
-      for (const { index } of viewableItems) {
-        first = Math.min(first, index);
-        last = Math.max(last, index);
-      }
-      const advancing = first > panel.firstVisible;
-      panel.firstVisible = first;
-      // A short page or a restored list is not a request for another page.
-      if (advancing && last + (grid ? columns() : 1) >= panel.list.items().length - 1) {
-        panel.list.prefetch();
-      }
-    },
-  };
+  const viewport = listViewport(panel.list, grid ? columns : undefined);
   if (panel.tab !== "video") return (
     <List {...viewport} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       estimatedItemSize={104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
@@ -116,7 +100,9 @@ export function Discovery(props: {
 }) {
   const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading, more, error,
     reload, loadMore, editing, empty, tab, selectTab } = props.session;
-  cleanup(assist.cancel);
+  const { setVisible } = props.session;
+  setVisible(true);
+  cleanup(() => setVisible(false));
   const label = () => tabs.find((entry) => entry.id === tab())!.label;
   const canFilter = () => tab() === "video" || tab() === "user";
   const width = signal(0);

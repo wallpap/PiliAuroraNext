@@ -186,3 +186,35 @@ test("discarded history reads cannot refill a replacement search or a released s
   await Promise.resolve();
   expect(pending.length).toBe(4);
 });
+
+test("history restores its position and cursor through detail and a separate search", async () => {
+  const requests: string[] = [];
+  const rows = Array.from({ length: 40 }, (_, i) => ({ ...entry, key: `archive:${i}` }));
+  const app = await launch((q) => {
+    if (q.action === "history") {
+      requests.push(q.max);
+      return q.max === "0" ? { items: rows, cursor: { max: "40", viewed: "1" } }
+        : { items: [episode], cursor: null };
+    }
+    if (q.action === "detail") throw new Error("详情中断");
+    if (q.action === "searchHistory") return page(episode);
+  });
+  const visible = (i: number) => app.layout(`id:library-archive:${i}`)?.clipped === false;
+  await app.press("label:历史");
+  await app.scroll("id:library-archive:0", 1500);
+  await app.press("id:library-archive:16");
+  await app.waitFor("text:详情中断");
+  await app.press("id:vod-back");
+  expect(visible(16)).toBe(true);
+  await app.type("label:搜索观看历史", "测试");
+  await app.press("label:搜索");
+  await app.waitFor("text:已看完");
+  await app.press("id:vod-back");
+  expect(visible(16)).toBe(true);
+  await app.scroll("id:library-archive:16", 4000);
+  await app.waitFor("text:已看完");
+  expect(requests).toEqual(["0", "40"]);
+  await app.press("label:刷新");
+  expect(visible(0)).toBe(true);
+  expect(requests).toEqual(["0", "40", "0"]);
+});
