@@ -246,6 +246,7 @@ impl Managed {
             for name in [
                 track.to_owned(),
                 format!("{track}.partial"),
+                format!("{track}.replacement"),
                 format!("{track}.resume"),
                 format!("{track}.tmp"),
             ] {
@@ -290,6 +291,9 @@ impl Managed {
         if finished_length(folder, track) > 0 || stop.load(Ordering::Relaxed) {
             return Ok(());
         }
+        // A process exit may leave an uncommitted full response on disk.
+        let replacement = folder.join(format!("{track}.replacement"));
+        remove_file(&replacement).map_err(|_| "无法清理上次下载的临时文件")?;
         let partial = folder.join(format!("{track}.partial"));
         let metadata = folder.join(format!("{track}.resume"));
         let prior: Option<Resume> = read_metadata(&metadata);
@@ -345,38 +349,65 @@ impl Managed {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .append(start > 0)
-            .truncate(start == 0)
-            .open(&partial)
-            .map_err(|_| "无法打开下载文件")?;
-        if start == 0 {
-            write_metadata(&metadata, &Resume { total, validator })?;
+        // A full response to If-Range may be a different object. Keep the old
+        // partial and its validator paired until the replacement is durable.
+        let replacing = start == 0 && prior.is_some();
+        let target = if replacing { &replacement } else { &partial };
+        let mut file = if start == 0 {
+            File::create(target)
+        } else {
+            OpenOptions::new().append(true).open(target)
         }
-        let mut reader = response.into_body().into_reader();
-        let mut remaining = total - start;
-        let mut buffer = vec![0; 128 * 1024];
-        while remaining > 0 && !stop.load(Ordering::Relaxed) {
-            let limit = remaining.min(buffer.len() as u64) as usize;
-            let count = reader
-                .read(&mut buffer[..limit])
-                .map_err(|_| "下载连接中断，可从断点继续")?;
-            if count == 0 {
-                return Err("下载响应提前结束，可从断点继续".into());
-            }
-            file.write_all(&buffer[..count])
-                .map_err(|_| "写入下载文件失败")?;
-            remaining -= count as u64;
+        .map_err(|_| "无法打开下载文件")?;
+        let version = Resume { total, validator };
+        if start == 0 && !replacing {
+            // An invalid final file must never match the new metadata by size.
+            remove_file(&final_path).map_err(|_| "无法清理损坏的下载文件")?;
+            write_metadata(&metadata, &version)?;
         }
-        file.sync_all().map_err(|_| "无法保存下载文件")?;
+        let result = receive(
+            &mut file,
+            response.into_body().into_reader(),
+            total - start,
+            stop,
+        );
         drop(file);
-        if remaining == 0 {
-            fs::rename(&partial, &final_path).map_err(|_| "无法提交下载文件")?;
+        if replacing && !matches!(result, Ok(true)) {
+            let _ = remove_file(target);
+        }
+        if !result? {
+            return Ok(());
+        }
+        fs::rename(target, &final_path).map_err(|_| "无法提交下载文件")?;
+        if replacing {
+            write_metadata(&metadata, &version)?;
+            remove_file(&partial).map_err(|_| "无法清理旧的下载断点")?;
         }
         Ok(())
     }
+}
+
+fn receive(
+    file: &mut File,
+    mut reader: impl Read,
+    mut remaining: u64,
+    stop: &AtomicBool,
+) -> Result<bool> {
+    let mut buffer = vec![0; 128 * 1024];
+    while remaining > 0 && !stop.load(Ordering::Relaxed) {
+        let limit = remaining.min(buffer.len() as u64) as usize;
+        let count = reader
+            .read(&mut buffer[..limit])
+            .map_err(|_| "下载连接中断，可从断点继续")?;
+        if count == 0 {
+            return Err("下载响应提前结束，可从断点继续".into());
+        }
+        file.write_all(&buffer[..count])
+            .map_err(|_| "写入下载文件失败")?;
+        remaining -= count as u64;
+    }
+    file.sync_all().map_err(|_| "无法保存下载文件")?;
+    Ok(remaining == 0)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -557,6 +588,7 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(fs::read(folder.join("video.m4s.partial")).unwrap(), b"abc");
 
+        fs::write(folder.join("video.m4s.replacement"), "interrupted").unwrap();
         let (url, worker) = server(
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"v1\"\r\nConnection: close\r\n\r\ndef",
             "3",
@@ -564,6 +596,7 @@ mod tests {
         storage.transfer(&folder, VIDEO, &url, &stop).unwrap();
         worker.join().unwrap();
         assert_eq!(fs::read(folder.join(VIDEO)).unwrap(), b"abcdef");
+        assert!(!folder.join("video.m4s.replacement").exists());
         assert!(storage.entry(&id).is_err());
 
         fs::write(folder.join("audio.m4s.partial"), "old").unwrap();
@@ -575,6 +608,20 @@ mod tests {
             },
         )
         .unwrap();
+        // The server ignored If-Range, then disconnected during the new version.
+        let (url, worker) = server(
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"v2\"\r\nConnection: close\r\n\r\nfr",
+            "3",
+        );
+        assert!(storage.transfer(&folder, AUDIO, &url, &stop).is_err());
+        worker.join().unwrap();
+        drop(storage);
+        let storage = Managed::open(root.0.clone()).unwrap();
+        assert_eq!(fs::read(folder.join("audio.m4s.partial")).unwrap(), b"old");
+        assert!(!folder.join("audio.m4s.replacement").exists());
+        assert!(storage.entry(&id).is_err());
+        assert_eq!(storage.snapshot().unwrap()[0].bytes, 9);
+
         let (url, worker) = server(
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"v2\"\r\nConnection: close\r\n\r\nfresh",
             "3",
@@ -582,6 +629,7 @@ mod tests {
         storage.transfer(&folder, AUDIO, &url, &stop).unwrap();
         worker.join().unwrap();
         assert_eq!(fs::read(folder.join(AUDIO)).unwrap(), b"fresh");
+        assert!(!folder.join("audio.m4s.partial").exists());
         let tracks = storage.entry(&id).unwrap().tracks.unwrap();
         assert!(tracks.video.starts_with("file:"));
         assert!(tracks.audio.unwrap().ends_with("/audio.m4s"));
