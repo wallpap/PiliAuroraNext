@@ -108,10 +108,11 @@ export function Vod() {
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   const followingChanged = () => {
     const owner = shelf();
+    if (owner?.mode === "live") return owner.followingChanged;
     return owner?.mode === "following" ? owner.reload : undefined;
   };
   const libraryRoute = (page: LibraryPage | null): Shelf | StaticPage | null => {
-    if (page === "live") return createLiveSession();
+    if (page === "live") return createLiveSession(mainRevision());
     if (page === "seasons") return createSeasonSession(cinema);
     const status = accountStatus();
     if (page === "history") {
@@ -230,6 +231,7 @@ export function Vod() {
     if (!alive || mainRevision() !== revision) return;
     const owner = shelf();
     if (owner?.mode === "following") owner.reload();
+    if (owner?.mode === "live") owner.followingChanged();
     if (accountStatus()?.preferences.filterBlockedAuthors !== false) {
       if (owner?.mode === "live") owner.reload();
       refreshDiscovery();
@@ -569,6 +571,9 @@ export function Vod() {
     accountStatus.set(status);
     discovery.assist.configure(status);
     const owner = shelf();
+    if (owner?.mode === "live" && previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      owner.mainChanged(mainRevision());
+    }
     if (previous && owner) {
       const mainChanged = previous.roleRevisions[0] !== status.roleRevisions[0];
       if (owner.mode === "seasons") {

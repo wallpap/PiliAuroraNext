@@ -36,7 +36,7 @@ export function listViewport(list: {
 // Commit the cursor only when every verification on its page has settled successfully.
 export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>(options: {
   first: Cursor;
-  next: (page: Page, cursor: Cursor) => Cursor | null;
+  next: (page: Page, cursor: Cursor, accepted: number) => Cursor | null;
   key: (item: Item) => string;
   verify?: Verification<Item>;
 }) {
@@ -117,7 +117,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
           if (unresolved.length) await Promise.all([worker(), worker()]);
           if (!current()) return;
         }
-        const next = options.next(page, cursor);
+        const next = options.next(page, cursor, items().length);
         for (const item of added) committedKeys.add(key(item));
         committed = items();
         visited.add(cursor);
@@ -158,17 +158,29 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   };
 }
 
+// itemCount, when supplied, counts eligible items across all pages. The raw
+// row total can include offline or filtered items and only informs hasMore.
+type NumberedPage<Item> = { items: Item[]; hasMore: boolean; itemCount?: number | null };
+
 export function createNumberedList<Item>(key: (item: Item) => string, verify?: Verification<Item>) {
-  return createFilteredList<Item, number, { items: Item[]; hasMore: boolean }>({
-    first: 1, next: (page, index) => page.hasMore && index < 100 ? index + 1 : null, key, verify,
+  const itemCount = signal<number | null>(null);
+  const list = createFilteredList<Item, number, NumberedPage<Item>>({
+    first: 1, key, verify,
+    next(page, index, accepted) {
+      if (index === 1 || page.itemCount != null) itemCount.set(page.itemCount ?? null);
+      const total = itemCount();
+      if (total !== null && accepted >= total) return null;
+      return page.hasMore && index < 100 ? index + 1 : null;
+    },
   });
+  return { ...list, itemCount };
 }
 
 // Start a route's query only when the corresponding list first becomes visible.
 // Invalidate a visited list under a detail without fetching in the background.
 export function createRouteList<Item>(
   key: (item: Item) => string,
-  read: (page: number) => Promise<{ items: Item[]; hasMore: boolean }>,
+  read: (page: number) => Promise<NumberedPage<Item>>,
 ) {
   const list = createNumberedList(key);
   let alive = true;

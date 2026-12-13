@@ -8,15 +8,45 @@ type Room = { id: string; title: string; author: string; cover: string | null };
 type Message = { user: string; message: string };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
-export function createLiveSession() {
-  const feed = createRouteList<Room>((room) => room.id, (page) => host.call("vod.query", { action: "liveRooms", page }));
-  return { mode: "live" as const, input: signal(""), ...feed };
+type Query = { action: "liveRooms"; page: number } | { action: "followedLiveRooms"; page: number; roleRevision: number };
+type Read = (query: Query) => Promise<{ items: Room[]; hasMore: boolean; itemCount?: number | null }>;
+
+export function createLiveSession(revision?: number, read: Read = (query) => host.call("vod.query", query)) {
+  const main = signal(revision);
+  const recommendations = createRouteList<Room>((room) => room.id, (page) => read({ action: "liveRooms", page }));
+  const followed = createRouteList<Room>((room) => room.id, (page) =>
+    read({ action: "followedLiveRooms", roleRevision: main()!, page }));
+  const active = signal(recommendations);
+  let visible = false;
+  const setVisible = (value: boolean) => {
+    visible = value;
+    active().setVisible(value);
+  };
+  const select = (mine: boolean) => {
+    const next = mine && main() !== undefined ? followed : recommendations;
+    if (next === active()) return;
+    active().setVisible(false);
+    active.set(next);
+    next.setVisible(visible);
+  };
+  return {
+    mode: "live" as const, input: signal(""), active, select, setVisible,
+    signedIn: () => main() !== undefined, following: () => active() === followed,
+    reload: recommendations.reload, followingChanged: followed.reload,
+    mainChanged(value: number | undefined) {
+      main.set(value);
+      if (value === undefined) select(false);
+      followed.reload();
+    },
+    dispose() { recommendations.dispose(); followed.dispose(); },
+  };
 }
 
 type LiveProps = { session: ReturnType<typeof createLiveSession>; open: (address: string) => void };
 
 export function LiveRooms(props: LiveProps) {
-  const { input, list, reload, setVisible } = props.session;
+  const { input, active, select, signedIn, following, setVisible } = props.session;
+  const list = () => active().list;
   setVisible(true);
   cleanup(() => setVisible(false));
   const open = () => {
@@ -32,17 +62,23 @@ export function LiveRooms(props: LiveProps) {
           style={{ flex: 1, minHeight: 42, paddingHorizontal: 12, color: color.text, backgroundColor: color.surface }} />
         <Action label="打开直播间" primary disabled={!input().trim()} run={open} />
       </View>
-      <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新推荐" disabled={list.loading()} run={reload} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        {signedIn() && <Action label={following() ? "返回推荐" : "关注直播"} primary={following()}
+          run={() => select(!following())} />}
+        <Action label={following() ? "刷新关注" : "刷新推荐"} disabled={list().loading()} run={() => active().reload()} />
+        {following() && !list().loading() && !list().error() && list().itemCount() !== null && (
+          <Text style={{ color: color.secondary }}>{`${list().itemCount()} 人正在直播`}</Text>
+        )}
       </View>
-      <Each of={[list.position()]}>{() => <RoomRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter list={list} empty="暂无推荐直播间" loading="正在加载直播推荐…" />
+      <Each of={[list().position()]}>{() => <RoomRows session={props.session} open={props.open} />}</Each>
+      <LibraryFooter list={list()} empty={following() ? "关注的主播暂未开播" : "暂无推荐直播间"}
+        loading={following() ? "正在加载关注直播…" : "正在加载直播推荐…"} />
     </View>
   );
 }
 
 function RoomRows(props: LiveProps) {
-  const { list } = props.session;
+  const { list } = props.session.active();
   const viewport = listViewport(list);
   return (
     <List {...viewport} each={list.items()} keyExtractor={(room) => room.id} estimatedItemSize={101} style={{ flex: 1 }}>

@@ -1,6 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { createAuthorChecks, createDiscoveryList } from "./DiscoveryList";
 import { createNumberedList } from "./FilteredList";
+import { createLiveSession } from "./Live";
 
 const video = { bvid: "BV1Kb411W75N", title: "普通视频", author: "作者", cover: null };
 const collab = { ...video, bvid: "BV1Kb411W75M", title: "合作视频", checkAuthors: 8 };
@@ -138,6 +139,89 @@ test("live rooms skip filtered and duplicate pages, then retry from the failed p
   await app.waitFor("label:第一间");
   expect(pages.slice(-2)).toEqual([1, 2]);
   expect(app.count("label:第二间")).toBe(0);
+});
+
+test("followed rooms are independent of recommendations and stop at the distinct live count", async () => {
+  const pages: number[] = [];
+  const first = { id: "42", title: "直播甲", author: "主播甲", cover: null };
+  let recommendations = 0;
+  const app = await open("./App.tsx", {
+    width: 380, height: 820, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; page: number; input: string };
+        if (q.action === "liveRooms") {
+          ++recommendations;
+          throw new Error("推荐暂不可用");
+        }
+        if (q.action === "detail") throw new Error(q.input);
+        if (q.action !== "followedLiveRooms") return { items: [], hasMore: false };
+        expect(q).toEqual({ action: "followedLiveRooms", roleRevision: 8, page: q.page });
+        pages.push(q.page);
+        if (q.page === 1) return { items: [], itemCount: 2, hasMore: true };
+        if (q.page === 2) return { items: [first, first], hasMore: true };
+        if (pages.length === 3) throw new Error("关注翻页失败");
+        return { items: [first, { ...first, id: "9007199254740993", title: "直播乙" }], hasMore: true };
+      },
+    } },
+  });
+  await app.press("label:直播");
+  await app.waitFor("text:推荐暂不可用");
+  expect(pages).toEqual([]);
+  await app.press("label:关注直播");
+  await app.waitFor("text:2 人正在直播");
+  await app.press("label:加载更多");
+  await app.waitFor("text:关注翻页失败");
+  await app.press("label:重试");
+  await app.waitFor("label:直播乙");
+  expect(app.count("label:直播甲")).toBe(1);
+  expect(app.count("label:加载更多")).toBe(0);
+  await app.press("label:直播乙");
+  await app.waitFor("text:live9007199254740993");
+  await app.press("id:vod-back");
+  await app.press("label:返回推荐");
+  await app.waitFor("text:推荐暂不可用");
+  await app.press("label:关注直播");
+  await app.waitFor("label:直播乙");
+  expect(pages).toEqual([1, 2, 3, 3]);
+  expect(recommendations).toBe(1);
+});
+
+test("followed live rooms reject old accounts and defer reloads behind details", async () => {
+  const revisions: number[] = [];
+  const room = { id: "42", title: "房间", author: "主播", cover: null };
+  const session = createLiveSession(undefined, async (q) => {
+    if (q.action === "liveRooms") return { items: [room], hasMore: false };
+    revisions.push(q.roleRevision);
+    if (q.roleRevision === 8) return { items: [room], itemCount: 1, hasMore: true };
+    return { items: [], itemCount: 0, hasMore: true };
+  });
+  session.setVisible(true);
+  session.select(true);
+  expect(session.following()).toBe(false);
+  session.mainChanged(8);
+  session.select(true);
+  const mine = session.active().list;
+  session.mainChanged(9);
+  await Promise.resolve();
+  expect(mine.items()).toEqual([]);
+  expect(mine.itemCount()).toBe(0);
+  expect(mine.more()).toBe(false);
+  session.setVisible(false);
+  session.followingChanged();
+  await Promise.resolve();
+  expect(revisions).toEqual([8, 9]);
+  session.setVisible(true);
+  await Promise.resolve();
+  expect(revisions).toEqual([8, 9, 9]);
+  session.mainChanged(undefined);
+  expect(session.following()).toBe(false);
+  expect(session.active().list.items()).toEqual([room]);
+  session.dispose();
+  session.followingChanged();
+  await Promise.resolve();
+  expect(revisions).toEqual([8, 9, 9]);
 });
 
 test("live room back restores the input and viewport and continues from the next page", async () => {
