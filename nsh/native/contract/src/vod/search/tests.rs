@@ -1,5 +1,5 @@
 use super::*;
-use crate::profile::{Command, tests::sample_profile};
+use crate::profile::{Command, Preferences, tests::sample_profile};
 use crate::vod::test_http::{serve, serve_for};
 use relevance::Expression;
 use serde_json::json;
@@ -161,6 +161,132 @@ fn setup() -> (Catalog, TcpListener) {
     };
     *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
     (catalog, listener)
+}
+
+fn set_consent(profile: &Profile, revision: u32, enabled: bool) {
+    profile
+        .command(Command::SetPreferences {
+            revision,
+            preferences: Preferences {
+                search_suggestion: Some(enabled),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+}
+
+#[test]
+fn only_ordinary_text_with_current_consent_can_start_a_suggestion_request() {
+    let (catalog, listener) = setup();
+    let profile = catalog.profile.as_ref().unwrap();
+    assert!(catalog.search_suggestions("测试", 2).is_err());
+    set_consent(profile, 2, true);
+    assert!(catalog.search_suggestions("旧设置", 2).is_err());
+    for term in [
+        "",
+        "https://b23.tv/abc",
+        "复制 b23.tv/x",
+        "www.bilibili.com",
+        "123456",
+        "BV1Kb411W75A",
+        "bv1K",
+        "av123",
+        "ep42",
+        "ss42",
+        "live12",
+        "词 -排除",
+        "词 －",
+        "-排除",
+        "“草稿",
+        "\"片语\"",
+        "标题\n下一行",
+        &"词".repeat(121),
+    ] {
+        assert!(
+            catalog.search_suggestions(term, 3).unwrap().is_empty(),
+            "{term}"
+        );
+    }
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert!(suggestions::ordinary_input("C++ 入门"));
+    assert!(suggestions::ordinary_input("Rust-lang"));
+}
+
+#[test]
+fn signed_suggestions_use_recommend_and_return_bounded_plain_unique_terms() {
+    let (catalog, listener) = setup();
+    set_consent(catalog.profile.as_ref().unwrap(), 2, true);
+    let server = thread::spawn(move || {
+        let mut tags = vec![
+            json!({"term":"rust"}),
+            json!({"term":" Rust 入门 "}),
+            json!({"term":"RUST 入门"}),
+            json!({"name":"<em>富文本</em>"}),
+            json!({"term":1}),
+            json!({"term":"https://b23.tv/x"}),
+            json!({"term":"<b>不要标记</b>"}),
+        ];
+        tags.extend((0..12).map(|i| json!({"term":format!("词{i}")})));
+        let data = json!({"code":0, "data":{"result":{"tag":tags}}});
+        serve_for(&listener, "sample-b", &data.to_string(), || {}).0
+    });
+    let terms = catalog
+        .query(
+            serde_json::from_value(json!({
+                "action":"searchSuggestions", "keyword":"  Rust ", "revision":3
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let path = server.join().unwrap();
+    assert!(path.starts_with("GET /x/web-interface/suggest?"));
+    for param in [
+        "term=Rust",
+        "highlight=0",
+        "web_location=333.1365",
+        "w_rid=",
+    ] {
+        assert!(path.contains(param));
+    }
+    assert_eq!(
+        terms,
+        json!(["Rust 入门", "词0", "词1", "词2", "词3", "词4", "词5", "词6"])
+    );
+}
+
+#[test]
+fn late_suggestions_are_invalidated_by_consent_or_account_changes() {
+    for disable in [true, false] {
+        let (catalog, listener) = setup();
+        let profile = catalog.profile.clone().unwrap();
+        set_consent(&profile, 2, true);
+        let server = thread::spawn(move || {
+            serve_for(
+                &listener,
+                "sample-b",
+                r#"{"code":0,"data":{"result":{"tag":[{"term":"old"}]}}}"#,
+                || {
+                    if disable {
+                        set_consent(&profile, 3, false);
+                    } else {
+                        profile
+                            .command(Command::Assign {
+                                revision: 3,
+                                role: Role::Recommend,
+                                uid: None,
+                            })
+                            .unwrap();
+                    }
+                },
+            );
+        });
+        assert!(catalog.search_suggestions("测试", 3).is_err());
+        server.join().unwrap();
+    }
 }
 
 #[test]

@@ -509,6 +509,17 @@ impl Profile {
         })
     }
 
+    // Unsubmitted text needs explicit consent. A role revision alone cannot
+    // invalidate an in-flight request when the user turns suggestions off.
+    pub(crate) fn suggestion_account(&self, revision: u32) -> Result<Option<Arc<Credentials>>> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        if snapshot.revision != revision || snapshot.preferences.search_suggestion != Some(true) {
+            return Err("搜索联想未开启或设置已更新".into());
+        }
+        Ok(snapshot.account(Role::Recommend))
+    }
+
     pub(crate) fn discovery_account(&self) -> Result<DiscoveryAccount> {
         let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
         let snapshot = self.load(&mut state)?;

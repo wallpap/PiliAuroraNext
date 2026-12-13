@@ -2,6 +2,7 @@ use super::*;
 
 mod categories;
 mod relevance;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 
@@ -62,7 +63,7 @@ impl Catalog {
         filters: Option<Filters>,
     ) -> Result<Results> {
         let keyword = keyword.trim();
-        if keyword.is_empty() || keyword.chars().count() > 120 {
+        if !crate::search_input::valid_length(keyword) {
             return Err("请输入 1 至 120 个字符的搜索词".into());
         }
         let video = match (&target, filters) {

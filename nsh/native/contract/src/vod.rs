@@ -57,6 +57,10 @@ pub enum Query {
     Recommendations {
         page: u32,
     },
+    SearchSuggestions {
+        keyword: String,
+        revision: u32,
+    },
     Search {
         keyword: String,
         page: u32,
@@ -549,6 +553,9 @@ impl Catalog {
     pub fn query(&self, query: Query) -> Result<Value> {
         let response = match query {
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
+            Query::SearchSuggestions { keyword, revision } => {
+                serde_json::to_value(self.search_suggestions(&keyword, revision)?)
+            }
             Query::Search {
                 keyword,
                 page,
