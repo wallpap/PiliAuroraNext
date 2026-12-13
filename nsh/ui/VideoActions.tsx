@@ -12,7 +12,7 @@ export type VideoPanel = "favorite" | "share" | "coin" | "triple" | null;
 
 type Props = {
   aid: string; authorId: string | null; video: Video; coinLimit?: number;
-  revision: number; inbox: Inbox; favoritesChanged?: () => void;
+  revision: number; inbox: Inbox; favoritesChanged?: () => void; laterChanged?: () => void;
   panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
   openChat: (owner: Inbox, contact: Contact) => void;
 };
@@ -53,7 +53,7 @@ function summary(s: Reactions) {
 
 // Mounted per video and main-account revision, independently of part and quality changes.
 export function VideoActions(props: Props) {
-  const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged } = props;
+  const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged, laterChanged } = props;
   const reactions = createReactions(async (request) => {
     const receipt = await host.call<Receipt>("vod.query", {
       action: "videoReaction", aid, roleRevision: revision, request,
@@ -90,7 +90,7 @@ export function VideoActions(props: Props) {
         <Action label={props.panel === "favorite" ? "关闭收藏" : snapshot()?.favorite ? "已收藏" : "收藏到…"}
           primary={!!snapshot()?.favorite} disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
           run={() => toggle("favorite")} />
-        <AddWatchLater aid={aid} revision={revision} />
+        <AddWatchLater aid={aid} revision={revision} onAdded={laterChanged} />
         {authorId && <Action label={props.panel === "share" ? "收起分享" : "私信分享"}
           disabled={savingFavorite()} run={() => toggle("share")} />}
       </View>

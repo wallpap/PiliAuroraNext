@@ -1,141 +1,168 @@
-import { cleanup, host, List, signal, Text, View } from "nsh";
+import { cleanup, List, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { Action, color } from "./Controls";
-import { VideoRow, type Video } from "./VideoRow";
+import { Action, color, playbackTime } from "./Controls";
+import { listViewport } from "./FilteredList";
+import { VideoRow } from "./VideoRow";
+import { clearLabels, saveLater, type LaterEntry, type WatchLaterSession } from "./WatchLaterSession";
 
-type Entry = { aid: string; video: Video };
-type Page = { items: Entry[]; hasMore: boolean };
-const errorText = (error: unknown) => error instanceof Error ? error.message : "操作失败，请重试";
-const save = (aid: string, selected: boolean, roleRevision: number) =>
-  host.call("vod.query", { action: "saveWatchLater", aid, selected, roleRevision });
+type Props = { session: WatchLaterSession; open: (bvid: string) => void };
 
-export function WatchLater(props: { revision: number; open: (bvid: string) => void }) {
-  const entries = signal<Entry[]>([]);
-  const input = signal("");
-  const viewed = signal(0);
-  const ascending = signal(false);
-  const loading = signal(false);
-  const saving = signal(false);
-  const more = signal(false);
-  const error = signal("");
-  const mutationError = signal("");
-  let keyword = "";
-  let page = 1;
-  let generation = 0;
-  cleanup(() => { ++generation; });
-
-  const load = async (reset = false) => {
-    if (saving() || (loading() && !reset)) return;
-    if (reset) {
-      ++generation;
-      page = 1;
-      entries.set([]);
-      more.set(false);
-      mutationError.set("");
-    }
-    const current = generation;
-    loading.set(true);
-    error.set("");
-    try {
-      const result = await host.call<Page>("vod.query", {
-        action: "watchLater", page, keyword, viewed: viewed(), ascending: ascending(),
-      });
-      if (current !== generation) return;
-      const entriesById = new Map(entries().map((entry) => [entry.aid, entry]));
-      for (const entry of result.items) entriesById.set(entry.aid, entry);
-      entries.set([...entriesById.values()]);
-      more.set(result.hasMore && page < 100);
-      ++page;
-    } catch (failure) {
-      if (current === generation) error.set(errorText(failure));
-    } finally {
-      if (current === generation) loading.set(false);
-    }
-  };
-  const search = () => {
-    keyword = input().trim();
-    void load(true);
-  };
-  const remove = async (entry: Entry) => {
-    if (loading() || saving() || mutationError()) return;
-    const current = generation;
-    saving.set(true);
-    try {
-      await save(entry.aid, false, props.revision);
-      if (current !== generation) return;
-      saving.set(false);
-      void load(true);
-    } catch (failure) {
-      if (current === generation) {
-        mutationError.set(errorText(failure));
-        saving.set(false);
-      }
-    }
-  };
-  void load();
-
+function ConfirmRemoval(props: { session: WatchLaterSession }) {
+  const { confirmation, list, saving, review, failure, cancel, confirm, reload } = props.session;
+  const change = confirmation()!;
+  const clear = change.kind === "clear";
+  const selected = new Set(clear ? [] : change.aids);
+  const entries = clear ? [] : list.items().filter((entry) => selected.has(entry.aid));
   return (
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
-      <View style={{ flexDirection: "row", gap: 8 }}>
-        <Input
-          accessibilityLabel="搜索稍后再看" placeholder="搜索稍后再看" returnKeyType="search"
-          value={input()} onChange={({ value }) => input.set(value)} onSubmit={() => { if (!saving()) search(); }}
-          style={{ flex: 1, minHeight: 42, paddingHorizontal: 12, color: color.text, backgroundColor: color.surface }}
-        />
-        <Action label="搜索" disabled={saving()} run={search} />
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action label="全部" primary={viewed() === 0} disabled={saving()} run={() => { viewed.set(0); void load(true); }} />
-        <Action label="未看完" primary={viewed() === 2} disabled={saving()} run={() => { viewed.set(2); void load(true); }} />
-        <Action label={ascending() ? "添加时间升序" : "添加时间降序"} disabled={saving()} run={() => {
-          ascending.set(!ascending());
-          void load(true);
-        }} />
-        <Action label="刷新" disabled={saving()} run={() => void load(true)} />
-      </View>
-      <List each={entries()} keyExtractor={(entry) => entry.aid} estimatedItemSize={101} style={{ flex: 1 }}>
-        {(entry) => (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <VideoRow video={entry().video} open={() => props.open(entry().video.bvid)} />
-            <Action label="移除" disabled={loading() || saving() || !!mutationError()} run={() => void remove(entry())} />
-          </View>
-        )}
-      </List>
-      {!!mutationError() && <Text style={{ color: color.text }}>{mutationError()}</Text>}
-      {error() ? (
+    <View style={{ flex: 1, gap: 12 }}>
+      <Text style={{ color: color.text, fontWeight: "600", fontSize: 17 }}>
+        {clear ? `${clearLabels[change.scope]}？` : `从稍后再看移除 ${entries.length} 个视频？`}
+      </Text>
+      {clear ? (
+        <Text style={{ color: color.secondary }}>此操作对主账号的整个稍后再看列表生效，包含尚未加载的视频。</Text>
+      ) : (
+        <List each={entries} keyExtractor={(item) => item.aid} estimatedItemSize={60} style={{ flex: 1 }}>
+          {(entry) => <Text style={{ color: color.text, paddingVertical: 8, numberOfLines: 2 }}>{entry().video.title}</Text>}
+        </List>
+      )}
+      {!!failure() && <Text style={{ color: color.text }}>{failure()}</Text>}
+      {review() ? (
         <>
-          <Text style={{ color: color.text }}>{error()}</Text>
-          <Action label="重试" run={() => void load()} />
+          <Text style={{ color: color.text }}>操作结果待确认，请刷新列表核对。</Text>
+          <Action label="刷新核对" run={() => reload()} />
         </>
-      ) : loading() || saving() ? <Text style={{ color: color.secondary }}>{saving() ? "正在移除…" : "正在加载…"}</Text>
-        : more() ? <Action label="加载更多" run={() => void load()} />
-        : !entries().length && <Text style={{ color: color.secondary }}>暂无稍后再看视频</Text>}
+      ) : (
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Action label="取消" disabled={saving()} run={cancel} />
+          <Action label={saving() ? "提交中…" : clear ? "确认清空" : "确认移除"} primary disabled={saving()}
+            run={() => void confirm()} />
+        </View>
+      )}
     </View>
   );
 }
 
-export function AddWatchLater(props: { aid: string; revision: number }) {
+function LaterRows(props: Props) {
+  const { list, canManage, editing, selection, toggle, prepare } = props.session;
+  const viewport = listViewport(list);
+  const selected = (entry: LaterEntry) => selection().has(entry.aid);
+  return (
+    <List {...viewport} each={list.items()} keyExtractor={(entry) => entry.aid} estimatedItemSize={101} style={{ flex: 1 }}>
+      {(entry) => (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <VideoRow video={entry().video} testID={`later-${entry().aid}`}
+            note={entry().completed ? "已看完" : entry().positionMs ? `上次看到 ${playbackTime(entry().positionMs!)}` : undefined}
+            open={() => editing() === "select" ? toggle(entry()) : props.open(entry().video.bvid)} />
+          {editing() === "select" ? (
+            <Action label={selected(entry()) ? "已选" : "选择"} primary={selected(entry())}
+              accessibilityLabel={`${selected(entry()) ? "取消选择" : "选择"} ${entry().video.title}`}
+              run={() => toggle(entry())} />
+          ) : (
+            <Action label="移除" accessibilityLabel={`移除 ${entry().video.title}`} disabled={!canManage()}
+              run={() => prepare({ kind: "remove", aids: [entry().aid] })} />
+          )}
+        </View>
+      )}
+    </List>
+  );
+}
+
+export function WatchLater(props: Props) {
+  const { session } = props;
+  const { input, filters, list, count, editing, selection, confirmation, setVisible,
+    submit, reload, canManage, canClear, prepare, cancel } = session;
+  setVisible(true);
+  cleanup(() => setVisible(false));
+  return (
+    <View style={{ flex: 1, width: "100%", maxWidth: 940, alignSelf: "center", padding: 12, gap: 10 }}>
+      {confirmation() ? <ConfirmRemoval session={session} /> : editing() === "clear" ? (
+        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+          <Text style={{ color: color.text }}>选择清空范围</Text>
+          {(["invalid", "completed", "all"] as const).map((scope) => (
+            <Action label={clearLabels[scope]} run={() => prepare({ kind: "clear", scope })} />
+          ))}
+          <Action label="取消" run={cancel} />
+        </Scroll>
+      ) : (
+        <>
+          {editing() === "select" ? (
+            <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <Action label="取消" run={cancel} />
+              <Text style={{ flex: 1, color: color.text }}>{`已选 ${selection().size} 项`}</Text>
+              <Action label="移除所选" primary disabled={!selection().size || !canManage()}
+                run={() => prepare({ kind: "remove", aids: [...selection()] })} />
+            </View>
+          ) : (
+            <>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Input accessibilityLabel="搜索稍后再看" placeholder="搜索稍后再看" returnKeyType="search"
+                  value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => submit(text)}
+                  style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 10, borderRadius: 8,
+                    color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
+                <Action label="搜索" primary run={() => submit(input())} />
+                <Action label="刷新" disabled={list.loading()} run={() => reload()} />
+              </View>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <Action label="全部" primary={!filters().viewed} run={() => reload({ viewed: 0 })} />
+                <Action label="未看完" primary={!!filters().viewed} run={() => reload({ viewed: 2 })} />
+                <Action label={filters().ascending ? "添加时间升序" : "添加时间降序"}
+                  run={() => reload({ ascending: !filters().ascending })} />
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, color: color.secondary }}>
+                  {[filters().keyword && `搜索结果 · ${filters().keyword}`, count() !== null && `${count()} 项`].filter(Boolean).join(" · ")}
+                </Text>
+                {!!filters().keyword && <Action label="清除搜索" run={() => submit("")} />}
+                <Action label="多选" disabled={!canManage() || !list.items().length} run={() => editing.set("select")} />
+                {canClear() && <Action label="清空" disabled={!canManage()} run={() => editing.set("clear")} />}
+              </View>
+            </>
+          )}
+          <Each of={[list.position()]}>{() => <LaterRows session={session} open={props.open} />}</Each>
+          {list.error() ? (
+            <>
+              <Text style={{ color: color.text }}>{list.error()}</Text>
+              <Action label="重试" run={() => void list.load()} />
+            </>
+          ) : list.loading() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
+            : list.more() ? <Action label="加载更多" run={() => void list.load()} />
+            : !list.items().length && <Text style={{ color: color.secondary }}>暂无可播放的视频</Text>}
+        </>
+      )}
+    </View>
+  );
+}
+
+export function AddWatchLater(props: { aid: string; revision: number; onAdded?: () => void }) {
+  const { aid, revision, onAdded } = props;
   const busy = signal(false);
   const added = signal(false);
+  const review = signal(false);
   const message = signal("");
   let alive = true;
   cleanup(() => { alive = false; });
   const add = async () => {
-    if (busy() || added()) return;
+    if (!alive || busy() || added() || review()) return;
     busy.set(true);
     message.set("");
     try {
-      await save(props.aid, true, props.revision);
-      if (alive) added.set(true);
+      const receipt = await saveLater(revision, { kind: "add", aid });
+      if (receipt?.state === "saved") {
+        onAdded?.();
+        if (alive) added.set(true);
+      } else if (alive) {
+        review.set(true);
+        message.set("操作结果待确认，请到稍后再看刷新核对。");
+      }
     } catch (failure) {
-      if (alive) message.set(errorText(failure));
+      if (alive) message.set(failure instanceof Error ? failure.message : "操作失败，请重试");
     } finally {
       if (alive) busy.set(false);
     }
   };
   return (
     <View style={{ alignItems: "flex-start", gap: 6 }}>
-      <Action label={added() ? "已加入稍后再看" : "加入稍后再看"} disabled={busy() || added()} run={() => void add()} />
+      <Action label={added() ? "已加入稍后再看" : "加入稍后再看"} disabled={busy() || added() || review()} run={() => void add()} />
       {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
     </View>
   );

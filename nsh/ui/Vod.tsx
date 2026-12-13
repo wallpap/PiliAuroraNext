@@ -28,6 +28,7 @@ import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
 import { VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
+import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
 type LibraryPage = LibraryMode | "searchHistory" | "downloads" | "later" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
 const libraryTitles: Record<LibraryPage, string> = {
@@ -88,10 +89,18 @@ export function Vod() {
   const settingsOpen = signal<false | "settings" | "blacklist">(false);
   const filterRevision = signal(0);
   const library = signal<LibraryPage | null>(null);
-  const shelf = signal<LibrarySession | null>(null);
+  const accountStatus = signal<AccountStatus | null>(null);
+  const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
+  const shelf = signal<LibrarySession | WatchLaterSession | null>(null);
   const selectLibrary = (page: LibraryPage | null) => {
     shelf()?.dispose();
-    shelf.set(page === "history" || page === "favorites" ? createLibrarySession(page) : null);
+    const revision = mainRevision();
+    if (page === "later" && revision !== undefined) shelf.set(createWatchLaterSession(revision));
+    else if (page === "history" || page === "favorites") shelf.set(createLibrarySession(page));
+    else {
+      if (page === "later") page = null;
+      shelf.set(null);
+    }
     library.set(page);
   };
   const inbox = signal<Inbox | null>(null);
@@ -107,8 +116,6 @@ export function Vod() {
   const commentsOpen = signal(false);
   const commentsLoaded = signal(false);
   const chatOpen = signal(false);
-  const accountStatus = signal<AccountStatus | null>(null);
-  const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   let initialPartIndex = 0;
   let routeRevision = 0;
   let playRevision = 0;
@@ -725,9 +732,12 @@ export function Vod() {
         )
         : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
         : !route() && shelf() ? (
-          <Each of={[shelf()!]}>{(session) => <Library session={session()} open={openFromLibrary} />}</Each>
+          <Each of={[shelf()!]}>{(session) => {
+            const owner = session();
+            return owner.mode === "later" ? <WatchLater session={owner} open={openFromLibrary} />
+              : <Library session={owner} open={openFromLibrary} />;
+          }}</Each>
         )
-        : !route() && library() === "later" ? <WatchLater revision={accountStatus()!.roleRevisions[0]} open={openFromLibrary} />
         : !route() && library() === "seasons" ? (
           <Each of={[mainRevision() ?? -1]}>
             {(owner) => <Seasons open={openFromLibrary} cinema={cinema()} select={cinema.set}
@@ -797,9 +807,13 @@ export function Vod() {
                   </View>
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
                 <Each of={detail()?.aid && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
-                  {() => <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
-                    coinLimit={detail()!.coinLimit} favoritesChanged={shelf()?.favoritesChanged}
-                    revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />}
+                  {() => {
+                    const owner = shelf();
+                    return <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
+                      coinLimit={detail()!.coinLimit} favoritesChanged={owner?.mode === "favorites" ? owner.favoritesChanged : undefined}
+                      laterChanged={owner?.mode === "later" ? owner.reload : undefined}
+                      revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />;
+                  }}
                 </Each>
                 {(detail()?.parts.length ?? 0) > 1 && (
                 <List

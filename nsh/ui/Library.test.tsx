@@ -14,7 +14,7 @@ type Request = { action: string; max: string; viewed: string; keyword: string; p
   id: string; order: string; aid?: string; cid: string; input: string };
 const page = (...items: unknown[]) => ({ items, hasMore: false });
 const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
-  width: 380, height: 850,
+  width: 380, height: 850, clock: {},
   host: { handlers: {
     "profile.command": { revision: 1, accounts: ["1", "2"], roles: ["1", "2", null, null],
       roleRevisions: [1, 2, 0, 0], preferences: {} },

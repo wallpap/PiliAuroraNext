@@ -88,7 +88,7 @@ export function createLibrarySession(mode: LibraryMode, read: Read = (request) =
   };
   reload();
   return {
-    favorites, folders: folders.items, folder, directory, input, keyword, order, browse, submit, reload, active, setVisible,
+    mode, favorites, folders: folders.items, folder, directory, input, keyword, order, browse, submit, reload, active, setVisible,
     items: () => results().items(),
     loading: () => active().loading(), error: () => active().error(), more: () => active().more(),
     empty: () => !active().items().length,
