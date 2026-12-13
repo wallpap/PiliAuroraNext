@@ -2,12 +2,13 @@ use serde_json::json;
 
 use super::*;
 
-mod browse;
+mod favorites;
 mod history;
 mod later;
 #[cfg(test)]
 mod tests;
 
+pub use favorites::FolderChange;
 pub use history::HistoryChange;
 pub use later::LaterChange;
 
@@ -31,6 +32,14 @@ pub(super) fn number_string(value: &Value) -> Option<String> {
         .as_u64()
         .filter(|value| *value > 0)
         .map(|value| value.to_string())
+}
+
+fn keyword(input: &str) -> Result<&str> {
+    let text = input.trim();
+    if text.chars().count() > 120 {
+        return Err("搜索词最多 120 个字符".into());
+    }
+    Ok(text)
 }
 
 impl Catalog {
@@ -104,109 +113,6 @@ impl Catalog {
         }
         self.post_for("/x/click-interface/web/heartbeat", &fields, &account)?;
         Ok(Value::Null)
-    }
-
-    pub(super) fn folders(&self, aid: Option<&str>) -> Result<Value> {
-        let (revision, account) = self.main_account()?;
-        let result = self.read_folders(aid, &account);
-        self.check_role(Role::Main, Some(revision))?;
-        Ok(json!(result?))
-    }
-
-    fn read_folders(&self, aid: Option<&str>, account: &Credentials) -> Result<Vec<Value>> {
-        let mut parameters = vec![("up_mid", account.uid())];
-        if let Some(aid) = aid {
-            if !positive_id(aid) {
-                return Err("视频标识无效".into());
-            }
-            parameters.extend([("rid", aid), ("type", "2")]);
-        }
-        let data = self.account_data("/x/v3/fav/folder/created/list-all", &parameters, account)?;
-        let list = match data.get("list") {
-            Some(Value::Null) => return Ok(Vec::new()),
-            Some(Value::Array(list)) => list,
-            _ => return Err("收藏响应缺少收藏夹".into()),
-        };
-        Ok(list
-            .iter()
-            .filter_map(|folder| {
-                let id = number_string(&folder["id"])?;
-                let title = folder["title"].as_str()?;
-                Some(json!({
-                    "id": id,
-                    "title": title,
-                    "count": folder["media_count"].as_u64().unwrap_or_default(),
-                    "selected": folder["fav_state"].as_u64() == Some(1),
-                }))
-            })
-            .collect())
-    }
-
-    pub(super) fn favorite(
-        &self,
-        aid: &str,
-        folder: &str,
-        selected: bool,
-        revision: u32,
-    ) -> Result<Value> {
-        if !positive_id(aid) || !positive_id(folder) {
-            return Err("视频或收藏夹标识无效".into());
-        }
-        let _write = self
-            .favorite_write
-            .try_lock()
-            .map_err(|_| "正在保存收藏，请稍后再试")?;
-        let (current, account) = self.main_account()?;
-        if current != revision {
-            return Err("主账号已变更，请刷新收藏状态".into());
-        }
-        let folders = self.read_folders(Some(aid), &account)?;
-        self.check_role(Role::Main, Some(revision))?;
-        let membership = folders
-            .iter()
-            .find(|item| item["id"].as_str() == Some(folder))
-            .ok_or("收藏夹不存在")?;
-        if membership["selected"].as_bool() == Some(selected) {
-            return Ok(json!(folders));
-        }
-        let csrf = account.csrf().ok_or("主账号缺少收藏凭据")?;
-        let result = self.post_for(
-            "/x/v3/fav/resource/batch-deal",
-            &[
-                ("resources", &format!("{aid}:2")),
-                ("add_media_ids", if selected { folder } else { "" }),
-                ("del_media_ids", if selected { "" } else { folder }),
-                ("csrf", csrf),
-            ],
-            &account,
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        match result {
-            Ok(()) => {
-                let mut folders = folders;
-                if let Some(item) = folders
-                    .iter_mut()
-                    .find(|item| item["id"].as_str() == Some(folder))
-                {
-                    item["selected"] = json!(selected);
-                }
-                Ok(json!(folders))
-            }
-            Err(MutationError::Rejected(message)) => Err(message),
-            Err(MutationError::Unknown) => {
-                let refreshed = self.read_folders(Some(aid), &account).ok();
-                self.check_role(Role::Main, Some(revision))?;
-                if let Some(refreshed) = refreshed
-                    && refreshed.iter().any(|item| {
-                        item["id"].as_str() == Some(folder)
-                            && item["selected"].as_bool() == Some(selected)
-                    })
-                {
-                    return Ok(json!(refreshed));
-                }
-                Err("收藏结果待确认，请刷新后再操作".into())
-            }
-        }
     }
 
     pub(super) fn main_account(&self) -> Result<(u32, Arc<Credentials>)> {

@@ -270,9 +270,12 @@ pub enum Query {
         role_revision: u32,
         season: Option<pgc::EpisodeHistory>,
     },
+    #[serde(rename_all = "camelCase")]
     Folders {
         aid: Option<String>,
+        role_revision: Option<u32>,
     },
+    #[serde(rename_all = "camelCase")]
     Folder {
         id: String,
         page: u32,
@@ -280,6 +283,17 @@ pub enum Query {
         keyword: String,
         #[serde(default)]
         order: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    FolderInfo {
+        id: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    ManageFolder {
+        change: library::FolderChange,
+        role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
     WatchLater {
@@ -731,13 +745,23 @@ impl Catalog {
                 role_revision,
                 season,
             } => return self.report(&bvid, &cid, seconds, role_revision, season.as_ref()),
-            Query::Folders { aid } => return self.folders(aid.as_deref()),
+            Query::Folders { aid, role_revision } => {
+                return self.folders(aid.as_deref(), role_revision);
+            }
             Query::Folder {
                 id,
                 page,
                 keyword,
                 order,
-            } => return self.folder(&id, page, &keyword, &order),
+                role_revision,
+            } => return self.folder(&id, page, &keyword, &order, role_revision),
+            Query::FolderInfo { id, role_revision } => {
+                serde_json::to_value(self.folder_info(&id, role_revision)?)
+            }
+            Query::ManageFolder {
+                change,
+                role_revision,
+            } => serde_json::to_value(self.manage_folder(change, role_revision)?),
             Query::WatchLater {
                 page,
                 keyword,

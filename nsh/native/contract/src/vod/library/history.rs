@@ -184,7 +184,7 @@ impl Catalog {
         page: u32,
         owner: Option<HistoryOwner>,
     ) -> Result<Value> {
-        let keyword = browse::keyword(input)?;
+        let keyword = keyword(input)?;
         if keyword.is_empty() {
             return Err("请输入历史搜索词".into());
         }

@@ -332,6 +332,110 @@ fn history_rejects_late_results_and_falls_back_to_main_only_for_a_new_request() 
 }
 
 #[test]
+fn folder_edits_keep_the_latest_cover_and_check_the_original_before_delete() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let server = thread::spawn(move || {
+        let info = |title, attr, cover| {
+            let data = json!({"code":0,"data":{"mid":10001,"id":9007199254740993_u64,
+                "attr":attr,"title":title,"intro":"a & b","media_count":4,"cover":cover}});
+            let path = serve(&listener, &data.to_string(), || {}).0;
+            assert!(path.starts_with("GET /x/v3/fav/folder/info?media_id=9007199254740993 "));
+        };
+        info("Music", 3, "old");
+        info("Music", 3, "https://i0.hdslb.com/a.jpg");
+        let (path, form) = serve(
+            &listener,
+            r#"{"code":0,"data":{"id":9007199254740993,"title":"Live","attr":2}}"#,
+            || {},
+        );
+        assert!(path.starts_with("POST /x/v3/fav/folder/edit "));
+        assert_eq!(
+            form,
+            "title=Live&intro=a+%26+b&privacy=0&csrf=sample-a&media_id=9007199254740993&cover=https%3A%2F%2Fi0.hdslb.com%2Fa.jpg"
+        );
+        info("Live", 2, "");
+        info("Live", 2, "");
+        let (path, form) = serve(&listener, "{}", || {});
+        assert!(path.starts_with("POST /x/v3/fav/folder/del "));
+        assert_eq!(
+            form,
+            "media_ids=9007199254740993&platform=web&csrf=sample-a"
+        );
+    });
+    let original = query(
+        &catalog,
+        json!({"action":"folderInfo","id":"9007199254740993","roleRevision":revision}),
+    )
+    .unwrap();
+    assert_eq!(original["public"], false);
+    assert!(original.get("cover").is_none());
+    let change = |change| {
+        query(
+            &catalog,
+            json!({"action":"manageFolder","roleRevision":revision,"change":change}),
+        )
+    };
+    let draft = json!({"title":" Live ","intro":"a & b","public":true});
+    assert_eq!(
+        change(json!({"kind":"edit","original":original,"draft":draft})).unwrap()["state"],
+        "saved"
+    );
+    assert!(
+        change(json!({"kind":"delete","original":original}))
+            .unwrap_err()
+            .contains("已变更")
+    );
+    let mut updated = original;
+    updated["title"] = json!("Live");
+    updated["public"] = json!(true);
+    assert_eq!(
+        change(json!({"kind":"delete","original":updated})).unwrap()["state"],
+        "unknown"
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn folder_creation_shares_membership_lock_and_requires_a_matching_receipt() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let create = |revision, title| {
+        query(
+            &catalog,
+            json!({"action":"manageFolder","roleRevision":revision,
+        "change":{"kind":"create","draft":{"title":title,"intro":"","public":false}}}),
+        )
+    };
+    assert!(create(revision + 1, "stale").is_err());
+    assert!(create(revision, " ").is_err());
+    let original = json!({"id":"44","title":"Default","intro":"","count":3,"public":true,"defaultFolder":true});
+    assert!(
+        query(
+            &catalog,
+            json!({"action":"manageFolder","roleRevision":revision,
+        "change":{"kind":"delete","original":original}})
+        )
+        .unwrap_err()
+        .contains("默认")
+    );
+    let lock = catalog.favorite_write.lock().unwrap();
+    assert!(create(revision, "music").unwrap_err().contains("正在保存"));
+    drop(lock);
+    let server = thread::spawn(move || {
+        for attr in [2, 3] {
+            let body = json!({"code":0,"data":{"id":44,"title":"music","attr":attr}});
+            let (path, form) = serve(&listener, &body.to_string(), || {});
+            assert!(path.starts_with("POST /x/v3/fav/folder/add "));
+            assert_eq!(form, "title=music&intro=&privacy=1&csrf=sample-a&cover=");
+        }
+    });
+    assert_eq!(create(revision, "music").unwrap()["state"], "unknown");
+    assert_eq!(create(revision, "music").unwrap()["state"], "saved");
+    server.join().unwrap();
+}
+
+#[test]
 fn folder_search_is_scoped_to_main_and_checks_metadata_before_showing_empty_results() {
     let (catalog, listener) = setup();
     let server = thread::spawn(move || {
@@ -361,13 +465,13 @@ fn folder_search_is_scoped_to_main_and_checks_metadata_before_showing_empty_resu
     assert_eq!(result, json!({"items":[],"hasMore":true}));
     assert!(
         catalog
-            .folder("81", 1, "", "mtime")
+            .folder("81", 1, "", "mtime", None)
             .unwrap_err()
             .contains("不匹配")
     );
     assert!(
         catalog
-            .folder("81", 1, "", "view")
+            .folder("81", 1, "", "view", None)
             .unwrap_err()
             .contains("缺少条目")
     );
@@ -394,13 +498,13 @@ fn invalid_library_inputs_fail_before_io() {
     );
     assert!(
         catalog
-            .folder("1", 1, &"字".repeat(121), "view")
+            .folder("1", 1, &"字".repeat(121), "view", None)
             .unwrap_err()
             .contains("120")
     );
     assert!(
         catalog
-            .folder("1", 1, "", "bad")
+            .folder("1", 1, "", "bad", None)
             .unwrap_err()
             .contains("排序")
     );
