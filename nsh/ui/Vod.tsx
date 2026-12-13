@@ -21,7 +21,7 @@ import { createInbox, Messages, type Inbox } from "./Messages";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
-import { FollowSeason, Seasons } from "./Seasons";
+import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
 import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { SearchHistory } from "./SearchHistory";
 import { Settings } from "./Settings";
@@ -33,23 +33,10 @@ import { WatchLater } from "./WatchLater";
 import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
 type Shelf = HistorySession | FavoritesSession | WatchLaterSession
-  | ReturnType<typeof createFollowingSession> | ReturnType<typeof createLiveSession>;
-type StaticPage = "searchHistory" | "downloads" | "creator" | "seasons" | "dynamics" | "messages";
+  | ReturnType<typeof createFollowingSession> | ReturnType<typeof createLiveSession> | ReturnType<typeof createSeasonSession>;
+type StaticPage = "searchHistory" | "downloads" | "creator" | "dynamics" | "messages";
 type LibraryPage = Shelf["mode"] | StaticPage;
 
-function libraryRoute(page: LibraryPage | null, status: AccountStatus | null): Shelf | StaticPage | null {
-  if (page === "live") return createLiveSession();
-  if (page === "history") {
-    if (!status || (!status.roles[1] && !status.roles[0])) return null;
-    return createHistorySession([status.roleRevisions[1], status.roles[1] ? null : status.roleRevisions[0]]);
-  }
-  if (page === "later" || page === "favorites" || page === "following") {
-    if (!status?.roles[0]) return null;
-    if (page === "following") return createFollowingSession();
-    return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0]);
-  }
-  return page;
-}
 const libraryTitles: Record<LibraryPage, string> = {
   searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
@@ -117,21 +104,36 @@ export function Vod() {
     return typeof current === "string" ? current : current?.mode;
   };
   const accountStatus = signal<AccountStatus | null>(null);
+  const cinema = signal(false);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   const followingChanged = () => {
     const owner = shelf();
     return owner?.mode === "following" ? owner.reload : undefined;
   };
+  const libraryRoute = (page: LibraryPage | null): Shelf | StaticPage | null => {
+    if (page === "live") return createLiveSession();
+    if (page === "seasons") return createSeasonSession(cinema);
+    const status = accountStatus();
+    if (page === "history") {
+      if (!status || (!status.roles[1] && !status.roles[0])) return null;
+      return createHistorySession([status.roleRevisions[1], status.roles[1] ? null : status.roleRevisions[0]]);
+    }
+    if (page === "later" || page === "favorites" || page === "following") {
+      if (!status?.roles[0]) return null;
+      if (page === "following") return createFollowingSession();
+      return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0]);
+    }
+    return page;
+  };
   const selectLibrary = (page: LibraryPage | null) => {
     shelf()?.dispose();
-    currentLibrary.set(libraryRoute(page, accountStatus()));
+    currentLibrary.set(libraryRoute(page));
   };
   const inbox = signal<Inbox | null>(null);
   const creator = signal<string | null>(null);
   const selectedDynamic = signal<string | null>(null);
   const dynamicsVisited = signal(false);
   const composingDynamic = signal(false);
-  const cinema = signal(false);
   const creatorOpen = signal(false);
   const videoPanel = signal<VideoPanel>(null);
   const relatedOpen = signal(false);
@@ -569,7 +571,10 @@ export function Vod() {
     const owner = shelf();
     if (previous && owner) {
       const mainChanged = previous.roleRevisions[0] !== status.roleRevisions[0];
-      if (owner.mode === "live") {
+      if (owner.mode === "seasons") {
+        if (mainChanged) owner.mainChanged(!!status.roles[0]);
+        if (previous.roleRevisions[2] !== status.roleRevisions[2]) owner.catalogChanged();
+      } else if (owner.mode === "live") {
         if (mainChanged || previous.roleRevisions[2] !== status.roleRevisions[2] ||
             status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors) owner.reload();
       } else if (owner.mode === "history") {
@@ -774,17 +779,12 @@ export function Vod() {
             switch (owner.mode) {
               case "following": return <Following session={owner} open={creator.set} />;
               case "live": return <LiveRooms session={owner} open={openFromLibrary} />;
+              case "seasons": return <Seasons session={owner} signedIn={mainRevision() !== undefined} open={openFromLibrary} />;
               case "later": return <WatchLater session={owner} open={openFromLibrary} />;
               case "history": return <History session={owner} open={openFromLibrary} />;
               case "favorites": return <Favorites session={owner} open={openFromLibrary} />;
             }
           }}</Each>
-        )
-        : !route() && library() === "seasons" ? (
-          <Each of={[mainRevision() ?? -1]}>
-            {(owner) => <Seasons open={openFromLibrary} cinema={cinema()} select={cinema.set}
-              revision={owner() < 0 ? undefined : owner()} />}
-          </Each>
         )
         : !route() && discovery.editing() && discovery.search() ? (
           discovery.tab() === "user"
@@ -888,8 +888,11 @@ export function Vod() {
                 {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
                 {detail()?.season && mainRevision() !== undefined && (
                   <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
-                    {() => <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind}
-                      revision={mainRevision()!} />}
+                    {() => {
+                      const owner = shelf();
+                      return <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind} revision={mainRevision()!}
+                        changed={owner?.mode === "seasons" ? owner.subscriptionsChanged : undefined} />;
+                    }}
                   </Each>
                 )}
                 {!detail()?.live && !detail()?.offline && <DownloadVideo job={downloadTarget()} />}

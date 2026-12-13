@@ -164,19 +164,23 @@ export function createNumberedList<Item>(key: (item: Item) => string, verify?: V
   });
 }
 
-// Live and following each have one route-owned query. Invalidations while a
-// detail covers the list replace its reader without starting a background page.
+// Start a route's query only when the corresponding list first becomes visible.
+// Invalidate a visited list under a detail without fetching in the background.
 export function createRouteList<Item>(
   key: (item: Item) => string,
   read: (page: number) => Promise<{ items: Item[]; hasMore: boolean }>,
 ) {
   const list = createNumberedList(key);
   let alive = true;
-  const reload = () => { if (alive) void list.load(read); };
+  const reload = () => { if (alive && list.started()) void list.load(read); };
   list.setVisible(false);
-  reload();
   return {
-    list, reload, setVisible: list.setVisible,
+    list, reload,
+    setVisible(visible: boolean) {
+      if (!alive) return;
+      list.setVisible(visible);
+      if (visible && !list.started()) void list.load(read);
+    },
     dispose() { alive = false; list.dispose(); },
   };
 }

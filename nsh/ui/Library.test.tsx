@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { createSeasonSession } from "./Seasons";
 import { createHistorySession } from "./HistorySession";
 import { createFavoritesSession } from "./FavoritesSession";
 
@@ -12,7 +13,7 @@ const detail = {
   parts: [{ cid: "66", number: 1, title: "开头" }, { cid: "77", number: 2, title: "结尾" }],
 };
 type Request = { action: string; max: string; viewed: string; keyword: string; page: number;
-  id: string; order: string; aid?: string; cid: string; input: string };
+  id: string; order: string; aid?: string; cid: string; input: string; cinema: boolean };
 const page = (...items: unknown[]) => ({ items, hasMore: false });
 const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
   width: 380, height: 850, clock: {},
@@ -21,6 +22,111 @@ const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
       roleRevisions: [1, 2, 0, 0], preferences: {} },
     "vod.query": (data: unknown) => query(data as Request) ?? page(),
   } },
+});
+
+test("season catalogs and subscriptions retain independent scroll positions and invalidate only after a write", async () => {
+  const reads: string[] = [];
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `追剧${i}`, status: "更新中" }));
+  let following = true;
+  const app = await launch((q) => {
+    if (q.action === "seasons" || q.action === "followedSeasons") {
+      reads.push(`${q.action}:${q.cinema}:${q.page}`);
+      if (q.action === "seasons") return page({ ...rows[0], title: q.cinema ? "影视目录" : "番剧目录" });
+      if (!q.cinema) return page({ ...rows[0], title: "追番记录" });
+      return following ? page(...rows) : page();
+    }
+    if (q.action === "detail") {
+      expect(q.input).toBe("ss14");
+      return { ...detail, aid: null, isSeason: true, selected: "22", season: { id: "14", kind: 2, roleRevision: 1 },
+        parts: [{ cid: "66", episodeId: "22", title: "第 1 集" }] };
+    }
+    if (q.action === "seasonFollow") return following;
+    if (q.action === "setSeasonFollow") {
+      expect(q).toEqual({ action: "setSeasonFollow", id: "14", selected: false, roleRevision: 1 });
+      following = false;
+      return false;
+    }
+  });
+  await app.press("label:番剧与影视");
+  await app.waitFor("label:番剧目录");
+  await app.press("label:影视");
+  await app.waitFor("label:影视目录");
+  await app.press("label:我的追番追剧");
+  await app.waitFor("label:追剧0");
+  await app.scroll("label:追剧0", 1500);
+  await app.press("label:番剧");
+  await app.waitFor("label:追番记录");
+  await app.press("label:影视");
+  const target = "label:追剧13";
+  expect(app.layout(target)?.clipped).toBe(false);
+  await app.press(target);
+  await app.waitFor("label:取消追剧");
+  await app.press("id:vod-back");
+  expect(app.layout(target)?.clipped).toBe(false);
+  await app.press(target);
+  await app.press("label:取消追剧");
+  await app.waitFor("label:追剧");
+  expect(reads).toEqual(["seasons:false:1", "seasons:true:1", "followedSeasons:true:1", "followedSeasons:false:1"]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:暂无追更");
+  await app.press("label:返回目录");
+  await app.waitFor("label:影视目录");
+  expect(reads.slice(4)).toEqual(["followedSeasons:true:1"]);
+});
+
+test("a covered season list defers duplicate-page backfill and retries only the failed page", async () => {
+  const pages: number[] = [];
+  const first = { id: "1", title: "番剧甲", status: "已完结", badge: "", cover: null };
+  const last = { ...first, id: "2", title: "番剧丙" };
+  const session = createSeasonSession(undefined, async (q) => {
+    if (q.cinema) return { items: [last], hasMore: false };
+    pages.push(q.page);
+    if (q.page <= 2) return { items: [first], hasMore: true };
+    if (pages.length === 3) throw new Error("第三页中断");
+    return { items: [last], hasMore: false };
+  });
+  session.setVisible(true);
+  const { list } = session.active();
+  await Promise.resolve();
+  const pending = list.load();
+  session.select(true, false);
+  await Promise.resolve();
+  expect(session.active().list.items()).toEqual([last]);
+  expect(pages).toEqual([1, 2]);
+  session.select(false, false);
+  await pending;
+  expect(list.error()).toBe("第三页中断");
+  await list.load();
+  expect(list.items()).toEqual([first, last]);
+  expect(pages).toEqual([1, 2, 3, 3]);
+  session.dispose();
+});
+
+test("main and recommendation changes discard only season pages owned by that role", async () => {
+  const reads: string[] = [];
+  const row = { id: "1", title: "番剧甲", status: "已完结", badge: "", cover: null };
+  const session = createSeasonSession(undefined, async ({ action }) => {
+    reads.push(action);
+    return { items: [{ ...row, title: String(reads.length) }], hasMore: false };
+  });
+  session.setVisible(true);
+  session.select(false, true);
+  const mine = session.active().list;
+  session.mainChanged(true);
+  await Promise.resolve();
+  expect(mine.items().map((item) => item.title)).toEqual(["3"]);
+  session.catalogChanged();
+  await Promise.resolve();
+  expect(reads).toEqual(["seasons", "followedSeasons", "followedSeasons"]);
+  session.mainChanged(false);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(session.following()).toBe(false);
+  expect(mine.items()).toEqual([]);
+  expect(session.active().list.items().map((item) => item.title)).toEqual(["4"]);
+  session.dispose();
+  session.subscriptionsChanged();
+  expect(reads.length).toBe(4);
 });
 
 test("history retries an opaque cursor, stops on a cycle, and keeps the requested part after detail retry", async () => {
