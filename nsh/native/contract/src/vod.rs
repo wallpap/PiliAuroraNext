@@ -233,6 +233,11 @@ pub enum Query {
     OfflineMedia {
         id: String,
     },
+    SaveOfflineProgress {
+        ticket: u32,
+        #[serde(rename = "positionMs")]
+        position_ms: i64,
+    },
     DownloadJobs,
     DownloadProgress {
         id: String,
@@ -416,6 +421,8 @@ impl MediaPlan {
 #[derive(Serialize)]
 struct MediaTicket {
     ticket: u32,
+    #[serde(rename = "resumeMs", skip_serializing_if = "Option::is_none")]
+    resume_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quality: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -732,6 +739,14 @@ impl Catalog {
             Query::LiveChat { room } => return self.live_chat(&room),
             Query::OfflineIndex => return self.downloads.snapshot(),
             Query::OfflineMedia { id } => serde_json::to_value(self.offline_media(&id)?),
+            Query::SaveOfflineProgress {
+                ticket,
+                position_ms,
+            } => {
+                self.managed()?
+                    .save_playback(ticket, position_ms, self.downloads.revision())?;
+                return Ok(Value::Null);
+            }
             Query::DownloadJobs => serde_json::to_value(self.managed()?.snapshot()?),
             Query::DownloadProgress { id } => serde_json::to_value(self.managed()?.progress(&id)?),
             Query::CreateDownload { job } => serde_json::to_value(self.create_download(job)?),
@@ -813,18 +828,27 @@ impl Catalog {
     }
 
     pub fn take_plan(&self, ticket: u32) -> Option<MediaPlan> {
-        let mut plans = self.plans.lock().ok()?;
-        plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
-        let index = plans.iter().position(|(_, plan)| plan.ticket == ticket)?;
-        let (_, plan) = plans.remove(index)?;
+        let plan = {
+            let mut plans = self.plans.lock().ok()?;
+            plans.retain(|(issued, _)| issued.elapsed() < PLAN_TTL);
+            let index = plans.iter().position(|(_, plan)| plan.ticket == ticket)?;
+            plans.remove(index)?.1
+        };
         match plan.kind {
             MediaKind::Vod => self.check_role(Role::Video, plan.role_revision).ok()?,
             MediaKind::Live => self.check_role(Role::Heartbeat, plan.role_revision).ok()?,
-            MediaKind::Offline if plan.cid.starts_with("nsh-") => {
-                self.managed().ok()?.entry(&plan.cid).ok()?;
+            MediaKind::Offline => {
+                if plan.role_revision.is_some() && self.downloads.revision() != plan.role_revision {
+                    return None;
+                }
+                if let Some(storage) = &self.managed_downloads {
+                    storage
+                        .begin_playback(&plan.cid, ticket, plan.role_revision)
+                        .ok()?;
+                } else if plan.role_revision.is_none() {
+                    return None;
+                }
             }
-            MediaKind::Offline if self.downloads.revision() != plan.role_revision => return None,
-            MediaKind::Offline => {}
         }
         Some(plan)
     }
@@ -990,6 +1014,7 @@ impl Catalog {
         plans.push_back((Instant::now(), plan));
         Ok(MediaTicket {
             ticket,
+            resume_ms: None,
             quality: None,
             qualities: Vec::new(),
             line: None,

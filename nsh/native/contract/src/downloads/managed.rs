@@ -22,6 +22,7 @@ const MAX_JOBS: usize = 256;
 const MAX_TRACK_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const VIDEO: &str = "video.m4s";
 const AUDIO: &str = "audio.m4s";
+const PLAYBACK: &str = "playback-v1.json";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +121,13 @@ impl Active {
 struct State {
     active: Option<Arc<Active>>,
     errors: HashMap<String, String>,
+    playback: Option<Playback>,
+}
+
+struct Playback {
+    id: String,
+    ticket: u32,
+    directory_revision: Option<u32>,
 }
 
 pub struct Managed {
@@ -312,20 +320,96 @@ impl Managed {
                 remove_file(&folder.join(name)).map_err(|_| "无法删除媒体文件")?;
             }
         }
+        remove_file(&folder.join(PLAYBACK)).map_err(|_| "无法删除播放进度")?;
+        let _ = remove_file(&folder.join(PLAYBACK).with_extension("tmp"));
         remove_file(&folder.join("job.json")).map_err(|_| "无法删除下载条目")?;
         let _ = remove_file(&folder.join("job.tmp"));
         let _ = fs::remove_dir(folder);
         state.errors.remove(id);
+        if state.playback.as_ref().is_some_and(|owner| owner.id == id) {
+            state.playback = None;
+        }
         Ok(())
     }
 
-    pub fn entry(&self, id: &str) -> Result<Entry> {
-        let _state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+    fn completed_job(&self, id: &str) -> Result<(Job, PathBuf)> {
         let job = self.job(id)?;
         let folder = self.folder(id)?;
         if !Progress::read(&folder).completed {
             return Err("下载完成后可离线播放".into());
         }
+        Ok((job, folder))
+    }
+
+    fn playback_path(&self, id: &str) -> Result<PathBuf> {
+        if id.starts_with("nsh-") {
+            return Ok(self.folder(id)?.join(PLAYBACK));
+        }
+        // The legacy library stays read-only. Its IDs are av<aid>:<cid> or ep<id>.
+        if id.len() > 64 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b':') {
+            return Err("旧版下载标识无效".into());
+        }
+        Ok(self
+            .root
+            .join("legacy-playback")
+            .join(format!("{}-{PLAYBACK}", id.replace(':', "-"))))
+    }
+
+    pub(crate) fn resume_ms(&self, entry: &Entry) -> Option<u64> {
+        let path = self.playback_path(&entry.id).ok()?;
+        let position = u64::from(read_metadata::<u32>(&path)?);
+        (position > 0 && (entry.duration_ms == 0 || position < entry.duration_ms))
+            .then_some(position)
+    }
+
+    // Ownership changes only when the native player consumes an offline ticket.
+    pub(crate) fn begin_playback(
+        &self,
+        id: &str,
+        ticket: u32,
+        directory_revision: Option<u32>,
+    ) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        if directory_revision.is_none() {
+            self.completed_job(id)?;
+        }
+        state.playback = Some(Playback {
+            id: id.to_owned(),
+            ticket,
+            directory_revision,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn save_playback(
+        &self,
+        ticket: u32,
+        position_ms: i64,
+        current_revision: Option<u32>,
+    ) -> Result<()> {
+        let state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        let owner = state
+            .playback
+            .as_ref()
+            .filter(|owner| owner.ticket == ticket)
+            .ok_or("离线播放已切换")?;
+        if owner.directory_revision.is_some() && owner.directory_revision != current_revision {
+            return Err("旧版下载目录已切换".into());
+        }
+        // -1 records confirmed completion even if the final frame precedes the duration.
+        if !(-1..=i64::from(u32::MAX)).contains(&position_ms) {
+            return Err("播放进度无效".into());
+        }
+        if owner.directory_revision.is_some() {
+            fs::create_dir_all(self.root.join("legacy-playback"))
+                .map_err(|_| "无法创建播放进度目录")?;
+        }
+        write_metadata(&self.playback_path(&owner.id)?, &position_ms)
+    }
+
+    pub fn entry(&self, id: &str) -> Result<Entry> {
+        let _state = self.state.lock().map_err(|_| "下载目录暂不可用")?;
+        let (job, folder) = self.completed_job(id)?;
         let uri = |name| {
             Url::from_file_path(folder.join(name))
                 .map(|url| url.to_string())
@@ -534,6 +618,11 @@ fn parse_range(value: &str) -> Option<(u64, u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        downloads,
+        vod::{Catalog, Query},
+    };
+    use serde_json::json;
     use std::{
         io::{BufRead, BufReader},
         net::TcpListener,
@@ -599,6 +688,119 @@ mod tests {
             stream.write_all(response.as_bytes()).unwrap();
         });
         (url, worker)
+    }
+
+    #[test]
+    fn offline_progress_follows_consumed_tickets_across_restart_and_deletion() {
+        let root = Scratch::new();
+        let open = || Catalog::with_profile(None, Arc::default(), Some(root.0.clone()));
+        let catalog = open();
+        let job = Job {
+            source: "BV1xx411c7mD".into(),
+            cid: "1".into(),
+            quality: 64,
+            title: "测试".into(),
+            part: "第一集".into(),
+        };
+        let id = job.id();
+        let folder = root.0.join(&id);
+        catalog.query(Query::CreateDownload { job }).unwrap();
+        for track in [VIDEO, AUDIO] {
+            fs::write(folder.join(track), b"test").unwrap();
+            write_metadata(
+                &folder.join(format!("{track}.resume")),
+                &Resume {
+                    total: 4,
+                    validator: None,
+                },
+            )
+            .unwrap();
+        }
+        let media = || Query::OfflineMedia { id: id.clone() };
+        let save = |ticket: u32, position: i64| {
+            serde_json::from_value::<Query>(json!({
+                "action": "saveOfflineProgress", "ticket": ticket, "positionMs": position
+            }))
+            .unwrap()
+        };
+        let first = catalog.query(media()).unwrap();
+        let ticket = first["ticket"].as_u64().unwrap() as u32;
+        assert!(first["resumeMs"].is_null());
+        assert!(catalog.query(save(ticket, 5000)).is_err());
+        catalog.take_plan(ticket).unwrap();
+        catalog.query(save(ticket, 35555)).unwrap();
+        let second = catalog.query(media()).unwrap();
+        assert_eq!(second["resumeMs"], 35555);
+        let next = second["ticket"].as_u64().unwrap() as u32;
+        catalog.take_plan(next).unwrap();
+        assert!(catalog.query(save(ticket, -1)).is_err());
+        assert!(catalog.query(save(next, -2)).is_err());
+        drop(catalog);
+
+        let catalog = open();
+        let restored = catalog.query(media()).unwrap();
+        assert_eq!(restored["resumeMs"], 35555);
+        let ticket = restored["ticket"].as_u64().unwrap() as u32;
+        catalog.take_plan(ticket).unwrap();
+        catalog.query(save(ticket, -1)).unwrap();
+        assert!(catalog.query(media()).unwrap()["resumeMs"].is_null());
+        catalog.query(save(ticket, 1080)).unwrap();
+        assert_eq!(catalog.query(media()).unwrap()["resumeMs"], 1080);
+        fs::write(folder.join(PLAYBACK), b"invalid").unwrap();
+        assert!(catalog.query(media()).unwrap()["resumeMs"].is_null());
+        catalog.query(Query::RemoveDownload { id }).unwrap();
+        assert!(catalog.query(save(ticket, 2000)).is_err());
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn legacy_progress_uses_local_storage_and_checks_duration_and_directory_revision() {
+        let root = Scratch::new();
+        let library = Arc::new(downloads::Library::default());
+        let catalog = Catalog::with_profile(None, library.clone(), Some(root.0.clone()));
+        let entry = downloads::entry(
+            &json!({"title":"测试", "avid":1, "page_data":{"cid":2},
+            "is_completed":true, "media_type":1, "type_tag":"64", "total_time_milli":9000}),
+            |_, _| {
+                Some(Tracks {
+                    video: "content://download/video".into(),
+                    audio: None,
+                })
+            },
+        )
+        .unwrap();
+        let replace = || {
+            library
+                .replace(downloads::Index {
+                    entries: vec![entry.clone()],
+                    skipped: 0,
+                    truncated: false,
+                })
+                .unwrap()
+        };
+        replace();
+        let media = || {
+            catalog
+                .query(Query::OfflineMedia {
+                    id: entry.id.clone(),
+                })
+                .unwrap()
+        };
+        let ticket = media()["ticket"].as_u64().unwrap() as u32;
+        catalog.take_plan(ticket).unwrap();
+        let save = |position_ms| {
+            catalog.query(Query::SaveOfflineProgress {
+                ticket,
+                position_ms,
+            })
+        };
+        save(9000).unwrap();
+        assert!(media()["resumeMs"].is_null());
+        save(8000).unwrap();
+        replace();
+        assert!(save(0).is_err());
+        assert_eq!(media()["resumeMs"], 8000);
+        assert!(root.0.join("legacy-playback").is_dir());
     }
 
     #[test]

@@ -81,8 +81,12 @@ impl Catalog {
 
     pub(super) fn offline_media(&self, id: &str) -> Result<MediaTicket> {
         let (revision, entry) = self.offline_entry(id)?;
+        let resume_ms = self
+            .managed_downloads
+            .as_ref()
+            .and_then(|storage| storage.resume_ms(&entry));
         let tracks = entry.tracks.ok_or("下载条目的媒体文件不齐全")?;
-        self.store_ticket(MediaPlan {
+        let mut ticket = self.store_ticket(MediaPlan {
             ticket: 0,
             bvid: format!("offline:{id}"),
             cid: id.to_owned(),
@@ -90,6 +94,8 @@ impl Catalog {
             audio: tracks.audio,
             kind: MediaKind::Offline,
             role_revision: revision,
-        })
+        })?;
+        ticket.resume_ms = resume_ms;
+        Ok(ticket)
     }
 }
