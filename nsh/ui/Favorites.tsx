@@ -1,37 +1,28 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
-import { Action, color, playbackTime } from "./Controls";
+import { Button } from "nsh/base";
+import { LibraryFooter, LibrarySearch } from "./LibraryControls";
+import { Action, color } from "./Controls";
 import { listViewport } from "./FilteredList";
-import { orders, type Folder, type LibrarySession } from "./LibrarySession";
+import { orders, type Folder, type FavoritesSession } from "./FavoritesSession";
 import { VideoRow } from "./VideoRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 
-export function Library(props: {
-  session: LibrarySession;
-  open: (address: string, cid?: string, positionMs?: number) => void;
+export function Favorites(props: {
+  session: FavoritesSession;
+  open: (address: string) => void;
 }) {
-  const { favorites, directory, folder, browse, input, keyword, submit, order, sort,
-    loading, more, error, empty, loadMore, reload, active, setVisible } = props.session;
+  const { directory, folder, browse, input, keyword, submit, order, sort, reload, active, setVisible } = props.session;
   setVisible(true);
   cleanup(() => setVisible(false));
-  const placeholder = favorites ? "搜索当前收藏夹" : "搜索观看历史";
   return (
     <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
-      <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        {directory() ? (
+      {directory() ? (
+        <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
           <Text style={{ flex: 1, color: color.text, fontWeight: "600" }}>我的收藏夹</Text>
-        ) : (
-          <>
-            <Input accessibilityLabel={placeholder} placeholder={placeholder} returnKeyType="search"
-              value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => submit(text)}
-              style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 10, borderRadius: 8,
-                color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
-            <Action label="搜索" primary run={() => submit(input())} />
-          </>
-        )}
-        <Action label="刷新" disabled={loading()} run={reload} />
-      </View>
+          <Action label="刷新" disabled={active().loading()} run={reload} />
+        </View>
+      ) : <LibrarySearch label="搜索当前收藏夹" input={input} submit={submit} loading={active().loading()} reload={reload} />}
       {folder() && (
         <>
           <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
@@ -50,19 +41,12 @@ export function Library(props: {
         </View>
       )}
       <Each of={[active().position()]}>{() => <LibraryRows session={props.session} open={props.open} />}</Each>
-      {error() ? (
-        <>
-          <Text style={{ color: color.text }}>{error()}</Text>
-          <Action label="重试" run={loadMore} />
-        </>
-      ) : loading() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
-        : more() ? <Action label="加载更多" run={loadMore} />
-        : empty() && <Text style={{ color: color.secondary }}>{keyword() ? "没有找到可播放的条目" : "暂无条目"}</Text>}
+      <LibraryFooter list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
     </View>
   );
 }
 
-function LibraryRows(props: Parameters<typeof Library>[0]) {
+function LibraryRows(props: Parameters<typeof Favorites>[0]) {
   const { active, directory, folders, browse, items } = props.session;
   const viewport = listViewport(active());
   if (directory()) return (
@@ -82,10 +66,8 @@ function LibraryRows(props: Parameters<typeof Library>[0]) {
     </List>
   );
   return (
-    <List {...viewport} each={items()} estimatedItemSize={101} keyExtractor={(row) => row.key} style={{ flex: 1 }}>
-      {(row) => <VideoRow video={row().video} testID={`library-${row().key}`}
-        note={row().completed ? "已看完" : row().positionMs ? `上次看到 ${playbackTime(row().positionMs!)}` : undefined}
-        open={() => props.open(row().address, row().cid ?? undefined, row().positionMs)} />}
+    <List {...viewport} each={items()} estimatedItemSize={101} keyExtractor={(row) => row.bvid} style={{ flex: 1 }}>
+      {(row) => <VideoRow video={row()} testID={`library-${row().bvid}`} open={() => props.open(row().bvid)} />}
     </List>
   );
 }

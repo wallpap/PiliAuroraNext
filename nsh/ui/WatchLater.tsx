@@ -1,5 +1,5 @@
 import { cleanup, List, Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { Action, color, playbackTime } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { VideoRow } from "./VideoRow";
@@ -25,19 +25,8 @@ function ConfirmRemoval(props: { session: WatchLaterSession }) {
           {(entry) => <Text style={{ color: color.text, paddingVertical: 8, numberOfLines: 2 }}>{entry().video.title}</Text>}
         </List>
       )}
-      {!!failure() && <Text style={{ color: color.text }}>{failure()}</Text>}
-      {review() ? (
-        <>
-          <Text style={{ color: color.text }}>操作结果待确认，请刷新列表核对。</Text>
-          <Action label="刷新核对" run={() => reload()} />
-        </>
-      ) : (
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Action label="取消" disabled={saving()} run={cancel} />
-          <Action label={saving() ? "提交中…" : clear ? "确认清空" : "确认移除"} primary disabled={saving()}
-            run={() => void confirm()} />
-        </View>
-      )}
+      <WriteActions saving={saving()} review={review()} failure={failure()} label={clear ? "确认清空" : "确认移除"}
+        cancel={cancel} confirm={() => void confirm()} refresh={() => reload()} />
     </View>
   );
 }
@@ -94,14 +83,7 @@ export function WatchLater(props: Props) {
             </View>
           ) : (
             <>
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Input accessibilityLabel="搜索稍后再看" placeholder="搜索稍后再看" returnKeyType="search"
-                  value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => submit(text)}
-                  style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 10, borderRadius: 8,
-                    color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
-                <Action label="搜索" primary run={() => submit(input())} />
-                <Action label="刷新" disabled={list.loading()} run={() => reload()} />
-              </View>
+              <LibrarySearch label="搜索稍后再看" input={input} submit={submit} loading={list.loading()} reload={() => reload()} />
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                 <Action label="全部" primary={!filters().viewed} run={() => reload({ viewed: 0 })} />
                 <Action label="未看完" primary={!!filters().viewed} run={() => reload({ viewed: 2 })} />
@@ -119,14 +101,7 @@ export function WatchLater(props: Props) {
             </>
           )}
           <Each of={[list.position()]}>{() => <LaterRows session={session} open={props.open} />}</Each>
-          {list.error() ? (
-            <>
-              <Text style={{ color: color.text }}>{list.error()}</Text>
-              <Action label="重试" run={() => void list.load()} />
-            </>
-          ) : list.loading() ? <Text style={{ color: color.secondary }}>正在加载…</Text>
-            : list.more() ? <Action label="加载更多" run={() => void list.load()} />
-            : !list.items().length && <Text style={{ color: color.secondary }}>暂无可播放的视频</Text>}
+          <LibraryFooter list={list} empty="暂无可播放的视频" />
         </>
       )}
     </View>

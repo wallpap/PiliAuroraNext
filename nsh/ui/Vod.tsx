@@ -9,8 +9,10 @@ import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
 import { Dynamics } from "./Dynamics";
 import { Creator, Following } from "./Following";
-import { Library } from "./Library";
-import { createLibrarySession, type LibraryMode, type LibrarySession } from "./LibrarySession";
+import { History } from "./History";
+import { createHistorySession, type HistorySession } from "./HistorySession";
+import { Favorites } from "./Favorites";
+import { createFavoritesSession, type FavoritesSession } from "./FavoritesSession";
 import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
 import { LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
@@ -30,7 +32,8 @@ import { VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
-type LibraryPage = LibraryMode | "searchHistory" | "downloads" | "later" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
+type Shelf = HistorySession | FavoritesSession | WatchLaterSession;
+type LibraryPage = Shelf["mode"] | "searchHistory" | "downloads" | "following" | "creator" | "seasons" | "live" | "dynamics" | "messages";
 const libraryTitles: Record<LibraryPage, string> = {
   searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
@@ -91,14 +94,17 @@ export function Vod() {
   const library = signal<LibraryPage | null>(null);
   const accountStatus = signal<AccountStatus | null>(null);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
-  const shelf = signal<LibrarySession | WatchLaterSession | null>(null);
+  const shelf = signal<Shelf | null>(null);
   const selectLibrary = (page: LibraryPage | null) => {
     shelf()?.dispose();
     const revision = mainRevision();
+    const status = accountStatus();
     if (page === "later" && revision !== undefined) shelf.set(createWatchLaterSession(revision));
-    else if (page === "history" || page === "favorites") shelf.set(createLibrarySession(page));
-    else {
-      if (page === "later") page = null;
+    else if (page === "favorites" && revision !== undefined) shelf.set(createFavoritesSession(revision));
+    else if (page === "history" && status && (status.roles[1] || status.roles[0])) {
+      shelf.set(createHistorySession([status.roleRevisions[1], status.roles[1] ? null : status.roleRevisions[0]]));
+    } else {
+      if (page === "later" || page === "history" || page === "favorites") page = null;
       shelf.set(null);
     }
     library.set(page);
@@ -735,7 +741,8 @@ export function Vod() {
           <Each of={[shelf()!]}>{(session) => {
             const owner = session();
             return owner.mode === "later" ? <WatchLater session={owner} open={openFromLibrary} />
-              : <Library session={owner} open={openFromLibrary} />;
+              : owner.mode === "history" ? <History session={owner} open={openFromLibrary} />
+              : <Favorites session={owner} open={openFromLibrary} />;
           }}</Each>
         )
         : !route() && library() === "seasons" ? (

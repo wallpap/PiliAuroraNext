@@ -1,5 +1,6 @@
 import { host, signal } from "nsh";
 import { createNumberedList } from "./FilteredList";
+import { createLibraryWrite, createSelection, type Receipt } from "./LibraryWrite";
 import type { Video } from "./VideoRow";
 
 export type LaterEntry = { aid: string; video: Video; completed?: boolean; positionMs?: number };
@@ -11,7 +12,7 @@ type Scope = keyof typeof clearLabels;
 type Removal = { kind: "remove"; aids: string[] } | { kind: "clear"; scope: Scope };
 type Change = Removal | { kind: "add"; aid: string };
 export const saveLater = (roleRevision: number, change: Change) =>
-  host.call<{ state: "saved" | "unknown" }>("vod.query", { action: "manageWatchLater", roleRevision, change });
+  host.call<Receipt>("vod.query", { action: "manageWatchLater", roleRevision, change });
 
 export function createWatchLaterSession(
   revision: number,
@@ -23,11 +24,10 @@ export function createWatchLaterSession(
   const list = createNumberedList<LaterEntry>((entry) => entry.aid);
   const count = signal<number | null>(null);
   const editing = signal<"select" | "clear" | null>(null);
-  const selection = signal(new Set<string>());
+  const { selection, toggle: toggleKey } = createSelection();
   const confirmation = signal<Removal | null>(null);
-  const saving = signal(false);
-  const review = signal(false);
-  const failure = signal("");
+  const mutation = createLibraryWrite<Removal>((change) => write(revision, change), () => reload());
+  const { saving, review, failure } = mutation;
   let alive = true;
   let visible = true;
 
@@ -55,8 +55,7 @@ export function createWatchLaterSession(
     confirmation.set(null);
     editing.set(null);
     selection.set(new Set());
-    failure.set("");
-    review.set(false);
+    mutation.reset();
     count.set(null);
     list.setVisible(visible);
     void list.load(async (page) => {
@@ -74,9 +73,7 @@ export function createWatchLaterSession(
   const canClear = () => !filters().keyword && !filters().viewed;
   const toggle = (entry: LaterEntry) => {
     if (editing() !== "select" || confirmation()) return;
-    const next = new Set(selection());
-    if (!next.delete(entry.aid)) next.add(entry.aid);
-    selection.set(next);
+    toggleKey(entry.aid);
   };
   const prepare = (change: Removal) => {
     if (!canManage()) return;
@@ -91,20 +88,7 @@ export function createWatchLaterSession(
   };
   const confirm = async () => {
     const change = confirmation();
-    if (!alive || !change || saving() || review()) return;
-    saving.set(true);
-    failure.set("");
-    try {
-      const receipt = await write(revision, change);
-      if (!alive) return;
-      saving.set(false);
-      if (receipt?.state === "saved") reload();
-      else review.set(true);
-    } catch (error) {
-      if (!alive) return;
-      saving.set(false);
-      failure.set(error instanceof Error ? error.message : "操作失败，请重试");
-    }
+    if (change) await mutation.submit(change);
   };
   reload();
   return {
@@ -118,7 +102,7 @@ export function createWatchLaterSession(
       else return false;
       return true;
     },
-    dispose() { alive = false; list.dispose(); },
+    dispose() { alive = false; mutation.dispose(); list.dispose(); },
   };
 }
 export type WatchLaterSession = ReturnType<typeof createWatchLaterSession>;

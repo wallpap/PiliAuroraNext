@@ -1,7 +1,7 @@
 import { cleanup, host, signal, Text, View } from "nsh";
 import { Action, color } from "./Controls";
 import type { Contact } from "./DirectSession";
-import { FavoriteEditor } from "./Library";
+import { FavoriteEditor } from "./Favorites";
 import type { Inbox } from "./Messages";
 import { complete, createReactions, type Change, type Reactions, type Receipt } from "./VideoReactions";
 import type { Video } from "./VideoRow";

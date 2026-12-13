@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createLibrarySession } from "./LibrarySession";
+import { createHistorySession } from "./HistorySession";
 
 const video = { bvid: "BV1Kb411W75N", title: "第一条", author: "甲", cover: null };
 const next = { ...video, bvid: "BV1Kb411W75A", title: "第二条" };
@@ -91,7 +91,7 @@ test("history search has a separate page number, draft, episode route and back s
   await app.press("id:vod-back");
   await app.waitFor("text:搜索结果 · 测试");
   expect(app.value("label:搜索观看历史")).toBe(draft);
-  expect(searches).toEqual([1, 2, 2].map((page) => ({ action: "searchHistory", page, keyword: "测试" })));
+  expect(searches).toEqual([1, 2, 2].map((page) => ({ action: "searchHistory", owner: [2, null], page, keyword: "测试" })));
   await app.press("id:vod-back");
   await app.waitFor("text:第一条");
   expect(app.value("label:搜索观看历史")).toBe("");
@@ -131,7 +131,7 @@ test("folder sort and retries freeze the submitted term, and back unwinds search
   expect(app.value("label:搜索当前收藏夹")).toBe(draft);
   expect(app.count("text:第一条")).toBe(1);
   expect(requests.slice(2)).toEqual([1, 2, 2].map((page) => ({
-    action: "folder", id: folder.id, keyword: "演奏", order: "view", page,
+    action: "folder", id: folder.id, keyword: "演奏", order: "view", page, roleRevision: 1,
   })));
   await app.press("id:vod-back");
   await app.waitFor("text:第一条");
@@ -171,7 +171,7 @@ test("a confirmed membership change invalidates both the open folder boundary an
 
 test("discarded history reads cannot refill a replacement search or a released session", async () => {
   const pending: Array<(value: unknown) => void> = [];
-  const library = createLibrarySession("history", <T,>() => new Promise<T>((resolve) => pending.push((v) => resolve(v as T))));
+  const library = createHistorySession([2, null], <T,>() => new Promise<T>((resolve) => pending.push((v) => resolve(v as T))));
   library.submit("旧词");
   library.submit("新词");
   pending[2](page(episode));
@@ -185,6 +185,85 @@ test("discarded history reads cannot refill a replacement search or a released s
   pending[3]({ items: [], hasMore: true });
   await Promise.resolve();
   expect(pending.length).toBe(4);
+});
+
+test("history removes across search pages and invalidates the covered timeline only after success", async () => {
+  const writes: unknown[] = [];
+  const reads: string[] = [];
+  const app = await launch((q) => {
+    if (q.action === "history") {
+      reads.push(q.max);
+      return { items: writes.length ? [] : [entry], cursor: null };
+    }
+    if (q.action === "searchHistory") {
+      reads.push(q.keyword + q.page);
+      if (writes.length === 2) return page();
+      return q.page === 1 ? { items: [{ ...entry, removable: true }], hasMore: true }
+        : page({ ...episode, removable: true }, { ...entry, key: "archive:av77" });
+    }
+    if (q.action === "manageHistory") {
+      writes.push(q);
+      if (writes.length === 1) throw new Error("操作被拒绝");
+      return { state: "saved" };
+    }
+  });
+  await app.press("label:历史");
+  await app.type("label:搜索观看历史", "视频");
+  await app.press("label:搜索");
+  await app.press("label:管理");
+  expect(app.count("label:清空历史")).toBe(0);
+  await app.press("label:选择 第一条");
+  await app.press("label:加载更多");
+  await app.press("id:library-pgc:33");
+  await app.press("id:library-archive:av77");
+  await app.waitFor("text:已选 2 条");
+  await app.press("label:删除所选");
+  await app.press("label:确认删除");
+  await app.waitFor("text:操作被拒绝");
+  await app.press("id:vod-back");
+  await app.waitFor("text:已选 2 条");
+  await app.press("label:删除所选");
+  await app.press("label:确认删除");
+  await app.waitFor("text:没有找到可播放的条目");
+  expect(reads).toEqual(["0", "视频1", "视频2", "视频1"]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:暂无条目");
+  expect(reads).toEqual(["0", "视频1", "视频2", "视频1", "0"]);
+  expect(writes).toEqual(Array(2).fill({ action: "manageHistory", owner: [2, null],
+    change: { kind: "remove", keys: [entry.key, episode.key] } }));
+});
+
+test("history reads pause on demand, reconciles unknown results and confirms account-wide clearing", async () => {
+  let statusReads = 0;
+  const writes: unknown[] = [];
+  const app = await launch((q) => {
+    if (q.action === "history") return { items: writes.length < 3 ? [entry] : [], cursor: null };
+    if (q.action === "historyStatus") return ++statusReads > 1;
+    if (q.action === "manageHistory") {
+      writes.push(q);
+      return { state: writes.length === 1 ? "unknown" : "saved" };
+    }
+  });
+  await app.press("label:历史");
+  expect(statusReads).toBe(0);
+  await app.press("label:管理");
+  await app.press("label:暂停记录");
+  await app.press("label:确认暂停");
+  await app.waitFor("label:刷新核对");
+  expect(app.count("label:确认暂停")).toBe(0);
+  await app.press("label:刷新核对");
+  await app.press("label:恢复记录");
+  await app.press("label:确认恢复");
+  await app.waitFor("label:暂停记录");
+  expect(statusReads).toBe(2);
+  await app.press("label:清空历史");
+  await app.press("label:取消");
+  expect(writes.length).toBe(2);
+  await app.press("label:清空历史");
+  await app.press("label:确认清空");
+  await app.waitFor("text:暂无条目");
+  expect(writes).toEqual([{ kind: "pause", paused: true }, { kind: "pause", paused: false }, { kind: "clear" }]
+    .map((change) => ({ action: "manageHistory", owner: [2, null], change })));
 });
 
 test("history restores its position and cursor through detail and a separate search", async () => {
