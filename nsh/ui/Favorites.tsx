@@ -1,25 +1,85 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
-import { LibraryFooter, LibrarySearch } from "./LibraryControls";
+import { Button, Input } from "nsh/base";
+import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { Action, color } from "./Controls";
 import { listViewport } from "./FilteredList";
-import { orders, type Folder, type FavoritesSession } from "./FavoritesSession";
+import { orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { VideoRow } from "./VideoRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 
-export function Favorites(props: {
+function EditFolder(props: { editor: FolderEditor }) {
+  const { target, loading, original, title, intro, isPublic, error, deleting, remove, open, cancel, confirm, mutation } = props.editor;
+  const blocked = () => mutation.saving() || mutation.review();
+  const field = { minHeight: 44, borderRadius: 8, paddingHorizontal: 10, color: color.text,
+    placeholderColor: color.secondary, backgroundColor: color.surface };
+  return (
+    <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12 }}>
+      <Text style={{ fontWeight: "600", fontSize: 17, color: color.text }}>
+        {deleting() ? `删除「${original()?.title}」？` : target() === "new" ? "新建收藏夹" : "编辑收藏夹"}
+      </Text>
+      {loading() || error() ? (
+        <>
+          <Text style={{ color: color.secondary }}>{error() || "正在读取收藏夹…"}</Text>
+          {!!error() && <Action label="重试" run={() => void open(target()!)} />}
+          <Action label="取消" run={cancel} />
+        </>
+      ) : (
+        <>
+          {deleting() ? (
+            <Text style={{ color: color.text }}>{`将删除这个收藏夹和其中的 ${original()?.count} 项收藏。`}</Text>
+          ) : (
+            <>
+              {original()?.defaultFolder ? <Text style={{ color: color.text }}>{original()?.title}</Text> : (
+                <>
+                  <Input accessibilityLabel="收藏夹名称" placeholder="收藏夹名称" value={title()} maxLength={20}
+                    readonly={blocked()} style={field} onChange={({ value }) => title.set(value)} />
+                  <Input accessibilityLabel="收藏夹简介" placeholder="简介（选填）" value={intro()} multiline maxLength={200}
+                    readonly={blocked()} style={{ ...field, minHeight: 90, paddingVertical: 10 }} onChange={({ value }) => intro.set(value)} />
+                </>
+              )}
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <Action label="公开" primary={isPublic()} disabled={blocked()} run={() => isPublic.set(true)} />
+                <Action label="私密" primary={!isPublic()} disabled={blocked()} run={() => isPublic.set(false)} />
+              </View>
+            </>
+          )}
+          <WriteActions saving={mutation.saving()} review={mutation.review()} failure={mutation.failure()}
+            label={deleting() ? "确认删除" : target() === "new" ? "创建" : "保存修改"}
+            disabled={!deleting() && !title().trim()} confirm={confirm} cancel={cancel} refresh={cancel} />
+          {original() && !original()?.defaultFolder && !deleting() && !blocked() && (
+            <Action label="删除收藏夹" run={remove} />
+          )}
+        </>
+      )}
+    </Scroll>
+  );
+}
+
+type Props = {
   session: FavoritesSession;
   open: (address: string) => void;
-}) {
-  const { directory, folder, browse, input, keyword, submit, order, sort, reload, active, setVisible } = props.session;
+};
+
+export function Favorites(props: Props) {
+  const { editor, setVisible } = props.session;
   setVisible(true);
   cleanup(() => setVisible(false));
   return (
     <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
+      {editor.target() ? <EditFolder editor={editor} /> : <BrowseFavorites session={props.session} open={props.open} />}
+    </View>
+  );
+}
+
+function BrowseFavorites(props: Props) {
+  const { directory, folder, browse, input, keyword, submit, order, sort, reload, active, editor } = props.session;
+  return (
+    <>
       {directory() ? (
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
           <Text style={{ flex: 1, color: color.text, fontWeight: "600" }}>我的收藏夹</Text>
+          <Action label="新建收藏夹" primary disabled={active().loading() || !!active().error()} run={() => void editor.open("new")} />
           <Action label="刷新" disabled={active().loading()} run={reload} />
         </View>
       ) : <LibrarySearch label="搜索当前收藏夹" input={input} submit={submit} loading={active().loading()} reload={reload} />}
@@ -42,26 +102,29 @@ export function Favorites(props: {
       )}
       <Each of={[active().position()]}>{() => <LibraryRows session={props.session} open={props.open} />}</Each>
       <LibraryFooter list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
-    </View>
+    </>
   );
 }
 
-function LibraryRows(props: Parameters<typeof Favorites>[0]) {
-  const { active, directory, folders, browse, items } = props.session;
+function LibraryRows(props: Props) {
+  const { active, directory, folders, browse, items, editor } = props.session;
   const viewport = listViewport(active());
   if (directory()) return (
     <List {...viewport} each={folders()} estimatedItemSize={68} keyExtractor={(row) => row.id}
       style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
       {(row) => (
-        <Button accessibilityLabel={`${row().title}，${row().count} 项`} onPress={() => browse(row())}
-          style={{
-            width: "100%", minHeight: 60, paddingHorizontal: 12, flexDirection: "row", alignItems: "center",
-            justifyContent: "space-between", gap: 12, borderRadius: 8, borderWidth: 1, borderColor: color.divider,
-          }}
-          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}>
-          <Text style={{ flex: 1, minWidth: 0, color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
-          <Text style={{ color: color.secondary, fontSize: 13 }}>{`${row().count} 项`}</Text>
-        </Button>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Button accessibilityLabel={`${row().title}，${row().count} 项`} onPress={() => browse(row())}
+            style={{
+              flex: 1, minWidth: 0, minHeight: 60, paddingHorizontal: 12, flexDirection: "row", alignItems: "center",
+              justifyContent: "space-between", gap: 12, borderRadius: 8, borderWidth: 1, borderColor: color.divider,
+            }}
+            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}>
+            <Text style={{ flex: 1, minWidth: 0, color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
+            <Text style={{ color: color.secondary, fontSize: 13 }}>{`${row().count} 项`}</Text>
+          </Button>
+          <Action label="编辑" accessibilityLabel={`编辑 ${row().title}`} run={() => void editor.open(row())} />
+        </View>
       )}
     </List>
   );
@@ -92,7 +155,7 @@ export function FavoriteEditor(props: {
     try {
       const request = folder ? {
         action: "favorite", aid: props.aid, folder: folder.id, selected: !folder.selected, roleRevision: props.revision,
-      } : { action: "folders", aid: props.aid };
+      } : { action: "folders", aid: props.aid, roleRevision: props.revision };
       const result = await host.call<Folder[]>("vod.query", request);
       changed?.();
       if (!alive) return;

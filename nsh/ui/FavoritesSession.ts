@@ -1,14 +1,99 @@
 import { host, signal } from "nsh";
 import { createNumberedList } from "./FilteredList";
+import { createLibraryWrite, type Receipt } from "./LibraryWrite";
 import type { Video } from "./VideoRow";
 
 export type Folder = { id: string; title: string; count: number; selected: boolean };
 export const orders = [["mtime", "最近收藏"], ["view", "最多播放"], ["pubtime", "最近投稿"]] as const;
 type Order = (typeof orders)[number][0];
 type Page<T> = { items: T[]; hasMore: boolean };
+type Draft = { title: string; intro: string; public: boolean };
+type Info = Draft & { id: string; defaultFolder: boolean; count: number };
+type Change =
+  | { kind: "create"; draft: Draft }
+  | { kind: "edit"; original: Info; draft: Draft }
+  | { kind: "delete"; original: Info };
+type Query =
+  | { action: "folders" }
+  | { action: "folder"; id: string; keyword: string; order: Order; page: number }
+  | { action: "folderInfo"; id: string }
+  | { action: "manageFolder"; change: Change };
+type Request = <T>(query: Query & { roleRevision: number }) => Promise<T>;
 
-export function createFavoritesSession(revision: number) {
-  const read = <T>(query: object) => host.call<T>("vod.query", { ...query, roleRevision: revision });
+function createFolderEditor(read: <T>(query: Query) => Promise<T>, close: (refresh: boolean) => void) {
+  const target = signal<Folder | "new" | null>(null);
+  const original = signal<Info | null>(null);
+  const loading = signal(false);
+  const error = signal("");
+  const deleting = signal(false);
+  const title = signal("");
+  const intro = signal("");
+  const isPublic = signal(true);
+  let generation = 0;
+  const finish = (refresh: boolean) => {
+    ++generation;
+    target.set(null);
+    mutation.reset();
+    close(refresh);
+  };
+  const mutation = createLibraryWrite<Change>(
+    (change) => read<Receipt>({ action: "manageFolder", change }), () => finish(true),
+  );
+  const open = async (folder: Folder | "new") => {
+    if (mutation.saving()) return;
+    const revision = ++generation;
+    mutation.reset();
+    deleting.set(false);
+    original.set(null);
+    error.set("");
+    title.set("");
+    intro.set("");
+    isPublic.set(true);
+    loading.set(folder !== "new");
+    target.set(folder);
+    if (folder === "new") return;
+    try {
+      const info = await read<Info>({ action: "folderInfo", id: folder.id });
+      if (revision !== generation) return;
+      original.set(info);
+      title.set(info.title);
+      intro.set(info.intro);
+      isPublic.set(info.public);
+    } catch (failure) {
+      if (revision === generation) error.set(failure instanceof Error ? failure.message : "收藏夹读取失败");
+    } finally {
+      if (revision === generation) loading.set(false);
+    }
+  };
+  const confirm = () => {
+    const info = original();
+    if (deleting()) {
+      if (info && !info.defaultFolder) void mutation.submit({ kind: "delete", original: info });
+      return;
+    }
+    const draft = { title: title().trim(), intro: intro(), public: isPublic() };
+    if (!draft.title) return;
+    if (info) void mutation.submit({ kind: "edit", original: info, draft });
+    else if (target() === "new") void mutation.submit({ kind: "create", draft });
+  };
+  const cancel = () => {
+    if (mutation.saving()) return;
+    if (mutation.review()) finish(true);
+    else if (deleting()) {
+      deleting.set(false);
+      mutation.reset();
+    } else finish(false);
+  };
+  return {
+    target, original, loading, error, title, intro, isPublic, deleting, mutation, open, confirm, cancel,
+    remove() { mutation.reset(); deleting.set(true); },
+    dispose() { ++generation; mutation.dispose(); },
+  };
+}
+export type FolderEditor = ReturnType<typeof createFolderEditor>;
+
+export function createFavoritesSession(revision: number, request: Request = (query) => host.call("vod.query", query)) {
+  const read = <T>(query: Query) => request<T>({ ...query, roleRevision: revision });
   const folders = createNumberedList<Folder>((folder) => folder.id);
   const folder = signal<Folder | null>(null);
   const directory = () => !folder();
@@ -45,6 +130,7 @@ export function createFavoritesSession(revision: number) {
     reload();
   };
   const browse = (selected: Folder | null) => {
+    if (!alive || editor.target()) return;
     videos.dispose();
     folder.set(selected);
     input.set("");
@@ -53,13 +139,17 @@ export function createFavoritesSession(revision: number) {
     setVisible(visible);
     if (selected || directoryDirty) reload();
   };
+  const editor = createFolderEditor(read, (refresh) => {
+    if (refresh) reload();
+  });
   reload();
   return {
     mode: "favorites" as const, folders: folders.items, folder, directory, input, keyword, order, browse, submit,
-    reload, active, setVisible, items: videos.items,
+    reload, active, setVisible, editor, items: videos.items,
     sort: (value: Order) => { if (value !== order()) { order.set(value); reload(); } },
     back() {
-      if (keyword()) submit("");
+      if (editor.target()) editor.cancel();
+      else if (keyword()) submit("");
       else if (folder()) browse(null);
       else return false;
       return true;
@@ -73,6 +163,7 @@ export function createFavoritesSession(revision: number) {
     },
     dispose() {
       alive = false;
+      editor.dispose();
       folders.dispose();
       videos.dispose();
     },

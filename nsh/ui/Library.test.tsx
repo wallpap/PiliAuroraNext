@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createHistorySession } from "./HistorySession";
+import { createFavoritesSession } from "./FavoritesSession";
 
 const video = { bvid: "BV1Kb411W75N", title: "第一条", author: "甲", cover: null };
 const next = { ...video, bvid: "BV1Kb411W75A", title: "第二条" };
@@ -167,6 +168,104 @@ test("a confirmed membership change invalidates both the open folder boundary an
   expect(pages).toEqual([1, 1]);
   await app.press("id:vod-back");
   await app.waitFor("label:音乐夹，1 项");
+});
+
+const folderInfo = { id: folder.id, title: folder.title, intro: "原简介", public: true, defaultFolder: false, count: 2 };
+
+test("folder creation retains rejected drafts, then editing reads current metadata and protects default folders", async () => {
+  const writes: unknown[] = [];
+  let reads = 0;
+  const app = await launch((q) => {
+    if (q.action === "folders") {
+      ++reads;
+      return [folder, { ...folder, id: "11", title: "默认收藏夹" }];
+    }
+    if (q.action === "folderInfo") return q.id === "11"
+      ? { ...folderInfo, id: "11", defaultFolder: true, title: "默认收藏夹" } : folderInfo;
+    if (q.action === "manageFolder") {
+      writes.push(q);
+      if (writes.length === 1) throw new Error("名称重复");
+      return { state: "saved" };
+    }
+  });
+  await app.press("label:收藏");
+  await app.press("label:新建收藏夹");
+  await app.type("label:收藏夹名称", "演奏");
+  await app.type("label:收藏夹简介", "钢琴");
+  await app.press("label:私密");
+  await app.press("label:创建");
+  await app.waitFor("text:名称重复");
+  expect(app.value("label:收藏夹简介")).toBe("钢琴");
+  expect(reads).toBe(1);
+  await app.type("label:收藏夹名称", "集");
+  const title = app.value("label:收藏夹名称");
+  await app.press("label:创建");
+  await app.press("label:编辑 音乐夹");
+  expect(app.value("label:收藏夹简介")).toBe("原简介");
+  await app.press("label:私密");
+  await app.press("label:保存修改");
+  await app.press("label:编辑 默认收藏夹");
+  await app.waitFor("label:保存修改");
+  expect(app.count("label:删除收藏夹")).toBe(0);
+  expect(app.count("label:收藏夹名称")).toBe(0);
+  await app.press("id:vod-back");
+  await app.waitFor("label:编辑 默认收藏夹");
+  expect(reads).toBe(3);
+  expect(writes).toEqual([
+    { kind: "create", draft: { title: "演奏", intro: "钢琴", public: false } },
+    { kind: "create", draft: { title, intro: "钢琴", public: false } },
+    { kind: "edit", original: folderInfo, draft: { title: folder.title, intro: "原简介", public: false } },
+  ].map((change) => ({ action: "manageFolder", roleRevision: 1, change })));
+});
+
+test("folder deletion confirms the saved name, keeps the draft on back, and re-reads after a lost receipt", async () => {
+  const writes: unknown[] = [];
+  let attempts = 0;
+  const app = await launch((q) => {
+    if (q.action === "folders") return writes.length ? [] : [folder];
+    if (q.action === "folderInfo") {
+      if (++attempts === 1) throw new Error("详情读取失败");
+      return folderInfo;
+    }
+    if (q.action === "manageFolder") { writes.push(q); return { state: "unknown" }; }
+  });
+  await app.press("label:收藏");
+  await app.press("label:编辑 音乐夹");
+  await app.waitFor("text:详情读取失败");
+  await app.press("label:重试");
+  await app.type("label:收藏夹名称", "草稿");
+  const draft = app.value("label:收藏夹名称");
+  await app.press("label:删除收藏夹");
+  await app.waitFor("text:删除「音乐夹」？");
+  await app.press("id:vod-back");
+  expect(app.value("label:收藏夹名称")).toBe(draft);
+  await app.press("label:删除收藏夹");
+  await app.press("label:确认删除");
+  await app.waitFor("label:刷新核对");
+  expect(app.count("label:确认删除")).toBe(0);
+  await app.press("label:刷新核对");
+  await app.waitFor("text:暂无条目");
+  expect(writes).toEqual([{ action: "manageFolder", roleRevision: 1, change: { kind: "delete", original: folderInfo } }]);
+});
+
+test("folder details cannot overwrite a replacement draft or a released route", async () => {
+  const pending: Array<(value: unknown) => void> = [];
+  const shelf = createFavoritesSession(3, <T,>() => new Promise<T>((resolve) => pending.push((v) => resolve(v as T))));
+  const { editor } = shelf;
+  pending[0]([folder]);
+  const old = editor.open(folder);
+  shelf.back();
+  await editor.open("new");
+  editor.title.set("新建");
+  pending[1](folderInfo);
+  await old;
+  expect(editor.title()).toBe("新建");
+  editor.cancel();
+  const late = editor.open(folder);
+  shelf.dispose();
+  pending[2](folderInfo);
+  await late;
+  expect(editor.original()).toBe(null);
 });
 
 test("discarded history reads cannot refill a replacement search or a released session", async () => {
