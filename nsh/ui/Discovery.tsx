@@ -7,15 +7,16 @@ import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
 import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
 import { VideoCard, VideoRow } from "./VideoRow";
+import { WeeklyPicker } from "./WeeklyPicker";
 
 function Tab(props: { label: string; selected: boolean; run: () => void }) {
   return (
     <Button accessibilityLabel={props.label} selected={props.selected} onPress={props.run}
-      style={{ minHeight: 44, paddingHorizontal: 9, justifyContent: "center", borderBottomWidth: 2,
+      style={{ minHeight: 44, paddingHorizontal: 6, justifyContent: "center", borderBottomWidth: 2,
         borderBottomColor: "transparent" }}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       selectedStyle={{ borderBottomColor: color.accent }}>
-      <Text style={{ color: props.selected ? color.accent : color.text, fontSize: 15 }}>{props.label}</Text>
+      <Text style={{ color: props.selected ? color.accent : color.text, fontSize: 14 }}>{props.label}</Text>
     </Button>
   );
 }
@@ -55,6 +56,7 @@ export function Discovery(props: {
   const width = signal(0);
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
+  const isWeekly = () => !search() && feed() === "weekly";
   const isRanking = () => !search() && feed() === "ranking";
   const showGrid = () => !search() && feed() !== "ranking";
   const gridWidth = () => Math.max(0, width() - 2 * inset());
@@ -124,11 +126,14 @@ export function Discovery(props: {
             </View>
             {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
           </View>
-        ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+        ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
           {feeds.map((entry) => <Tab label={entry.label} selected={feed() === entry.id} run={() => selectFeed(entry.id)} />)}
         </View>}
         <Action label="刷新" disabled={loading()} run={reload} />
       </View>
+      {isWeekly() && props.session.issues().length > 0 && (
+        <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
+      )}
       {isRanking() && (
         <List each={categories} horizontal estimatedItemSize={72} keyExtractor={(entry) => entry.id.toString()}
           style={{ height: 48, marginTop: 8 }} contentStyle={{ paddingHorizontal: inset(), gap: 8 }}>
@@ -171,7 +176,9 @@ export function Discovery(props: {
           <Action label="加载更多" run={loadMore} />
         </View>
       ) : empty() ? (
-        <Text style={{ padding: inset(), color: color.secondary }}>{`没有找到${label()}`}</Text>
+        <Text style={{ padding: inset(), color: color.secondary }}>
+          {isWeekly() && !props.session.issues().length ? "暂无每周必看期数" : `没有找到${label()}`}
+        </Text>
       ) : null}
     </View>
   );

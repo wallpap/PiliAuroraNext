@@ -1,5 +1,5 @@
 import { host, signal } from "nsh";
-import { createDiscoveryList, type AuthorChecks } from "./DiscoveryList";
+import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
 import { createNumberedList } from "./FilteredList";
 import { createSearchAssist } from "./SearchAssist";
 import { defaults, searchParameters, userDefaults, type UserFilters, type VideoFilters } from "./SearchFilters";
@@ -8,6 +8,8 @@ export const feeds = [
   { id: "recommendations", label: "推荐" },
   { id: "popular", label: "热门" },
   { id: "ranking", label: "排行榜" },
+  { id: "weekly", label: "每周必看" },
+  { id: "precious", label: "入站必刷" },
 ] as const;
 export const tabs = [
   { id: "video", label: "视频" },
@@ -25,30 +27,36 @@ export type SearchEntry = { id: string; title: string; cover: string | null } & 
   | { kind: "live"; author: string; area: string }
 );
 const createCategoryList = () => createNumberedList<SearchEntry>((item) => item.id);
-type Panel =
-  | { tab: "video"; list: ReturnType<typeof createDiscoveryList> }
-  | { tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> };
+type Issue = { number: number; name: string };
+type Directory = { revision: number | null; issues: Issue[] };
+type Panel = { firstVisible: number } & (
+  | { key: Feed | "video"; tab: "video"; list: ReturnType<typeof createDiscoveryList> }
+  | { key: Exclude<Tab, "video">; tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> }
+);
 
 type Read = <T>(query: Record<string, unknown>) => Promise<T>;
 
-// A window keeps at most one reader per tab for the submitted keyword. Switching
-// tabs never changes a reader's parameters or mixes another tab's retry cursor.
+// One reader per feed (not per ranking category or weekly issue) and per
+// tab of the current search. Navigating back drops only the search readers.
 export function createDiscoverySession(checks: AuthorChecks, read: Read = (query) => host.call("vod.query", query)) {
   const input = signal("");
   const feed = signal<Feed>("recommendations");
   const category = signal(0);
   const search = signal<Search | null>(null);
   const editing = signal(false);
-  const panels = new Map<Tab, Panel>();
-  const panel = (tab: Tab): Panel => {
-    const cached = panels.get(tab);
+  const directory = signal<Directory | null>(null);
+  const issue = signal<number | null>(null);
+  const panels = new Map<Tab | Feed, Panel>();
+  const panel = (key: Tab | Feed): Panel => {
+    const cached = panels.get(key);
     if (cached) return cached;
-    const next: Panel = tab === "video" ? { tab, list: createDiscoveryList(checks) }
-      : { tab, list: createCategoryList() };
-    panels.set(tab, next);
+    const next: Panel = key === "user" || key === "bangumi" || key === "cinema" || key === "live"
+      ? { key, tab: key, list: createCategoryList(), firstVisible: 0 }
+      : { key, tab: "video", list: createDiscoveryList(checks), firstVisible: 0 };
+    panels.set(key, next);
     return next;
   };
-  const active = signal(panel("video"));
+  const active = signal(panel(feed()));
   const tab = () => active().tab;
   const current = () => active().list;
   // Both hosts run three queries concurrently. Do not occupy all three with
@@ -70,12 +78,26 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const assist = createSearchAssist(async (draft) =>
     running < 2 ? run<string[]>({ action: "searchSuggestions", ...draft }) : []);
   const request = async <T>(owner: Panel, query: Record<string, unknown>) => {
-    while (panels.get(owner.tab) === owner) {
+    while (panels.get(owner.key) === owner) {
       if (running < 2 && owner === active()) return run<T>(query);
       await new Promise<void>((resolve) => waiting.set(owner, resolve));
     }
     // The list has already revoked this reader's delivery rights.
     throw new Error("查询已更新");
+  };
+  const readWeekly = async (owner: Panel) => {
+    let catalog = directory();
+    if (!catalog) {
+      catalog = await request<Directory>(owner, { action: "weeklyIssues" });
+      if (panels.get("weekly") !== owner) throw new Error("期数列表已更新");
+      const selected = catalog.issues.find((entry) => entry.number === issue()) ?? catalog.issues[0];
+      issue.set(selected?.number ?? null);
+      directory.set(catalog);
+    }
+    if (issue() === null) return { items: [], hasMore: false };
+    return request<{ items: DiscoveryVideo[]; hasMore: boolean }>(owner, {
+      action: "weekly", number: issue(), revision: catalog.revision,
+    });
   };
   const start = (next: Panel) => {
     const selected = search();
@@ -85,12 +107,16 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       void next.list.load((page) => request(next, { action: "search", keyword: selected.keyword, target, page }));
       return;
     }
+    if (next.key === "weekly") {
+      void next.list.load(() => readWeekly(next));
+      return;
+    }
     const query = selected
       ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters) }
-      : feed() === "ranking" ? { action: "ranking", category: category() } : { action: feed() };
+      : next.key === "ranking" ? { action: "ranking", category: category() } : { action: next.key };
     void next.list.load((page) => request(next, query.action === "ranking" ? query : { ...query, page }));
   };
-  const selectTab = (id: Tab) => {
+  const activate = (id: Tab | Feed) => {
     assist.cancel();
     const next = panel(id);
     active.set(next);
@@ -98,20 +124,36 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     else start(next);
   };
   const discard = (page: Panel) => {
-    panels.delete(page.tab);
+    panels.delete(page.key);
     page.list.dispose();
     wake(page);
   };
-  const reload = () => { discard(active()); selectTab(tab()); };
-  const reset = () => { for (const page of panels.values()) discard(page); };
+  const reload = () => {
+    const key = active().key;
+    if (key === "weekly") directory.set(null);
+    discard(active());
+    activate(key);
+  };
+  const resetSearch = () => {
+    for (const { id } of tabs) {
+      const page = panels.get(id);
+      if (page) discard(page);
+    }
+  };
+  const reset = () => {
+    for (const page of panels.values()) discard(page);
+    directory.set(null);
+    issue.set(null);
+  };
   const dispose = () => { assist.dispose(); reset(); };
-  // A new expression, account or blacklist invalidates even the hidden tabs.
-  const refresh = (id = tab()) => { reset(); selectTab(id); };
+  // Account and author-filter changes revoke every reader, including hidden feeds.
+  const refresh = () => { reset(); activate(active().key); };
   const searchFor = (keyword: string, filters: VideoFilters, id: Tab) => {
     input.set(keyword);
     search.set({ keyword, filters, users: userDefaults });
     editing.set(false);
-    refresh(id);
+    resetSearch();
+    activate(id);
   };
   const apply = (patch: Pick<Search, "filters"> | Pick<Search, "users">) => {
     const selected = search();
@@ -121,20 +163,36 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     reload();
   };
   const selectFeed = (next: Feed) => {
+    if (search()) {
+      resetSearch();
+      input.set("");
+      search.set(null);
+    }
     feed.set(next);
-    input.set("");
-    search.set(null);
-    refresh("video");
+    activate(next);
   };
   return {
-    input, assist, feed, category, search, editing, tab, selectTab, apply, refresh, selectFeed, dispose,
+    input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
+    active, issue, issues: () => directory()?.issues ?? [],
+    selectTab: (id: Tab) => { if (search()) activate(id); },
+    selectIssue: (number: number) => {
+      if (active().key !== "weekly" || number === issue() ||
+          !directory()?.issues.some((entry) => entry.number === number)) return;
+      issue.set(number);
+      discard(active());
+      activate("weekly");
+    },
     submit: (keyword: string) => {
       searchFor(keyword, defaults, tab());
       assist.remember(keyword);
     },
     // A creator fallback may be an automatically supplied nickname, not user input.
     searchCreator: (keyword: string, mid: string) => searchFor(keyword, { ...defaults, creatorUid: mid }, "video"),
-    selectCategory: (id: number) => { category.set(id); reload(); },
+    selectCategory: (id: number) => {
+      if (active().key !== "ranking" || category() === id) return;
+      category.set(id);
+      reload();
+    },
     reload,
     loadMore: () => void current().load(),
     started: () => current().started(),
