@@ -2,6 +2,7 @@ use super::*;
 
 const PRECIOUS_SIZE: usize = 100;
 const LOCATION: (&str, &str) = ("web_location", "333.934");
+const WEEKLY: &str = "https://www.bilibili.com/v/popular/weekly";
 
 #[derive(Serialize)]
 pub(super) struct WeeklyIssues {
@@ -20,11 +21,12 @@ impl Catalog {
     // also binds a delayed selection to the original recommendation role.
     pub(super) fn weekly_issues(&self) -> Result<WeeklyIssues> {
         let session = self.role_account(Role::Recommend);
-        let data = self.signed_role(
+        let data = self.signed_role_from(
             "/x/web-interface/popular/series/list",
             &[LOCATION],
             Role::Recommend,
             &session,
+            WEEKLY,
         )?;
         let list = data["list"].as_array().ok_or("每周必看缺少期数列表")?;
         let mut issues = Vec::with_capacity(list.len());
@@ -57,11 +59,12 @@ impl Catalog {
             return Err("推荐账号已变更，请刷新期数列表".into());
         }
         let scope = self.discovery_account();
-        let data = self.signed_role(
+        let data = self.signed_role_from(
             "/x/web-interface/popular/series/one",
             &[("number", &number.to_string()), LOCATION],
             Role::Recommend,
             &session,
+            &format!("{WEEKLY}?num={number}"),
         )?;
         if let Some(actual) = data["config"]["number"].as_u64()
             && actual != u64::from(number)
@@ -81,7 +84,7 @@ impl Catalog {
         let page = valid_page(page)?;
         let session = self.role_account(Role::Recommend);
         let scope = self.discovery_account();
-        let data = self.signed_role(
+        let data = self.signed_role_from(
             "/x/web-interface/popular/precious",
             &[
                 ("page", &page.to_string()),
@@ -90,6 +93,7 @@ impl Catalog {
             ],
             Role::Recommend,
             &session,
+            "https://www.bilibili.com/v/popular/history",
         )?;
         let list = data["list"].as_array().ok_or("入站必刷缺少视频列表")?;
         let has_more = !list.is_empty()
@@ -106,7 +110,7 @@ impl Catalog {
 mod tests {
     use super::*;
     use crate::profile::{Command, tests::sample_profile};
-    use crate::vod::test_http::{serve, serve_for};
+    use crate::vod::test_http::{serve, serve_for, serve_from};
     use serde_json::json;
     use std::{net::TcpListener, thread};
 
@@ -136,12 +140,26 @@ mod tests {
             let directory = json!({"code":0,"data":{"list":[
                 {"number":42,"name":"第 42 期"},{"number":42},{"number":41}
             ]}});
-            let list = serve_for(&listener, "sample-b", &directory.to_string(), || {}).0;
+            let list = serve_from(
+                &listener,
+                "sample-b",
+                Some(WEEKLY),
+                &directory.to_string(),
+                || {},
+            )
+            .0;
             let data = json!({"code":0,"data":{"config":{"number":41},"list":[
                 {"bvid":"BV1Kb411W75A","title":"blocked","owner":{"mid":10}},
                 {"bvid":"BV1Kb411W75B","title":"video","duration":3723,"stat":{"view":0},"is_cooperation":1}
             ]}});
-            let path = serve_for(&listener, "sample-b", &data.to_string(), || {}).0;
+            let path = serve_from(
+                &listener,
+                "sample-b",
+                Some("https://www.bilibili.com/v/popular/weekly?num=41"),
+                &data.to_string(),
+                || {},
+            )
+            .0;
             serve(
                 &listener,
                 r#"{"code":0,"data":{"list":[{"mid":10}],"total":1}}"#,
@@ -207,7 +225,14 @@ mod tests {
                 100
             ];
             let data = json!({"code":0,"data":{"list":rows}});
-            let path = serve_for(&listener, "sample-b", &data.to_string(), || {}).0;
+            let path = serve_from(
+                &listener,
+                "sample-b",
+                Some("https://www.bilibili.com/v/popular/history"),
+                &data.to_string(),
+                || {},
+            )
+            .0;
             serve(
                 &listener,
                 r#"{"code":0,"data":{"list":[],"total":0}}"#,

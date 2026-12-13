@@ -1010,10 +1010,26 @@ impl Catalog {
         role: Role,
         session: &Option<RoleAccount>,
     ) -> Result<Value> {
+        self.signed_role_from(path, parameters, role, session, REFERER)
+    }
+
+    fn signed_role_from(
+        &self,
+        path: &str,
+        parameters: &[(&str, &str)],
+        role: Role,
+        session: &Option<RoleAccount>,
+        referer: &str,
+    ) -> Result<Value> {
         let path = self.signed_path(path, parameters.iter().copied())?;
         let revision = role_revision(session);
         self.check_role(role, revision)?;
-        let result = self.get_bytes_for(&path, credentials(session));
+        let result = self.get_url(
+            &format!("{}{path}", self.origin),
+            referer,
+            credentials(session),
+            REQUEST_TIMEOUT,
+        );
         self.check_role(role, revision)?;
         Self::decode_data(result?)
     }
@@ -1113,6 +1129,9 @@ impl Catalog {
             .build()
             .header("user-agent", USER_AGENT)
             .header("referer", referer);
+        if referer != REFERER && referer.starts_with(REFERER) {
+            request = request.header("origin", REFERER.trim_end_matches('/'));
+        }
         if let Some(account) = account {
             request = request.header("cookie", account.cookie_header().as_str());
         }
@@ -1146,6 +1165,7 @@ fn checked_data(mut response: Value) -> Result<Value> {
     match response["code"].as_i64() {
         Some(0) if !response["data"].is_null() => Ok(response["data"].take()),
         Some(-101) => Err("此内容需要登录".into()),
+        Some(-352) => Err("服务端要求额外验证，请检查登录状态或稍后重试（-352）".into()),
         Some(-404 | 62002 | 62004) => Err("此视频不可用".into()),
         Some(code) => Err(format!("视频服务暂未返回内容（{code}）")),
         None => Err("视频服务响应缺少状态".into()),
