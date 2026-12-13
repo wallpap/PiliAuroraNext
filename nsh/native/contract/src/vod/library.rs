@@ -69,6 +69,13 @@ impl Catalog {
         if !valid_bvid(bvid) || !positive_id(cid) || !(-1..=604_800).contains(&seconds) {
             return Err("播放进度无效".into());
         }
+        if season.is_some_and(|season| {
+            !positive_id(&season.id)
+                || !positive_id(&season.episode)
+                || !(1..=10).contains(&season.kind)
+        }) {
+            return Err("剧集观看进度无效".into());
+        }
         let mut pause = self.history_pause.lock().map_err(|_| "无法读取历史状态")?;
         let session = self
             .role_account(Role::Heartbeat)
@@ -98,12 +105,6 @@ impl Catalog {
         ];
         let subtype;
         if let Some(season) = season {
-            if !positive_id(&season.id)
-                || !positive_id(&season.episode)
-                || !(1..=10).contains(&season.kind)
-            {
-                return Err("剧集观看进度无效".into());
-            }
             subtype = season.kind.to_string();
             fields.extend([
                 ("epid", season.episode.as_str()),

@@ -484,6 +484,9 @@ fn folder_search_is_scoped_to_main_and_checks_metadata_before_showing_empty_resu
 #[test]
 fn invalid_library_inputs_fail_before_io() {
     let catalog = Catalog::default();
+    let report = json!({"action":"report","bvid":"BV1Kb411W75N","cid":"77","seconds":12,
+        "roleRevision":1,"season":{"id":"1","episode":"0","kind":1}});
+    assert_eq!(query(&catalog, report).unwrap_err(), "剧集观看进度无效");
     assert!(
         catalog
             .search_history(" ", 1, None)
