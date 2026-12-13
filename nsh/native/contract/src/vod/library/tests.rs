@@ -18,6 +18,127 @@ fn query(catalog: &Catalog, data: Value) -> Result<Value> {
 }
 
 #[test]
+fn later_uses_raw_count_and_main_role_and_preserves_progress_and_large_ids() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+    let server = thread::spawn(move || {
+        let data = json!({"code":0,"data":{"count":41,"list":[
+            {"aid":9007199254740993_u64,"bvid":"BV1Kb411W75N","title":"音乐","progress":65},
+            {"aid":31,"bvid":"BV1Kb411W75A","title":"舞蹈","progress":-1},
+            {"aid":32,"title":"失效视频"}
+        ]}});
+        let path = serve(&listener, &data.to_string(), || {}).0;
+        serve(&listener, r#"{"code":0,"data":{"list":null}}"#, || {});
+        path
+    });
+    let page = query(
+        &catalog,
+        json!({"action":"watchLater","page":2,"keyword":" C++ ","viewed":2,
+            "ascending":true,"roleRevision":revision}),
+    )
+    .unwrap();
+    assert_eq!(page["count"], 41);
+    assert_eq!(page["hasMore"], true);
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    assert_eq!(page["items"][0]["aid"], "9007199254740993");
+    assert_eq!(page["items"][0]["positionMs"], 65000);
+    assert_eq!(page["items"][1]["completed"], true);
+    assert_eq!(page["items"][1]["positionMs"], 0);
+    let empty = query(
+        &catalog,
+        json!({"action":"watchLater","page":1,"keyword":"","viewed":0,"ascending":false}),
+    )
+    .unwrap();
+    assert_eq!(empty, json!({"items":[],"hasMore":false,"count":null}));
+    let path = server.join().unwrap();
+    for field in [
+        "/toview/web?",
+        "asc=true",
+        "key=C%2B%2B",
+        "pn=2",
+        "viewed=2",
+    ] {
+        assert!(path.contains(field));
+    }
+}
+
+#[test]
+fn later_posts_one_batch_or_explicit_clear_scope_and_distinguishes_lost_receipts() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let server = thread::spawn(move || {
+        for (suffix, expected, response) in [
+            (
+                "v2/dels",
+                "&resources=9007199254740993%2C42",
+                r#"{"code":0}"#,
+            ),
+            ("clear", "&clean_type=1", r#"{"code":0}"#),
+            ("clear", "&clean_type=2", r#"{"code":-1}"#),
+            ("clear", "", "{}"),
+            ("add", "&aid=42", r#"{"code":0}"#),
+        ] {
+            let (path, form) = serve(&listener, response, || {});
+            assert!(path.starts_with(&format!("POST /x/v2/history/toview/{suffix} ")));
+            assert_eq!(form, format!("csrf=sample-a{expected}"));
+        }
+    });
+    let change = |change| {
+        query(
+            &catalog,
+            json!({"action":"manageWatchLater","roleRevision":revision,"change":change}),
+        )
+    };
+    let removed = change(json!({"kind":"remove","aids":["9007199254740993","42"]})).unwrap();
+    assert_eq!(removed["state"], "saved");
+    let clear = |scope| change(json!({"kind":"clear","scope":scope}));
+    assert_eq!(clear("invalid").unwrap()["state"], "saved");
+    assert!(clear("completed").unwrap_err().contains("拒绝"));
+    assert_eq!(clear("all").unwrap()["state"], "unknown");
+    let legacy = query(
+        &catalog,
+        json!({"action":"saveWatchLater","roleRevision":revision,"aid":"42","selected":true}),
+    );
+    assert!(legacy.unwrap().is_null());
+    server.join().unwrap();
+}
+
+#[test]
+fn later_rejects_invalid_batches_ambiguous_clears_stale_roles_and_overlapping_writes() {
+    let (catalog, _listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    for aids in [
+        json!([]),
+        json!(["1", "1"]),
+        json!(["42", "0"]),
+        json!(["1,2"]),
+    ] {
+        let result = query(
+            &catalog,
+            json!({"action":"manageWatchLater","roleRevision":revision,
+                "change":{"kind":"remove","aids":aids}}),
+        );
+        assert!(result.unwrap_err().contains("有效"));
+    }
+    for change in [
+        json!({"kind":"clear"}),
+        json!({"kind":"clear","scope":"other"}),
+    ] {
+        assert!(serde_json::from_value::<LaterChange>(change).is_err());
+    }
+    assert!(
+        catalog
+            .watch_later(1, "", 0, false, Some(revision + 1))
+            .is_err()
+    );
+    let add = |revision| catalog.save_watch_later("42".into(), true, revision);
+    assert!(add(revision + 1).unwrap_err().contains("变更"));
+    let _lock = catalog.watch_later_write.lock().unwrap();
+    assert!(add(revision).unwrap_err().contains("正在保存"));
+}
+
+#[test]
 fn history_search_uses_heartbeat_and_counts_raw_rows_before_projection() {
     let (catalog, listener) = setup();
     let server = thread::spawn(move || {

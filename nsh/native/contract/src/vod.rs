@@ -272,11 +272,18 @@ pub enum Query {
         #[serde(default)]
         order: String,
     },
+    #[serde(rename_all = "camelCase")]
     WatchLater {
         page: u32,
         keyword: String,
         viewed: u8,
         ascending: bool,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ManageWatchLater {
+        change: library::LaterChange,
+        role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
     SaveWatchLater {
@@ -719,12 +726,17 @@ impl Catalog {
                 keyword,
                 viewed,
                 ascending,
-            } => return self.watch_later(page, &keyword, viewed, ascending),
+                role_revision,
+            } => return self.watch_later(page, &keyword, viewed, ascending, role_revision),
+            Query::ManageWatchLater {
+                change,
+                role_revision,
+            } => serde_json::to_value(self.manage_watch_later(change, role_revision)?),
             Query::SaveWatchLater {
                 aid,
                 selected,
                 role_revision,
-            } => return self.save_watch_later(&aid, selected, role_revision),
+            } => return self.save_watch_later(aid, selected, role_revision),
             Query::VideoReaction {
                 aid,
                 role_revision,
