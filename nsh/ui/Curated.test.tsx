@@ -124,6 +124,85 @@ test("home readers retain pagination through a search, but never across recommen
     "1:recommendations:1", "2:recommendations:1", "2:precious:1"]);
 });
 
+const many = (prefix: string) => Array.from({ length: 60 }, (_, i) => video(`${prefix}-${i}`));
+
+test("a grid and a search reader restore their own visible rows after navigation, but not on refresh", async () => {
+  const reads: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 400, height: 780, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "detail") throw new Error("视频详情占位");
+        reads.push(action);
+        return { items: many(action), hasMore: false };
+      },
+    } },
+  });
+  const shown = (title: string) => app.layout(`id:vod-card-${title}`)?.clipped === false;
+  await app.waitFor("text:recommendations-0");
+  await app.scroll("id:vod-card-recommendations-0", 1860);
+  expect(shown("recommendations-20")).toBe(true);
+  await app.press("label:热门");
+  expect(shown("popular-0")).toBe(true);
+  await app.scroll("id:vod-card-popular-0", 930);
+  expect(shown("popular-10")).toBe(true);
+  await app.press("label:推荐");
+  expect(shown("recommendations-20")).toBe(true);
+  await app.press("id:vod-card-recommendations-20");
+  await app.waitFor("text:视频详情占位");
+  await app.press("id:vod-back");
+  expect(shown("recommendations-20")).toBe(true);
+  await app.type("id:vod-input", "测试");
+  await app.press("id:vod-submit");
+  await app.scroll("id:vod-card-search-0", 1010);
+  expect(shown("search-11")).toBe(true);
+  await app.press("label:筛选");
+  await app.press("id:vod-back");
+  expect(shown("search-11")).toBe(true);
+  await app.press("id:vod-back");
+  expect(shown("recommendations-20")).toBe(true);
+  await app.press("label:热门");
+  expect(shown("popular-10")).toBe(true);
+  await app.press("label:刷新");
+  expect(shown("popular-0")).toBe(true);
+  expect(reads).toEqual(["recommendations", "popular", "search", "popular"]);
+});
+
+test("scrolling near the end requests one page, never retries an error or spends another empty-page budget", async () => {
+  const pages: number[] = [];
+  const app = await open("./App.tsx", {
+    width: 400, height: 780, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; page: number };
+        if (q.action !== "precious") return page("推荐");
+        pages.push(q.page);
+        if (pages.length === 2) throw new Error("分页中断");
+        return { items: q.page === 1 ? many("精选") : [], hasMore: true };
+      },
+    } },
+  });
+  await app.press("label:入站必刷");
+  await app.scroll("id:vod-card-精选-0", 1600);
+  expect(pages).toEqual([1]);
+  await app.scroll("id:vod-card-精选-18", 6000);
+  expect(pages).toEqual([1, 2]);
+  await app.press("label:推荐");
+  await app.press("label:入站必刷");
+  expect(pages).toEqual([1, 2]);
+  await app.press("label:重试");
+  await app.waitFor("label:加载更多");
+  expect(pages).toEqual([1, 2, 2, 3, 4, 5, 6]);
+  await app.scroll("id:vod-card-精选-58", -820);
+  await app.scroll("id:vod-card-精选-50", 820);
+  expect(pages.length).toBe(7);
+  await app.press("label:加载更多");
+  expect(pages.slice(7)).toEqual([7, 8, 9, 10, 11]);
+});
+
 test("late directories cannot start a second request after reset or disposal; hidden issues wait", async () => {
   const queries: unknown[] = [];
   const replies: Array<(data: unknown) => void> = [];

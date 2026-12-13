@@ -23,6 +23,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   let cursor = options.first;
   const visited = new Set<Cursor>();
   let committed: Item[] = [];
+  let canPrefetch = false;
   const { key, verify } = options;
 
   const load = async (replace?: Reader) => {
@@ -36,6 +37,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
       more.set(false);
     } else if (loading() || (!more() && !error())) return;
     if (!reader) return;
+    canPrefetch = false;
     const owner = generation;
     const current = () => generation === owner;
     loading.set(true);
@@ -77,7 +79,10 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
         }
         cursor = next;
         more.set(true);
-        if (grew) break;
+        if (grew) {
+          canPrefetch = true;
+          break;
+        }
       }
     } catch (failure) {
       if (!current()) return;
@@ -91,6 +96,8 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   };
   return {
     items, loading, more, error, load,
+    // Errors and five pages without growth require an explicit user action.
+    prefetch: () => { if (canPrefetch) void load(); },
     started: () => reader !== undefined,
     dispose: () => { ++generation; reader = undefined; },
   };

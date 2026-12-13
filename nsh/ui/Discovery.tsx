@@ -41,25 +41,20 @@ export function PendingAuthors(props: { height: number }) {
   );
 }
 
-export function Discovery(props: {
-  session: ReturnType<typeof createDiscoverySession>;
-  submit: (value: string) => void;
-  openCreator: (mid: string) => void;
-  shortcuts: readonly { label: string; run: () => void }[];
+type Session = ReturnType<typeof createDiscoverySession>;
+
+// Only the active reader owns a native list. Its cells can go away on
+// navigation; the reader keeps the first visible item, not a pixel offset.
+function Results(props: {
+  panel: ReturnType<Session["active"]>;
+  width: number;
+  inset: number;
   open: (bvid: string) => void;
+  openCreator: (mid: string) => void;
 }) {
-  const { input, assist, search, feed, category, selectFeed, selectCategory, items, loading, more, error,
-    reload, loadMore, editing, empty, tab, selectTab, entries } = props.session;
-  cleanup(assist.cancel);
-  const label = () => tabs.find((entry) => entry.id === tab())!.label;
-  const canFilter = () => tab() === "video" || tab() === "user";
-  const width = signal(0);
-  const wide = () => width() >= 760;
-  const inset = () => wide() ? 24 : 12;
-  const isWeekly = () => !search() && feed() === "weekly";
-  const isRanking = () => !search() && feed() === "ranking";
-  const showGrid = () => !search() && feed() !== "ranking";
-  const gridWidth = () => Math.max(0, width() - 2 * inset());
+  const panel = props.panel;
+  const grid = panel.tab === "video" && panel.key !== "video" && panel.key !== "ranking";
+  const gridWidth = () => Math.max(0, props.width - 2 * props.inset);
   const columns = () => {
     const available = gridWidth();
     if (available < 2 * 140 + gridGap) return 1;
@@ -69,6 +64,66 @@ export function Discovery(props: {
     const cellWidth = (gridWidth() - (columns() - 1) * gridGap) / columns();
     return Math.max(150, cellWidth * 9 / 16 + 74);
   };
+  const viewport = {
+    initialScrollIndex: Math.min(panel.firstVisible, Math.max(0, panel.list.items().length - 1)),
+    onViewableItemsChange({ viewableItems }: { viewableItems: { index: number }[] }) {
+      if (!viewableItems.length) return;
+      let first = Infinity;
+      let last = -1;
+      for (const { index } of viewableItems) {
+        first = Math.min(first, index);
+        last = Math.max(last, index);
+      }
+      const advancing = first > panel.firstVisible;
+      panel.firstVisible = first;
+      // A short page or a restored list is not a request for another page.
+      if (advancing && last + (grid ? columns() : 1) >= panel.list.items().length - 1) {
+        panel.list.prefetch();
+      }
+    },
+  };
+  if (panel.tab !== "video") return (
+    <List {...viewport} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
+      estimatedItemSize={104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
+      {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
+    </List>
+  );
+  // A recycled cell's item can finish author verification in place.
+  if (grid) return (
+    <List {...viewport} each={panel.list.items()} keyExtractor={videoKey} numColumns={columns()}
+      estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
+      contentStyle={{ paddingHorizontal: props.inset, paddingTop: 12, gap: gridGap }}>
+      {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
+        : <VideoCard video={item()} open={() => props.open(item().bvid)} />}</>}
+    </List>
+  );
+  return (
+    <List {...viewport} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
+      style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
+      {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
+        : <VideoRow video={item()} open={() => props.open(item().bvid)}
+          rank={panel.key === "ranking" ? item().position ?? index() + 1 : undefined} />}</>}
+    </List>
+  );
+}
+
+export function Discovery(props: {
+  session: Session;
+  submit: (value: string) => void;
+  openCreator: (mid: string) => void;
+  shortcuts: readonly { label: string; run: () => void }[];
+  open: (bvid: string) => void;
+}) {
+  const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading, more, error,
+    reload, loadMore, editing, empty, tab, selectTab } = props.session;
+  cleanup(assist.cancel);
+  const label = () => tabs.find((entry) => entry.id === tab())!.label;
+  const canFilter = () => tab() === "video" || tab() === "user";
+  const width = signal(0);
+  const wide = () => width() >= 760;
+  const inset = () => wide() ? 24 : 12;
+  const isWeekly = () => !search() && feed() === "weekly";
+  const isRanking = () => !search() && feed() === "ranking";
 
   return (
     <View style={{ flex: 1 }} onLayout={({ bounds }) => {
@@ -141,26 +196,10 @@ export function Discovery(props: {
             run={() => selectCategory(entry().id)} />}
         </List>
       )}
-      {/* Keep the condition inside JSX: a recycled row's item can finish verification in place. */}
-      {tab() !== "video" ? (
-        <List each={entries()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`} estimatedItemSize={104}
-          style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset() }}>
-          {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
-        </List>
-      ) : showGrid() ? (
-        <List each={items()} keyExtractor={videoKey} numColumns={columns()} estimatedItemSize={estimatedHeight()}
-          style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset(), paddingTop: 12, gap: gridGap }}>
-          {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
-            : <VideoCard video={item()} open={() => props.open(item().bvid)} />}</>}
-        </List>
-      ) : (
-        <List each={items()} keyExtractor={videoKey} estimatedItemSize={101}
-          style={{ flex: 1 }} contentStyle={{ paddingHorizontal: inset() }}>
-          {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
-            : <VideoRow video={item()} open={() => props.open(item().bvid)}
-              rank={isRanking() ? item().position ?? index() + 1 : undefined} />}</>}
-        </List>
-      )}
+      <Each of={width() > 0 ? [active()] : []}>
+        {(panel) => <Results panel={panel()} width={width()} inset={inset()}
+          open={props.open} openCreator={props.openCreator} />}
+      </Each>
       {error() ? (
         <View style={{ padding: inset(), gap: 8 }}>
           <Text style={{ color: color.text }}>{error()}</Text>
