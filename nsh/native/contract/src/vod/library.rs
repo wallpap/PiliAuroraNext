@@ -3,11 +3,28 @@ use serde_json::json;
 use super::*;
 
 mod browse;
+mod history;
 mod later;
 #[cfg(test)]
 mod tests;
 
+pub use history::HistoryChange;
 pub use later::LaterChange;
+
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Receipt {
+    Saved,
+    Unknown,
+}
+
+fn receipt(result: std::result::Result<(), MutationError>) -> Result<Receipt> {
+    match result {
+        Ok(()) => Ok(Receipt::Saved),
+        Err(MutationError::Rejected(message)) => Err(message),
+        Err(MutationError::Unknown) => Ok(Receipt::Unknown),
+    }
+}
 
 pub(super) fn number_string(value: &Value) -> Option<String> {
     value
@@ -43,10 +60,7 @@ impl Catalog {
         if !valid_bvid(bvid) || !positive_id(cid) || !(-1..=604_800).contains(&seconds) {
             return Err("播放进度无效".into());
         }
-        let _write = self
-            .history_write
-            .try_lock()
-            .map_err(|_| "正在记录观看进度")?;
+        let mut pause = self.history_pause.lock().map_err(|_| "无法读取历史状态")?;
         let session = self
             .role_account(Role::Heartbeat)
             .ok_or("观看记录账号不可用")?;
@@ -56,6 +70,13 @@ impl Catalog {
         let Some(account) = session.credentials else {
             return Ok(Value::Null);
         };
+        let owner = (revision, None);
+        if pause.is_none_or(|(cached, _)| cached != owner) {
+            *pause = Some((owner, self.read_history_pause(owner)?));
+        }
+        if *pause == Some((owner, true)) {
+            return Ok(Value::Null);
+        }
         let csrf = account.csrf().ok_or("观看记录账号缺少凭据")?;
         let progress = seconds.to_string();
         let kind = if season.is_some() { "4" } else { "3" };

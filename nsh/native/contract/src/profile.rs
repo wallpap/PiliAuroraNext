@@ -333,7 +333,8 @@ pub(crate) struct DiscoveryAccount {
     pub cooperative: bool,
 }
 
-type HistoryAccount = ((u32, Option<u32>), Option<Arc<Credentials>>);
+pub(crate) type HistoryOwner = (u32, Option<u32>);
+type HistoryAccount = (HistoryOwner, Option<Arc<Credentials>>);
 
 fn same_credentials(left: Option<&Arc<Credentials>>, right: Option<&Arc<Credentials>>) -> bool {
     match (left, right) {

@@ -34,7 +34,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::downloads;
-use crate::profile::{Credentials, Profile, Role, RoleAccount};
+use crate::profile::{Credentials, HistoryOwner, Profile, Role, RoleAccount};
 
 pub const REFERER: &str = "https://www.bilibili.com/";
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
@@ -248,10 +248,19 @@ pub enum Query {
     History {
         max: String,
         viewed: String,
+        owner: Option<HistoryOwner>,
     },
     SearchHistory {
         keyword: String,
         page: u32,
+        owner: Option<HistoryOwner>,
+    },
+    HistoryStatus {
+        owner: HistoryOwner,
+    },
+    ManageHistory {
+        owner: HistoryOwner,
+        change: library::HistoryChange,
     },
     #[serde(rename_all = "camelCase")]
     Report {
@@ -514,7 +523,7 @@ pub struct Catalog {
     season_follow_write: Mutex<()>,
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     coauthors: filtering::Coauthors,
-    history_write: Mutex<()>,
+    history_pause: Mutex<Option<(HistoryOwner, bool)>>,
     subtitle_tracks: Mutex<VecDeque<subtitles::SubtitleSource>>,
 }
 
@@ -545,7 +554,7 @@ impl Default for Catalog {
             season_follow_write: Mutex::new(()),
             blocked_authors: Mutex::new(None),
             coauthors: filtering::Coauthors::default(),
-            history_write: Mutex::new(()),
+            history_pause: Mutex::new(None),
             subtitle_tracks: Mutex::new(VecDeque::new()),
         }
     }
@@ -705,8 +714,16 @@ impl Catalog {
                 Ok(Value::Null)
             }
             Query::Resume { bvid, cid } => return self.resume(&bvid, &cid),
-            Query::History { max, viewed } => return self.history(&max, &viewed),
-            Query::SearchHistory { keyword, page } => return self.search_history(&keyword, page),
+            Query::History { max, viewed, owner } => return self.history(&max, &viewed, owner),
+            Query::SearchHistory {
+                keyword,
+                page,
+                owner,
+            } => return self.search_history(&keyword, page, owner),
+            Query::HistoryStatus { owner } => return self.history_status(owner).map(Value::Bool),
+            Query::ManageHistory { owner, change } => {
+                serde_json::to_value(self.manage_history(owner, change)?)
+            }
             Query::Report {
                 bvid,
                 cid,

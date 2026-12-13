@@ -167,6 +167,7 @@ fn history_search_uses_heartbeat_and_counts_raw_rows_before_projection() {
     let items = page["items"].as_array().unwrap();
     assert_eq!(items.len(), 3);
     assert_eq!(items[0]["key"], "archive:9007199254740993");
+    assert_eq!(items[0]["removable"], true);
     assert_eq!(items[0]["video"]["title"], "投稿");
     assert_eq!(items[0]["cid"], "42");
     assert_eq!(items[0]["positionMs"], 17000);
@@ -175,6 +176,109 @@ fn history_search_uses_heartbeat_and_counts_raw_rows_before_projection() {
     assert_eq!(items[1]["completed"], true);
     assert_eq!(items[1]["positionMs"], 0);
     assert_eq!(items[2]["address"], "live89");
+    assert_eq!(items[2]["removable"], false);
+}
+
+#[test]
+fn history_deletes_exact_business_keys_and_binds_clear_to_the_fallback_role() {
+    let (catalog, listener) = setup();
+    let profile = catalog.profile.clone().unwrap();
+    let owner = profile.history_account().unwrap().0;
+    let server = thread::spawn(move || {
+        let (path, form) = serve_for(&listener, "sample-b", r#"{"code":0}"#, || {});
+        assert!(path.starts_with("POST /x/v2/history/delete "));
+        assert_eq!(
+            form,
+            "jsonp=jsonp&csrf=sample-b&kid=archive_9007199254740993%2Cpgc_9007199254740993"
+        );
+        let (path, form) = serve(&listener, "{}", || {});
+        assert!(path.starts_with("POST /x/v2/history/clear "));
+        assert_eq!(form, "jsonp=jsonp&csrf=sample-a");
+    });
+    let change = |owner, change| {
+        query(
+            &catalog,
+            json!({"action":"manageHistory","owner":owner,"change":change}),
+        )
+    };
+    let remove = |keys| change(owner, json!({"kind":"remove","keys":keys}));
+    for keys in [
+        json!([]),
+        json!(["archive:av12"]),
+        json!(["live:1,archive_2"]),
+        json!(["pgc:2", "pgc:2"]),
+    ] {
+        assert!(remove(keys).is_err());
+    }
+    assert!(serde_json::from_value::<HistoryChange>(json!({"kind":"clear","keys":[]})).is_err());
+    assert_eq!(
+        remove(json!(["archive:9007199254740993", "pgc:9007199254740993"])).unwrap()["state"],
+        "saved"
+    );
+    profile
+        .command(Command::Assign {
+            role: Role::Heartbeat,
+            uid: None,
+            revision: 1,
+        })
+        .unwrap();
+    assert!(
+        change(owner, json!({"kind":"clear"}))
+            .unwrap_err()
+            .contains("已变更")
+    );
+    assert!(catalog.history("0", "0", Some(owner)).is_err());
+    let fallback = profile.history_account().unwrap().0;
+    assert_eq!(
+        change(fallback, json!({"kind":"clear"})).unwrap()["state"],
+        "unknown"
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn paused_history_blocks_progress_and_an_uncertain_resume_requires_fresh_status() {
+    let (catalog, listener) = setup();
+    let owner = catalog
+        .profile
+        .as_ref()
+        .unwrap()
+        .history_account()
+        .unwrap()
+        .0;
+    let server = thread::spawn(move || {
+        let serve = |body| serve_for(&listener, "sample-b", body, || {});
+        let status = "GET /x/v2/history/shadow?jsonp=jsonp ";
+        assert!(serve(r#"{"code":0,"data":true}"#).0.starts_with(status));
+        let (path, form) = serve("{}");
+        assert!(path.starts_with("POST /x/v2/history/shadow/set "));
+        assert_eq!(form, "jsonp=jsonp&csrf=sample-b&switch=false");
+        assert!(serve(r#"{"code":0,"data":false}"#).0.starts_with(status));
+        assert!(
+            serve(r#"{"code":0}"#)
+                .0
+                .starts_with("POST /x/click-interface/web/heartbeat ")
+        );
+        assert!(serve(r#"{"code":0}"#).1.ends_with("switch=true"));
+    });
+    let report = || {
+        catalog
+            .report("BV1Kb411W75N", "77", 42, owner.0, None)
+            .unwrap()
+    };
+    let set = |paused: bool| {
+        query(
+            &catalog,
+            json!({"action":"manageHistory","owner":owner,"change":{"kind":"pause","paused":paused}}),
+        )
+    };
+    report();
+    report();
+    assert_eq!(set(false).unwrap()["state"], "unknown");
+    report();
+    assert_eq!(set(true).unwrap()["state"], "saved");
+    report();
+    server.join().unwrap();
 }
 
 #[test]
@@ -210,18 +314,18 @@ fn history_rejects_late_results_and_falls_back_to_main_only_for_a_new_request() 
     });
     assert!(
         catalog
-            .search_history("视频", 1)
+            .search_history("视频", 1, None)
             .unwrap_err()
             .contains("已变更")
     );
-    let next = catalog.history("0", "0").unwrap();
+    let next = catalog.history("0", "0", None).unwrap();
     assert_eq!(
         next,
         json!({"items":[],"cursor":{"max":"9007199254740993","viewed":"11"}})
     );
-    assert!(catalog.history("9007199254740993", "11").unwrap()["cursor"].is_null());
+    assert!(catalog.history("9007199254740993", "11", None).unwrap()["cursor"].is_null());
     assert_eq!(
-        catalog.search_history("视频", 1).unwrap(),
+        catalog.search_history("视频", 1, None).unwrap(),
         json!({"items":[],"hasMore":false})
     );
     server.join().unwrap();
@@ -278,13 +382,13 @@ fn invalid_library_inputs_fail_before_io() {
     let catalog = Catalog::default();
     assert!(
         catalog
-            .search_history(" ", 1)
+            .search_history(" ", 1, None)
             .unwrap_err()
             .contains("搜索词")
     );
     assert!(
         catalog
-            .search_history("测试", 0)
+            .search_history("测试", 0, None)
             .unwrap_err()
             .contains("页码")
     );

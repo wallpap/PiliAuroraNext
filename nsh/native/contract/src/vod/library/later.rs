@@ -16,13 +16,6 @@ pub enum ClearScope {
     All,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "state", rename_all = "camelCase")]
-pub enum LaterReceipt {
-    Saved,
-    Unknown,
-}
-
 fn watch_later_page(data: &Value, page: u32) -> Result<Value> {
     let list = match data.get("list") {
         Some(Value::Null) => &[][..],
@@ -92,7 +85,7 @@ impl Catalog {
         &self,
         change: LaterChange,
         revision: u32,
-    ) -> Result<LaterReceipt> {
+    ) -> Result<Receipt> {
         let _write = self
             .watch_later_write
             .try_lock()
@@ -132,11 +125,7 @@ impl Catalog {
         };
         let result = self.post_for(path, &fields, &account);
         self.check_role(Role::Main, Some(revision))?;
-        match result {
-            Ok(()) => Ok(LaterReceipt::Saved),
-            Err(MutationError::Rejected(message)) => Err(message),
-            Err(MutationError::Unknown) => Ok(LaterReceipt::Unknown),
-        }
+        receipt(result)
     }
 
     // Preserve the original single-item host contract for older bundles.
@@ -152,8 +141,8 @@ impl Catalog {
             LaterChange::Remove { aids: vec![aid] }
         };
         match self.manage_watch_later(change, revision)? {
-            LaterReceipt::Saved => Ok(Value::Null),
-            LaterReceipt::Unknown => Err("操作结果待确认，请到稍后再看刷新核对".into()),
+            Receipt::Saved => Ok(Value::Null),
+            Receipt::Unknown => Err("操作结果待确认，请到稍后再看刷新核对".into()),
         }
     }
 }
