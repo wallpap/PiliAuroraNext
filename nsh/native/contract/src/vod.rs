@@ -216,6 +216,11 @@ pub enum Query {
     LiveRooms {
         page: u32,
     },
+    #[serde(rename_all = "camelCase")]
+    FollowedLiveRooms {
+        page: u32,
+        role_revision: u32,
+    },
     LiveMedia {
         room: String,
         #[serde(default)]
@@ -519,6 +524,7 @@ impl DanmakuTrack {
 pub struct Catalog {
     agent: ureq::Agent,
     origin: String,
+    live_origin: String,
     im_origin: String,
     signing_key: Mutex<Option<(Instant, String)>>,
     next_ticket: AtomicU32,
@@ -550,6 +556,7 @@ impl Default for Catalog {
                 .build()
                 .into(),
             origin: API.into(),
+            live_origin: "https://api.live.bilibili.com".into(),
             im_origin: "https://api.vc.bilibili.com".into(),
             signing_key: Mutex::new(None),
             next_ticket: AtomicU32::new(1),
@@ -712,6 +719,12 @@ impl Catalog {
             }
             Query::SubtitleCues { token } => serde_json::to_value(self.subtitle_cues(token)?),
             Query::LiveRooms { page } => return self.live_rooms(page),
+            Query::FollowedLiveRooms {
+                page,
+                role_revision,
+            } => {
+                return self.followed_live_rooms(page, role_revision);
+            }
             Query::LiveMedia { room, line } => serde_json::to_value(self.live_media(&room, line)?),
             Query::LiveChat { room } => return self.live_chat(&room),
             Query::OfflineIndex => return self.downloads.snapshot(),

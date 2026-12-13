@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::{library::number_string, *};
 
-const API: &str = "https://api.live.bilibili.com";
+const FOLLOW_PAGE_SIZE: u64 = 9;
 pub(super) const REFERER: &str = "https://live.bilibili.com/";
 
 #[derive(Serialize)]
@@ -27,6 +27,20 @@ impl Catalog {
         self.check_discovery_account(&scope)?;
         self.check_role(Role::Recommend, role_revision(&session))?;
         Ok(page)
+    }
+
+    pub(super) fn followed_live_rooms(&self, page: u32, revision: u32) -> Result<Value> {
+        let page = valid_page(page)?;
+        let (current, account) = self.main_account()?;
+        if current != revision {
+            return Err("主账号已变更，请刷新关注直播".into());
+        }
+        let path = format!(
+            "/xlive/web-ucenter/user/following?page={page}&page_size={FOLLOW_PAGE_SIZE}&ignoreRecord=1&hit_ab=true"
+        );
+        let result = self.live_data(&path, Some(&account));
+        self.check_role(Role::Main, Some(revision))?;
+        followed_room_page(&result?, u64::from(page))
     }
 
     pub(super) fn live_detail(&self, id: &str) -> Result<Detail> {
@@ -151,12 +165,56 @@ impl Catalog {
 
     fn live_data(&self, path: &str, account: Option<&Credentials>) -> Result<Value> {
         Self::decode_data(self.get_url(
-            &format!("{API}{path}"),
+            &format!("{}{path}", self.live_origin),
             REFERER,
             account,
             REQUEST_TIMEOUT,
         )?)
     }
+}
+
+fn room_card(room: &Value) -> Option<Value> {
+    let id = number_string(&room["roomid"]).or_else(|| number_string(&room["room_id"]))?;
+    let title = room["title"].as_str()?;
+    let cover = room["cover"]
+        .as_str()
+        .or_else(|| room["room_cover"].as_str())
+        .or_else(|| room["user_cover"].as_str())
+        .and_then(|path| thumbnail(path, "480w_270h_1c"));
+    Some(json!({
+        "id": id, "title": title, "cover": cover,
+        "author": room["uname"].as_str().unwrap_or_default(),
+    }))
+}
+
+fn followed_room_page(data: &Value, page: u64) -> Result<Value> {
+    let list = match data.get("list") {
+        Some(Value::Array(rows)) => rows.as_slice(),
+        Some(Value::Null) => &[],
+        _ => return Err("关注直播响应缺少房间列表".into()),
+    };
+    let items: Vec<_> = list
+        .iter()
+        .filter(|room| room["live_status"].as_u64() == Some(1))
+        .filter_map(room_card)
+        .collect();
+    // The page boundary includes offline rooms. Only the UI knows how many
+    // distinct live rooms it has already accepted across pages.
+    let size = data["pageSize"]
+        .as_u64()
+        .filter(|&size| size > 0)
+        .unwrap_or(FOLLOW_PAGE_SIZE);
+    let more = if let Some(pages) = data["totalPage"].as_u64() {
+        page < pages
+    } else if let Some(count) = data["count"].as_u64() {
+        page.saturating_mul(size) < count
+    } else {
+        list.len() as u64 >= size
+    };
+    Ok(json!({
+        "items": items, "hasMore": !list.is_empty() && more,
+        "itemCount": data["live_count"].as_u64(),
+    }))
 }
 
 fn room_page(data: &Value, blocked: impl Fn(&Value) -> bool) -> Result<Value> {
@@ -167,18 +225,7 @@ fn room_page(data: &Value, blocked: impl Fn(&Value) -> bool) -> Result<Value> {
     let items: Vec<_> = list
         .iter()
         .filter(|room| !blocked(&room["uid"]))
-        .filter_map(|room| {
-            let id = number_string(&room["roomid"]).or_else(|| number_string(&room["room_id"]))?;
-            let title = room["title"].as_str()?;
-            let cover = room["cover"]
-                .as_str()
-                .or_else(|| room["user_cover"].as_str())
-                .and_then(|path| thumbnail(path, "480w_270h_1c"));
-            Some(json!({
-                "id": id, "title": title, "cover": cover,
-                "author": room["uname"].as_str().unwrap_or_default(),
-            }))
-        })
+        .filter_map(room_card)
         .collect();
     let has_more = !list.is_empty()
         && data["has_more"]
@@ -254,6 +301,74 @@ fn flv_urls(stream: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::{Command, tests::sample_profile};
+    use std::{net::TcpListener, thread};
+
+    #[test]
+    fn followed_rooms_use_the_supplied_main_revision_and_reject_late_pages() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            live_origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let revision = catalog.main_account().unwrap().0;
+        let query = |page: u32, owner: u32| {
+            let request = json!({"action":"followedLiveRooms","page":page,"roleRevision":owner});
+            catalog.query(serde_json::from_value(request).unwrap())
+        };
+        assert!(query(0, revision).unwrap_err().contains("页码"));
+        assert!(query(1, revision + 1).unwrap_err().contains("已变更"));
+        let server = thread::spawn(move || {
+            let body = json!({"code":0,"data":{"live_count":2,"totalPage":3,"list":[
+                {"roomid":41,"live_status":0,"title":"离线"},
+                {"roomid":9007199254740993_u64,"live_status":1,"title":"已开播","uname":"甲",
+                    "room_cover":"//i0.hdslb.com/cover.jpg"}
+            ]}});
+            let (path, _) = test_http::serve(&listener, &body.to_string(), || {});
+            assert!(path.starts_with(
+                "GET /xlive/web-ucenter/user/following?page=1&page_size=9&ignoreRecord=1&hit_ab=true "
+            ));
+            test_http::serve(&listener, &body.to_string(), || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+        });
+        let first = query(1, revision).unwrap();
+        assert_eq!(
+            first["items"],
+            json!([{"id":"9007199254740993","title":"已开播","author":"甲",
+            "cover":"https://i0.hdslb.com/cover.jpg@480w_270h_1c.webp"}])
+        );
+        assert_eq!(first["hasMore"], true);
+        assert_eq!(first["itemCount"], 2);
+        assert!(query(2, revision).unwrap_err().contains("已变更"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn followed_rooms_use_raw_page_bounds_even_if_every_room_is_offline() {
+        let rows = json!([{"roomid":1,"live_status":0,"title":"离线"}]);
+        for (source, expected) in [
+            (json!({"list":rows,"totalPage":3,"count":1}), true),
+            (json!({"list":rows,"totalPage":2,"count":99}), false),
+            (json!({"list":rows,"count":3,"pageSize":1}), true),
+            (json!({"list":rows,"count":18,"pageSize":0}), false),
+            (json!({"list":rows,"pageSize":1}), true),
+            (json!({"list":null,"totalPage":4}), false),
+        ] {
+            let page = followed_room_page(&source, 2).unwrap();
+            assert_eq!(page["items"], json!([]));
+            assert_eq!(page["hasMore"], expected);
+        }
+        assert!(followed_room_page(&json!({}), 1).is_err());
+    }
 
     #[test]
     fn filters_by_streamer_not_room_id_and_preserves_raw_page_boundary() {
