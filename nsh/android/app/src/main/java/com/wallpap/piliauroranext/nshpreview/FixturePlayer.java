@@ -166,6 +166,16 @@ final class FixturePlayer implements NshComponent {
 
         player.addListener(new Player.Listener() {
             @Override
+            public void onTimelineChanged(Timeline timeline, int reason) {
+                if (live || ready || startPositionMs <= 0 || !owns(player.getCurrentMediaItem())) return;
+                long duration = player.getDuration();
+                if (duration > 0 && startPositionMs >= duration) {
+                    startPositionMs = 0;
+                    player.seekTo(0);
+                }
+            }
+
+            @Override
             public void onPlaybackStateChanged(int state) {
                 if (ready && state == Player.STATE_ENDED) publishState();
             }
@@ -627,8 +637,9 @@ final class FixturePlayer implements NshComponent {
     }
 
     Bookmark bookmark() {
-        return new Bookmark(source, ready ? player.getCurrentPosition() : startPositionMs,
-                vodBvid, vodCid);
+        long position = ready ? player.getCurrentPosition() : startPositionMs;
+        if (live || (ready && player.getPlaybackState() == Player.STATE_ENDED)) position = 0;
+        return new Bookmark(source, position, vodBvid, vodCid);
     }
 
     @Override

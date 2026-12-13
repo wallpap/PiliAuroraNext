@@ -18,6 +18,7 @@ import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
+import { createOfflineProgress, restartPosition } from "./OfflineProgress";
 import { Player, type LoadRequest, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
@@ -52,7 +53,7 @@ type Detail = {
   collection?: Collection;
   season?: { id: string; kind: number; lastEpisode: string | null; roleRevision: number | null };
 };
-type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number };
+type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number; resumeMs?: number };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "detail"; input: string }
@@ -154,6 +155,7 @@ export function Vod() {
   let lastState: PlayerState | undefined;
   let alive = true;
   let progressWrite = Promise.resolve();
+  const offlineProgress = createOfflineProgress();
   let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
     season?: { id: string; kind: number; episode: string };
     seconds: number; sent: number | null; sentAt: number } | undefined;
@@ -196,7 +198,7 @@ export function Vod() {
 
   const observeProgress = (state: PlayerState) => {
     const last = watched;
-    if (!last || !state.ready) return;
+    if (!last || !state.ready || state.failed) return;
     const wasPlaying = last.playing;
     last.playing = state.playing;
     last.started ||= state.playing;
@@ -239,7 +241,7 @@ export function Vod() {
   });
 
   const play = async (
-    video: Detail, selected: string, positionMs = 0,
+    video: Detail, selected: string, positionMs?: number,
     autoplay = accountStatus()?.preferences.autoplay ?? true,
     quality?: number, changingQuality = false,
   ) => {
@@ -256,13 +258,17 @@ export function Vod() {
     const rate = video.live ? 1 : speed();
     const historyRevision = accountStatus()?.roles[1] ? accountStatus()?.roleRevisions[1] : undefined;
     selectedPart.set(selected);
-    attemptedPosition = positionMs;
+    attemptedPosition = positionMs ?? 0;
     attemptedAutoplay = autoplay;
     resolvingMedia.set(true);
     qualityError.set("");
     playbackFailed.set(false);
     playbackStatus.set("正在获取播放地址…");
     try {
+      if (video.offline) {
+        await offlineProgress.close();
+        if (revision !== playRevision) return;
+      }
       const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id, line: liveLine }
         : video.offline ? { action: "offlineMedia", id: video.offline }
           : episodeId ? { action: "episodeMedia", id: episodeId, cid, quality }
@@ -280,7 +286,11 @@ export function Vod() {
           playing: false, seconds: 0, sent: null, sentAt: 0,
         };
       }
-      plan.set({ ...result, positionMs: changingQuality ? attemptedPosition : positionMs,
+      if (video.offline) {
+        offlineProgress.begin(result.ticket);
+        attemptedPosition = positionMs ?? result.resumeMs ?? 0;
+      }
+      plan.set({ ...result, positionMs: changingQuality || video.offline ? attemptedPosition : positionMs ?? 0,
         autoplay, speed: rate, title: video.video.title, volume: volume() });
     } catch (error) {
       if (revision !== playRevision) return;
@@ -314,7 +324,7 @@ export function Vod() {
     const part = current?.parts.find((part) => partKey(part) === selectedPart());
     if (!current || !part) return;
     const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
-    if (state.source && state.source !== source && state.ready) return;
+    if (state.ready && state.source !== source) return;
     lastState = state;
     const streamEnded = !!current.live && state.ended === true;
     if (!resolvingMedia() || state.generation !== plan()?.ticket || state.failed) {
@@ -322,8 +332,9 @@ export function Vod() {
       playbackFailed.set(state.failed || streamEnded);
     }
     if (state.failed || streamEnded) scheduleLiveRecovery(current, state);
-    observeProgress(state);
-    if (state.ready && !current.live) attemptedPosition = Math.floor(state.positionMs);
+    if (current.offline) offlineProgress.observe(state);
+    else observeProgress(state);
+    if (state.ready && !state.failed && !current.live) attemptedPosition = restartPosition(state);
   };
 
   const retry = () => {
@@ -336,8 +347,8 @@ export function Vod() {
   const movePlayer = (popout: boolean, state = lastState) => {
     const video = detail();
     if (!video || popout === detached()) return;
-    const owns = state?.ready && state.generation === plan()?.ticket;
-    const position = owns && state ? Math.floor(state.positionMs) : attemptedPosition;
+    const owns = state?.ready && !state.failed && state.generation === plan()?.ticket;
+    const position = owns && state ? restartPosition(state) : attemptedPosition;
     const playing = owns && state ? state.playing : attemptedAutoplay;
     const quality = plan()?.quality ?? attemptedQuality;
     lastState = undefined;
@@ -353,6 +364,7 @@ export function Vod() {
     clearTimeout(reconnect);
     liveRecovery = 0;
     liveLine = 0;
+    if (detail()?.offline) void offlineProgress.close();
     report();
     watched = undefined;
     profileOpen.set(false);
@@ -403,7 +415,7 @@ export function Vod() {
       const restore = !!restored || history;
       let selected = restored ? partKey(restored) : result.selected;
       const unambiguous = !restoredCid && (result.explicitPart || result.parts.length === 1);
-      let position = !result.live && (restored || (history && unambiguous)) ? restoredPosition ?? 0 : 0;
+      let position = !result.live && (restored || (history && unambiguous)) ? restoredPosition ?? 0 : undefined;
       const status = accountStatus();
       if (result.season && !restore && status?.roles[0] &&
           status.roleRevisions[0] === result.season.roleRevision) {
@@ -502,6 +514,7 @@ export function Vod() {
       videoPanel.set(null);
       return;
     }
+    if (detail()?.offline) void offlineProgress.close();
     report();
     watched = undefined;
     relatedOpen.set(false);
@@ -547,6 +560,7 @@ export function Vod() {
     }
   };
   cleanup(() => {
+    if (detail()?.offline) void offlineProgress.close();
     report();
     clearTimeout(reconnect);
     alive = false;
@@ -676,7 +690,7 @@ export function Vod() {
     onSpeed: (rate: number) => speed.set(rate),
     onQuality: (quality: number, state: PlayerState) => {
       const video = detail();
-      if (video) void play(video, selectedPart(), Math.floor(state.positionMs), state.playing, quality, true);
+      if (video) void play(video, selectedPart(), restartPosition(state), state.playing, quality, true);
     },
     onState: onPlayerState,
   };
@@ -704,6 +718,7 @@ export function Vod() {
             {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
           </View>
           {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+          {detail()?.offline && !!offlineProgress.error() && <Text style={{ color: color.secondary }}>{offlineProgress.error()}</Text>}
           {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
         </Scroll>
       </Window>}
@@ -831,6 +846,7 @@ export function Vod() {
                 {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
                 {!inPip() && !detached() && <>
                   {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+                  {detail()?.offline && !!offlineProgress.error() && <Text style={{ color: color.secondary }}>{offlineProgress.error()}</Text>}
                   {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
                   {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
                 </>}

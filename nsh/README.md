@@ -97,6 +97,8 @@ fvm flutter test --no-pub --dart-define=NSH_BACKUP_EXPORTS=build/nsh/profile-val
 
 视频或剧集详情中的「下载当前画质」保存当前 H.264 与 AAC 双轨。首页「下载」可查看进度、暂停、继续、删除和离线播放。任务及已下载文件保存在预览应用目录，重启后可手动继续。服务端提供可校验的文件版本时按 Range 续传，否则从该媒体轨开头重新下载。每次接收一个条目，下载进度在两端使用相同的校验规则。
 
+「我的下载」与「旧版目录」均可从上次观看位置续播。播放中每 15 秒保存一次进度，暂停、切换窗口和离开详情时也会保存。已看完或进度超出实际时长时从头播放。进度保存在预览应用的本机目录，旧版目录只读。保存失败时播放页会提示，离开时会再尝试一次。
+
 「旧版目录」会恢复 Windows 上次选中的目录，以及 Android 文档提供方授予的持久读取权限。目录移走或授权过期后，可在页面重新选择。
 
 - 首页「历史」优先读取观看记录账号，未分配时读取主账号。播放进度仅写入已分配的观看记录账号。可搜索观看历史，结果显示支持打开的视频、剧集和正在开播的直播间。点播按记录的分 P 或剧集暂停准备，已看完的条目从头开始。
@@ -133,7 +135,7 @@ Windows 预览默认使用 720p 交换链。`-FixtureOutput 1440p` 和 `-Fixture
 pwsh -NoProfile -File tool/nsh/playback_offline_windows.ps1 -PlaybackFixture build/nsh/fixtures/1080p30
 ```
 
-探针将样片放入临时预览档案，以已完成的下载打开。它检查暂停位置在两窗间保留、置顶切换、通过系统关闭按钮将播放交还主窗、返回下载列表及三次原生播放器释放。不写入现有预览档案。日志默认写入 `build/nsh/preview/windows/offline-and-detach-windows.log`，可用 `-ReportDirectory` 改变位置。
+探针将样片放入临时预览档案，预置 90 秒的越界进度。它检查从零出画、两窗间保留暂停位置、置顶切换、通过系统关闭按钮将播放交还主窗，以及返回下载列表后再次打开时的续播位置。四次打开均检查双轨和播放器释放。日志默认写入 `build/nsh/preview/windows/offline-and-detach-windows.log`，可用 `-ReportDirectory` 改变位置。
 
 Android 样片 APK 和报告默认放在 `build/nsh/preview/android-playback/<profile>/`。使用 `-ReportDirectory` 可指定独立的报告目录。设备探针首轮验证跳转出帧，每轮等待返回后的播放器释放。`-ExerciseRotation` 要求测试设备已锁定屏幕旋转，执行时切到相邻方向并恢复，检查两次重建均保留暂停位置。测试 4K60 时，构建传 `-PlaybackFixture build/nsh/fixtures/4k60`，设备探针传 `-Profile 4k60`。
 

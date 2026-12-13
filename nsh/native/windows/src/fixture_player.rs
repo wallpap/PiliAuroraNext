@@ -695,6 +695,7 @@ impl Source {
 enum LoadPhase {
     Requested,
     Opening(i64),
+    RestartAtZero,
     AwaitingFrame(i64),
     Ready(i64),
 }
@@ -746,6 +747,10 @@ impl Load {
 
     fn open(&mut self, mpv: &Mpv, publish: &PublishState) -> Result<(), String> {
         self.started = Instant::now();
+        self.load_file(mpv, publish)
+    }
+
+    fn load_file(&self, mpv: &Mpv, publish: &PublishState) -> Result<(), String> {
         let (video, audio) = self.source.tracks()?;
         // loadfile restores these per-file options on unload. Fixed-length
         // quoting preserves commas, spaces, and Unicode in the filename.
@@ -950,6 +955,16 @@ fn playback(
                 }
                 EVENT_FILE_LOADED => {
                     if let LoadPhase::Opening(entry) = load.phase {
+                        // The media's actual duration can be shorter than a saved
+                        // position. Reopen once before accepting a frame, keeping
+                        // the same generation and first-frame deadline.
+                        if load.position > 0.0 && !load.source.live() {
+                            let duration = mpv.number(c"duration");
+                            if duration > 0.0 && load.position >= duration {
+                                load.phase = LoadPhase::RestartAtZero;
+                                continue;
+                            }
+                        }
                         load.check_tracks(&mpv)?;
                         load.phase = LoadPhase::AwaitingFrame(entry);
                     }
@@ -965,7 +980,10 @@ fn playback(
                     controls.pending_reply = false;
                 }
                 EVENT_PLAYBACK_RESTART
-                    if !matches!(load.phase, LoadPhase::Requested | LoadPhase::Opening(_)) =>
+                    if matches!(
+                        load.phase,
+                        LoadPhase::AwaitingFrame(_) | LoadPhase::Ready(_)
+                    ) =>
                 {
                     eprintln!("fixture-position-ms={}", mpv.number(c"time-pos") * 1000.0);
                     next_progress = Instant::now();
@@ -976,7 +994,7 @@ fn playback(
                         LoadPhase::Opening(entry)
                         | LoadPhase::AwaitingFrame(entry)
                         | LoadPhase::Ready(entry) => Some(entry),
-                        LoadPhase::Requested => None,
+                        LoadPhase::Requested | LoadPhase::RestartAtZero => None,
                     };
                     if entry.is_some() && entry == event.entry_id {
                         mpv.check(event.error, "mpv end-file")?;
@@ -984,6 +1002,17 @@ fn playback(
                 }
                 _ => {}
             }
+        }
+        // A replacement must wait for the original loadfile reply. A newer
+        // request already queued by the UI takes precedence over recovery.
+        if matches!(load.phase, LoadPhase::RestartAtZero)
+            && !controls.pending_reply
+            && controls.queued.is_none()
+        {
+            load.phase = LoadPhase::Requested;
+            load.position = 0.0;
+            load.load_file(&mpv, publish)?;
+            controls.pending_reply = true;
         }
         if wakeup.frame.swap(false, Ordering::AcqRel) && mpv.frame_pending() {
             let first = match load.phase {

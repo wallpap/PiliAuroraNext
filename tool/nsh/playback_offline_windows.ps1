@@ -93,6 +93,10 @@ try {
         @{ total = $source.Length; validator = $null } | ConvertTo-Json -Compress |
             Set-Content -LiteralPath (Join-Path $folder ($track.Value + '.resume'))
     }
+    # This saved position exceeds the 36-second fixture. The player must
+    # recover at zero and replace it with the actual paused position.
+    $checkpoint = Join-Path $folder 'playback-v1.json'
+    Set-Content -LiteralPath $checkpoint -Value '90000'
 
     $start = [Diagnostics.ProcessStartInfo]::new($artifact)
     $start.UseShellExecute = $false
@@ -123,6 +127,11 @@ try {
     $null = Wait-For 'paused playback back in the main window' { Find-Control $main '播放视频' }
     Press $main '返回'
     $null = Wait-For 'return to downloads' { Find-Control $main '我的下载' }
+    Press $main '离线播放'
+    $null = Wait-For 'resumed offline playback' { Find-Control $main '暂停视频' }
+    $saved = Get-Content -LiteralPath $checkpoint -Raw | ConvertFrom-Json
+    Press $main '返回'
+    $null = Wait-For 'return after resume' { Find-Control $main '我的下载' }
     if (![NshOfflineWindow]::Close($main) -or !$preview.WaitForExit(6000) -or $preview.ExitCode -ne 0) {
         throw 'Preview did not exit cleanly.'
     }
@@ -139,13 +148,14 @@ $markers = Get-Content -LiteralPath $logPath
 $positions = @($markers | ForEach-Object {
     if ($_ -match '^fixture-source-ready .* source=offline:\S+ paused=true positionMs=(\d+)') { [int]$Matches[1] }
 })
-if ($positions.Count -ne 3 -or $positions[0] -ne 0 -or $positions[1] -lt 1000 -or
-    [Math]::Abs($positions[2] - $positions[1]) -gt 250) {
+if ($positions.Count -ne 4 -or $positions[0] -ne 0 -or $positions[1] -lt 1000 -or
+    [Math]::Abs($positions[2] - $positions[1]) -gt 250 -or
+    [Math]::Abs($saved - $positions[2]) -gt 250 -or [Math]::Abs($positions[3] - $saved) -gt 250) {
     throw "Unexpected first-frame positions after offline window handoff: $($positions -join ', ') ms."
 }
-if ($markers -notcontains 'fixture-muted' -or @($markers -eq 'fixture-external-audio-added').Count -ne 3 -or
-    @($markers -eq 'fixture-player-released').Count -ne 3 -or $markers -match '^fixture-playback-error=') {
-    throw "Expected muted playback, both tracks and release for all three outputs. See $logPath."
+if ($markers -notcontains 'fixture-muted' -or @($markers -eq 'fixture-external-audio-added').Count -ne 4 -or
+    @($markers -eq 'fixture-player-released').Count -ne 4 -or $markers -match '^fixture-playback-error=') {
+    throw "Expected muted playback, both tracks and release for all four outputs. See $logPath."
 }
-"Passed offline first frame, pause, detached window, topmost toggle, system close, and return to downloads."
-"First-frame positions: $($positions -join ', ') ms. All three players released. Log: $logPath"
+"Passed out-of-range recovery, pause, detached window, topmost toggle, system close and offline resume."
+"First-frame positions: $($positions -join ', ') ms. All four players released. Log: $logPath"
