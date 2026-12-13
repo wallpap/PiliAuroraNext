@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createOfflineProgress, restartPosition } from "./OfflineProgress";
+import { createOfflineProgress, restartPosition } from "./PlaybackProgress";
 import type { PlayerState } from "./Player";
 
 const id = "nsh-BV1xx411c7mD-1-64";

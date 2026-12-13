@@ -1,0 +1,167 @@
+import { expect, open, test } from "nsh/test";
+import { createPlaybackSession } from "./PlaybackSession";
+import type { PlayerState } from "./Player";
+
+const bvid = "BV1Kb411W75N";
+const parts = [
+  { cid: "11", number: 1, title: "开头" },
+  { cid: "22", number: 2, title: "结尾" },
+];
+const frame: PlayerState = {
+  generation: 1, source: `${bvid}:11`, ready: true, playing: true, failed: false,
+  positionMs: 5100, durationMs: 60000, message: "",
+};
+
+const video = { video: { bvid, title: "测试" } };
+
+test("quality changes follow confirmed playback during the lookup and survive a failed replacement", async () => {
+  let accept!: (ticket: { ticket: number; quality: number }) => void;
+  const playback = createPlaybackSession(() => null, async (query) => {
+    if (query.action !== "media") throw new Error("unexpected source");
+    if (query.quality === 80) return new Promise((resolve) => { accept = resolve; });
+    if (query.quality === 32) throw new Error("切换失败");
+    return { ticket: 1, quality: 64 };
+  });
+  await playback.select(video, parts[0]);
+  playback.observe(frame);
+  playback.speed.set(1.5);
+  playback.volume.set(60);
+  await playback.changeQuality(32);
+  expect(playback.qualityError()).toBe("切换失败");
+  expect(playback.plan()?.ticket).toBe(1);
+  expect(playback.failed()).toBe(false);
+  const switching = playback.changeQuality(80);
+  playback.observe({ ...frame, positionMs: 7500, playing: false });
+  accept({ ticket: 2, quality: 80 });
+  await switching;
+  expect(playback.plan()).toMatchObject({ ticket: 2, quality: 80, speed: 1.5, volume: 60,
+    positionMs: 7500, autoplay: false });
+  expect(playback.observe({ ...frame, ended: true })).toBe(false);
+  expect(playback.qualityError()).toBe("");
+});
+
+test("replacement and close revoke pending media and reject a late error with no source", async () => {
+  let release!: (ticket: { ticket: number }) => void;
+  const playback = createPlaybackSession(() => null, async (query) => {
+    if (query.action === "media" && query.cid === "22") return { ticket: 2 };
+    return new Promise((resolve) => { release = resolve; });
+  });
+  const pending = playback.select(video, parts[0]);
+  await playback.select(video, parts[1]);
+  release({ ticket: 1 });
+  await pending;
+  expect(playback.plan()?.ticket).toBe(2);
+  expect(playback.observe({ ...frame, ready: false, failed: true, source: "" })).toBe(false);
+  expect(playback.observe({ ...frame, generation: 2, ready: false, failed: true, source: "" })).toBe(true);
+  const leaving = playback.select(video, parts[0]);
+  playback.close();
+  release({ ticket: 3 });
+  await leaving;
+  expect(playback.plan()).toBeUndefined();
+  expect(playback.selected()).toBeUndefined();
+  expect(playback.resolving()).toBe(false);
+});
+
+test("an offline retry reads its saved position once and handoff prefers the confirmed position, including zero", async () => {
+  let attempt = 0;
+  const playback = createPlaybackSession(() => null, async () => {
+    if (++attempt === 1) throw new Error("读取失败");
+    return { ticket: attempt, resumeMs: 5432 };
+  });
+  const offline = { ...video, offline: "item" };
+  await playback.select(offline, parts[0]);
+  await playback.retry();
+  expect(playback.plan()?.positionMs).toBe(5432);
+  playback.observe({ ...frame, generation: 2, playing: false, positionMs: 0 });
+  await playback.handoff();
+  expect(playback.plan()).toMatchObject({ ticket: 3, positionMs: 0, autoplay: false });
+  await playback.select(offline, parts[0], 0, false);
+  expect(playback.plan()?.positionMs).toBe(0);
+});
+
+test("live handoff respects a user pause and discards the raw stream position", async () => {
+  let ticket = 0;
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: ++ticket }));
+  await playback.select({ ...video, live: { id: "11", status: 1 } }, parts[0], 9000);
+  expect(playback.plan()?.positionMs).toBe(0);
+  playback.observe({ ...frame, playing: false });
+  await playback.handoff();
+  expect(playback.plan()).toMatchObject({ ticket: 2, positionMs: 0, autoplay: false });
+  playback.observe({ ...frame, generation: 2, playing: false, playWhenReady: true });
+  await playback.handoff();
+  expect(playback.plan()).toMatchObject({ ticket: 3, positionMs: 0, autoplay: true });
+});
+
+test("live recovery runs once per room and stops on back", async () => {
+  const lines: number[] = [];
+  const app = await open("./App.tsx", {
+    width: 380, height: 850, clock: {},
+    host: { params: { startVideo: "live11" }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; line: number };
+        if (q.action === "detail") return { video: { bvid: "live11", title: "直播" },
+          live: { id: "11" }, parts: [parts[0]], selected: "11" };
+        if (q.action === "liveMedia") return { ticket: lines.push(q.line), line: q.line };
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  const end = (generation: number) => app.host.send("preview.player-state", {
+    ...frame, generation, source: "live11:11", playing: false, ended: true,
+  });
+  await app.waitFor("text:正在缓冲…");
+  await end(1);
+  await app.clock!.runFor(800);
+  await end(2);
+  await app.clock!.runFor(800);
+  expect(lines).toEqual([0, 1]);
+  await app.press("label:重新连接");
+  expect(lines).toEqual([0, 1, 2]);
+  await app.host.send("vod.open", "live11");
+  await end(4);
+  await app.press("id:vod-back");
+  await app.clock!.runFor(800);
+  expect(lines).toEqual([0, 1, 2, 0]);
+});
+
+test("controls, retries and history share the selected part even if its request fails", async () => {
+  const reads: string[] = [];
+  const reports: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 420, height: 850, clock: {},
+    host: { params: { startVideo: bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: ["1"], roles: [null, "1", null, null],
+        roleRevisions: [0, 4, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; cid: string; seconds: number; quality?: number };
+        switch (q.action) {
+          case "detail": return { video: { bvid, title: "测试", author: "" }, parts, selected: "11" };
+          case "media":
+            reads.push(`${q.cid}:${q.quality ?? "auto"}`);
+            if (reads.length === 2) throw new Error("第二集暂不可用");
+            return { ticket: reads.length, quality: 64 };
+          case "report": reports.push(`${q.cid}:${q.seconds}`); return null;
+          default: return { items: [], hasMore: false };
+        }
+      },
+    } },
+  });
+  const send = (sample: Partial<PlayerState>) => app.host.send("preview.player-state", { ...frame, ...sample });
+  await app.waitFor("text:正在缓冲…");
+  await send({ source: "unrelated" });
+  expect(app.enabled("label:播放视频")).toBe(false);
+  await send({});
+  await send({ positionMs: 9200 });
+  await app.press("id:vod-part-2");
+  await app.waitFor("text:第二集暂不可用");
+  await send({ ready: false, failed: true, message: "迟到的错误" });
+  expect(app.shows("text:第二集暂不可用")).toBe(true);
+  expect(app.enabled("label:播放视频")).toBe(false);
+  await app.press("label:重试播放");
+  await send({ generation: 3, source: `${bvid}:22`, positionMs: 2100 });
+  await send({ generation: 3, source: `${bvid}:22`, playing: false, ended: true, positionMs: 59970 });
+  await app.press("id:vod-back");
+  expect(reads).toEqual(["11:auto", "22:auto", "22:auto"]);
+  expect(reports).toEqual(["11:5", "11:9", "22:2", "22:-1"]);
+});

@@ -1,6 +1,8 @@
 import { host, signal } from "nsh";
 import type { PlayerState } from "./Player";
 
+const saveIntervalMs = 15000;
+
 export function restartPosition(state: PlayerState) {
   if (state.ended || !Number.isFinite(state.positionMs) ||
       (state.durationMs > 0 && state.positionMs >= state.durationMs)) return 0;
@@ -56,7 +58,7 @@ export function createOfflineProgress(save: Save = (sample) => host.call("vod.qu
     // A paused first frame alone must not replace a previous completion or position.
     if (owner.position === undefined && !state.playing && !state.ended) owner.saved = position;
     owner.position = position;
-    if (state.ended || !state.playing || performance.now() - owner.lastWrite >= 15000) void flush();
+    if (state.ended || !state.playing || performance.now() - owner.lastWrite >= saveIntervalMs) void flush();
   };
 
   const begin = (ticket: number) => {
@@ -69,4 +71,42 @@ export function createOfflineProgress(save: Save = (sample) => host.call("vod.qu
     return pending;
   };
   return { begin, observe, close, error };
+}
+
+type HistoryTarget = {
+  bvid: string; cid: string; roleRevision: number;
+  season?: { id: string; kind: number; episode: string };
+};
+
+export function createHistoryProgress(revision: () => number | undefined) {
+  let writing = Promise.resolve();
+
+  // A part keeps its history identity across changes of quality and window.
+  // Serialize final reports with the first report of the next part.
+  return (target: HistoryTarget) => {
+    let playing = false;
+    let seconds: number | undefined;
+    let sent: number | undefined;
+    let sentAt = -Infinity;
+    const flush = () => {
+      const value = seconds;
+      if (value === undefined || sent === value || target.roleRevision !== revision()) return;
+      sent = value;
+      sentAt = performance.now();
+      writing = writing.then(async () => {
+        if (target.roleRevision !== revision()) return;
+        await host.call("vod.query", { action: "report", ...target, seconds: value });
+      }).catch(() => {});
+    };
+    const observe = (state: PlayerState) => {
+      // Opening paused (including after completion) isn't a new viewing.
+      if (!state.playing && (seconds === undefined || seconds === -1)) return;
+      const paused = playing && !state.playing;
+      playing = state.playing;
+      const replay = seconds === -1 && playing;
+      seconds = state.ended ? -1 : Math.floor(state.positionMs / 1000);
+      if (state.ended || paused || replay || (playing && performance.now() - sentAt >= saveIntervalMs)) flush();
+    };
+    return { observe, flush };
+  };
 }

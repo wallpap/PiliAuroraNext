@@ -181,6 +181,12 @@ final class FixturePlayer implements NshComponent {
             }
 
             @Override
+            public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                // During buffering the play intent can change without isPlaying changing.
+                if (ready && player.getPlaybackState() == Player.STATE_BUFFERING) publishState();
+            }
+
+            @Override
             public void onIsPlayingChanged(boolean playing) {
                 Log.i(TAG, "fixture-playing=" + playing);
                 logPlaybackCounters(playing);
@@ -368,11 +374,11 @@ final class FixturePlayer implements NshComponent {
                 + " paused=" + !player.getPlayWhenReady()
                 + " positionMs=" + player.getCurrentPosition()
                 + " elapsedMs=" + (SystemClock.elapsedRealtime() - startedMs));
-        publishState();
-        updateDanmaku();
         if (startPlaying && !stopped) {
             player.play();
         }
+        publishState();
+        updateDanmaku();
     }
 
     private void fail(String message) {
@@ -536,6 +542,7 @@ final class FixturePlayer implements NshComponent {
                     "durationMs", ready ? Math.max(0, player.getDuration()) : 0,
                     "positionMs", ready ? player.getCurrentPosition() : 0,
                     "playing", ready && player.isPlaying(),
+                    "playWhenReady", ready && player.getPlayWhenReady(),
                     "ended", ready && player.getPlaybackState() == Player.STATE_ENDED,
                     "message", error != null ? error : message,
                     "failed", error != null));
@@ -549,8 +556,22 @@ final class FixturePlayer implements NshComponent {
 
     @Override
     public void setProp(String name, Object value) {
-        if (!released && name.equals("plan") && value instanceof Map<?, ?> request) {
+        if (released || !name.equals("plan") || source != null) return;
+        if (value instanceof Map<?, ?> request) {
             playPlan(request);
+        } else if (value == null && mediaId != null) {
+            // Withdraw the old source while the next part is being resolved.
+            mediaId = null;
+            vodBvid = null;
+            vodCid = null;
+            ready = false;
+            startPlaying = false;
+            mainHandler.removeCallbacks(loadTimeout);
+            mainHandler.removeCallbacks(progress);
+            comment.setVisibility(View.GONE);
+            if (mediaSession != null) mediaSession.setActive(false);
+            player.stop();
+            player.clearMediaItems();
         }
     }
 

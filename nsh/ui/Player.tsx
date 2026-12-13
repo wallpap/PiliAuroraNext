@@ -19,6 +19,7 @@ export type PlayerState = {
   source: string;
   ready: boolean;
   playing: boolean;
+  playWhenReady?: boolean;
   ended?: boolean;
   durationMs: number;
   positionMs: number;
@@ -32,13 +33,15 @@ function isPlayerState(data: unknown): data is PlayerState {
     "source" in data && typeof data.source === "string" &&
     "ready" in data && typeof data.ready === "boolean" &&
     "playing" in data && typeof data.playing === "boolean" &&
+    (!("playWhenReady" in data) || typeof data.playWhenReady === "boolean") &&
+    (!("ended" in data) || typeof data.ended === "boolean") &&
     "durationMs" in data && typeof data.durationMs === "number" &&
     "positionMs" in data && typeof data.positionMs === "number" &&
     "message" in data && typeof data.message === "string" &&
     "failed" in data && typeof data.failed === "boolean";
 }
 
-const VideoSurface = nativeComponent<{ plan?: LoadRequest }>(
+const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
@@ -53,14 +56,14 @@ export function Player(props: {
   toggleFullscreen?: () => void;
   speed?: number;
   onSpeed?: (speed: number) => void;
-  onQuality?: (quality: number, state: PlayerState) => void;
+  onQuality?: (quality: number) => void;
   subtitles?: SubtitleTarget;
   compact?: boolean;
   enterPip?: () => void;
-  detach?: (state: PlayerState) => void;
+  detach?: () => void;
   initialVolume?: number;
   onVolume?: (volume: number) => void;
-  onState?: (state: PlayerState) => void;
+  onState?: (state: PlayerState) => boolean;
 }) {
   const window = currentWindow();
   const danmaku = signal(false);
@@ -77,9 +80,10 @@ export function Player(props: {
     message: props.fixture ? "正在打开本地双轨样片…" : "",
     failed: false,
   });
-  const ready = computed(() => !props.disabled && player().ready &&
+  const ready = computed(() => !props.disabled && player().ready && !player().failed &&
     (!props.live || !player().ended) &&
     (props.fixture || player().generation === props.plan?.ticket));
+  const playing = () => ready() && !player().ended && (player().playWhenReady ?? player().playing);
   const subtitles = useSubtitles(() => props.subtitles);
   const subtitle = () => ready() ? subtitles.textAt(player().positionMs) : "";
   const seekGeneration = computed(() => ready() ? player().generation : undefined);
@@ -105,12 +109,11 @@ export function Player(props: {
     props.onVolume?.(value);
   };
   cleanup(host.on("preview.player-state", (data) => {
-    if (!isPlayerState(data) || data.generation < player().generation ||
-        (!props.fixture && data.generation !== props.plan?.ticket)) return;
+    if (!isPlayerState(data)) return;
+    if (props.fixture ? data.generation < player().generation : !props.onState?.(data)) return;
     const becameReady = data.ready && (!player().ready || data.generation !== player().generation);
     player.set(data);
     if (becameReady && !props.live && !props.offline && danmaku()) setDanmaku(true);
-    props.onState?.(data);
   }));
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
 
@@ -124,7 +127,7 @@ export function Player(props: {
       >
         <VideoSurface
           ref={(node) => (surface = node)}
-          plan={props.plan}
+          plan={props.plan ?? null}
           style={{ width: "100%", height: "100%" }}
         />
         {!!subtitle() && (
@@ -153,14 +156,14 @@ export function Player(props: {
         <View
           role="button"
           accessibilityLabel={props.fixture
-            ? (player().playing ? "暂停样片" : "播放样片")
-            : props.live ? (player().playing ? "暂停直播" : "播放直播")
-              : (player().playing ? "暂停视频" : "播放视频")}
+            ? (playing() ? "暂停样片" : "播放样片")
+            : props.live ? (playing() ? "暂停直播" : "播放直播")
+              : (playing() ? "暂停视频" : "播放视频")}
           accessibilityState={{ disabled: !ready() }}
           onPress={() => command("toggle")}
           style={{ padding: 10, backgroundColor: ready() ? "#23536b" : "#39485d" }}
         >
-          <Text style={{ color: "#ffffff" }}>{player().playing ? "暂停" : "播放"}</Text>
+          <Text style={{ color: "#ffffff" }}>{playing() ? "暂停" : "播放"}</Text>
         </View>
         {!props.fixture && !props.live && ready() && (
           <Text style={{
@@ -228,7 +231,7 @@ export function Player(props: {
           <Action label={volume() === 0 ? "已静音" : "音量"} accessibilityLabel="播放音量"
             disabled={!ready()} run={() => togglePanel("volume")} />}
         {props.enterPip && <Action label="画中画" disabled={!ready()} run={props.enterPip} />}
-        {props.detach && <Action label="独立播放" disabled={!ready()} run={() => props.detach?.(player())} />}
+        {props.detach && <Action label="独立播放" disabled={!ready()} run={props.detach} />}
       </View>
       {panel() === "quality" && ready() && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -236,7 +239,7 @@ export function Player(props: {
             {(item) => <Action label={qualityLabel(item())} primary={item() === props.plan?.quality}
               run={() => {
                 panel.set(null);
-                if (ready() && item() !== props.plan?.quality) props.onQuality?.(item(), player());
+                if (ready() && item() !== props.plan?.quality) props.onQuality?.(item());
               }} />}
           </Each>
         </View>

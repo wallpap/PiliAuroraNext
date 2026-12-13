@@ -18,8 +18,8 @@ import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
-import { createOfflineProgress, restartPosition } from "./OfflineProgress";
-import { Player, type LoadRequest, type PlayerState } from "./Player";
+import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
+import { Player } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
 import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
@@ -42,28 +42,17 @@ const libraryTitles: Record<LibraryPage, string> = {
   searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
-type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
-const partKey = (part: Part) => part.episodeId ?? part.cid;
-const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number} ${part.title}`;
-type Detail = {
+type Detail = PlaybackDetail & {
   aid: string | null; authorId: string | null; video: Video; description: string; coinLimit?: number;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
-  live?: { id: string; status: number | null };
-  offline?: string;
   collection?: Collection;
-  season?: { id: string; kind: number; lastEpisode: string | null; roleRevision: number | null };
 };
-type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number; resumeMs?: number };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
   | { action: "episodeResume"; id: string; cid: string }
-  | { action: "liveMedia"; room: string; line: number }
-  | { action: "offlineMedia"; id: string }
-  | { action: "offlineIndex" }
-  | { action: "episodeMedia"; id: string; cid: string; quality?: number }
-  | { action: "media"; bvid: string; cid: string; quality?: number };
+  | { action: "offlineIndex" };
 
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
@@ -78,14 +67,14 @@ export function Vod() {
   const route = signal<string | null>(null);
   const detail = signal<Detail | null>(null);
   const detailError = signal("");
-  const selectedPart = signal("");
-  const plan = signal<LoadRequest | undefined>(undefined);
-  const speed = signal(1);
-  const volume = signal(100);
-  const qualityError = signal("");
-  const resolvingMedia = signal(false);
-  const playbackStatus = signal("");
-  const playbackFailed = signal(false);
+  const accountStatus = signal<AccountStatus | null>(null);
+  const playback = createPlaybackSession(accountStatus);
+  const { plan, speed, volume, resolving: resolvingMedia, status: playbackStatus, failed: playbackFailed,
+    progressError, qualityError, retry } = playback;
+  const selectedPart = () => {
+    const part = playback.selected();
+    return part ? partKey(part) : "";
+  };
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
   const inPip = signal(false);
@@ -104,7 +93,6 @@ export function Vod() {
     const current = currentLibrary();
     return typeof current === "string" ? current : current?.mode;
   };
-  const accountStatus = signal<AccountStatus | null>(null);
   const cinema = signal(false);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
   const followingChanged = () => {
@@ -145,25 +133,12 @@ export function Vod() {
   const chatOpen = signal(false);
   let initialPartIndex = 0;
   let routeRevision = 0;
-  let playRevision = 0;
-  let attemptedPosition = 0;
-  let attemptedAutoplay = true;
-  let attemptedQuality: number | undefined;
-  let liveLine = 0;
-  let liveRecovery = 0;
-  let reconnect: ReturnType<typeof setTimeout> | undefined;
-  let lastState: PlayerState | undefined;
   let alive = true;
-  let progressWrite = Promise.resolve();
-  const offlineProgress = createOfflineProgress();
-  let watched: { bvid: string; cid: string; revision: number; started: boolean; playing: boolean;
-    season?: { id: string; kind: number; episode: string };
-    seconds: number; sent: number | null; sentAt: number } | undefined;
 
   const subtitleTarget = (): SubtitleTarget | undefined => {
     const video = detail();
     if (!video || video.live || video.offline) return;
-    const part = video.parts.find((part) => partKey(part) === selectedPart());
+    const part = playback.selected();
     const bvid = part?.episodeBvid ?? video.video.bvid;
     if (part && bvid) return {
       bvid, cid: part.cid, episode: part.episodeId, roleRevision: accountStatus()?.roleRevisions[3],
@@ -173,45 +148,11 @@ export function Vod() {
     const video = detail();
     const quality = plan()?.quality;
     if (!video || video.live || video.offline || !quality || resolvingMedia() || playbackFailed()) return;
-    const part = video.parts.find((part) => partKey(part) === selectedPart());
+    const part = playback.selected();
     if (part) return {
       source: part.episodeId ? `ep${part.episodeId}` : video.video.bvid,
       cid: part.cid, quality, title: video.video.title, part: partTitle(part),
     };
-  };
-
-  const report = (finished = false) => {
-    const last = watched;
-    if (!last?.started || last.revision !== accountStatus()?.roleRevisions[1]) return;
-    const seconds = finished ? -1 : last.seconds;
-    if (last.sent === seconds || last.sent === -1) return;
-    last.sent = seconds;
-    last.sentAt = Date.now();
-    progressWrite = progressWrite.then(async () => {
-      if (last.revision !== accountStatus()?.roleRevisions[1]) return;
-      await host.call("vod.query", {
-        action: "report", bvid: last.bvid, cid: last.cid, seconds, roleRevision: last.revision,
-        season: last.season,
-      });
-    }).catch(() => {});
-  };
-
-  const observeProgress = (state: PlayerState) => {
-    const last = watched;
-    if (!last || !state.ready || state.failed) return;
-    const wasPlaying = last.playing;
-    last.playing = state.playing;
-    last.started ||= state.playing;
-    if (state.playing && last.sent === -1) {
-      last.sent = null;
-      last.sentAt = 0;
-    }
-    last.seconds = Math.floor(state.positionMs / 1000);
-    const finished = state.ended === true;
-    if (finished || (wasPlaying && !state.playing) ||
-        (state.playing && Date.now() - last.sentAt >= 15000)) {
-      report(finished);
-    }
   };
 
   const setFullScreen = (enabled: boolean) => {
@@ -240,133 +181,17 @@ export function Vod() {
     }
   });
 
-  const play = async (
-    video: Detail, selected: string, positionMs?: number,
-    autoplay = accountStatus()?.preferences.autoplay ?? true,
-    quality?: number, changingQuality = false,
-  ) => {
-    clearTimeout(reconnect);
-    const part = video.parts.find((part) => partKey(part) === selected);
-    if (!part) return;
-    const retainingPlayer = changingQuality && plan() !== undefined;
-    const { cid, episodeId } = part;
-    if (!changingQuality) {
-      report();
-      watched = undefined;
-    }
-    const revision = ++playRevision;
-    const rate = video.live ? 1 : speed();
-    const historyRevision = accountStatus()?.roles[1] ? accountStatus()?.roleRevisions[1] : undefined;
-    selectedPart.set(selected);
-    attemptedPosition = positionMs ?? 0;
-    attemptedAutoplay = autoplay;
-    resolvingMedia.set(true);
-    qualityError.set("");
-    playbackFailed.set(false);
-    playbackStatus.set("正在获取播放地址…");
-    try {
-      if (video.offline) {
-        await offlineProgress.close();
-        if (revision !== playRevision) return;
-      }
-      const result = await query<Ticket>(video.live ? { action: "liveMedia", room: video.live.id, line: liveLine }
-        : video.offline ? { action: "offlineMedia", id: video.offline }
-          : episodeId ? { action: "episodeMedia", id: episodeId, cid, quality }
-            : { action: "media", bvid: video.video.bvid, cid, quality });
-      if (revision !== playRevision) return;
-      playbackStatus.set("正在缓冲…");
-      attemptedQuality = result.quality;
-      liveLine = result.line ?? 0;
-      const bvid = episodeId ? part.episodeBvid : video.video.bvid;
-      if (!changingQuality && !video.live && !video.offline && bvid &&
-          (!episodeId || video.season) && historyRevision !== undefined) {
-        watched = {
-          bvid, cid, revision: historyRevision, started: false,
-          season: episodeId && video.season ? { id: video.season.id, kind: video.season.kind, episode: episodeId } : undefined,
-          playing: false, seconds: 0, sent: null, sentAt: 0,
-        };
-      }
-      if (video.offline) {
-        offlineProgress.begin(result.ticket);
-        attemptedPosition = positionMs ?? result.resumeMs ?? 0;
-      }
-      plan.set({ ...result, positionMs: changingQuality || video.offline ? attemptedPosition : positionMs ?? 0,
-        autoplay, speed: rate, title: video.video.title, volume: volume() });
-    } catch (error) {
-      if (revision !== playRevision) return;
-      if (retainingPlayer) {
-        playbackStatus.set("");
-        qualityError.set(errorText(error));
-      } else {
-        playbackStatus.set(errorText(error));
-        playbackFailed.set(true);
-      }
-    } finally {
-      if (revision === playRevision) resolvingMedia.set(false);
-    }
-  };
-
-  const scheduleLiveRecovery = (video: Detail, state: PlayerState) => {
-    if (!video.live || !attemptedAutoplay || liveRecovery >= 1 || resolvingMedia()) return;
-    const owner = routeRevision;
-    const generation = state.generation;
-    ++liveRecovery;
-    playbackStatus.set("直播连接中断，正在尝试备用线路…");
-    reconnect = setTimeout(() => {
-      if (owner !== routeRevision || plan()?.ticket !== generation || !playbackFailed()) return;
-      ++liveLine;
-      void play(video, selectedPart(), 0, true);
-    }, 750);
-  };
-
-  const onPlayerState = (state: PlayerState) => {
-    const current = detail();
-    const part = current?.parts.find((part) => partKey(part) === selectedPart());
-    if (!current || !part) return;
-    const source = `${part.episodeId ? `ep${part.episodeId}` : current.video.bvid}:${part.cid}`;
-    if (state.ready && state.source !== source) return;
-    lastState = state;
-    const streamEnded = !!current.live && state.ended === true;
-    if (!resolvingMedia() || state.generation !== plan()?.ticket || state.failed) {
-      playbackStatus.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
-      playbackFailed.set(state.failed || streamEnded);
-    }
-    if (state.failed || streamEnded) scheduleLiveRecovery(current, state);
-    if (current.offline) offlineProgress.observe(state);
-    else observeProgress(state);
-    if (state.ready && !state.failed && !current.live) attemptedPosition = restartPosition(state);
-  };
-
-  const retry = () => {
-    const video = detail();
-    if (!video) return;
-    if (video.live) ++liveLine;
-    void play(video, selectedPart(), attemptedPosition, attemptedAutoplay, attemptedQuality);
-  };
-
-  const movePlayer = (popout: boolean, state = lastState) => {
-    const video = detail();
-    if (!video || popout === detached()) return;
-    const owns = state?.ready && !state.failed && state.generation === plan()?.ticket;
-    const position = owns && state ? restartPosition(state) : attemptedPosition;
-    const playing = owns && state ? state.playing : attemptedAutoplay;
-    const quality = plan()?.quality ?? attemptedQuality;
-    lastState = undefined;
-    plan.set(undefined);
+  const movePlayer = (popout: boolean) => {
+    if (!detail() || popout === detached()) return;
+    void playback.handoff();
     setFullScreen(false);
     detached.set(popout);
-    void play(video, selectedPart(), video.live ? 0 : position, playing, quality, true);
   };
 
   let retryDetail: (() => void) | undefined;
   const open = async (address: string, restoredCid?: string, restoredPosition?: number, keepLibrary = false) => {
     retryDetail = undefined;
-    clearTimeout(reconnect);
-    liveRecovery = 0;
-    liveLine = 0;
-    if (detail()?.offline) void offlineProgress.close();
-    report();
-    watched = undefined;
+    playback.close();
     profileOpen.set(false);
     settingsOpen.set(false);
     discovery.editing.set(false);
@@ -385,24 +210,18 @@ export function Vod() {
     chatOpen.set(false);
     setFullScreen(false);
     detached.set(false);
-    lastState = undefined;
     const revision = ++routeRevision;
-    ++playRevision;
     route.set(address);
-    plan.set(undefined);
     speed.set(accountStatus()?.preferences.speed ?? 1);
-    qualityError.set("");
     pipError.set("");
-    attemptedQuality = undefined;
     detail.set(null);
     detailError.set("");
-    resolvingMedia.set(false);
-    playbackStatus.set("");
-    playbackFailed.set(false);
     host.post("vod.has-back", true);
     try {
       if (address.startsWith("offline:") && !address.startsWith("offline:nsh-")) {
-        if (!await query({ action: "offlineIndex" })) await host.call("legacy.restore");
+        const index = await query({ action: "offlineIndex" });
+        if (revision !== routeRevision) return;
+        if (!index) await host.call("legacy.restore");
         if (revision !== routeRevision) return;
       }
       const result = await query<Detail>({ action: "detail", input: address });
@@ -452,9 +271,10 @@ export function Vod() {
           if (revision !== routeRevision) return;
         }
       }
-      initialPartIndex = Math.max(0, result.parts.findIndex((part) => partKey(part) === selected));
+      initialPartIndex = result.parts.findIndex((part) => partKey(part) === selected);
+      if (initialPartIndex < 0) throw new Error("所选分集暂不可用");
       detail.set(result);
-      void play(result, selected, position,
+      void playback.select(result, result.parts[initialPartIndex], position,
         restore ? false : !!result.live || (accountStatus()?.preferences.autoplay ?? true));
     } catch (error) {
       if (revision !== routeRevision) return;
@@ -514,24 +334,17 @@ export function Vod() {
       videoPanel.set(null);
       return;
     }
-    if (detail()?.offline) void offlineProgress.close();
-    report();
-    watched = undefined;
+    playback.close();
     relatedOpen.set(false);
     collectionOpen.set(false);
     commentsOpen.set(false);
     commentsLoaded.set(false);
     chatOpen.set(false);
     ++routeRevision;
-    ++playRevision;
-    clearTimeout(reconnect);
-    plan.set(undefined);
     retryDetail = undefined;
     route.set(null);
     detached.set(false);
-    lastState = undefined;
     detail.set(null);
-    resolvingMedia.set(false);
     host.post("vod.has-back", !!library() || !!discovery.search());
     if (!discovery.started()) discovery.refresh();
   };
@@ -560,15 +373,12 @@ export function Vod() {
     }
   };
   cleanup(() => {
-    if (detail()?.offline) void offlineProgress.close();
-    report();
-    clearTimeout(reconnect);
+    playback.close();
     alive = false;
     inbox()?.dispose();
     discovery.dispose();
     shelf()?.dispose();
     ++routeRevision;
-    ++playRevision;
   });
   const updateProfile = (status: AccountStatus) => {
     if (!alive) return;
@@ -688,11 +498,8 @@ export function Vod() {
     get initialVolume() { return volume(); },
     onVolume: (value: number) => volume.set(value),
     onSpeed: (rate: number) => speed.set(rate),
-    onQuality: (quality: number, state: PlayerState) => {
-      const video = detail();
-      if (video) void play(video, selectedPart(), restartPosition(state), state.playing, quality, true);
-    },
-    onState: onPlayerState,
+    onQuality: playback.changeQuality,
+    onState: playback.observe,
   };
 
   return (
@@ -718,7 +525,7 @@ export function Vod() {
             {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
           </View>
           {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-          {detail()?.offline && !!offlineProgress.error() && <Text style={{ color: color.secondary }}>{offlineProgress.error()}</Text>}
+          {detail()?.offline && !!progressError() && <Text style={{ color: color.secondary }}>{progressError()}</Text>}
           {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
         </Scroll>
       </Window>}
@@ -839,14 +646,14 @@ export function Vod() {
                   {...playbackProps}
                   compact={inPip()}
                   enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
-                  detach={desktopWindowAvailable ? (state) => movePlayer(true, state) : undefined}
+                  detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
                   fullScreen={fullScreen()}
                   toggleFullscreen={() => setFullScreen(!fullScreen())}
                 />}
                 {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
                 {!inPip() && !detached() && <>
                   {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-                  {detail()?.offline && !!offlineProgress.error() && <Text style={{ color: color.secondary }}>{offlineProgress.error()}</Text>}
+                  {detail()?.offline && !!progressError() && <Text style={{ color: color.secondary }}>{progressError()}</Text>}
                   {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
                   {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
                 </>}
@@ -890,7 +697,7 @@ export function Vod() {
                           accessibilityState={{ selected: partKey(part()) === selectedPart() }}
                           onPress={() => {
                             const video = detail();
-                            if (video && partKey(part()) !== selectedPart()) void play(video, partKey(part()));
+                            if (video && partKey(part()) !== selectedPart()) void playback.select(video, part());
                           }}
                           style={{
                             minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 6,
@@ -942,9 +749,13 @@ export function Vod() {
                       open={(entry) => {
                         const current = detail();
                         if (!current) return;
-                        if (entry.bvid === current.video.bvid && (!entry.cid || current.parts.some((part) => part.cid === entry.cid))) {
-                          if (entry.cid && entry.cid !== selectedPart()) void play(current, entry.cid);
-                          return;
+                        if (entry.bvid === current.video.bvid) {
+                          if (!entry.cid || entry.cid === selectedPart()) return;
+                          const part = current.parts.find((item) => item.cid === entry.cid);
+                          if (part) {
+                            void playback.select(current, part);
+                            return;
+                          }
                         }
                         openFromLibrary(entry.address);
                       }} />

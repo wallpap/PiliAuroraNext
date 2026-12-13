@@ -196,7 +196,16 @@ impl NativeComponent for FixtureSurface {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
-        let (Input::Vod { catalog, .. }, "plan", Some(request)) = (&self.input, name, value) else {
+        let (Input::Vod { catalog, .. }, "plan") = (&self.input, name) else {
+            return;
+        };
+        let Some(request) = value.filter(|request| !request.is_null()) else {
+            self.pending = None;
+            if self.last_ticket != 0
+                && let Some(player) = &self.player
+            {
+                player.send(Command::Clear);
+            }
             return;
         };
         let Some(ticket) = request["ticket"]
@@ -338,6 +347,7 @@ enum Command {
     Danmaku { generation: u64, enabled: bool },
     Open(Load),
     Expired(u32),
+    Clear,
     Stop,
 }
 
@@ -348,6 +358,7 @@ enum Action {
     Volume(f64),
     SwitchSource,
     Open(Load),
+    Clear,
 }
 
 #[derive(Default)]
@@ -360,8 +371,11 @@ impl Controls {
     fn queue(&mut self, action: Action) {
         // A queued switch replaces old-source controls. A burst of scrub or
         // play requests can retain one latest action while the native call runs.
-        if matches!(action, Action::Open(_))
-            || !matches!(self.queued, Some(Action::SwitchSource | Action::Open(_)))
+        if matches!(action, Action::Open(_) | Action::Clear)
+            || !matches!(
+                self.queued,
+                Some(Action::SwitchSource | Action::Open(_) | Action::Clear)
+            )
         {
             self.queued = Some(action);
         }
@@ -438,7 +452,7 @@ fn run_player(
                     publish_expired(ticket, publish);
                     continue;
                 }
-                Ok(Command::Control { .. } | Command::Danmaku { .. }) => continue,
+                Ok(Command::Clear | Command::Control { .. } | Command::Danmaku { .. }) => continue,
                 Ok(Command::Stop) | Err(_) => break,
             },
         };
@@ -693,6 +707,7 @@ impl Source {
 }
 
 enum LoadPhase {
+    Idle,
     Requested,
     Opening(i64),
     RestartAtZero,
@@ -877,6 +892,7 @@ fn playback(
                 Command::Stop => return Ok(None),
                 Command::Expired(ticket) => return Ok(Some(ticket)),
                 Command::Open(next) => controls.queue(Action::Open(next)),
+                Command::Clear => controls.queue(Action::Clear),
                 Command::Danmaku {
                     generation,
                     enabled,
@@ -942,6 +958,13 @@ fn playback(
                     playing = false;
                     load.open(&mpv, publish)?;
                 }
+                Action::Clear => {
+                    // Keep the render context and swap chain for the next part.
+                    load.phase = LoadPhase::Idle;
+                    playing = false;
+                    danmaku.show(&mpv, u64::MAX);
+                    mpv.command(generation, &["stop"])?;
+                }
             }
             next_progress = Instant::now();
             next_danmaku = next_progress;
@@ -994,7 +1017,7 @@ fn playback(
                         LoadPhase::Opening(entry)
                         | LoadPhase::AwaitingFrame(entry)
                         | LoadPhase::Ready(entry) => Some(entry),
-                        LoadPhase::Requested | LoadPhase::RestartAtZero => None,
+                        LoadPhase::Idle | LoadPhase::Requested | LoadPhase::RestartAtZero => None,
                     };
                     if entry.is_some() && entry == event.entry_id {
                         mpv.check(event.error, "mpv end-file")?;
@@ -1097,7 +1120,7 @@ fn playback(
                 next_progress
             };
             thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
-        } else if !load.ready() {
+        } else if !matches!(load.phase, LoadPhase::Idle | LoadPhase::Ready(_)) {
             let remaining = LOAD_TIMEOUT.saturating_sub(load.started.elapsed());
             if remaining.is_zero() {
                 return Err("Timed out waiting for the requested fixture's first frame".into());
@@ -1138,5 +1161,26 @@ mod tests {
         controls.pending_reply = false;
         assert!(matches!(controls.take(), Some(Action::SwitchSource)));
         assert!(controls.take().is_none());
+    }
+
+    #[test]
+    fn withdrawing_a_plan_supersedes_old_controls_but_admits_the_next_load() {
+        use super::{Load, Source};
+        let load = || {
+            Action::Open(Load::new(
+                Source::Fixture("fixture".into(), false),
+                2,
+                0.0,
+                false,
+            ))
+        };
+        let mut controls = Controls::default();
+        controls.queue(load());
+        controls.queue(Action::Clear);
+        controls.queue(Action::Toggle);
+        assert!(matches!(controls.take(), Some(Action::Clear)));
+        controls.queue(Action::Clear);
+        controls.queue(load());
+        assert!(matches!(controls.take(), Some(Action::Open(_))));
     }
 }
