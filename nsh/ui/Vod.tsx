@@ -3,6 +3,7 @@ import { Button } from "nsh/base";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
+import { createCommentSession, type CommentSession } from "./CommentSession";
 import { Action, color } from "./Controls";
 import { Discovery } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
@@ -128,8 +129,20 @@ export function Vod() {
   const videoPanel = signal<VideoPanel>(null);
   const relatedOpen = signal(false);
   const collectionOpen = signal(false);
+  const comments = signal<CommentSession | null>(null);
   const commentsOpen = signal(false);
-  const commentsLoaded = signal(false);
+  const readingComments = () => commentsOpen() && !!comments() && !fullScreen() && !inPip();
+  const resetComments = () => {
+    commentsOpen.set(false);
+    comments()?.dispose();
+    comments.set(null);
+  };
+  const openComments = () => {
+    const aid = detail()?.aid;
+    if (!aid) return;
+    if (!comments()) comments.set(createCommentSession(aid, mainRevision()));
+    commentsOpen.set(true);
+  };
   const chatOpen = signal(false);
   let initialPartIndex = 0;
   let routeRevision = 0;
@@ -177,6 +190,7 @@ export function Vod() {
     if (owner?.mode === "live") owner.followingChanged();
     if (accountStatus()?.preferences.filterBlockedAuthors !== false) {
       if (owner?.mode === "live") owner.reload();
+      comments()?.invalidate();
       refreshDiscovery();
     }
   });
@@ -205,8 +219,7 @@ export function Vod() {
     videoPanel.set(null);
     relatedOpen.set(false);
     collectionOpen.set(false);
-    commentsOpen.set(false);
-    commentsLoaded.set(false);
+    resetComments();
     chatOpen.set(false);
     setFullScreen(false);
     detached.set(false);
@@ -330,6 +343,10 @@ export function Vod() {
       setFullScreen(false);
       return;
     }
+    if (commentsOpen()) {
+      if (!comments()?.back()) commentsOpen.set(false);
+      return;
+    }
     if (videoPanel()) {
       videoPanel.set(null);
       return;
@@ -337,8 +354,7 @@ export function Vod() {
     playback.close();
     relatedOpen.set(false);
     collectionOpen.set(false);
-    commentsOpen.set(false);
-    commentsLoaded.set(false);
+    resetComments();
     chatOpen.set(false);
     ++routeRevision;
     retryDetail = undefined;
@@ -375,6 +391,7 @@ export function Vod() {
   cleanup(() => {
     playback.close();
     alive = false;
+    comments()?.dispose();
     inbox()?.dispose();
     discovery.dispose();
     shelf()?.dispose();
@@ -385,6 +402,7 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      resetComments();
       videoPanel.set(null);
       inbox()?.dispose();
       inbox.set(status.roles[0] ? createInbox(status.roleRevisions[0]) : null);
@@ -480,11 +498,15 @@ export function Vod() {
   };
   const splitDetail = () => desktopWindowAvailable && viewport().width >= detailSplitWidth &&
     !fullScreen() && !inPip() && !detached();
+  const commentsBesidePlayer = () => readingComments() && (splitDetail() ||
+    (viewport().width >= 650 && viewport().height < 520));
   const playbackColumnWidth = () => Math.floor((viewport().width - 2 * detailInset - detailColumnGap) * 0.62);
+  const commentPlayerWidth = () => Math.min(playbackColumnWidth(), viewport().width - 360 - 2 * detailInset);
   const playerWidth = () => {
     const { width, height } = viewport();
     if (inPip()) return Math.max(1, Math.min(width, height * 16 / 9));
     if (fullScreen()) return Math.max(1, Math.min(width - 2 * detailInset, (height - 136) * 16 / 9));
+    if (commentsBesidePlayer()) return commentPlayerWidth();
     if (splitDetail()) return playbackColumnWidth();
     return Math.max(0, Math.min(width - 2 * detailInset, Math.max(172, height - 224) * 16 / 9));
   };
@@ -626,15 +648,19 @@ export function Vod() {
             open={(bvid) => void open(bvid)} />
         )
         : detail() ? (
-          <Scroll style={{ flex: 1 }} scrollable={!fullScreen() && !inPip()}
-            contentStyle={{ padding: inPip() ? 0 : detailInset }}>
+          <View style={{ flex: 1, flexDirection: commentsBesidePlayer() ? "row" : "column" }}>
+            <Scroll style={{
+              flex: readingComments() ? (commentsBesidePlayer() ? undefined : detached() ? 0.15 : 0.75) : 1,
+              width: commentsBesidePlayer() ? commentPlayerWidth() + 2 * detailInset : undefined,
+              minWidth: 0, minHeight: 0,
+            }} scrollable={!fullScreen() && !inPip()} contentStyle={{ padding: inPip() ? 0 : detailInset }}>
             <View style={{
               flexDirection: splitDetail() ? "row" : "column",
               alignItems: splitDetail() ? "flex-start" : "stretch",
               gap: splitDetail() ? detailColumnGap : inPip() ? 0 : 12,
             }}>
               <View style={{
-                flexDirection: "column", width: splitDetail() ? playbackColumnWidth() : "100%",
+                flexDirection: "column", width: splitDetail() && !readingComments() ? playbackColumnWidth() : "100%",
                 minWidth: 0, gap: inPip() ? 0 : 12,
               }}>
                 {detached() ? (
@@ -658,8 +684,8 @@ export function Vod() {
                   {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
                 </>}
               </View>
-              {!inPip() && <View accessibilityElementsHidden={fullScreen()} style={{
-                display: fullScreen() ? "none" : "flex", flex: splitDetail() ? 1 : undefined,
+              {!inPip() && <View accessibilityElementsHidden={fullScreen() || readingComments()} style={{
+                display: fullScreen() || readingComments() ? "none" : "flex", flex: splitDetail() ? 1 : undefined,
                 flexDirection: "column", minWidth: 0, gap: 12,
               }}>
                 <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
@@ -733,14 +759,8 @@ export function Vod() {
                       <Action label={collectionOpen() ? "收起合集" : "查看合集"} run={() => collectionOpen.set(!collectionOpen())} />
                     )}
                     {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
-                    {detail()?.aid && <Action label={commentsOpen() ? "收起评论" : "评论"} run={() => {
-                      commentsLoaded.set(true);
-                      commentsOpen.set(!commentsOpen());
-                    }} />}
+                    {detail()?.aid && <Action label="评论" run={openComments} />}
                   </View>
-                  {commentsLoaded() && detail()?.aid && (
-                    <Comments aid={detail()!.aid!} visible={commentsOpen()} revision={mainRevision()} />
-                  )}
                   <Each of={relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
                     {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
                   </Each>
@@ -764,7 +784,9 @@ export function Vod() {
                 </View>
               </View>}
             </View>
-          </Scroll>
+            </Scroll>
+            {readingComments() && <Comments session={comments()!} close={() => commentsOpen.set(false)} />}
+          </View>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
             <Text style={{ color: color.secondary }}>{detailError() || "正在打开视频…"}</Text>

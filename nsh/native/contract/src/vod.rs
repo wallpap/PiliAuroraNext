@@ -157,19 +157,12 @@ pub enum Query {
         request: messaging::Request,
         role_revision: u32,
     },
-    Comments {
-        aid: String,
-        page: u32,
-        offset: String,
-        hot: bool,
-        root: Option<String>,
-    },
+    Comments(replies::Read),
     #[serde(rename_all = "camelCase")]
-    SendComment {
+    CommentWrite {
         aid: String,
-        root: Option<String>,
-        message: String,
         role_revision: u32,
+        request: replies::Change,
     },
     Detail {
         input: String,
@@ -545,7 +538,7 @@ pub struct Catalog {
     reaction_writes: Mutex<HashSet<(u32, u64)>>,
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
-    comment_write: Mutex<()>,
+    comment_writes: Mutex<HashSet<(u32, u64)>>,
     relation_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     dynamic_publish_write: Mutex<()>,
@@ -577,7 +570,7 @@ impl Default for Catalog {
             reaction_writes: Mutex::default(),
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
-            comment_write: Mutex::new(()),
+            comment_writes: Mutex::default(),
             relation_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             dynamic_publish_write: Mutex::new(()),
@@ -689,23 +682,12 @@ impl Catalog {
                 request,
                 role_revision,
             } => return self.messages(request, role_revision),
-            Query::Comments {
+            Query::Comments(read) => return self.comments(read),
+            Query::CommentWrite {
                 aid,
-                page,
-                offset,
-                hot,
-                root,
-            } => {
-                return self.comments(&aid, page, &offset, hot, root.as_deref());
-            }
-            Query::SendComment {
-                aid,
-                root,
-                message,
                 role_revision,
-            } => {
-                return self.send_comment(&aid, root.as_deref(), &message, role_revision);
-            }
+                request,
+            } => return self.comment_write(&aid, role_revision, request),
             Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
             Query::Media { bvid, cid, quality } => {
                 serde_json::to_value(self.media(bvid, cid, quality)?)
@@ -1315,6 +1297,32 @@ fn valid_bvid(value: &str) -> bool {
             .bytes()
             .skip(2)
             .all(|byte| byte.is_ascii_alphanumeric())
+}
+
+// A detail can be reopened while its write is still in flight. Keep reads and
+// writes for that account and video behind the write until the HTTP call ends.
+fn with_video_access(
+    writes: &Mutex<HashSet<(u32, u64)>>,
+    revision: u32,
+    aid: &str,
+    writing: bool,
+    run: impl FnOnce() -> Result<Value>,
+) -> Result<Value> {
+    let key = (revision, aid.parse::<u64>().map_err(|_| "视频标识无效")?);
+    {
+        let mut active = writes.lock().map_err(|_| "无法获取互动状态")?;
+        if active.contains(&key) {
+            return Err("互动处理中，请稍后刷新".into());
+        }
+        if writing {
+            active.insert(key);
+        }
+    }
+    let result = run();
+    if writing && let Ok(mut active) = writes.lock() {
+        active.remove(&key);
+    }
+    result
 }
 
 fn positive_id(value: &str) -> bool {

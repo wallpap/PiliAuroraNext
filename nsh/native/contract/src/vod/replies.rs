@@ -1,146 +1,280 @@
 use serde_json::json;
 
-use super::{
-    library::{MutationError, number_string},
-    *,
-};
+use super::{filtering::AuthorFilter, library::MutationError, *};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Read {
+    aid: String,
+    role_revision: Option<u32>,
+    page: u32,
+    offset: String,
+    hot: bool,
+    root: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Change {
+    Publish {
+        root: Option<String>,
+        parent: Option<String>,
+        message: String,
+    },
+    Like {
+        id: String,
+        enabled: bool,
+    },
+    Dislike {
+        id: String,
+        enabled: bool,
+    },
+    Delete {
+        id: String,
+        author: String,
+    },
+}
 
 impl Catalog {
-    pub(super) fn comments(
-        &self,
-        aid: &str,
-        page: u32,
-        offset: &str,
-        hot: bool,
-        root: Option<&str>,
-    ) -> Result<Value> {
-        check_target(aid, root)?;
-        let page = valid_page(page)?;
-        if offset.len() > 4096 {
+    pub(super) fn comments(&self, read: Read) -> Result<Value> {
+        check_target(&read.aid, read.root.as_deref())?;
+        valid_page(read.page)?;
+        let numbered = read.role_revision.is_some() || read.root.is_some();
+        if read.offset.len() > 4096
+            || (!read.offset.is_empty() && (numbered || read.page == 1))
+            || (!numbered && read.page > 1 && read.offset.is_empty())
+        {
             return Err("评论游标无效".into());
         }
-        let session = self.role_account(Role::Main);
-        let account = credentials(&session);
-        let page_number = page.to_string();
-        let mut parameters = vec![("oid", aid), ("type", "1")];
-        let pagination = json!({ "offset": offset }).to_string();
-        let path = if let Some(root) = root {
-            parameters.extend([("root", root), ("pn", &page_number), ("sort", "1")]);
+        let scope = self
+            .profile
+            .as_ref()
+            .map(|p| p.discovery_account())
+            .transpose()?;
+        let main = scope.as_ref().map(|s| &s.main);
+        let account = main.and_then(|s| s.credentials.as_deref());
+        if main.filter(|_| account.is_some()).map(|s| s.revision) != read.role_revision {
+            return Err("主账号已变更，请刷新评论".into());
+        }
+        let fetch = || self.fetch_comments(&read, account);
+        let data = match read.role_revision {
+            Some(revision) => {
+                with_video_access(&self.comment_writes, revision, &read.aid, false, fetch)
+            }
+            None => fetch(),
+        }?;
+        let filter = self.author_filter(&scope)?;
+        let page = comment_page(&data, &read, &filter, account.map(Credentials::uid))?;
+        self.check_discovery_account(&scope)?;
+        Ok(page)
+    }
+
+    fn fetch_comments(&self, read: &Read, account: Option<&Credentials>) -> Result<Value> {
+        let page = read.page.to_string();
+        let mut parameters = vec![("oid", read.aid.as_str()), ("type", "1")];
+        let pagination;
+        let path = if let Some(root) = &read.root {
+            parameters.extend([("root", root.as_str()), ("pn", &page), ("sort", "1")]);
             if let Some(csrf) = account.and_then(Credentials::csrf) {
                 parameters.push(("csrf", csrf));
             }
             "/x/v2/reply/reply"
         } else if account.is_some() {
             parameters.extend([
-                ("pn", page_number.as_str()),
+                ("pn", page.as_str()),
                 ("ps", "20"),
-                ("sort", if hot { "1" } else { "0" }),
+                ("sort", if read.hot { "1" } else { "0" }),
             ]);
             "/x/v2/reply"
         } else {
+            pagination = json!({ "offset": read.offset }).to_string();
             parameters.extend([
-                ("mode", if hot { "3" } else { "2" }),
+                ("mode", if read.hot { "3" } else { "2" }),
                 ("pagination_str", &pagination),
             ]);
             "/x/v2/reply/main"
         };
-        let result = self.get_data_for(path, &parameters, account);
-        self.check_role(Role::Main, role_revision(&session))?;
-        let data = result?;
-        let list = match data.get("replies") {
-            Some(Value::Array(list)) => list.as_slice(),
-            Some(Value::Null) => &[][..],
-            _ => return Err("评论响应缺少列表".into()),
-        };
-        let mut items = Vec::new();
-        if page == 1 && root.is_none() {
-            let pinned = data["top_replies"].as_array().into_iter().flatten().chain([
-                &data["top"]["upper"],
-                &data["top"]["admin"],
-                &data["top"]["vote"],
-            ]);
-            items.extend(pinned.filter_map(|value| comment(value, true)));
-        }
-        items.extend(list.iter().filter_map(|value| comment(value, false)));
-        let mut seen = HashSet::new();
-        items.retain(|item| seen.insert(item["id"].as_str().unwrap_or_default().to_owned()));
-        let next = data["cursor"]["pagination_reply"]["next_offset"]
-            .as_str()
-            .filter(|next| !next.is_empty() && *next != offset && next.len() <= 4096);
-        let count = data["page"]["count"]
-            .as_u64()
-            .or_else(|| data["cursor"]["all_count"].as_u64());
-        let size = data["page"]["size"].as_u64();
-        let has_more = if root.is_some() || account.is_some() {
-            !list.is_empty()
-                && count.zip(size).map_or(list.len() >= 20, |(count, size)| {
-                    size > 0 && u64::from(page) * size < count
-                })
-        } else {
-            data["cursor"]["is_end"].as_bool() != Some(true) && next.is_some()
-        };
-        Ok(json!({ "items": items, "count": count, "offset": next, "hasMore": has_more }))
+        self.get_data_for(path, &parameters, account)
     }
 
-    pub(super) fn send_comment(
-        &self,
-        aid: &str,
-        root: Option<&str>,
-        message: &str,
-        revision: u32,
-    ) -> Result<Value> {
-        check_target(aid, root)?;
-        let message = message.trim();
-        if message.is_empty() || message.chars().count() > 1000 {
-            return Err("请输入 1 至 1000 个字符的评论".into());
-        }
-        let _write = self.comment_write.try_lock().map_err(|_| "正在发布评论")?;
+    pub(super) fn comment_write(&self, aid: &str, revision: u32, change: Change) -> Result<Value> {
+        check_target(aid, None)?;
         let (current, account) = self.main_account()?;
         if current != revision {
             return Err("主账号已变更，请刷新评论".into());
         }
-        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
-        let mut parameters = vec![
-            ("oid", aid),
-            ("type", "1"),
-            ("message", message),
-            ("csrf", csrf),
-        ];
-        if let Some(root) = root {
-            parameters.extend([("root", root), ("parent", root)]);
-        }
-        let result = self.post_data_for("/x/v2/reply/add", &parameters, &account);
-        self.check_role(Role::Main, Some(revision))?;
-        match result {
-            Ok(data) => {
-                let reply = &data["reply"];
-                let item = (number_string(&reply["oid"]).as_deref() == Some(aid)
-                    && reply["type"].as_u64() == Some(1))
-                .then(|| comment(reply, false))
-                .flatten();
-                Ok(json!({ "state": "published", "item": item }))
+        let result = with_video_access(&self.comment_writes, revision, aid, true, || {
+            let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+            let mut fields = vec![("oid", aid), ("type", "1"), ("csrf", csrf)];
+            let path = match &change {
+                Change::Publish {
+                    root,
+                    parent,
+                    message,
+                } => {
+                    let message = message.trim();
+                    if message.is_empty() || message.chars().count() > 1000 {
+                        return Err("请输入 1 至 1000 个字符的评论".into());
+                    }
+                    fields.push(("message", message));
+                    match (root, parent) {
+                        (None, None) => {}
+                        (Some(root), Some(parent)) if positive_id(root) && positive_id(parent) => {
+                            fields.extend([("root", root.as_str()), ("parent", parent.as_str())]);
+                        }
+                        _ => return Err("回复目标无效".into()),
+                    }
+                    "/x/v2/reply/add"
+                }
+                Change::Like { id, enabled } | Change::Dislike { id, enabled } => {
+                    check_target(aid, Some(id))?;
+                    fields.extend([
+                        ("rpid", id.as_str()),
+                        ("action", if *enabled { "1" } else { "0" }),
+                    ]);
+                    if matches!(change, Change::Like { .. }) {
+                        "/x/v2/reply/action"
+                    } else {
+                        "/x/v2/reply/hate"
+                    }
+                }
+                Change::Delete { id, author } => {
+                    check_target(aid, Some(id))?;
+                    if author != account.uid() {
+                        return Err("只能删除自己的评论".into());
+                    }
+                    fields.push(("rpid", id));
+                    "/x/v2/reply/del"
+                }
+            };
+            self.check_role(Role::Main, Some(revision))?;
+            match self.post_data_for(path, &fields, &account) {
+                Ok(data) => {
+                    let item = published_item(&change, aid, &data["reply"], account.uid());
+                    Ok(json!({"state":"confirmed", "item":item}))
+                }
+                Err(MutationError::Rejected(message)) => Err(message),
+                Err(MutationError::Unknown) => Ok(json!({"state":"unknown"})),
             }
-            Err(MutationError::Rejected(message)) => Err(message),
-            Err(MutationError::Unknown) => Ok(json!({ "state": "unknown" })),
-        }
+        });
+        self.check_role(Role::Main, Some(revision))?;
+        Ok(result.unwrap_or_else(|message| json!({"state":"rejected", "message":message})))
     }
 }
 
-fn check_target(aid: &str, root: Option<&str>) -> Result<()> {
-    if !positive_id(aid) || root.is_some_and(|id| !positive_id(id)) {
+fn comment_page(
+    data: &Value,
+    read: &Read,
+    filter: &AuthorFilter<'_>,
+    owner: Option<&str>,
+) -> Result<Value> {
+    let list = match data.get("replies") {
+        Some(Value::Array(list)) => list.as_slice(),
+        Some(Value::Null) => &[][..],
+        _ => return Err("评论响应缺少列表".into()),
+    };
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    let mut push = |reply: &Value, pinned| {
+        if filter.contains(&reply["mid"]) || filter.contains(&reply["member"]["mid"]) {
+            return;
+        }
+        if let Some(id) = id(&reply["rpid"])
+            && seen.insert(id)
+        {
+            items.push(comment(reply, id, pinned, owner));
+        }
+    };
+    if read.page == 1 && read.root.is_none() {
+        let pinned = data["top_replies"].as_array().into_iter().flatten().chain([
+            &data["top"]["upper"],
+            &data["top"]["admin"],
+            &data["top"]["vote"],
+        ]);
+        for value in pinned {
+            push(value, true);
+        }
+    }
+    for value in list {
+        push(value, false);
+    }
+    // The raw page boundary belongs to the server, even if no row survives filtering.
+    let count = data["page"]["count"]
+        .as_u64()
+        .or_else(|| data["cursor"]["all_count"].as_u64());
+    let numbered = read.root.is_some() || owner.is_some();
+    let next = data["cursor"]["pagination_reply"]["next_offset"]
+        .as_str()
+        .filter(|next| {
+            !numbered
+                && !next.is_empty()
+                && *next != read.offset
+                && next.len() <= 4096
+                && data["cursor"]["is_end"].as_bool() != Some(true)
+        });
+    let more = if numbered {
+        let size = data["page"]["size"].as_u64().unwrap_or(20);
+        !list.is_empty()
+            && size > 0
+            && count.map_or(list.len() as u64 >= size, |count| {
+                u64::from(read.page).saturating_mul(size) < count
+            })
+    } else {
+        next.is_some()
+    };
+    Ok(json!({"items":items, "count":count, "offset":next, "hasMore":more && read.page < 100}))
+}
+
+fn check_target(aid: &str, reply: Option<&str>) -> Result<()> {
+    if !positive_id(aid) || reply.is_some_and(|value| !positive_id(value)) {
         return Err("评论目标无效".into());
     }
     Ok(())
 }
 
-fn comment(reply: &Value, pinned: bool) -> Option<Value> {
-    let id = number_string(&reply["rpid"])?;
-    Some(json!({
-        "id": id,
+fn id(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|&id| id > 0)
+}
+
+fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
+    let author_id =
+        blacklist::uid(&reply["mid"]).or_else(|| blacklist::uid(&reply["member"]["mid"]));
+    let mine = owner.filter(|uid| uid.parse::<u64>().ok() == author_id);
+    json!({
+        "id": id.to_string(),
         "author": reply["member"]["uname"].as_str().unwrap_or("用户"),
         "message": reply["content"]["message"].as_str().unwrap_or_default(),
         "likes": reply["like"].as_u64().unwrap_or_default(),
         "replies": reply["rcount"].as_u64().unwrap_or_default(),
         "pinned": pinned,
-    }))
+        "ownUid": mine,
+        "vote": match reply["action"].as_u64() { Some(1) => "like", Some(2) => "dislike", _ => "none" },
+    })
+}
+
+// A successful POST stays successful when the optional echo cannot be trusted.
+fn published_item(change: &Change, aid: &str, reply: &Value, owner: &str) -> Option<Value> {
+    let Change::Publish { root, parent, .. } = change else {
+        return None;
+    };
+    let matches = |value: &Value, wanted: Option<&str>| match wanted {
+        Some(expected) => id(value).is_some_and(|actual| expected.parse() == Ok(actual)),
+        None => value.is_null() || value.as_u64() == Some(0) || value.as_str() == Some("0"),
+    };
+    if !matches(&reply["oid"], Some(aid))
+        || reply["type"].as_u64() != Some(1)
+        || !matches(&reply["root"], root.as_deref())
+        || !matches(&reply["parent"], parent.as_deref())
+        || reply["content"]["message"].as_str().is_none()
+    {
+        return None;
+    }
+    let item = comment(reply, id(&reply["rpid"])?, false, Some(owner));
+    (item["ownUid"] == owner).then_some(item)
 }

@@ -64,29 +64,16 @@ impl Catalog {
         if current != revision {
             return Err("主账号已变更，请重新打开视频".into());
         }
-        // Reopening the same video cannot read through an earlier write. Unrelated videos
-        // and new credentials need not wait for it. Never hold the set lock over HTTP.
-        let key = (revision, aid.parse::<u64>().map_err(|_| "视频标识无效")?);
         let writing = !matches!(request, Request::Read);
-        let writes = || self.reaction_writes.lock().map_err(|_| "无法获取互动状态");
-        {
-            let mut active = writes()?;
-            if active.contains(&key) {
-                return Err("互动处理中，请稍后刷新".into());
-            }
-            if writing {
-                active.insert(key);
-            }
-        }
-        let result = self.react(aid, revision, &account, request);
-        if writing && let Ok(mut active) = writes() {
-            active.remove(&key);
-        }
+        let result =
+            with_video_access(&self.reaction_writes, revision, aid, writing, || match self
+                .react(aid, revision, &account, request)
+            {
+                Err(message) if writing => Ok(json!({"state":"rejected", "message":message})),
+                result => result,
+            });
         self.check_role(Role::Main, Some(revision))?;
-        match result {
-            Err(message) if writing => Ok(json!({"state":"rejected", "message":message})),
-            result => result,
-        }
+        result
     }
 
     fn react(

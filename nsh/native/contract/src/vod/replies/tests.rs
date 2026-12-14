@@ -1,0 +1,241 @@
+use super::*;
+use crate::profile::{Command, tests::sample_profile};
+use crate::vod::test_http::serve;
+use std::{net::TcpListener, thread};
+
+const AID: &str = "9007199254740993";
+const ROOT: &str = "9007199254740995";
+const CHILD: &str = "9007199254740997";
+
+fn setup() -> (Catalog, TcpListener, u32) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let profile = sample_profile();
+    let revision = profile.role_account(Role::Main).unwrap().revision;
+    let catalog = Catalog {
+        profile: Some(profile),
+        origin: format!("http://{}", listener.local_addr().unwrap()),
+        ..Catalog::default()
+    };
+    (catalog, listener, revision)
+}
+
+fn read(revision: u32, root: Option<&str>) -> Query {
+    serde_json::from_value(json!({
+        "action":"comments", "aid":AID, "roleRevision":revision,
+        "root":root, "page":1, "offset":"", "hot":false,
+    }))
+    .unwrap()
+}
+
+fn write(revision: u32, request: Value) -> Query {
+    serde_json::from_value(json!({
+        "action":"commentWrite", "aid":AID, "roleRevision":revision, "request":request,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn signed_pages_share_author_filters_and_use_raw_bounds_for_hidden_rows() {
+    let (catalog, listener, revision) = setup();
+    let server = thread::spawn(move || {
+        let own = json!({"rpid":9007199254740995_u64, "member":{"mid":"10001", "uname":"自己"},
+            "content":{"message":"置顶"}, "action":1, "like":4, "rcount":3});
+        let hidden = json!({"rpid":65,"mid":87});
+        let response = json!({"code":0, "data":{
+            "top_replies":[hidden, own], "top":{"upper":own}, "replies":[own,hidden],
+            "page":{"size":2, "count":4}, "cursor":{"pagination_reply":{"next_offset":"unused"}},
+        }});
+        let (path, _) = serve(&listener, &response.to_string(), || {});
+        assert!(path.starts_with("GET /x/v2/reply?"));
+        for field in ["oid=9007199254740993", "type=1", "sort=0", "pn=1", "ps=20"] {
+            assert!(path.contains(field));
+        }
+        let (path, _) = serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":"87"}],"total":1}}"#,
+            || {},
+        );
+        assert!(path.starts_with("GET /x/relation/blacks?"));
+        let response = json!({"code":0, "data":{
+            "top_replies":[own], "replies":[{"rpid":68,"member":{"mid":"87"}}],
+            "page":{"size":1, "count":2},
+        }});
+        let (path, _) = serve(&listener, &response.to_string(), || {});
+        assert!(path.starts_with("GET /x/v2/reply/reply?"));
+        assert!(path.contains("root=9007199254740995"));
+    });
+    let page = catalog.query(read(revision, None)).unwrap();
+    assert_eq!(
+        page["items"],
+        json!([{
+            "id":ROOT, "author":"自己", "ownUid":"10001", "message":"置顶", "likes":4,
+            "replies":3, "vote":"like", "pinned":true,
+        }])
+    );
+    assert_eq!(page["count"], 4);
+    assert_eq!(page["hasMore"], true);
+    assert_eq!(page["offset"], Value::Null);
+    let replies = catalog.query(read(revision, Some(ROOT))).unwrap();
+    assert_eq!(replies["items"], json!([]));
+    assert_eq!(replies["hasMore"], true);
+    server.join().unwrap();
+}
+
+#[test]
+fn anonymous_cursor_is_opaque_and_end_or_self_loop_stops_reads() {
+    let catalog = Catalog::default();
+    let filter = catalog.author_filter(&None).unwrap();
+    let read = Read {
+        aid: AID.into(),
+        role_revision: None,
+        page: 2,
+        offset: "a\"b".into(),
+        hot: true,
+        root: None,
+    };
+    for (end, next, more) in [
+        (false, "a\"b", false),
+        (true, "c", false),
+        (false, "c", true),
+    ] {
+        let data = json!({"replies":[{"rpid":CHILD, "mid":10001, "action":2}],
+            "cursor":{"all_count":20, "is_end":end, "pagination_reply":{"next_offset":next}}});
+        let page = comment_page(&data, &read, &filter, None).unwrap();
+        assert_eq!(page["hasMore"], more);
+        assert_eq!(page["items"][0]["vote"], "dislike");
+        assert_eq!(page["items"][0]["ownUid"], Value::Null);
+        assert_eq!(page["count"], 20);
+    }
+    assert!(comment_page(&json!({}), &read, &filter, None).is_err());
+}
+
+#[test]
+fn sends_exact_parent_and_accepts_only_an_echo_for_the_current_thread_and_author() {
+    let (catalog, listener, revision) = setup();
+    let publish = json!({"kind":"publish", "root":ROOT, "parent":CHILD, "message":"  a + b  "});
+    let server = thread::spawn(move || {
+        for (parent, mid) in [(CHILD, 10001), (ROOT, 10001), (CHILD, 10002)] {
+            let response = json!({"code":0, "data":{"reply":{
+                "rpid":78, "oid":AID, "type":1, "root":ROOT, "parent":parent,
+                "mid":mid, "member":{"uname":"作者"}, "content":{"message":"a + b"},
+            }}});
+            let (path, form) = serve(&listener, &response.to_string(), || {});
+            assert!(path.starts_with("POST /x/v2/reply/add "));
+            assert_eq!(
+                form,
+                format!(
+                    "oid={AID}&type=1&csrf=sample-a&message=a+%2B+b&root={ROOT}&parent={CHILD}"
+                )
+            );
+        }
+    });
+    for valid in [true, false, false] {
+        let receipt = catalog.query(write(revision, publish.clone())).unwrap();
+        assert_eq!(receipt["state"], "confirmed");
+        assert_eq!(receipt["item"].is_object(), valid);
+        if valid {
+            assert_eq!(receipt["item"]["id"], "78");
+        }
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn binds_votes_and_deletion_to_the_same_account_and_never_retries_an_uncertain_write() {
+    let (catalog, listener, revision) = setup();
+    let server = thread::spawn(move || {
+        for (operation, suffix, response) in [
+            ("action", "&action=1", r#"{"code":0}"#),
+            ("hate", "&action=0", r#"{"code":-403}"#),
+            ("del", "", "broken"),
+        ] {
+            let (path, form) = serve(&listener, response, || {});
+            assert!(path.starts_with(&format!("POST /x/v2/reply/{operation} ")));
+            assert_eq!(
+                form,
+                format!("oid={AID}&type=1&csrf=sample-a&rpid={CHILD}{suffix}")
+            );
+        }
+    });
+    for (request, state) in [
+        (
+            json!({"kind":"like","id":CHILD,"enabled":true}),
+            "confirmed",
+        ),
+        (
+            json!({"kind":"dislike","id":CHILD,"enabled":false}),
+            "rejected",
+        ),
+        (
+            json!({"kind":"delete","id":CHILD,"author":"10001"}),
+            "unknown",
+        ),
+    ] {
+        assert_eq!(
+            catalog.query(write(revision, request)).unwrap()["state"],
+            state
+        );
+    }
+    server.join().unwrap();
+    assert!(catalog.comment_writes.lock().unwrap().is_empty());
+}
+
+#[test]
+fn rejects_invalid_targets_stale_accounts_and_overlapping_writes_before_http() {
+    let (catalog, _listener, revision) = setup();
+    for request in [
+        json!({"kind":"publish", "root":ROOT, "message":"text"}),
+        json!({"kind":"publish", "parent":CHILD, "message":"text"}),
+        json!({"kind":"publish", "message":"   "}),
+        json!({"kind":"like", "id":"0", "enabled":true}),
+        json!({"kind":"delete", "id":CHILD, "author":"10002"}),
+    ] {
+        assert_eq!(
+            catalog.query(write(revision, request)).unwrap()["state"],
+            "rejected"
+        );
+    }
+    let publish = json!({"kind":"publish", "message":"text"});
+    assert!(catalog.query(write(revision + 1, publish.clone())).is_err());
+    assert!(catalog.query(read(revision + 1, None)).is_err());
+    let key = (revision, AID.parse().unwrap());
+    catalog.comment_writes.lock().unwrap().insert(key);
+    assert!(
+        catalog
+            .query(read(revision, None))
+            .unwrap_err()
+            .contains("处理中")
+    );
+    assert_eq!(
+        catalog.query(write(revision, publish)).unwrap()["state"],
+        "rejected"
+    );
+    assert!(catalog.comment_writes.lock().unwrap().contains(&key));
+}
+
+#[test]
+fn replacing_the_main_account_drops_in_flight_comment_pages_and_receipts() {
+    for writing in [false, true] {
+        let (catalog, listener, revision) = setup();
+        let profile = catalog.profile.clone().unwrap();
+        let server = thread::spawn(move || {
+            serve(&listener, r#"{"code":0,"data":{"replies":[]}}"#, || {
+                profile
+                    .command(Command::Assign {
+                        revision: 1,
+                        role: Role::Main,
+                        uid: Some("9007199254740999".into()),
+                    })
+                    .unwrap();
+            })
+        });
+        let request = if writing {
+            write(revision, json!({"kind":"publish", "message":"text"}))
+        } else {
+            read(revision, None)
+        };
+        assert!(catalog.query(request).unwrap_err().contains("变更"));
+        server.join().unwrap();
+        assert!(catalog.comment_writes.lock().unwrap().is_empty());
+    }
+}

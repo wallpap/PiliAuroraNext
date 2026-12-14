@@ -1,0 +1,349 @@
+import { expect, open, test } from "nsh/test";
+import { createCommentSession, type Comment, type CommentQuery as Query } from "./CommentSession";
+
+const aid = "9007199254740993";
+const root = "9007199254740995";
+const child = "9007199254740997";
+const row = (id: string, message: string, options: Partial<Comment> = {}): Comment => ({
+  id, message, author: `用户${id}`, vote: "none", ownUid: null, pinned: false, replies: 0, likes: 0, ...options,
+});
+const top = row(root, "主评论", { replies: 1, author: "楼主", likes: 5 });
+const reply = row(child, "楼中楼回复", { author: "访客" });
+const page = (items: Comment[], hasMore = false, offset: string | null = null) => ({
+  items, hasMore, offset, count: items.length,
+});
+
+async function launch(handler: (q: Query) => unknown, signedIn = true, width = 390, height = 860) {
+  const app = await open("./App.tsx", {
+    width, height, clock: {},
+    host: { params: { startVideo: "av1234" }, handlers: {
+      "profile.command": { revision: 1, accounts: ["1"], roles: [signedIn ? "1" : null, null, null, null],
+        roleRevisions: [9, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as Record<string, unknown>;
+        switch (q.action) {
+          case "detail": return { aid, description: "", selected: "44",
+            video: { bvid: "BV1Kb411W75N", title: "评论测试", author: "作者", cover: null },
+            parts: [{ cid: "44", number: 1, title: "开头" }] };
+          case "media": return { ticket: 1, quality: 64, qualities: [64] };
+          case "messages": return (q.request as { kind: string }).kind === "unread" ? {} : 0;
+          case "resume": return null;
+          case "videoReaction": return { state: "current", snapshot: { like: false, coin: 0, favorite: false } };
+          case "commentWrite": case "comments":
+            if (q.aid !== aid || q.roleRevision !== (signedIn ? 9 : null)) throw new Error("评论归属错误");
+            return handler(data as Query);
+          default: return page([]);
+        }
+      },
+    } },
+  });
+  await app.waitFor("label:评论");
+  return app;
+}
+
+test("comments open lazily and keep the main viewport across replies, ordering and closing", async () => {
+  const reads: string[] = [];
+  const items = Array.from({ length: 45 }, (_, i) => row(String(i + 1), `评论 ${i + 1}`));
+  const app = await launch((q) => {
+    if (q.action !== "comments") throw new Error("unexpected write");
+    reads.push(q.root ?? (q.hot ? "hot" : "new"));
+    return page(q.root ? [reply] : q.hot ? items : [row("55", "最新评论")]);
+  }, false);
+  expect(reads).toEqual([]);
+  await app.press("label:评论");
+  expect(app.count("label:发表评论")).toBe(0);
+  expect(app.count("id:comment-like-1")).toBe(0);
+  await app.scroll("id:comment-list", 1450);
+  const selected = items.find((item) => app.layout(`id:comment-thread-${item.id}`)?.clipped === false);
+  expect(Number(selected?.id) > 6).toBe(true);
+  const button = `id:comment-thread-${selected!.id}`;
+  await app.press(button);
+  await app.waitFor("text:楼中楼回复");
+  await app.press("id:vod-back");
+  expect(app.layout(button)?.clipped).toBe(false);
+  await app.press("label:最新");
+  await app.waitFor("text:最新评论");
+  await app.press("label:最热");
+  expect(app.layout(button)?.clipped).toBe(false);
+  await app.press("label:收起评论");
+  await app.press("label:评论");
+  expect(app.layout(button)?.clipped).toBe(false);
+  await app.press("id:vod-back");
+  expect(app.count("label:评论")).toBe(1);
+  expect(reads).toEqual(["hot", selected!.id, "new"]);
+});
+
+test("nested replies submit the selected parent and keep independent drafts and the main count", async () => {
+  const requests: Query[] = [];
+  const app = await launch((q) => {
+    requests.push(q);
+    if (q.action === "comments") return page(q.root ? [reply] : [top]);
+    return { state: "confirmed", item: row("99", "我的回复", { ownUid: "1" }) };
+  });
+  await app.press("label:评论");
+  await app.type("label:评论内容", "主草稿");
+  await app.press(`id:comment-thread-${root}`);
+  await app.type("label:回复评论", "回复楼主");
+  await app.press(`id:comment-reply-${child}`);
+  await app.type("label:回复评论", "我的回复");
+  await app.press("id:vod-back");
+  expect(app.value("label:回复评论")).toBe("回复楼主");
+  await app.press(`id:comment-reply-${child}`);
+  expect(app.value("label:回复评论")).toBe("我的回复");
+  await app.press("label:发布回复");
+  expect(app.value("label:回复评论")).toBe("");
+  expect(app.count("text:我的回复")).toBe(1);
+  await app.press("label:返回评论列表");
+  expect(app.value("label:评论内容")).toBe("主草稿");
+  expect(app.count("label:2 条回复")).toBe(1);
+  expect(requests.length).toBe(3);
+  expect(requests[2]).toEqual({ action: "commentWrite", aid, roleRevision: 9,
+    request: { kind: "publish", root, parent: child, message: "我的回复" } });
+});
+
+test("votes synchronize both orders and deletion is confirmed before invalidating their numbered pages", async () => {
+  const requests: unknown[] = [];
+  let removed = false;
+  const app = await launch((q) => {
+    if (q.action === "comments") {
+      requests.push(q.hot ? "hot" : "new");
+      return page(removed ? [] : [{ ...top, ownUid: "1" }]);
+    }
+    requests.push(q.request);
+    if (q.request.kind === "delete") removed = true;
+    return { state: "confirmed" };
+  }, true, 1150, 800);
+  await app.press("label:评论");
+  await app.press("label:最新");
+  await app.press(`id:comment-like-${root}`);
+  await app.press("label:最热");
+  expect(app.count("label:已赞 6")).toBe(1);
+  await app.press(`id:comment-dislike-${root}`);
+  expect(app.count("label:赞 5")).toBe(1);
+  await app.press(`id:comment-dislike-${root}`);
+  await app.press(`id:comment-delete-${root}`);
+  await app.press("id:vod-back");
+  expect(removed).toBe(false);
+  await app.press(`id:comment-delete-${root}`);
+  await app.press("label:确认删除评论");
+  await app.waitFor("text:暂无评论");
+  expect(requests).toEqual(["hot", "new", { kind: "like", id: root, enabled: true },
+    { kind: "dislike", id: root, enabled: true }, { kind: "dislike", id: root, enabled: false },
+    { kind: "delete", id: root, author: "1" }, "hot"]);
+  await app.press("label:最新");
+  expect(requests[7]).toBe("new");
+  expect(app.count("text:主评论")).toBe(0);
+});
+
+test("a rejected post remains editable and a lost receipt requires a successful read and manual review", async () => {
+  let attempts = 0;
+  let reads = 0;
+  const app = await launch((q) => {
+    if (q.action === "comments") {
+      if (++reads === 2) throw new Error("刷新失败");
+      return page([]);
+    }
+    if (++attempts === 1) return { state: "rejected", message: "未通过审核" };
+    if (attempts === 2) throw new Error("响应丢失");
+    return { state: "confirmed", item: null };
+  });
+  await app.press("label:评论");
+  await app.type("label:评论内容", "保留");
+  await app.press("label:发表评论");
+  expect(app.count("text:未通过审核")).toBe(1);
+  await app.type("label:评论内容", "草稿");
+  await app.press("label:发表评论");
+  await app.press("label:刷新并核对");
+  expect(app.count("text:刷新失败")).toBe(1);
+  expect(app.count("label:已核对，继续编辑")).toBe(0);
+  await app.press("label:重试");
+  expect(app.value("label:评论内容")).toBe("保留草稿");
+  expect(attempts).toBe(2);
+  await app.press("label:已核对，继续编辑");
+  await app.press("label:发表评论");
+  expect(app.value("label:评论内容")).toBe("");
+  expect(attempts).toBe(3);
+  expect(reads).toBe(4);
+});
+
+test("a refresh keeps confirmed rows until a successful replacement and never unlocks an unknown vote on failure", async () => {
+  let writes = 0;
+  let reads = 0;
+  const app = await launch((q) => {
+    if (q.action === "commentWrite") {
+      ++writes;
+      return { state: "unknown" };
+    }
+    if (++reads === 2) throw new Error("读取失败");
+    return page([reads > 2 ? { ...top, likes: 6, vote: "like" } : top]);
+  });
+  await app.press("label:评论");
+  await app.press(`id:comment-like-${root}`);
+  await app.press("label:刷新并核对");
+  expect(app.count("text:主评论")).toBe(1);
+  expect(app.count("text:读取失败")).toBe(1);
+  await app.press("label:收起评论");
+  await app.press("label:评论");
+  await app.press("label:最新");
+  expect(app.count("label:已赞 6")).toBe(1);
+  await app.press("label:最热");
+  await app.press("label:刷新并核对");
+  expect(app.count("label:已赞 6")).toBe(1);
+  expect(writes).toBe(1);
+});
+
+test("comment drafts survive full screen, picture in picture and resizing but not a new detail", async () => {
+  let reads = 0;
+  const app = await launch(() => { ++reads; return page([top]); });
+  await app.press("label:评论");
+  await app.type("label:评论内容", "草稿");
+  await app.press("label:全屏播放");
+  expect(app.count("id:comment-list")).toBe(0);
+  await app.host.send("vod.back");
+  await app.setViewport(1060, 710);
+  await app.host.send("vod.pip-state", true);
+  expect(app.count("id:comment-list")).toBe(0);
+  await app.host.send("vod.pip-state", false);
+  await app.setViewport(740, 360);
+  expect(app.layout("id:comment-list")!.height > 90).toBe(true);
+  await app.setViewport(360, 720);
+  expect(app.value("label:评论内容")).toBe("草稿");
+  expect(app.layout("label:发表评论")?.clipped).toBe(false);
+  expect(reads).toBe(1);
+  await app.host.send("vod.open", "av9999");
+  await app.press("label:评论");
+  expect(app.value("label:评论内容")).toBe("");
+  expect(reads).toBe(2);
+});
+
+test("guest pagination retries the exact offset, preserves pinned rows and stops on a cursor cycle", async () => {
+  const reads: [number, string][] = [];
+  const app = await launch((q) => {
+    if (q.action !== "comments") throw new Error("unexpected write");
+    reads.push([q.page, q.offset]);
+    if (q.page === 1) return page([{ ...top, pinned: true }], true, "token-a");
+    if (reads.length === 2) throw new Error("翻页失败");
+    if (q.page === 2) return page([top], true, "token-b");
+    return page([reply], true, "token-a");
+  }, false);
+  await app.press("label:评论");
+  await app.press("label:加载更多评论");
+  expect(app.count("text:翻页失败")).toBe(1);
+  await app.press("label:重试");
+  expect(reads).toEqual([[1, ""], [2, "token-a"], [2, "token-a"], [3, "token-b"]]);
+  expect(app.count("text:主评论")).toBe(1);
+  expect(app.count("text:置顶 · 楼主")).toBe(1);
+  expect(app.count("text:楼中楼回复")).toBe(1);
+  expect(app.count("label:加载更多评论")).toBe(0);
+});
+
+test("only forward scrolling prefetches and five empty pages require a manual continuation", async () => {
+  const reads: number[] = [];
+  const app = await launch((q) => {
+    if (q.action !== "comments") throw new Error("unexpected write");
+    reads.push(q.page);
+    if (q.page === 1) return page(Array.from({ length: 20 }, (_, i) => row(String(i + 1), "行" + i)), true);
+    return q.page < 7 ? page([], true) : page([top]);
+  });
+  await app.press("label:评论");
+  expect(reads).toEqual([1]);
+  await app.scroll("id:comment-list", 4200);
+  expect(reads).toEqual([1, 2, 3, 4, 5, 6]);
+  await app.press("label:加载更多评论");
+  expect(reads).toEqual([1, 2, 3, 4, 5, 6, 7]);
+});
+
+function controlled() {
+  const requests: Query[] = [];
+  const pending: ((value: unknown) => void)[] = [];
+  const session = createCommentSession(aid, 9, <T,>(request: Query) => {
+    requests.push(request);
+    return new Promise<T>((resolve) => pending.push((value) => resolve(value as T)));
+  });
+  const reply = async (index: number, value: unknown) => {
+    pending[index](value);
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  return { session, requests, reply };
+}
+
+test("covered lists suspend backfill and disposed threads cannot request more or publish late pages", async () => {
+  const { session, requests, reply: resolve } = controlled();
+  session.setVisible(true);
+  session.setVisible(false);
+  await resolve(0, page([], true));
+  expect(requests.length).toBe(1);
+  session.setVisible(true);
+  await Promise.resolve();
+  await resolve(1, page([top]));
+  session.openThread(top);
+  const thread = session.active();
+  session.closeThread();
+  await resolve(2, page([reply], true));
+  expect(thread.items()).toEqual([]);
+  expect(session.active().items()).toEqual([top]);
+  expect(requests.length).toBe(3);
+  session.dispose();
+});
+
+test("confirmed votes and new comments survive a covered read without duplicating its echo", async () => {
+  const { session, reply: resolve } = controlled();
+  session.setVisible(true);
+  session.switchSort(false);
+  await resolve(1, page([top]));
+  const vote = session.vote(top, "like");
+  await resolve(2, { state: "confirmed" });
+  await vote;
+  session.edit("新增");
+  const item = row("87", "新增", { ownUid: "1" });
+  const publication = session.publish();
+  await resolve(3, { state: "confirmed", item });
+  await publication;
+  await resolve(0, page([top, item]));
+  session.switchSort(true);
+  const reader = session.active();
+  expect(reader.items()).toEqual([item, top]);
+  expect(reader.current(top).likes).toBe(6);
+  expect(reader.current(top).vote).toBe("like");
+  session.dispose();
+});
+
+test("a stale role cannot publish a late receipt or trigger a follow-up read", async () => {
+  const { session, requests, reply: resolve } = controlled();
+  session.setVisible(true);
+  await resolve(0, page([top]));
+  session.edit("待发布");
+  const send = session.publish();
+  await session.publish();
+  session.edit("忽略迟到输入");
+  expect(requests.length).toBe(2);
+  session.dispose();
+  await resolve(1, { state: "confirmed", item: null });
+  await send;
+  session.setVisible(true);
+  expect(session.notice()).toBe("");
+  expect(requests.length).toBe(2);
+});
+
+test("filter changes invalidate both orders without losing the draft or accepting a stale page", async () => {
+  const { session, requests, reply: resolve } = controlled();
+  session.setVisible(true);
+  session.edit("主草稿");
+  session.switchSort(false);
+  await resolve(1, page([top]));
+  session.setVisible(false);
+  session.invalidate();
+  await resolve(0, page([top]));
+  expect(session.active().items()).toEqual([]);
+  expect(requests.length).toBe(2);
+  session.setVisible(true);
+  await Promise.resolve();
+  await resolve(2, page([]));
+  session.switchSort(true);
+  await Promise.resolve();
+  await resolve(3, page([]));
+  expect(session.active().items()).toEqual([]);
+  expect(session.draft().text).toBe("主草稿");
+  session.dispose();
+});
