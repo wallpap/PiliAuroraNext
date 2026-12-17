@@ -64,6 +64,7 @@ test("filters cooperation before opening a card and preserves the server rank", 
   });
   await app.press("label:排行榜");
   await app.waitFor("label:第 4 名 普通视频");
+  expect(app.count("text:4")).toBe(1);
   expect(app.count(`id:vod-card-${collab.bvid}`)).toBe(0);
   expect(app.count("text:正在核对合作作者…")).toBe(0);
   expect(calls).toEqual([{ action: "checkAuthors", bvid: collab.bvid, roleRevision: 8 }]);
