@@ -1,6 +1,7 @@
 import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { Article, type ArticleData } from "./Article";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
@@ -66,7 +67,15 @@ export function Vod() {
   const checks = createAuthorChecks();
   const discovery = createDiscoverySession(checks);
   const route = signal<string | null>(null);
-  const detail = signal<Detail | null>(null);
+  const content = signal<Detail | { article: ArticleData } | null>(null);
+  const detail = () => {
+    const value = content();
+    return value && !("article" in value) ? value : null;
+  };
+  const article = () => {
+    const value = content();
+    return value && "article" in value ? value.article : null;
+  };
   const detailError = signal("");
   const accountStatus = signal<AccountStatus | null>(null);
   const playback = createPlaybackSession(accountStatus);
@@ -230,7 +239,7 @@ export function Vod() {
     detached.set(false);
     speed.set(accountStatus()?.preferences.speed ?? 1);
     pipError.set("");
-    detail.set(null);
+    content.set(null);
     detailError.set("");
     host.post("vod.has-back", true);
     try {
@@ -239,8 +248,14 @@ export function Vod() {
         await owner.restore(address);
         if (revision !== routeRevision) return;
       }
-      const result = await query<Detail>({ action: "detail", input: address });
+      const main = mainRevision();
+      const result = await query<Detail | { article: ArticleData }>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
+      if ("article" in result) {
+        if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开专栏");
+        content.set(result);
+        return;
+      }
       const restored = restoredCid && result.parts.find((part) =>
         part.cid === restoredCid && (!result.isSeason || !result.explicitPart || partKey(part) === result.selected));
       // History belongs to the heartbeat role. Never replace a completed or
@@ -288,7 +303,7 @@ export function Vod() {
       }
       initialPartIndex = result.parts.findIndex((part) => partKey(part) === selected);
       if (initialPartIndex < 0) throw new Error("所选分集暂不可用");
-      detail.set(result);
+      content.set(result);
       void playback.select(result, result.parts[initialPartIndex], position,
         restore ? false : !!result.live || (accountStatus()?.preferences.autoplay ?? true));
     } catch (error) {
@@ -362,14 +377,14 @@ export function Vod() {
     retryDetail = undefined;
     route.set(null);
     detached.set(false);
-    detail.set(null);
+    content.set(null);
     host.post("vod.has-back", !!library() || !!discovery.search());
     if (!discovery.started()) discovery.refresh();
   };
   const submit = (value: string) => {
     const text = value.trim();
     if (!text) return;
-    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live)[0-9]+$)/.test(text)) {
+    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live|[cC][vV])[0-9]+$)/.test(text)) {
       void open(text);
     } else {
       discovery.submit(text);
@@ -485,6 +500,7 @@ export function Vod() {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
     if (route()) {
+      if (article() || /^cv[0-9]+$/i.test(route()!)) return "专栏详情";
       if (detail()?.live) return "直播间";
       if (detail()?.isSeason) return "剧集详情";
       if (detail()?.offline) return "离线播放";
@@ -649,6 +665,7 @@ export function Vod() {
             openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
             open={(bvid) => void open(bvid)} />
         )
+        : article() ? <Article data={article()!} hidden={false} />
         : detail() ? (
           <View style={{ flex: 1, flexDirection: commentsBesidePlayer() ? "row" : "column" }}>
             <Scroll style={{
@@ -791,7 +808,7 @@ export function Vod() {
           </View>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
-            <Text style={{ color: color.secondary }}>{detailError() || "正在打开视频…"}</Text>
+            <Text style={{ color: color.secondary }}>{detailError() || "正在加载详情…"}</Text>
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}

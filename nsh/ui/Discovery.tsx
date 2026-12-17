@@ -118,8 +118,8 @@ export function Discovery(props: {
       <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Input
-            testID="vod-input" accessibilityLabel="搜索视频或输入链接"
-            placeholder="搜索视频、BV 号或粘贴链接" returnKeyType="search"
+            testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
+            placeholder="搜索、输入 BV / cv 号或粘贴链接" returnKeyType="search"
             value={input()} onChange={({ value }) => { input.set(value); assist.change(value); }}
             onSubmit={({ text }) => props.submit(text)}
             style={{

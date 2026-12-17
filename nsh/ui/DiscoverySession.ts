@@ -17,14 +17,18 @@ export const tabs = [
   { id: "bangumi", label: "番剧" },
   { id: "cinema", label: "影视" },
   { id: "live", label: "直播间" },
+  { id: "article", label: "专栏" },
 ] as const;
 type Feed = (typeof feeds)[number]["id"];
 type Tab = (typeof tabs)[number]["id"];
+const isCategory = (key: Tab | Feed): key is Exclude<Tab, "video"> =>
+  key !== "video" && tabs.some((tab) => tab.id === key);
 type Search = { keyword: string; filters: VideoFilters; users: UserFilters };
 export type SearchEntry = { id: string; title: string; cover: string | null } & (
   | { kind: "user"; fans: number | null; videos: number | null; signature: string }
   | { kind: "season"; label: string; areas: string; progress: string }
   | { kind: "live"; author: string; area: string }
+  | { kind: "article"; category: string; description: string; views: number | null }
 );
 const createCategoryList = () => createNumberedList<SearchEntry>((item) => item.id);
 type Issue = { number: number; name: string };
@@ -49,7 +53,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const panel = (key: Tab | Feed): Panel => {
     const cached = panels.get(key);
     if (cached) return cached;
-    const next: Panel = key === "user" || key === "bangumi" || key === "cinema" || key === "live"
+    const next: Panel = isCategory(key)
       ? { key, tab: key, list: createCategoryList() }
       : { key, tab: "video", list: createDiscoveryList(checks) };
     panels.set(key, next);

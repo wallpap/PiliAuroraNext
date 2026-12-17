@@ -15,7 +15,7 @@ type Draft = { keyword: string; revision: number };
 
 // This is only a cheap bridge prefilter. Rust owns the privacy rules, including
 // partial expressions, and checks consent again after obtaining signing keys.
-const ordinary = (term: string) => !/(?:^|\s)[-－]|["“”./\\:@?]|^(?:https?|www|bv)|^(?:(?:av|ss|ep|live)?\d+)$/i.test(term);
+const ordinary = (term: string) => !/(?:^|\s)[-－]|["“”./\\:@?]|^(?:https?|www|bv)|^(?:(?:av|ss|ep|live|cv)?\d+)$/i.test(term);
 
 function debounce(run: () => void) {
   const timer = setTimeout(run, 200);

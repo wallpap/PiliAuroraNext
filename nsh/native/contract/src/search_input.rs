@@ -22,7 +22,7 @@ pub(crate) fn recordable(term: &str) -> bool {
     !(lower.len() == 12
         && lower.starts_with("bv")
         && lower.bytes().all(|b| b.is_ascii_alphanumeric())
-        || ["av", "ss", "ep", "live"].iter().any(|prefix| {
+        || ["av", "ss", "ep", "live", "cv"].iter().any(|prefix| {
             lower
                 .strip_prefix(prefix)
                 .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))

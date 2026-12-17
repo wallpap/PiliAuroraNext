@@ -14,6 +14,7 @@ pub enum Target {
     Bangumi,
     Cinema,
     Live,
+    Article,
 }
 
 #[derive(Default, Deserialize)]
@@ -37,7 +38,7 @@ pub enum UserGroup {
     Verified,
 }
 
-// Only pass identifiers to the existing space, season and room routes. Search
+// Only pass identifiers to the space, season, room and article routes. Search
 // responses can also contain unrelated URLs, account state and nested videos.
 #[derive(Serialize)]
 pub(in crate::vod) struct Entry {
@@ -65,6 +66,11 @@ enum Info {
         author: String,
         area: String,
     },
+    Article {
+        category: String,
+        description: String,
+        views: Option<u64>,
+    },
 }
 
 impl Target {
@@ -75,6 +81,7 @@ impl Target {
             Self::Bangumi => "media_bangumi",
             Self::Cinema => "media_ft",
             Self::Live => "live_room",
+            Self::Article => "article",
             Self::User { order, group } => {
                 let (field, sort) = match order {
                     UserOrder::Default => ("", "0"),
@@ -124,6 +131,20 @@ impl Target {
                     area: text("cate_name"),
                 },
             ),
+            Self::Article => (
+                "id",
+                text("title"),
+                row["image_urls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find_map(|url| thumbnail(url.as_str()?, "320w_200h_1c")),
+                Info::Article {
+                    category: text("category_name"),
+                    description: text("desc").chars().take(180).collect(),
+                    views: row["view"].as_u64(),
+                },
+            ),
             Self::Bangumi | Self::Cinema => (
                 "season_id",
                 text("title"),
@@ -155,7 +176,7 @@ impl Catalog {
         scope: &Option<crate::profile::DiscoveryAccount>,
     ) -> Result<Vec<Entry>> {
         let author = match target {
-            Target::User { .. } => Some(("mid", self.author_filter(scope)?)),
+            Target::User { .. } | Target::Article => Some(("mid", self.author_filter(scope)?)),
             Target::Live => Some(("uid", self.author_filter(scope)?)),
             _ => None,
         };

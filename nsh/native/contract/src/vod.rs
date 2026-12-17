@@ -1,3 +1,4 @@
+mod article;
 mod blacklist;
 mod curated;
 mod discovery;
@@ -688,7 +689,7 @@ impl Catalog {
                 role_revision,
                 request,
             } => return self.comment_write(&aid, role_revision, request),
-            Query::Detail { input } => serde_json::to_value(self.detail(&input)?),
+            Query::Detail { input } => return self.detail(&input),
             Query::Media { bvid, cid, quality } => {
                 serde_json::to_value(self.media(bvid, cid, quality)?)
             }
@@ -869,39 +870,45 @@ impl Catalog {
         })
     }
 
-    fn detail(&self, input: &str) -> Result<Detail> {
+    fn detail(&self, input: &str) -> Result<Value> {
         if let Some(id) = input.strip_prefix("offline:") {
-            return self.offline_detail(id);
+            return serde_json::to_value(self.offline_detail(id)?)
+                .map_err(|_| "无法读取下载详情".into());
         }
-        let (id, requested) = match video_link(input)? {
-            VideoLink::Video(id, part) => (id, part),
-            VideoLink::Short(link, part) => {
-                let response = self
-                    .agent
-                    .get(link.as_str())
-                    .header("user-agent", USER_AGENT)
-                    .call()
-                    .map_err(request_error)?;
-                let target = response
-                    .headers()
-                    .get("location")
-                    .and_then(|header| header.to_str().ok())
-                    .ok_or("短链接没有指向视频")?;
-                let target = link.join(target).map_err(|_| "短链接没有指向视频")?;
-                match video_link(target.as_str())? {
-                    VideoLink::Video(id, resolved_part) => (id, part.or(resolved_part)),
-                    VideoLink::Season(id) => return self.season_detail(&id),
-                    VideoLink::Live(id) => return self.live_detail(&id),
-                    VideoLink::Short(..) => return Err("短链接没有指向视频".into()),
-                }
+        let mut link = content_link(input)?;
+        if let ContentLink::Short(url, requested) = link {
+            let response = self
+                .agent
+                .get(url.as_str())
+                .header("user-agent", USER_AGENT)
+                .call()
+                .map_err(request_error)?;
+            let target = response
+                .headers()
+                .get("location")
+                .and_then(|header| header.to_str().ok())
+                .ok_or("短链接没有指向可打开的内容")?;
+            let resolved = url.join(target).map_err(|_| "无法识别短链接目标")?;
+            link = content_link(resolved.as_str())?;
+            if let ContentLink::Video(_, part) = &mut link {
+                *part = requested.or(*part);
             }
-            VideoLink::Season(id) => return self.season_detail(&id),
-            VideoLink::Live(id) => return self.live_detail(&id),
-        };
+        }
+        match link {
+            ContentLink::Video(id, part) => serde_json::to_value(self.video_detail(&id, part)?),
+            ContentLink::Season(id) => serde_json::to_value(self.season_detail(&id)?),
+            ContentLink::Live(id) => serde_json::to_value(self.live_detail(&id)?),
+            ContentLink::Article(id) => serde_json::to_value(self.article(&id)?),
+            ContentLink::Short(..) => return Err("短链接没有指向可打开的内容".into()),
+        }
+        .map_err(|_| "无法读取详情".into())
+    }
+
+    fn video_detail(&self, id: &str, requested: Option<u32>) -> Result<Detail> {
         let parameters = if let Some(aid) = id.strip_prefix("av") {
             [("aid", aid)]
         } else {
-            [("bvid", id.as_str())]
+            [("bvid", id)]
         };
         let data = self.signed("/x/web-interface/wbi/view", parameters)?;
         let video = card(&data).ok_or("详情缺少视频信息")?;
@@ -1231,7 +1238,8 @@ fn checked_data(mut response: Value) -> Result<Value> {
         Some(0) if !response["data"].is_null() => Ok(response["data"].take()),
         Some(-101) => Err("此内容需要登录".into()),
         Some(-352) => Err("服务端要求额外验证，请检查登录状态或稍后重试（-352）".into()),
-        Some(-404 | 62002 | 62004) => Err("此视频不可用".into()),
+        Some(-404) => Err("此内容不可用".into()),
+        Some(62002 | 62004) => Err("此视频不可用".into()),
         Some(code) => Err(format!("视频服务暂未返回内容（{code}）")),
         None => Err("视频服务响应缺少状态".into()),
     }
@@ -1334,10 +1342,11 @@ fn video_id(value: &str) -> bool {
     valid_bvid(value) || value.strip_prefix("av").is_some_and(positive_id)
 }
 
-enum VideoLink {
+enum ContentLink {
     Video(String, Option<u32>),
     Season(String),
     Live(String),
+    Article(String),
     Short(Url, Option<u32>),
 }
 
@@ -1348,18 +1357,21 @@ fn season_id(value: &str) -> bool {
         .is_some_and(positive_id)
 }
 
-fn video_link(input: &str) -> Result<VideoLink> {
+fn content_link(input: &str) -> Result<ContentLink> {
     let input = input.trim();
     if video_id(input) {
-        return Ok(VideoLink::Video(input.to_owned(), None));
+        return Ok(ContentLink::Video(input.to_owned(), None));
     }
     if season_id(input) {
-        return Ok(VideoLink::Season(input.to_owned()));
+        return Ok(ContentLink::Season(input.to_owned()));
     }
     if let Some(room) = input.strip_prefix("live").filter(|id| positive_id(id)) {
-        return Ok(VideoLink::Live(room.to_owned()));
+        return Ok(ContentLink::Live(room.to_owned()));
     }
-    let invalid = "请输入 B 站视频、番剧或直播链接，或对应编号";
+    if let Some(id) = article::cv_id(input) {
+        return Ok(ContentLink::Article(id.to_owned()));
+    }
+    let invalid = "请输入 B 站视频、番剧、直播或专栏链接，或对应编号";
     if input.len() > 2048 {
         return Err(invalid.into());
     }
@@ -1390,22 +1402,29 @@ fn video_link(input: &str) -> Result<VideoLink> {
                 .filter(|id| positive_id(id))
                 .ok_or(invalid)?;
             if segments.all(str::is_empty) {
-                return Ok(VideoLink::Live(id.to_owned()));
+                return Ok(ContentLink::Live(id.to_owned()));
             }
             Err(invalid.into())
         }
         Some("b23.tv") if url.path().len() > 1 => {
             url.set_scheme("https").map_err(|()| invalid)?;
-            Ok(VideoLink::Short(url, page))
+            Ok(ContentLink::Short(url, page))
         }
         Some("www.bilibili.com" | "m.bilibili.com" | "bilibili.com") => {
             let mut segments = url.path_segments().ok_or(invalid)?;
             let section = segments.next();
+            if section == Some("read") {
+                let id = segments.next().and_then(article::cv_id).ok_or(invalid)?;
+                if segments.all(str::is_empty) {
+                    return Ok(ContentLink::Article(id.to_owned()));
+                }
+                return Err(invalid.into());
+            }
             if section == Some("bangumi") && segments.next() == Some("play") {
                 if let Some(id) = segments.next().filter(|id| season_id(id))
                     && segments.all(str::is_empty)
                 {
-                    return Ok(VideoLink::Season(id.to_owned()));
+                    return Ok(ContentLink::Season(id.to_owned()));
                 }
                 return Err(invalid.into());
             }
@@ -1413,7 +1432,7 @@ fn video_link(input: &str) -> Result<VideoLink> {
             if let (Some("video"), Some(id)) = (section, id)
                 && segments.all(str::is_empty)
             {
-                return Ok(VideoLink::Video(id.to_owned(), page));
+                return Ok(ContentLink::Video(id.to_owned(), page));
             }
             Err(invalid.into())
         }
@@ -1605,12 +1624,12 @@ mod tests {
     #[test]
     fn parses_video_links_and_rejects_unrelated_origins() {
         assert!(matches!(
-            video_link("https://m.bilibili.com/video/BV1xx411c7mD/?p=3").unwrap(),
-            VideoLink::Video(id, Some(3)) if id == "BV1xx411c7mD"
+            content_link("https://m.bilibili.com/video/BV1xx411c7mD/?p=3").unwrap(),
+            ContentLink::Video(id, Some(3)) if id == "BV1xx411c7mD"
         ));
         assert!(matches!(
-            video_link(" http://b23.tv/short ").unwrap(),
-            VideoLink::Short(url, None) if url.scheme() == "https"
+            content_link(" http://b23.tv/short ").unwrap(),
+            ContentLink::Short(url, None) if url.scheme() == "https"
         ));
         for invalid in [
             "https://www.bilibili.com.other.invalid/video/BV1xx411c7mD",
@@ -1620,7 +1639,7 @@ mod tests {
             "https://b23.tv:444/short",
             "av0",
         ] {
-            assert!(video_link(invalid).is_err(), "{invalid}");
+            assert!(content_link(invalid).is_err(), "{invalid}");
         }
     }
 

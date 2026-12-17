@@ -27,6 +27,9 @@
                 <data android:host="www.bilibili.com" android:pathPrefix="/bangumi/play/" />
                 <data android:host="m.bilibili.com" android:pathPrefix="/bangumi/play/" />
                 <data android:host="bilibili.com" android:pathPrefix="/bangumi/play/" />
+                <data android:host="www.bilibili.com" android:pathPrefix="/read/cv" />
+                <data android:host="m.bilibili.com" android:pathPrefix="/read/cv" />
+                <data android:host="bilibili.com" android:pathPrefix="/read/cv" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

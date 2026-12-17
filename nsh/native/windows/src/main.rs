@@ -57,7 +57,9 @@ fn main() -> std::process::ExitCode {
         } else if argument == "--open" {
             start_video = arguments.next().and_then(|value| value.into_string().ok());
             if start_video.is_none() {
-                eprintln!("--open expects a Bilibili video, season, or live room link or ID");
+                eprintln!(
+                    "--open expects a Bilibili video, season, live room or article link or ID"
+                );
                 return std::process::ExitCode::FAILURE;
             }
         } else if argument == "--fixture-output" {

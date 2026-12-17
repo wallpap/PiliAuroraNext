@@ -70,6 +70,35 @@ test("user and video filters are independent drafts, and space navigation keeps 
   await app.waitFor("label:推荐");
 });
 
+test("article search retries the exact cv address and retains the category on return", async () => {
+  const item = { kind: "article", id: "9007199254740993", title: "专栏条目", author: "作者",
+    cover: null, category: "科技", views: 0, description: "专栏简介" };
+  const opened: string[] = [];
+  let reads = 0;
+  const app = await start((q) => {
+    if (q.action === "search" && q.target?.kind === "article") {
+      reads++;
+      return page(item);
+    }
+    if (q.action === "detail") {
+      opened.push(q.input);
+      if (opened.length === 1) throw new Error("专栏暂不可用");
+      return { article: { id: item.id, title: item.title, author: item.author, truncated: false,
+        blocks: [{ kind: "heading", text: "第一章" }, { kind: "text", text: "段落内容" }] } };
+    }
+  });
+  await app.press("label:专栏");
+  await app.press(`id:search-article-${item.id}`);
+  await app.waitFor("text:专栏暂不可用");
+  await app.press("label:重试");
+  await app.waitFor("text:第一章");
+  await app.waitFor("text:段落内容");
+  await app.press("id:vod-back");
+  await app.waitFor(`id:search-article-${item.id}`);
+  expect(reads).toBe(1);
+  expect(opened).toEqual([`cv${item.id}`, `cv${item.id}`]);
+});
+
 test("season and live routes do not confuse equal numeric IDs or reuse stale rows", async () => {
   const queries: string[] = [];
   const opened: string[] = [];

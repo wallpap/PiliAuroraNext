@@ -88,7 +88,7 @@ test("rules, links, IDs and cleared or submitted drafts never trigger online hin
   const { app, suggestions, searches, edits, wait } = await start({
     preferences: { searchSuggestion: true }, history: ["原词 -排除"],
   });
-  for (const term of ["https://b23.tv/x", "BV1Kb411W75A", "av42", "123", "“片语", '"词"', "原词 -排"]) {
+  for (const term of ["https://b23.tv/x", "BV1Kb411W75A", "av42", "cv123", "CV123", "123", "“片语", '"词"', "原词 -排"]) {
     await app.clear("id:vod-input");
     await app.type("id:vod-input", term);
     await wait(300);

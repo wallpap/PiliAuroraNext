@@ -1915,6 +1915,7 @@ name = "preview-contract"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "html5ever",
  "md-5",
  "prost",
  "qrcode",

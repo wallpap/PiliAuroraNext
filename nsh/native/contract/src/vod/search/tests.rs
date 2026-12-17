@@ -194,6 +194,8 @@ fn only_ordinary_text_with_current_consent_can_start_a_suggestion_request() {
         "ep42",
         "ss42",
         "live12",
+        "cv42",
+        "CV42",
         "词 -排除",
         "词 －",
         "-排除",
@@ -474,6 +476,38 @@ fn season_search_opens_only_season_ids_and_never_uses_title_filters_or_the_black
         assert_eq!(data["hasMore"], true);
     }
     server.join().unwrap();
+}
+
+#[test]
+fn article_results_use_recommend_for_search_and_main_for_filtering_the_author() {
+    let (catalog, listener) = setup();
+    let server = thread::spawn(move || {
+        let results = json!({"code":0,"data":{"numPages":3,"result":[
+            {"id":30,"mid":"42","title":"屏蔽"},
+            {"id":9007199254740993_u64,"mid":7,"title":"<em class='keyword'>专栏</em>","view":123,
+             "category_name":"科技","desc":"内容","image_urls":["https://invalid.example/x","//i0.hdslb.com/a.jpg"],"url":"private"},
+            {"id":"9007199254740993","title":"重复"},
+            {"id":"0","title":"无效"}, {"type":"picture_ad_0","id":32,"title":"广告"}
+        ]}});
+        let (path, _) = serve_for(&listener, "sample-b", &results.to_string(), || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":42}],"total":1}}"#,
+            || {},
+        );
+        path
+    });
+    let page = category(&catalog, json!({"kind":"article"})).unwrap();
+    let path = server.join().unwrap();
+    assert!(path.contains("search_type=article"));
+    assert!(path.contains("page=2") && !path.contains("skip"));
+    assert_eq!(
+        page,
+        json!({"hasMore":true,"items":[{
+            "kind":"article","id":"9007199254740993","title":"专栏","category":"科技","views":123,
+            "description":"内容","cover":"https://i0.hdslb.com/a.jpg@320w_200h_1c.webp"
+        }]})
+    );
 }
 
 #[test]

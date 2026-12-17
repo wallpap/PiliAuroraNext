@@ -287,8 +287,8 @@ fn notification(category: Category, row: &Value, latest: bool) -> Result<Value> 
     };
     let video = content["uri"]
         .as_str()
-        .and_then(|url| match video_link(url) {
-            Ok(VideoLink::Video(key, _)) => Some(key),
+        .and_then(|url| match content_link(url) {
+            Ok(ContentLink::Video(key, _)) => Some(key),
             _ => None,
         })
         .or_else(|| {
