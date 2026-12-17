@@ -576,17 +576,18 @@ final class FixturePlayer implements NshComponent {
             }
             String message = source == null ? (ready ? "" : "正在缓冲…")
                     : (ready ? "双轨样片已出画" : "正在打开本地双轨样片…");
-            publish.accept(Map.of(
-                    "generation", generation,
-                    "source", sourceId(),
-                    "ready", ready,
-                    "durationMs", ready ? Math.max(0, player.getDuration()) : 0,
-                    "positionMs", ready ? player.getCurrentPosition() : 0,
-                    "playing", ready && player.isPlaying(),
-                    "playWhenReady", ready && player.getPlayWhenReady(),
-                    "ended", ready && player.getPlaybackState() == Player.STATE_ENDED,
-                    "message", error != null ? error : message,
-                    "failed", error != null));
+            publish.accept(Map.ofEntries(
+                    Map.entry("generation", generation),
+                    Map.entry("source", sourceId()),
+                    Map.entry("ready", ready),
+                    Map.entry("durationMs", ready ? Math.max(0, player.getDuration()) : 0),
+                    Map.entry("positionMs", ready ? player.getCurrentPosition() : 0),
+                    Map.entry("bufferedMs", ready && !live ? Math.max(0, player.getBufferedPosition()) : 0),
+                    Map.entry("playing", ready && player.isPlaying()),
+                    Map.entry("playWhenReady", ready && player.getPlayWhenReady()),
+                    Map.entry("ended", ready && player.getPlaybackState() == Player.STATE_ENDED),
+                    Map.entry("message", error != null ? error : message),
+                    Map.entry("failed", error != null)));
         }
     }
 

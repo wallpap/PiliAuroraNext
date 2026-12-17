@@ -1105,6 +1105,12 @@ fn playback(
                 false,
             );
             state["ended"] = Value::Bool(ended);
+            if !load.source.live() {
+                let buffered = mpv.number(c"demuxer-cache-time");
+                if buffered.is_finite() && buffered > 0.0 {
+                    state["bufferedMs"] = Value::from(buffered * 1000.0);
+                }
+            }
             publish(state);
             next_progress = Instant::now() + PROGRESS_INTERVAL;
         }
