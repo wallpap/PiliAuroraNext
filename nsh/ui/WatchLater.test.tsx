@@ -15,6 +15,7 @@ const launch = async (query: (q: Request) => unknown) => {
       "vod.query": (data: unknown) => query(data as Request) ?? page(),
     } },
   });
+  await app.press("label:我的");
   await app.press("label:稍后再看");
   return app;
 };

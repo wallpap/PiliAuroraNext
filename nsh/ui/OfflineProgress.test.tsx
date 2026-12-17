@@ -30,6 +30,7 @@ async function play(save: (sample: Save) => unknown) {
       },
     } },
   });
+  await app.press("label:我的");
   await app.press("label:下载");
   await app.press("label:离线播放");
   await app.waitFor("text:正在缓冲…");

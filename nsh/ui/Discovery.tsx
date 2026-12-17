@@ -47,6 +47,7 @@ type Session = ReturnType<typeof createDiscoverySession>;
 // Only the active reader owns a native list. Its cells can go away on
 // navigation; the reader keeps the first visible item, not a pixel offset.
 function Results(props: {
+  session: Session;
   panel: ReturnType<Session["active"]>;
   width: number;
   inset: number;
@@ -66,15 +67,16 @@ function Results(props: {
     return Math.max(150, cellWidth * 9 / 16 + 74);
   };
   const viewport = listViewport(panel.list, grid ? columns : undefined);
+  const footer = <DiscoveryFooter session={props.session} inset={props.inset} />;
   if (panel.tab !== "video") return (
-    <List {...viewport} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
+    <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       estimatedItemSize={104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
       {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
     </List>
   );
   // A recycled cell's item can finish author verification in place.
   if (grid) return (
-    <List {...viewport} each={panel.list.items()} keyExtractor={videoKey} numColumns={columns()}
+    <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} numColumns={columns()}
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, paddingTop: 12, gap: gridGap }}>
       {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
@@ -82,7 +84,7 @@ function Results(props: {
     </List>
   );
   return (
-    <List {...viewport} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
+    <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
       style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
       {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
         : <VideoRow video={item()} open={() => props.open(item().bvid)}
@@ -91,23 +93,51 @@ function Results(props: {
   );
 }
 
+function DiscoveryFooter(props: { session: Session; inset: number }) {
+  const { search, tab, error, loading, more, empty, loadMore, feed } = props.session;
+  const label = () => tabs.find((entry) => entry.id === tab())!.label;
+  const isWeekly = () => !search() && feed() === "weekly";
+  return (
+    <View>
+      {error() ? (
+        <View style={{ padding: props.inset, gap: 8 }}>
+          <Text style={{ color: color.text }}>{error()}</Text>
+          <Action label="重试" run={loadMore} />
+        </View>
+      ) : loading() ? (
+        <Text style={{ padding: props.inset, color: color.secondary }}>{`正在加载${label()}…`}</Text>
+      ) : more() ? (
+        <View style={{ padding: 10, alignItems: "center", gap: 6 }}>
+          {!!search() && empty() && (
+            <Text style={{ color: color.secondary }}>{`前几页暂无匹配${label()}，可继续查找。`}</Text>
+          )}
+          <Action label="加载更多" run={loadMore} />
+        </View>
+      ) : empty() ? (
+        <Text style={{ padding: props.inset, color: color.secondary }}>
+          {isWeekly() && !props.session.issues().length ? "暂无每周必看期数" : `没有找到${label()}`}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export function Discovery(props: {
   session: Session;
   submit: (value: string) => void;
   openCreator: (mid: string) => void;
-  shortcuts: readonly { label: string; run: () => void }[];
   open: (bvid: string) => void;
 }) {
-  const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading, more, error,
-    reload, loadMore, editing, empty, tab, selectTab } = props.session;
+  const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading,
+    reload, editing, tab, selectTab } = props.session;
   const { setVisible } = props.session;
   setVisible(true);
   cleanup(() => setVisible(false));
-  const label = () => tabs.find((entry) => entry.id === tab())!.label;
   const canFilter = () => tab() === "video" || tab() === "user";
   const width = signal(0);
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
+  const refreshBySearch = () => !search() && width() < 380;
   const isWeekly = () => !search() && feed() === "weekly";
   const isRanking = () => !search() && feed() === "ranking";
 
@@ -119,7 +149,7 @@ export function Discovery(props: {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Input
             testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
-            placeholder="搜索、输入 BV / cv 号或粘贴链接" returnKeyType="search"
+            placeholder={refreshBySearch() ? "关键词、编号或链接" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
             value={input()} onChange={({ value }) => { input.set(value); assist.change(value); }}
             onSubmit={({ text }) => props.submit(text)}
             style={{
@@ -127,7 +157,8 @@ export function Discovery(props: {
               color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
             }}
           />
-          <Action label="搜索或打开" testID="vod-submit" primary run={() => props.submit(input())} />
+          <Action label={wide() ? "搜索或打开" : "搜索"} accessibilityLabel="搜索或打开" testID="vod-submit" primary run={() => props.submit(input())} />
+          {refreshBySearch() && <Action label="刷新" disabled={loading()} run={reload} />}
         </View>
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
@@ -139,16 +170,6 @@ export function Discovery(props: {
             }} />
           </View>
         )}
-        {!search() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {props.shortcuts.map((shortcut) => (
-            <Button accessibilityLabel={shortcut.label} onPress={shortcut.run}
-              style={{ minHeight: 44, paddingHorizontal: 10, borderRadius: 6, justifyContent: "center" }}
-              hoverStyle={{ backgroundColor: color.surface }}
-              focusVisibleStyle={{ backgroundColor: color.divider }}>
-              <Text style={{ color: color.secondary, fontSize: 14 }}>{shortcut.label}</Text>
-            </Button>
-          ))}
-        </View>}
         {search() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {tabs.map((entry) => <Tab label={entry.label} selected={tab() === entry.id} run={() => selectTab(entry.id)} />)}
         </View>}
@@ -170,7 +191,7 @@ export function Discovery(props: {
         ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
           {feeds.map((entry) => <Tab label={entry.label} selected={feed() === entry.id} run={() => selectFeed(entry.id)} />)}
         </View>}
-        <Action label="刷新" disabled={loading()} run={reload} />
+        {!refreshBySearch() && <Action label="刷新" disabled={loading()} run={reload} />}
       </View>
       {isWeekly() && props.session.issues().length > 0 && (
         <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
@@ -183,28 +204,9 @@ export function Discovery(props: {
         </List>
       )}
       <Each of={width() > 0 ? [active()] : []}>
-        {(panel) => <Results panel={panel()} width={width()} inset={inset()}
+        {(panel) => <Results session={props.session} panel={panel()} width={width()} inset={inset()}
           open={props.open} openCreator={props.openCreator} />}
       </Each>
-      {error() ? (
-        <View style={{ padding: inset(), gap: 8 }}>
-          <Text style={{ color: color.text }}>{error()}</Text>
-          <Action label="重试" run={loadMore} />
-        </View>
-      ) : loading() ? (
-        <Text style={{ padding: inset(), color: color.secondary }}>{`正在加载${label()}…`}</Text>
-      ) : more() ? (
-        <View style={{ padding: 10, alignItems: "center", gap: 6 }}>
-          {!!search() && empty() && (
-            <Text style={{ color: color.secondary }}>{`前几页暂无匹配${label()}，可继续查找。`}</Text>
-          )}
-          <Action label="加载更多" run={loadMore} />
-        </View>
-      ) : empty() ? (
-        <Text style={{ padding: inset(), color: color.secondary }}>
-          {isWeekly() && !props.session.issues().length ? "暂无每周必看期数" : `没有找到${label()}`}
-        </Text>
-      ) : null}
     </View>
   );
 }

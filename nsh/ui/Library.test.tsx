@@ -44,6 +44,7 @@ test("downloads poll only the running transfer, then reconcile once after the wo
       return Promise.resolve(null);
     }
   });
+  await app.press("label:我的");
   await app.press("label:下载");
   await app.waitFor("text:下载中");
   // The host resolves each poll asynchronously. Let the reply schedule the
@@ -74,6 +75,7 @@ test("pausing and leaving downloads cancel scheduled progress reads", async () =
       running = q.action === "startDownload";
     }
   });
+  await app.press("label:我的");
   await app.press("label:下载");
   await app.press("label:暂停");
   await app.waitFor("text:已暂停");
@@ -100,6 +102,7 @@ test("offline playback preserves the legacy filter and viewport without another 
     if (q.action === "detail") return { ...detail, offline: q.input.slice(8) };
     if (q.action === "offlineMedia") return { ticket: 1 };
   });
+  await app.press("label:我的");
   await app.press("label:下载");
   await app.press("label:旧版目录");
   await app.type("label:搜索下载", "合集");
@@ -163,6 +166,7 @@ test("covered downloads defer progress reads, check the active worker on return 
     if (q.action === "detail") return { ...detail, offline: q.input.slice(8) };
     if (q.action === "offlineMedia") return { ticket: 1 };
   });
+  await app.press("label:我的");
   await app.press("label:下载");
   const target = "text:下载项 21";
   await app.scroll("text:下载项 1", 2500);
@@ -311,6 +315,7 @@ test("history retries an opaque cursor, stops on a cycle, and keeps the requeste
     if (q.action === "resume") play.push("wrong account");
     if (q.action === "media") { play.push(q.cid); return { ticket: 1 }; }
   });
+  await app.press("label:我的");
   await app.press("label:历史");
   await app.waitFor("text:上次看到 1:00");
   await app.press("label:加载更多");
@@ -347,6 +352,7 @@ test("history search has a separate page number, draft, episode route and back s
     }
     if (q.action === "episodeResume" || q.action === "episodeMedia") opens.push(q.action);
   });
+  await app.press("label:我的");
   await app.press("label:历史");
   await app.type("label:搜索观看历史", "  测试  ");
   await app.press("label:搜索");
@@ -382,6 +388,7 @@ test("folder sort and retries freeze the submitted term, and back unwinds search
     }
     if (q.action === "detail") throw new Error("进入收藏视频");
   });
+  await app.press("label:我的");
   await app.press("label:收藏");
   await app.press("label:音乐夹，2 项");
   await app.type("label:搜索当前收藏夹", "演奏");
@@ -423,6 +430,7 @@ test("a confirmed membership change invalidates both the open folder boundary an
     if (q.action === "media") return { ticket: 1 };
     if (q.action === "videoReaction") return { state: "current", snapshot: { favorite: true, like: false, coin: 0 } };
   });
+  await app.press("label:我的");
   await app.press("label:收藏");
   await app.press("label:音乐夹，2 项");
   await app.press(`id:library-${video.bvid}`);
@@ -456,6 +464,7 @@ test("folder creation retains rejected drafts, then editing reads current metada
       return { state: "saved" };
     }
   });
+  await app.press("label:我的");
   await app.press("label:收藏");
   await app.press("label:新建收藏夹");
   await app.type("label:收藏夹名称", "演奏");
@@ -497,6 +506,7 @@ test("folder deletion confirms the saved name, keeps the draft on back, and re-r
     }
     if (q.action === "manageFolder") { writes.push(q); return { state: "unknown" }; }
   });
+  await app.press("label:我的");
   await app.press("label:收藏");
   await app.press("label:编辑 音乐夹");
   await app.waitFor("text:详情读取失败");
@@ -574,6 +584,7 @@ test("history removes across search pages and invalidates the covered timeline o
       return { state: "saved" };
     }
   });
+  await app.press("label:我的");
   await app.press("label:历史");
   await app.type("label:搜索观看历史", "视频");
   await app.press("label:搜索");
@@ -611,6 +622,7 @@ test("history reads pause on demand, reconciles unknown results and confirms acc
       return { state: writes.length === 1 ? "unknown" : "saved" };
     }
   });
+  await app.press("label:我的");
   await app.press("label:历史");
   expect(statusReads).toBe(0);
   await app.press("label:管理");
@@ -646,6 +658,7 @@ test("history restores its position and cursor through detail and a separate sea
     if (q.action === "searchHistory") return page(episode);
   });
   const visible = (i: number) => app.layout(`id:library-archive:${i}`)?.clipped === false;
+  await app.press("label:我的");
   await app.press("label:历史");
   await app.scroll("id:library-archive:0", 1500);
   await app.press("id:library-archive:16");

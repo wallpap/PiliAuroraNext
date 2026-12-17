@@ -175,10 +175,12 @@ test("turning off local recording hides matches but still permits review, reuse,
   await app.type("id:vod-input", "旧");
   expect(app.count("label:历史：旧词")).toBe(0);
   expect(edits.length).toBe(0);
+  await app.press("label:我的");
   await app.press("label:搜索历史");
   await app.press("label:重新搜索：旧词");
   expect(searches).toEqual(["旧词"]);
   await app.press("id:vod-back");
+  await app.press("label:我的");
   await app.press("label:搜索历史");
   await app.press("label:删除搜索：旧词");
   expect(app.count("text:旧词")).toBe(0);
@@ -194,6 +196,7 @@ test("turning off local recording hides matches but still permits review, reuse,
 
 test("a failed history edit preserves the last confirmed words and does not block search", async () => {
   const { app, searches } = await start({ history: ["旧词"], fail: (op) => op !== "list" });
+  await app.press("label:我的");
   await app.press("label:搜索历史");
   await app.press("label:删除搜索：旧词");
   await app.waitFor("text:保存搜索历史失败");
@@ -210,6 +213,7 @@ test("editing clears visible hints immediately and leaving cancels debounce with
   expect(app.count("text:当前 联想")).toBe(1);
   await app.type("id:vod-input", "词");
   expect(app.count("text:当前 联想")).toBe(0);
+  await app.press("label:我的");
   await app.press("label:搜索历史");
   await wait(300);
   await app.press("id:vod-back");

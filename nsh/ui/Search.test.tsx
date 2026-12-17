@@ -159,6 +159,7 @@ test("rechecks the signed-in creator relationship after playback without discard
       },
     } },
   });
+  await app.press("label:我的");
   await app.press("label:关注");
   await app.press("label:查看 作者甲 的投稿");
   await app.waitFor("label:取消关注");
@@ -193,6 +194,7 @@ test("following retains the viewport on a visit and re-reads page one only after
     } },
   });
   const target = "label:查看 作者16 的投稿";
+  await app.press("label:我的");
   await app.press("label:关注");
   await app.scroll("label:查看 作者0 的投稿", 1080);
   await app.press(target);

@@ -10,6 +10,41 @@ const profile = {
   revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [8, 0, 0, 0], preferences: {},
 };
 
+test("home adapts from the personal menu to a rail without reloading or losing the search draft", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    width: 320, height: 640,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        if ((data as { action: string }).action === "recommendations") {
+          reads++;
+          return { items: [video], hasMore: false };
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.waitFor("label:普通视频");
+  await app.type("id:vod-input", "草稿");
+  expect(app.layout("label:我的")?.clipped).toBe(false);
+  expect(app.layout("label:刷新")!.y).toBe(app.layout("id:vod-submit")!.y);
+  await app.press("label:我的");
+  await app.waitFor("label:稍后再看");
+  await app.press("id:vod-back");
+  await app.setViewport(1024, 800);
+  await app.waitFor("id:home-rail");
+  expect(app.count("id:home-bar")).toBe(0);
+  expect(app.layout("label:收藏")?.clipped).toBe(false);
+  expect(app.value("id:vod-input")).toBe("草稿");
+  expect(reads).toBe(1);
+  await app.press("id:vod-submit");
+  expect(app.count("id:home-rail")).toBe(0);
+  await app.press("id:vod-back");
+  await app.waitFor("label:普通视频");
+  expect(reads).toBe(1);
+});
+
 test("filters cooperation before opening a card and preserves the server rank", async () => {
   const calls: unknown[] = [];
   const app = await open("./App.tsx", {

@@ -35,6 +35,7 @@ test("confirms creator blocks and refreshes discovery without restoring follow o
       return { state: "saved" };
     }
   });
+  await app.press("label:我的");
   await app.press("label:关注");
   await app.press("label:查看 甲 的投稿");
   await app.waitFor("label:取消关注");
@@ -69,6 +70,7 @@ test("guards both relationship buttons until an uncertain change is checked", as
       return { state: "unknown" };
     }
   });
+  await app.press("label:我的");
   await app.press("label:关注");
   await app.press("label:查看 甲 的投稿");
   await app.press("label:拉黑");

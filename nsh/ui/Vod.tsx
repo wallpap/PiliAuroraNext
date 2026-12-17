@@ -18,6 +18,7 @@ import { createFavoritesSession, type FavoritesSession } from "./FavoritesSessio
 import { Downloads, DownloadVideo } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
+import { HomeBar, HomeRail, PersonalMenu, type Destination } from "./HomeNavigation";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
@@ -38,11 +39,11 @@ import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSes
 
 type Shelf = HistorySession | FavoritesSession | WatchLaterSession | DownloadSession
   | ReturnType<typeof createFollowingSession> | ReturnType<typeof createLiveSession> | ReturnType<typeof createSeasonSession>;
-type StaticPage = "searchHistory" | "creator" | "dynamics" | "messages";
+type StaticPage = "personal" | "searchHistory" | "creator" | "dynamics" | "messages";
 type LibraryPage = Shelf["mode"] | StaticPage;
 
 const libraryTitles: Record<LibraryPage, string> = {
-  searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
+  personal: "我的", searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
 type Detail = PlaybackDetail & {
@@ -488,14 +489,23 @@ export function Vod() {
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
     void open(address, cid, positionMs, true);
   };
-  const discoveryShortcuts = () => {
+  const rail = () => viewport().width >= 760;
+  const link = (page: LibraryPage, label = libraryTitles[page]): Destination =>
+    ({ label, run: () => openLibrary(page) });
+  const explore = (): Destination[] => {
+    const unread = inbox()?.total();
+    return [
+      ...(accountStatus()?.roles[0] ? [link("dynamics"),
+        { ...link("messages", badge("消息", unread)), compact: "消息", unread }] : []),
+      { ...link("seasons"), compact: "番剧" }, link("live"),
+    ];
+  };
+  const personal = () => {
     const roles = accountStatus()?.roles;
-    const link = (page: LibraryPage, label = libraryTitles[page]) => ({ label, run: () => openLibrary(page) });
     return [
       ...(roles?.[1] || roles?.[0] ? [link("history", "历史")] : []),
-      ...(roles?.[0] ? [link("favorites"), link("later"), link("following"), link("dynamics"),
-        link("messages", badge("消息", inbox()?.total()))] : []),
-      link("seasons"), link("live"), link("downloads"), link("searchHistory"),
+      ...(roles?.[0] ? [link("favorites"), link("later"), link("following")] : []),
+      link("downloads"), link("searchHistory"),
     ];
   };
   const pageTitle = () => {
@@ -645,6 +655,7 @@ export function Vod() {
             {(revision) => <Blacklist revision={revision()} changeBlock={changeBlock} />}
           </Each>
         ) : settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
+        : !route() && library() === "personal" ? <PersonalMenu items={personal()} />
         : !route() && library() === "searchHistory" ? (
           <SearchHistory assist={discovery.assist} submit={(word) => { selectLibrary(null); submit(word); }} />
         )
@@ -671,9 +682,13 @@ export function Vod() {
                 apply={(filters) => discovery.apply({ filters })} />
         )
         : route() === null ? (
-          <Discovery session={discovery} submit={submit} shortcuts={discoveryShortcuts()}
-            openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
-            open={(bvid) => void open(bvid)} />
+          <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
+            {!discovery.search() && rail() && <HomeRail explore={explore()} personal={personal()} />}
+            <Discovery session={discovery} submit={submit}
+              openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
+              open={(bvid) => void open(bvid)} />
+            {!discovery.search() && !rail() && <HomeBar explore={explore()} showPersonal={() => openLibrary("personal")} />}
+          </View>
         )
         : article() ? (
           <View style={{ flex: 1, flexDirection: "row", justifyContent: "center" }}>
