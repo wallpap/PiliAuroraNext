@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -22,6 +23,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -77,7 +79,39 @@ final class FixturePlayer implements NshComponent {
         }
     }
 
-    private final SurfaceView surface;
+    // Keep the NSH viewport and overlays fixed. Only the decoder surface fits
+    // the picture; changing the viewport must also refit an already paused frame.
+    private static final class VideoSurface extends SurfaceView {
+        private double aspect;
+
+        VideoSurface(Context context) {
+            super(context);
+        }
+
+        void setVideoSize(VideoSize size) {
+            if (size.width <= 0 || size.height <= 0) return;
+            double next = (double) size.width * size.pixelWidthHeightRatio / size.height;
+            if (!(next > 0) || !Double.isFinite(next) || aspect == next) return;
+            aspect = next;
+            requestLayout();
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            super.onMeasure(widthSpec, heightSpec);
+            int width = getMeasuredWidth();
+            int height = getMeasuredHeight();
+            if (aspect == 0 || width == 0 || height == 0) return;
+            if (width > height * aspect) {
+                width = Math.max(1, (int) Math.round(height * aspect));
+            } else {
+                height = Math.max(1, (int) Math.round(width / aspect));
+            }
+            setMeasuredDimension(width, height);
+        }
+    }
+
+    private final VideoSurface surface;
     private final FrameLayout root;
     private final DanmakuView comment;
     private final ExoPlayer player;
@@ -127,9 +161,11 @@ final class FixturePlayer implements NshComponent {
         this.muted = muted;
         this.queries = queries;
         context = androidContext;
-        surface = new SurfaceView(androidContext);
+        surface = new VideoSurface(androidContext);
         root = new FrameLayout(androidContext);
-        root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
+        root.setBackgroundColor(Color.BLACK);
+        root.addView(surface, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         comment = new DanmakuView(androidContext);
         comment.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         comment.setVisibility(View.GONE);
@@ -208,6 +244,11 @@ final class FixturePlayer implements NshComponent {
             }
         });
         player.addAnalyticsListener(new AnalyticsListener() {
+            @Override
+            public void onVideoSizeChanged(EventTime event, VideoSize size) {
+                if (owns(event)) surface.setVideoSize(size);
+            }
+
             @Override
             public void onRenderedFirstFrame(EventTime event, Object output, long renderTimeMs) {
                 if (!owns(event) || renderTimeMs < startedMs
