@@ -28,8 +28,11 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   await app.waitFor("label:普通视频");
   await app.type("id:vod-input", "草稿");
   expect(app.layout("label:我的")?.clipped).toBe(false);
-  expect(app.layout("id:profile-open")!.y < app.layout("id:vod-submit")!.y).toBe(true);
-  expect(app.layout("label:刷新")!.y).toBe(app.layout("id:vod-submit")!.y);
+  expect(app.layout("id:profile-open")!.y).toBe(app.layout("id:vod-submit")!.y);
+  expect(app.layout("label:消息")!.y).toBe(app.layout("id:vod-submit")!.y);
+  expect(app.layout("label:刷新")!.y).toBe(app.layout("label:直播")!.y);
+  expect(app.layout("label:首页")!.y).toBe(app.layout("label:动态")!.y);
+  expect(app.accessibility("label:首页")?.selected).toBe(true);
   await app.press("label:我的");
   await app.waitFor("label:稍后再看");
   await app.press("id:vod-back");

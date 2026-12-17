@@ -494,7 +494,7 @@ export function Vod() {
   };
   const rail = () => viewport().width >= 760;
   const showTools = () => !route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing();
-  const railHome = () => showTools() && !discovery.search() && rail();
+  const home = () => showTools() && !discovery.search();
   const tools = {
     settings: () => {
       settingsOpen.set("settings");
@@ -507,13 +507,15 @@ export function Vod() {
   };
   const link = (page: LibraryPage, label = libraryTitles[page]): Destination =>
     ({ label, run: () => openLibrary(page) });
-  const explore = (): Destination[] => {
+  const navigation = () => ({
+    home: () => discovery.selectFeed("recommendations"),
+    dynamics: accountStatus()?.roles[0] ? () => openLibrary("dynamics") : undefined,
+    mine: () => openLibrary("personal"),
+  });
+  const homeTools = () => {
     const unread = inbox()?.total();
-    return [
-      ...(accountStatus()?.roles[0] ? [link("dynamics"),
-        { ...link("messages", badge("消息", unread)), compact: "消息", unread }] : []),
-      { ...link("seasons"), compact: "番剧" }, link("live"),
-    ];
+    return { ...tools, messages: accountStatus()?.roles[0]
+      ? { ...link("messages", badge("消息", unread)), unread } : undefined };
   };
   const personal = () => {
     const roles = accountStatus()?.roles;
@@ -599,7 +601,7 @@ export function Vod() {
           {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
         </Scroll>
       </Window>}
-      {!railHome() && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
+      {!home() && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
@@ -692,11 +694,12 @@ export function Vod() {
         )
         : route() === null ? (
           <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
-            {!discovery.search() && rail() && <HomeRail explore={explore()} personal={personal()} />}
-            <Discovery session={discovery} submit={submit} tools={railHome() ? tools : undefined}
+            {!discovery.search() && rail() && <HomeRail nav={navigation()} personal={personal()} />}
+            <Discovery session={discovery} submit={submit} tools={home() ? homeTools() : undefined}
+              live={() => openLibrary("live")} seasons={() => openLibrary("seasons")}
               openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
               open={(bvid) => void open(bvid)} />
-            {!discovery.search() && !rail() && <HomeBar explore={explore()} showPersonal={() => openLibrary("personal")} />}
+            {!discovery.search() && !rail() && <HomeBar nav={navigation()} />}
           </View>
         )
         : article() ? (

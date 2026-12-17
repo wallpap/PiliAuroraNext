@@ -5,6 +5,7 @@ import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { HomeIcon } from "./HomeIcon";
 import { HomeTools, type HomeActions } from "./HomeNavigation";
 import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
@@ -22,6 +23,11 @@ function Tab(props: { label: string; selected: boolean; run: () => void }) {
     </Button>
   );
 }
+
+const channels = [
+  { id: "live", label: "直播" }, ...feeds.slice(0, 3),
+  { id: "seasons", label: "番剧与影视" }, ...feeds.slice(3),
+] as const;
 
 const categories = [
   { id: 0, title: "全站" }, { id: 1005, title: "动画" }, { id: 1003, title: "音乐" },
@@ -125,6 +131,8 @@ function DiscoveryFooter(props: { session: Session; inset: number }) {
 
 export function Discovery(props: {
   tools?: HomeActions;
+  live: () => void;
+  seasons: () => void;
   session: Session;
   submit: (value: string) => void;
   openCreator: (mid: string) => void;
@@ -139,7 +147,6 @@ export function Discovery(props: {
   const width = signal(0);
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
-  const refreshBySearch = () => !search() && width() < 380;
   const changeInput = (value: string) => {
     input.set(value);
     assist.change(value);
@@ -154,28 +161,25 @@ export function Discovery(props: {
       <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
-            backgroundColor: color.surface, borderRadius: 12 }}>
+            backgroundColor: color.surface, borderRadius: 22 }}>
+            <Button accessibilityLabel="搜索或打开" testID="vod-submit" onPress={() => props.submit(input())}
+              style={{ width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 }}
+              hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+              <HomeIcon name="search" />
+            </Button>
             <Input
               testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
-              placeholder={width() < 440 ? "关键词、编号或链接" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
+              placeholder={width() < 440 ? "搜索" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
               value={input()} onChange={({ value }) => changeInput(value)}
               onSubmit={({ text }) => props.submit(text)}
               style={{
-                flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 12,
+                flex: 1, minWidth: 0, minHeight: 44, paddingRight: 8, borderRadius: 22,
                 color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
               }}
             />
             {!!input() && <Action quiet label="×" accessibilityLabel="清除搜索输入" run={() => changeInput("")} />}
-            <View style={{ width: 1, height: 18, backgroundColor: color.divider }} />
-            <Button accessibilityLabel="搜索或打开" testID="vod-submit" onPress={() => props.submit(input())}
-              style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderRadius: 12 }}
-              hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}
-              activeStyle={{ backgroundColor: color.background }}>
-              <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600" }}>{wide() ? "搜索或打开" : "搜索"}</Text>
-            </Button>
           </View>
           {props.tools && <HomeTools actions={props.tools} />}
-          {refreshBySearch() && <Action quiet label="刷新" disabled={loading()} run={reload} />}
         </View>
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
@@ -205,10 +209,20 @@ export function Discovery(props: {
             </View>
             {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
           </View>
-        ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
-          {feeds.map((entry) => <Tab label={entry.label} selected={feed() === entry.id} run={() => selectFeed(entry.id)} />)}
-        </View>}
-        {!refreshBySearch() && <Action quiet label="刷新" disabled={loading()} run={reload} />}
+        ) : <List horizontal each={channels}
+          keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
+          {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => {
+            const id = item().id;
+            if (id === "live") props.live();
+            else if (id === "seasons") props.seasons();
+            else selectFeed(id);
+          }} />}
+        </List>}
+        <Button accessibilityLabel="刷新" tooltip="刷新" disabled={loading()} onPress={reload}
+          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}
+          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+          <HomeIcon name="refresh" />
+        </Button>
       </View>
       {isWeekly() && props.session.issues().length > 0 && (
         <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
