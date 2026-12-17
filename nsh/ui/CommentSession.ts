@@ -4,6 +4,7 @@ import { createFilteredList } from "./FilteredList";
 export type Vote = "like" | "dislike";
 export type Comment = {
   id: string; author: string; message: string; likes: number; replies: number; pinned: boolean;
+  avatar?: string | null; created?: number | null;
   vote: Vote | "none"; ownUid: string | null;
 };
 type Page = { items: Comment[]; count: number | null; offset: string | null; hasMore: boolean };

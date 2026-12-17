@@ -1,43 +1,12 @@
 import { cleanup, List, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { Comment, CommentSession } from "./CommentSession";
+import type { CommentSession } from "./CommentSession";
 import { Action, color, Tab } from "./Controls";
+import { CommentBody, CommentRow } from "./CommentRow";
 import { listViewport } from "./FilteredList";
 
 type Reader = ReturnType<CommentSession["active"]>;
 type Rows = { session: CommentSession; reader: Reader };
-
-function CommentRow(props: Rows & { item: Comment }) {
-  const { session, reader } = props;
-  const item = () => reader.current(props.item);
-  const disabled = () => !session.canWrite();
-  return (
-    <View style={{ paddingTop: 12, paddingBottom: 4, gap: 5, borderBottomWidth: 1, borderBottomColor: color.divider }}>
-      <Text style={{ color: color.secondary, fontWeight: "600", fontSize: 13 }}>
-        {item().pinned ? `置顶 · ${item().author}` : item().author}
-      </Text>
-      <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{item().message}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-        {session.signedIn ? <>
-          <Action quiet label={`${item().vote === "like" ? "已赞" : "赞"}${item().likes ? ` ${item().likes}` : ""}`}
-            testID={`comment-like-${item().id}`} primary={item().vote === "like"} disabled={disabled()}
-            run={() => void session.vote(item(), "like")} />
-          <Action quiet label={item().vote === "dislike" ? "已踩" : "踩"} testID={`comment-dislike-${item().id}`}
-            primary={item().vote === "dislike"} disabled={disabled()} run={() => void session.vote(item(), "dislike")} />
-        </> : !!item().likes && <Text style={{ color: color.secondary }}>{`${item().likes} 赞`}</Text>}
-        {!reader.root ? (
-          <Action quiet label={item().replies ? `${item().replies} 条回复` : "回复"} testID={`comment-thread-${item().id}`}
-            disabled={session.writing()} run={() => session.openThread(item())} />
-        ) : session.signedIn && (
-          <Action quiet label="回复" testID={`comment-reply-${item().id}`}
-            disabled={session.writing()} run={() => session.replyTo(item())} />
-        )}
-        {session.signedIn && !!item().ownUid && <Action quiet label="删除" testID={`comment-delete-${item().id}`}
-          disabled={disabled()} run={() => session.deleting.set(item())} />}
-      </View>
-    </View>
-  );
-}
 
 function CommentRows(props: Rows) {
   const { reader, session } = props;
@@ -46,11 +15,11 @@ function CommentRows(props: Rows) {
   } });
   const root = session.thread()?.root;
   return (
-    <List {...viewport} testID="comment-list" each={reader.items()} keyExtractor={(item) => item.id}
+    <List {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined} testID="comment-list" each={reader.items()} keyExtractor={(item) => item.id}
       style={{ flex: 1 }} estimatedItemSize={130}
-      header={root && <View style={{ padding: 10, borderRadius: 8, gap: 6, backgroundColor: color.surface }}>
-        <Text style={{ color: color.accent }}>{`原评论 · ${root.author}`}</Text>
-        <Text style={{ color: color.text }}>{root.message}</Text>
+      header={root && <View style={{ padding: 12, borderRadius: 12, gap: 8, backgroundColor: color.surface }}>
+        <CommentBody item={root} original />
+        <Text style={{ color: color.secondary, fontSize: 12 }}>全部回复</Text>
       </View>}
       footer={() => <View style={{ paddingVertical: 10, gap: 8 }}>
         {reader.error() ? <>
@@ -90,7 +59,7 @@ function Composer(props: { session: CommentSession }) {
             placeholder={parent() ? `回复 ${parent()!.author}` : "写下你的评论"}
             value={draft().text} onChange={({ value }) => session.edit(value)}
             multiline maxLength={1000} readonly={writing() || draft().state !== "editing"}
-            style={{ flex: 1, minWidth: 0, minHeight: 52, maxHeight: 96, padding: 10, borderRadius: 6,
+            style={{ flex: 1, minWidth: 0, minHeight: 46, maxHeight: 96, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18,
               color: color.text, backgroundColor: color.surface }} />
           <Action label={thread() ? "发布回复" : "发表评论"} primary
             disabled={!session.canWrite() || draft().state !== "editing" || !draft().text.trim()}
@@ -113,6 +82,7 @@ export function Comments(props: { session: CommentSession }) {
           <Tab label="最热" selected={hot()} disabled={writing()} run={() => session.switchSort(true)} />
           <Tab label="最新" selected={!hot()} disabled={writing()} run={() => session.switchSort(false)} />
         </>}
+        <View style={{ flex: 1 }} />
         <Action quiet label={needsReview() ? "刷新并核对" : "刷新评论"} disabled={session.busy()}
           run={() => void session.refresh()} />
       </View>

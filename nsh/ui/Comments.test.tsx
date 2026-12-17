@@ -41,6 +41,24 @@ async function launch(handler: (q: Query) => unknown, signedIn = true, width = 3
   return app;
 }
 
+test("narrow comments keep long authors and compact counts clear of vote and delete targets", async () => {
+  const mine = row(root, "主评论", { author: "长昵称".repeat(20), ownUid: "1", pinned: true,
+    created: 1700049600, likes: 123456, replies: 234567 });
+  const app = await launch(() => page([mine]), true, 320, 800);
+  await app.press("label:评论");
+  expect(app.count("text:置顶")).toBe(1);
+  expect(app.count("text:12.3万")).toBe(1);
+  expect(app.count("label:赞 123456")).toBe(1);
+  expect(app.count("label:234567 条回复")).toBe(1);
+  const y = app.layout(`id:comment-like-${root}`)!.y;
+  for (const tool of ["like", "dislike", "thread", "delete"]) {
+    const bounds = app.layout(`id:comment-${tool}-${root}`)!;
+    expect(bounds.clipped).toBe(false);
+    expect(bounds.y).toBe(y);
+    expect(bounds.width >= 44 && bounds.height >= 44).toBe(true);
+  }
+});
+
 test("article comments retain their draft and thread without starting playback", async () => {
   const requests: Query[] = [];
   const other: string[] = [];
@@ -146,6 +164,8 @@ test("nested replies submit the selected parent and keep independent drafts and 
   await app.press("label:评论");
   await app.type("label:评论内容", "主草稿");
   await app.press(`id:comment-thread-${root}`);
+  expect(app.layout("text:原评论")?.clipped).toBe(false);
+  expect(app.layout("text:主评论")?.clipped).toBe(false);
   await app.type("label:回复评论", "回复楼主");
   await app.press(`id:comment-reply-${child}`);
   await app.type("label:回复评论", "我的回复");
@@ -295,7 +315,8 @@ test("guest pagination retries the exact offset, preserves pinned rows and stops
   await app.press("label:重试");
   expect(reads).toEqual([[1, ""], [2, "token-a"], [2, "token-a"], [3, "token-b"]]);
   expect(app.count("text:主评论")).toBe(1);
-  expect(app.count("text:置顶 · 楼主")).toBe(1);
+  expect(app.count("text:楼主")).toBe(1);
+  expect(app.count("text:置顶")).toBe(1);
   expect(app.count("text:楼中楼回复")).toBe(1);
   expect(app.count("label:加载更多评论")).toBe(0);
 });

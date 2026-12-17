@@ -1,9 +1,9 @@
 import { Canvas, Path2D, Text } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Paint";
+import { color, likePath } from "./Paint";
 
 const paths = {
-  like: "M3 10 H7 V21 H3 Z M7 11 Q11 8 12 3 Q16 2 15 9 H20 Q22 9 21 13 L19 19 Q18 21 16 21 H7",
+  like: likePath,
   coin: "M12 2 C25 2 25 22 12 22 C-1 22 -1 2 12 2 Z M7 8 H17 M12 8 V18 M8 16 V12 H16 V16",
   star: "M12 2 L15 8.5 L22 9.5 L17 14.5 L18 21.5 L12 18 L6 21.5 L7 14.5 L2 9.5 L9 8.5 Z",
   later: "M12 2 C25 2 25 22 12 22 C-1 22 -1 2 12 2 Z M12 6 V12 L16 15",

@@ -296,6 +296,8 @@ fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
     json!({
         "id": id.to_string(),
         "author": reply["member"]["uname"].as_str().unwrap_or("用户"),
+        "avatar": reply["member"]["avatar"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
+        "created": reply["ctime"].as_u64().filter(|&t| t > 0 && t < 253_402_300_800),
         "message": reply["content"]["message"].as_str().unwrap_or_default(),
         "likes": reply["like"].as_u64().unwrap_or_default(),
         "replies": reply["rcount"].as_u64().unwrap_or_default(),

@@ -1,6 +1,6 @@
 import { Canvas, List, Path2D, signal, Text, View, type ListRef } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, dateLabel, Tab } from "./Controls";
 import { partKey, partTitle, type Part } from "./PlaybackSession";
 import { compactCount, VideoStats } from "./VideoRow";
 
@@ -18,13 +18,6 @@ export function VideoTabs(props: { comments: boolean; count?: number | null; sel
         hint={props.count == null ? undefined : `${props.count} 条评论`} />
     </View>
   );
-}
-
-function dateLabel(seconds: number) {
-  const date = new Date(seconds * 1000);
-  if (!Number.isFinite(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 export function VideoTitle(props: { title: string; description: string; intro?: Intro; bvid: string }) {
@@ -63,7 +56,7 @@ export function VideoTitle(props: { title: string; description: string; intro?: 
   );
 }
 
-function PartArt(props: { current: boolean }) {
+export function PartArt(props: { current: boolean }) {
   return <Canvas accessible={false} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0,
     pointerEvents: "none" }} draw={(cx, { width, height }) => {
     if (width < 2 || height < 2) return;

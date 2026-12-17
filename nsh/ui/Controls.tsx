@@ -27,6 +27,13 @@ export function BackButton(props: { run: () => void }) {
   );
 }
 
+export function dateLabel(seconds: number) {
+  const date = new Date(seconds * 1000);
+  if (!Number.isFinite(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export function playbackTime(value: number) {
   const seconds = Math.max(0, Math.floor(value / 1000));
   const hours = Math.floor(seconds / 3600);

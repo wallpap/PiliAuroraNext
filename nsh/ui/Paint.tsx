@@ -9,6 +9,8 @@ export const color = {
   accent: "#ff99b8",
 };
 
+export const likePath = "M3 10 H7 V21 H3 Z M7 11 Q11 8 12 3 Q16 2 15 9 H20 Q22 9 21 13 L19 19 Q18 21 16 21 H7";
+
 const overlay = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none" } as const;
 
 function blend(cx: CanvasRenderingContext2D, width: number, height: number, from: string, to: string) {

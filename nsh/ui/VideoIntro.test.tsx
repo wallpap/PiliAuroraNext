@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 const video = { bvid: "BV1Kb411W75N", title: "很长的视频标题，测试简介未展开时两行文字是否影响其他控件的布局", author: "作者甲", cover: null };
 const parts = [{ cid: "11", number: 1, title: "第一节" }, { cid: "22", number: 2, title: "第二节" }];
 
-async function launch(entries = parts, selected = "11") {
+async function launch(entries = parts, selected = "11", withCollection = false) {
   const media: string[] = [];
   const relations: unknown[] = [];
   const downloads: unknown[] = [];
@@ -16,7 +16,11 @@ async function launch(entries = parts, selected = "11") {
         const q = data as { action: string; cid: string; job: unknown; request: { kind: string } };
         switch (q.action) {
           case "detail": return { aid: "12", authorId: "42", video, parts: entries, selected, explicitPart: true, coinLimit: 2,
+            collection: withCollection ? { title: "系列课程", sections: ["基础", "进阶"].map((title, i) => ({
+              title, entries: [{ title: title + "课程", cid: parts[i].cid, bvid: video.bvid, address: video.bvid + i }],
+            })) } : undefined,
             intro: { views: 123456, danmaku: 0, replies: 15000 }, description: "展开后的正文" };
+          case "related": return [{ ...video, title: "推荐视频", bvid: "BV1xx411c7mD", duration: 81, views: 300, danmaku: 7 }];
           case "creator": reads.push(q.action); return { name: video.author, fans: 0, following: false, blocked: false };
           case "setFollowing": relations.push(q); return true;
           case "media": return { ticket: media.push(q.cid), quality: 64, qualities: [64] };
@@ -34,6 +38,24 @@ async function launch(entries = parts, selected = "11") {
   await app.waitFor("label:已点赞");
   return { app, media, reads, relations, downloads };
 }
+
+test("collection follows the current cid and recommendation cards expose the original video", async () => {
+  const { app, media } = await launch(parts, "22", true);
+  await app.press("label:查看合集");
+  await app.scroll("id:vod-intro", 800);
+  expect(app.accessibility("label:进阶")?.selected).toBe(true);
+  expect(app.accessibility("label:进阶课程")?.selected).toBe(true);
+  await app.press("label:基础");
+  expect(app.accessibility("label:基础课程")?.selected).toBe(false);
+  await app.press("label:收起合集");
+  await app.press("label:相关推荐");
+  await app.waitFor("id:vod-card-BV1xx411c7mD");
+  await app.scroll("id:vod-intro", 800);
+  expect(app.layout("label:推荐视频")?.clipped).toBe(false);
+  expect(app.count("text:300")).toBe(1);
+  expect(app.count("text:7")).toBe(1);
+  expect(media).toEqual(["22"]);
+});
 
 test("narrow intro keeps owner, statistics and six tools in bounds; comments preserve the expanded title", async () => {
   const { app, reads, media, relations } = await launch();

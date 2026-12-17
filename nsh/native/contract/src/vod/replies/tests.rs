@@ -89,7 +89,8 @@ fn article_reads_and_writes_are_isolated_from_video_ids_and_echoes() {
 fn signed_pages_share_author_filters_and_use_raw_bounds_for_hidden_rows() {
     let (catalog, listener, revision) = setup();
     let server = thread::spawn(move || {
-        let own = json!({"rpid":9007199254740995_u64, "member":{"mid":"10001", "uname":"自己"},
+        let own = json!({"rpid":9007199254740995_u64, "member":{"mid":"10001", "uname":"自己",
+            "avatar":"//i0.hdslb.com/a.jpg?token=test"}, "ctime":1700000000,
             "content":{"message":"置顶"}, "action":1, "like":4, "rcount":3});
         let hidden = json!({"rpid":65,"mid":87});
         let response = json!({"code":0, "data":{
@@ -121,6 +122,7 @@ fn signed_pages_share_author_filters_and_use_raw_bounds_for_hidden_rows() {
         json!([{
             "id":ROOT, "author":"自己", "ownUid":"10001", "message":"置顶", "likes":4,
             "replies":3, "vote":"like", "pinned":true,
+            "avatar":"https://i0.hdslb.com/a.jpg@96w_96h_1c.webp", "created":1700000000,
         }])
     );
     assert_eq!(page["count"], 4);
@@ -130,6 +132,18 @@ fn signed_pages_share_author_filters_and_use_raw_bounds_for_hidden_rows() {
     assert_eq!(replies["items"], json!([]));
     assert_eq!(replies["hasMore"], true);
     server.join().unwrap();
+}
+
+#[test]
+fn untrusted_comment_metadata_is_omitted() {
+    let item = comment(
+        &json!({"member":{"avatar":"https://i0.hdslb.com.example.org/a.jpg"}, "ctime":-1}),
+        1,
+        false,
+        None,
+    );
+    assert!(item["avatar"].is_null());
+    assert!(item["created"].is_null());
 }
 
 #[test]

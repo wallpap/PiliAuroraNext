@@ -23,7 +23,7 @@ export function compactCount(count: number) {
   return Math.floor(count / (unit / scale)) / scale + (large ? "亿" : "万");
 }
 
-function description(video: Video) {
+export function description(video: Video) {
   return [video.badge, video.author, video.views !== undefined && `${video.views} 次播放`,
     video.danmaku !== undefined && `${video.danmaku} 条弹幕`,
     video.duration && `时长 ${playbackTime(video.duration * 1000)}`].filter(Boolean).join("，");
@@ -31,11 +31,11 @@ function description(video: Video) {
 
 const medals = ["#ffda80", "#d6e2ef", "#f6b791"];
 
-function Cover(props: { video: Video; compact?: boolean; rank?: number }) {
+export function Cover(props: { video: Video; compact?: boolean; rank?: number; related?: boolean }) {
   return (
     <View style={{
-      width: props.compact ? 116 : "100%", aspectRatio: 16 / 9,
-      borderRadius: props.compact ? 6 : 0, overflow: "hidden", backgroundColor: color.surface,
+      width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: 16 / 9,
+      borderRadius: props.related ? 9 : props.compact ? 6 : 0, overflow: "hidden", backgroundColor: color.surface,
     }}>
       {props.video.cover && <Image src={props.video.cover} style={{ width: "100%", height: "100%" }} />}
       {props.rank !== undefined && (
