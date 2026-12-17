@@ -502,6 +502,7 @@ export function Vod() {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
     if (route()) {
+      if (article() && readingComments()) return "专栏评论";
       if (article() || /^cv[0-9]+$/i.test(route()!)) return "专栏详情";
       if (detail()?.live) return "直播间";
       if (detail()?.isSeason) return "剧集详情";
@@ -518,6 +519,7 @@ export function Vod() {
   };
   const splitDetail = () => desktopWindowAvailable && viewport().width >= detailSplitWidth &&
     !fullScreen() && !inPip() && !detached();
+  const splitArticle = () => readingComments() && viewport().width >= detailSplitWidth;
   const commentsBesidePlayer = () => readingComments() && (splitDetail() ||
     (viewport().width >= 650 && viewport().height < 520));
   const playbackColumnWidth = () => Math.floor((viewport().width - 2 * detailInset - detailColumnGap) * 0.62);
@@ -581,7 +583,12 @@ export function Vod() {
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
           {pageTitle()}
         </Text>
-        {article() && !readingComments() && <Action label="评论" run={openComments} />}
+        {article() && (
+          <View style={{ flexGrow: 1, alignItems: "flex-end" }}>
+            <Action label={readingComments() ? "收起评论" : "评论"}
+              run={() => readingComments() ? commentsOpen.set(false) : openComments()} />
+          </View>
+        )}
         {!route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing() && (
           <View style={{ flexGrow: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Action label="设置" run={() => {
@@ -669,10 +676,19 @@ export function Vod() {
             open={(bvid) => void open(bvid)} />
         )
         : article() ? (
-          <>
-            <Article data={article()!} hidden={readingComments()} />
-            {readingComments() && <Comments session={comments()!} close={() => commentsOpen.set(false)} />}
-          </>
+          <View style={{ flex: 1, flexDirection: "row", justifyContent: "center" }}>
+            <Article data={article()!} hidden={readingComments() && !splitArticle()} />
+            {readingComments() && (
+              <View style={{
+                backgroundColor: color.background,
+                ...(splitArticle()
+                  ? { width: Math.min(460, Math.round(viewport().width * 0.4)), borderLeftWidth: 1, borderLeftColor: color.divider }
+                  : { position: "absolute" as const, top: 0, bottom: 0, left: 0, right: 0 }),
+              }}>
+                <Comments session={comments()!} />
+              </View>
+            )}
+          </View>
         )
         : detail() ? (
           <View style={{ flex: 1, flexDirection: commentsBesidePlayer() ? "row" : "column" }}>

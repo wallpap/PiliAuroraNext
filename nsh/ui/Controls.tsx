@@ -19,7 +19,7 @@ export function playbackTime(value: number) {
 }
 
 export function Action(props: {
-  label: string; run: () => void; testID?: string; primary?: boolean; disabled?: boolean; accessibilityLabel?: string;
+  label: string; run: () => void; testID?: string; primary?: boolean; quiet?: boolean; disabled?: boolean; accessibilityLabel?: string;
 }) {
   return (
     <Button
@@ -31,11 +31,11 @@ export function Action(props: {
       disabledStyle={{ backgroundColor: color.background, borderColor: color.divider }}
       style={{
         minHeight: 44, justifyContent: "center", alignItems: "center",
-        paddingHorizontal: 12, borderRadius: 8, borderWidth: 2, borderColor: "transparent",
-        backgroundColor: props.primary ? color.accent : color.surface,
+        minWidth: props.quiet ? 44 : undefined, paddingHorizontal: props.quiet ? 8 : 12, borderRadius: 8, borderWidth: 2, borderColor: "transparent",
+        backgroundColor: props.primary ? color.accent : props.quiet ? "transparent" : color.surface,
       }}
     >
-      <Text style={{ color: props.disabled ? color.secondary : props.primary ? color.background : color.text, fontSize: 14 }}>
+      <Text style={{ color: props.disabled ? color.secondary : props.primary ? color.background : props.quiet ? color.secondary : color.text, fontSize: 14 }}>
         {props.label}
       </Text>
     </Button>

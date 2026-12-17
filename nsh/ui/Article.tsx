@@ -31,10 +31,10 @@ export function Article(props: { data: ArticleData; hidden: boolean }) {
   const { data } = props;
   return (
     <View selectable accessibilityElementsHidden={props.hidden} style={{
-      flex: 1, width: "100%", alignSelf: "center", maxWidth: 820, display: props.hidden ? "none" : "flex",
+      flex: 1, minWidth: 0, maxWidth: 820,
     }}>
       <List testID="article-body" each={data.blocks} keyExtractor={(_, index) => String(index)}
-        estimatedItemSize={96} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 20, paddingVertical: 16 }}
+        estimatedItemSize={64} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 20, paddingVertical: 16 }}
         header={<View style={{ gap: 10, paddingBottom: 14 }}>
           <Text style={{ fontWeight: "700", fontSize: 23, lineHeight: 32, color: color.text }}>{data.title}</Text>
           <Text style={{ fontSize: 14, color: color.secondary }}>

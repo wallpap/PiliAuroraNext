@@ -52,7 +52,9 @@ test("article comments retain their draft and thread without starting playback",
       "vod.query": (data: unknown) => {
         const q = data as { action: string };
         if (q.action === "detail") return { article: { id: aid, title: "专栏", author: "作者",
-          blocks: [{ kind: "text", text: "文章正文" }], truncated: false } };
+          blocks: [{ kind: "text", text: "文章正文" },
+              ...Array.from({ length: 60 }, (_, i) => ({ kind: "text", text: `第 ${i + 1} 段` }))],
+            truncated: false } };
         if (q.action === "comments" || q.action === "commentWrite") {
           const query = data as Query;
           requests.push(query);
@@ -73,11 +75,27 @@ test("article comments retain their draft and thread without starting playback",
   await app.waitFor("text:文章正文");
   await app.press("label:评论");
   expect(app.value("label:回复评论")).toBe("专栏回复");
+  await app.setViewport(1160, 750);
+  await app.waitFor("text:文章正文");
+  expect(app.layout("id:article-body")!.width > 600).toBe(true);
+  expect(app.layout("id:comment-list")!.width < 460).toBe(true);
+  await app.setViewport(320, 600);
+  expect(app.layout("label:收起评论")?.clipped).toBe(false);
+  expect(app.layout("label:发布回复")?.clipped).toBe(false);
+  expect(app.value("label:回复评论")).toBe("专栏回复");
   await app.press("label:发布回复");
   await app.press("id:vod-back");
   await app.waitFor("text:主评论");
   await app.press("id:vod-back");
   await app.waitFor("text:文章正文");
+  await app.waitFor("text:第 6 段");
+  await app.scroll("id:article-body", 1200);
+  const marker = Array.from({ length: 60 }, (_, i) => `text:第 ${i + 1} 段`)
+    .find((selector) => app.layout(selector)?.clipped === false);
+  expect(!!marker && marker !== "text:第 1 段").toBe(true);
+  await app.press("label:评论");
+  await app.press("label:收起评论");
+  expect(app.layout(marker!)?.clipped).toBe(false);
   expect(other).toEqual([]);
   expect(requests.map((q) => q.subject)).toEqual(Array(3).fill({ article: aid }));
   expect(requests[2]).toEqual({ action: "commentWrite", subject: { article: aid }, roleRevision: 9,

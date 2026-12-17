@@ -12,27 +12,27 @@ function CommentRow(props: Rows & { item: Comment }) {
   const item = () => reader.current(props.item);
   const disabled = () => !session.canWrite();
   return (
-    <View style={{ paddingVertical: 12, gap: 6, borderBottomWidth: 1, borderBottomColor: color.divider }}>
+    <View style={{ paddingTop: 12, paddingBottom: 4, gap: 5, borderBottomWidth: 1, borderBottomColor: color.divider }}>
       <Text style={{ color: color.secondary, fontWeight: "600", fontSize: 13 }}>
         {item().pinned ? `置顶 · ${item().author}` : item().author}
       </Text>
-      <Text style={{ color: color.text, fontSize: 15 }}>{item().message}</Text>
+      <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{item().message}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         {session.signedIn ? <>
-          <Action label={`${item().vote === "like" ? "已赞" : "赞"}${item().likes ? ` ${item().likes}` : ""}`}
+          <Action quiet label={`${item().vote === "like" ? "已赞" : "赞"}${item().likes ? ` ${item().likes}` : ""}`}
             testID={`comment-like-${item().id}`} primary={item().vote === "like"} disabled={disabled()}
             run={() => void session.vote(item(), "like")} />
-          <Action label={item().vote === "dislike" ? "已踩" : "踩"} testID={`comment-dislike-${item().id}`}
+          <Action quiet label={item().vote === "dislike" ? "已踩" : "踩"} testID={`comment-dislike-${item().id}`}
             primary={item().vote === "dislike"} disabled={disabled()} run={() => void session.vote(item(), "dislike")} />
         </> : !!item().likes && <Text style={{ color: color.secondary }}>{`${item().likes} 赞`}</Text>}
         {!reader.root ? (
-          <Action label={item().replies ? `${item().replies} 条回复` : "回复"} testID={`comment-thread-${item().id}`}
+          <Action quiet label={item().replies ? `${item().replies} 条回复` : "回复"} testID={`comment-thread-${item().id}`}
             disabled={session.writing()} run={() => session.openThread(item())} />
         ) : session.signedIn && (
-          <Action label="回复" testID={`comment-reply-${item().id}`}
+          <Action quiet label="回复" testID={`comment-reply-${item().id}`}
             disabled={session.writing()} run={() => session.replyTo(item())} />
         )}
-        {session.signedIn && !!item().ownUid && <Action label="删除" testID={`comment-delete-${item().id}`}
+        {session.signedIn && !!item().ownUid && <Action quiet label="删除" testID={`comment-delete-${item().id}`}
           disabled={disabled()} run={() => session.deleting.set(item())} />}
       </View>
     </View>
@@ -101,7 +101,7 @@ function Composer(props: { session: CommentSession }) {
   );
 }
 
-export function Comments(props: { session: CommentSession; close: () => void }) {
+export function Comments(props: { session: CommentSession; close?: () => void }) {
   const { session } = props;
   const { active, hot, thread, writing, notice, needsReview } = session;
   session.setVisible(true);
@@ -115,7 +115,7 @@ export function Comments(props: { session: CommentSession; close: () => void }) 
         </>}
         <Action label={needsReview() ? "刷新并核对" : "刷新评论"} disabled={session.busy()}
           run={() => void session.refresh()} />
-        <Action label="收起评论" run={props.close} />
+        {props.close && <Action label="收起评论" run={props.close} />}
       </View>
       {active().count() !== null && <Text style={{ color: color.secondary }}>
         {`${active().count()} 条${thread() ? "回复" : "评论"}`}
