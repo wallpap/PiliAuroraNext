@@ -18,6 +18,7 @@ type Post = {
   text: string;
   pictures: string[];
   video: Video | null;
+  articleId?: string;
   like: Like | null;
   original: Post | null;
   checkAuthors?: string[];
@@ -55,7 +56,7 @@ function PostText(props: { post: Post; short?: boolean }) {
   );
 }
 
-function PostBody(props: { post: Post; openVideo: (bvid: string) => void }) {
+function PostBody(props: { post: Post; open: (address: string) => void }) {
   return (
     <>
       <PostHeading post={props.post} />
@@ -66,7 +67,8 @@ function PostBody(props: { post: Post; openVideo: (bvid: string) => void }) {
           backgroundColor: color.surface, borderRadius: 8,
         }} />}
       </Each>
-      {props.post.video && <VideoRow video={props.post.video} open={() => props.openVideo(props.post.video!.bvid)} />}
+      {props.post.video && <VideoRow video={props.post.video} open={() => props.open(props.post.video!.bvid)} />}
+      {props.post.articleId && <Action label="阅读专栏全文" run={() => props.open(`cv${props.post.articleId}`)} />}
     </>
   );
 }
@@ -74,7 +76,7 @@ function PostBody(props: { post: Post; openVideo: (bvid: string) => void }) {
 function DynamicDetail(props: {
   id: string;
   revision: number;
-  openVideo: (bvid: string) => void;
+  open: (address: string) => void;
   hasDraft: boolean;
   repost: (target: RepostTarget) => void;
 }) {
@@ -138,10 +140,10 @@ function DynamicDetail(props: {
       <View style={{ width: "100%", maxWidth: 720, gap: 14 }}>
         {post() ? (
           <>
-            <PostBody post={post()!} openVideo={props.openVideo} />
+            <PostBody post={post()!} open={props.open} />
             {post()?.original && (
               <View style={{ paddingLeft: 12, gap: 12, borderLeftWidth: 2, borderLeftColor: color.divider }}>
-                <PostBody post={post()!.original!} openVideo={props.openVideo} />
+                <PostBody post={post()!.original!} open={props.open} />
               </View>
             )}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -187,7 +189,7 @@ function PostRow(props: { post: Post; select: (id: string) => void }) {
       <PostHeading post={props.post} />
       <PostText post={props.post} short />
       {props.post.original && !attachment() && (
-        <Text style={{ color: color.secondary, numberOfLines: 2 }}>{`转发 ${props.post.original!.author}：${props.post.original!.text}`}</Text>
+        <Text style={{ color: color.secondary, numberOfLines: 2 }}>{`转发 ${props.post.original!.author}：${props.post.original!.title ?? props.post.original!.text}`}</Text>
       )}
       {(picture() || attachment()) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -278,7 +280,7 @@ export function Dynamics(props: {
   select: (id: string | null) => void;
   composing: boolean;
   setComposing: (open: boolean) => void;
-  openVideo: (bvid: string) => void;
+  open: (address: string) => void;
 }) {
   const feed = signal<Feed>("all");
   const reload = signal(0);
@@ -394,7 +396,7 @@ export function Dynamics(props: {
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
           <View accessibilityElementsHidden={props.composing} style={{ flex: 1, display: props.composing ? "none" : "flex" }}>
-            <DynamicDetail id={id()} revision={props.revision} openVideo={props.openVideo}
+            <DynamicDetail id={id()} revision={props.revision} open={props.open}
               hasDraft={!!draft()} repost={beginDraft} />
           </View>
         )}

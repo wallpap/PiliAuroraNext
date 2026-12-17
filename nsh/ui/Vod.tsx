@@ -483,8 +483,8 @@ export function Vod() {
     owner.selected.set("direct");
     owner.direct.selected.set(contact);
   };
-  const openFromLibrary = (bvid: string, cid?: string, positionMs?: number) => {
-    void open(bvid, cid, positionMs, true);
+  const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
+    void open(address, cid, positionMs, true);
   };
   const discoveryShortcuts = () => {
     const roles = accountStatus()?.roles;
@@ -608,7 +608,7 @@ export function Vod() {
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
             {(revision) => <Dynamics revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
               select={selectedDynamic.set} composing={composingDynamic()}
-              setComposing={composingDynamic.set} openVideo={openFromLibrary} />}
+              setComposing={composingDynamic.set} open={openFromLibrary} />}
           </Each>
           {mainRevision() === undefined && (
             <Text style={{ padding: 16, color: color.secondary }}>请先在账号与备份中设置主账号</Text>

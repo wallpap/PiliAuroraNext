@@ -65,6 +65,40 @@ test("keeps the dynamic feed and detail when returning from a video", async () =
   ]);
 });
 
+test("reads a reposted article by cv ID and returns through the retained dynamic", async () => {
+  const articleId = "9007199254740993";
+  const original = { id: "102", author: "作者", title: "原文标题", text: "摘要", pictures: [], articleId };
+  const post = { id: "101", author: "甲", text: "推荐阅读", pictures: [], original };
+  const reads: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 420, height: 760,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; input: string };
+        if (q.action === "dynamics") { reads.push("feed"); return { items: [post], offset: null }; }
+        if (q.action === "dynamicDetail") { reads.push("post"); return post; }
+        if (q.action === "detail") {
+          reads.push(q.input);
+          return { article: { id: articleId, author: "作者", title: "原文标题",
+            blocks: [{ kind: "text", text: "完整正文" }], truncated: false } };
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.waitFor("text:转发 作者：原文标题");
+  await app.press("label:甲的动态，推荐阅读");
+  await app.press("label:阅读专栏全文");
+  await app.waitFor("text:完整正文");
+  await app.press("id:vod-back");
+  await app.waitFor("label:阅读专栏全文");
+  await app.press("id:vod-back");
+  await app.waitFor("text:转发 作者：原文标题");
+  expect(reads).toEqual(["feed", "post", `cv${articleId}`]);
+});
+
 test("checks the whole repost, retries its raw offset and stops at a cursor cycle", async () => {
   const first = "BV1Kb411W75N";
   const second = "BV1Kb411W75M";

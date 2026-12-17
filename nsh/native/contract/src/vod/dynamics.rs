@@ -32,6 +32,8 @@ pub(super) struct DynamicPost {
     text: String,
     pictures: Vec<String>,
     video: Option<VideoCard>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    article_id: Option<String>,
     like: Option<DynamicLike>,
     original: Option<Box<DynamicPost>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -384,6 +386,19 @@ fn feed_post(item: &Value, filter: Option<&AuthorFilter<'_>>) -> Option<DynamicP
     Some(post)
 }
 
+// Opus IDs identify posts, not articles. Only the article comment namespace
+// maps its subject to a cv ID. Older article cards expose the ID directly.
+fn article_id(basic: &Value, article: &Value) -> Option<String> {
+    let id = match blacklist::uid(&basic["comment_type"]) {
+        Some(12) => {
+            blacklist::uid(&basic["comment_id_str"]).or_else(|| blacklist::uid(&article["id"]))
+        }
+        None if basic["comment_type"].is_null() => blacklist::uid(&article["id"]),
+        _ => None,
+    }?;
+    Some(id.to_string())
+}
+
 fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
     let id = item["id_str"]
         .as_str()
@@ -394,6 +409,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
     let body = &item["modules"]["module_dynamic"];
     let major = &body["major"];
     let opus = &major["opus"];
+    let article = &major["article"];
     let pictures = opus["pics"]
         .as_array()
         .or_else(|| major["draw"]["items"].as_array())
@@ -410,6 +426,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
     let text = [
         &opus["summary"]["text"],
         &body["desc"]["text"],
+        &article["desc"],
         &major["none"]["tips"],
     ]
     .into_iter()
@@ -425,7 +442,10 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
             .and_then(|path| thumbnail(path, "96w_96h_1c")),
         published: author["pub_time"].as_str().unwrap_or_default().to_owned(),
         topic: nonempty_text(&body["topic"]["name"]).map(str::to_owned),
-        title: nonempty_text(&opus["title"]).map(str::to_owned),
+        title: nonempty_text(&opus["title"])
+            .or_else(|| nonempty_text(&article["title"]))
+            .map(str::to_owned),
+        article_id: article_id(&item["basic"], article),
         text: text.to_owned(),
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
@@ -528,6 +548,43 @@ mod tests {
             ["https://i0.hdslb.com/bfs/new_dyn/a.jpg@720w.webp"]
         );
         assert_eq!(post.original.unwrap().video.unwrap().bvid, "BV1Kb411W75N");
+    }
+
+    #[test]
+    fn distinguishes_article_subjects_from_opus_and_repost_ids() {
+        let mut item = json!({
+            "id_str": "101",
+            "basic": { "comment_type": 11, "comment_id_str": "42" },
+            "orig": {
+                "id_str": "102",
+                "basic": { "comment_type": "12", "comment_id_str": "9007199254740993" },
+                "modules": { "module_dynamic": { "major": { "opus": { "title": "专栏" } } } }
+            }
+        });
+        let post = serde_json::to_value(dynamic_post(&item, true).unwrap()).unwrap();
+        assert!(post.get("articleId").is_none());
+        assert_eq!(post["original"]["articleId"], "9007199254740993");
+        item["orig"]["basic"]["comment_id_str"] = json!("0");
+        assert!(
+            dynamic_post(&item["orig"], false)
+                .unwrap()
+                .article_id
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn projects_legacy_article_cards_without_following_jump_urls() {
+        let item = json!({
+            "id_str": "301",
+            "modules": { "module_dynamic": { "major": { "article": {
+                "id": 42, "title": " 旧专栏 ", "desc": "摘要", "jump_url": "//example.test"
+            } } } }
+        });
+        let post = dynamic_post(&item, true).unwrap();
+        assert_eq!(post.article_id.as_deref(), Some("42"));
+        assert_eq!(post.title.as_deref(), Some("旧专栏"));
+        assert_eq!(post.text, "摘要");
     }
 
     #[test]
