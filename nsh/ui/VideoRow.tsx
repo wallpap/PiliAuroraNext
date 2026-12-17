@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, playbackTime } from "./Controls";
+import { icon } from "./IconSource";
 
 export type Video = {
   bvid: string;
@@ -10,6 +11,7 @@ export type Video = {
   duration?: number;
   views?: number;
   danmaku?: number;
+  badge?: string;
 };
 
 function compactCount(count: number) {
@@ -22,7 +24,7 @@ function compactCount(count: number) {
 }
 
 function description(video: Video) {
-  return [video.author, video.views !== undefined && `${video.views} 次播放`,
+  return [video.badge, video.author, video.views !== undefined && `${video.views} 次播放`,
     video.danmaku !== undefined && `${video.danmaku} 条弹幕`,
     video.duration && `时长 ${playbackTime(video.duration * 1000)}`].filter(Boolean).join("，");
 }
@@ -54,22 +56,38 @@ function Cover(props: { video: Video; compact?: boolean; rank?: number }) {
   );
 }
 
+const playIcon = icon("M3 4H21V20H3Z M10 9L15 12 10 15Z", color.secondary);
+const danmakuIcon = icon("M3 4H21V20H3Z M7 9H11 M15 9H17 M10 15H17", color.secondary);
+
+function Stat(props: { src: string; count: number }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+      <Image src={props.src} style={{ width: 13, height: 13 }} />
+      <Text style={{ color: color.secondary, fontSize: 12, lineHeight: 15, numberOfLines: 1 }}>
+        {compactCount(props.count)}
+      </Text>
+    </View>
+  );
+}
+
 function Byline(props: { video: Video }) {
   return (
     <>
       {(props.video.views !== undefined || props.video.danmaku !== undefined) && (
         <View style={{ flexDirection: "row", gap: 4 }}>
-          {props.video.views !== undefined && <Text style={{ color: color.secondary, fontSize: 11, lineHeight: 15, numberOfLines: 1 }}>
-            {`${compactCount(props.video.views)} 播放`}
-          </Text>}
-          {props.video.danmaku !== undefined && <Text style={{ color: color.secondary, fontSize: 11, lineHeight: 15, numberOfLines: 1 }}>
-            {`${compactCount(props.video.danmaku)} 弹幕`}
-          </Text>}
+          {props.video.views !== undefined && <Stat src={playIcon} count={props.video.views} />}
+          {props.video.danmaku !== undefined && <Stat src={danmakuIcon} count={props.video.danmaku} />}
         </View>
       )}
-      {!!props.video.author && <Text style={{ color: color.secondary, fontSize: 12, lineHeight: 15, numberOfLines: 1 }}>
-        {props.video.author}
-      </Text>}
+      {(!!props.video.author || !!props.video.badge) && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {!!props.video.badge && <Text style={{ maxWidth: props.video.author ? "45%" : "100%",
+            color: color.accent, backgroundColor: color.divider, paddingHorizontal: 3, borderRadius: 3,
+            fontSize: 10, lineHeight: 15, numberOfLines: 1 }}>{props.video.badge}</Text>}
+          {!!props.video.author && <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 12,
+            lineHeight: 15, numberOfLines: 1 }}>{props.video.author}</Text>}
+        </View>
+      )}
     </>
   );
 }
@@ -79,7 +97,7 @@ export const cardDetailsHeight = 86;
 
 function CardDetails(props: { video: Video }) {
   return (
-    <View style={{ minHeight: cardDetailsHeight - 2, paddingHorizontal: 7, paddingVertical: 6, gap: 2 }}>
+    <View style={{ minHeight: cardDetailsHeight - 2, paddingHorizontal: 6, paddingVertical: 6, gap: 2 }}>
       <Text style={{ minHeight: 38, numberOfLines: 2, lineHeight: 19, fontSize: 14, fontWeight: "500", color: color.text }}>
         {props.video.title}
       </Text>

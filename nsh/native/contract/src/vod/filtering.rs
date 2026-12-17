@@ -17,7 +17,47 @@ pub(super) struct DiscoveryCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     danmaku: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    badge: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) check_authors: Option<u32>,
+}
+
+// Keep one short label beside the author. Follow status is the feed's, not
+// necessarily that of the account used for interactions.
+fn card_badge(entry: &Value) -> Option<String> {
+    if entry["is_followed"] == 1 {
+        return Some("已关注".into());
+    }
+    let reason = &entry["rcmd_reason"];
+    let text = reason["content"]
+        .as_str()
+        .or_else(|| reason.as_str())?
+        .trim();
+    match text {
+        "" | "竖屏" => None,
+        "新关注" => Some("已关注".into()),
+        _ => Some(text.to_owned()),
+    }
+}
+
+#[test]
+fn feed_badges_prefer_follow_status_and_skip_non_reasons() {
+    use serde_json::json;
+
+    for entry in [
+        json!({"is_followed":1,"rcmd_reason":{"content":"近期热门"}}),
+        json!({"rcmd_reason":"新关注"}),
+    ] {
+        assert_eq!(card_badge(&entry).as_deref(), Some("已关注"));
+    }
+    for reason in [
+        json!("竖屏"),
+        json!({"content":" "}),
+        json!(23),
+        Value::Null,
+    ] {
+        assert_eq!(card_badge(&json!({"rcmd_reason":reason})), None);
+    }
 }
 
 // The feeds give seconds and stat.view, while search uses M:SS or H:MM:SS
@@ -143,6 +183,7 @@ impl Catalog {
                 items.push(DiscoveryCard {
                     video,
                     position: index + 1,
+                    badge: card_badge(entry),
                     duration: duration(&entry["duration"]),
                     views: count(&entry["stat"]["view"], &entry["play"]),
                     danmaku: count(&entry["stat"]["danmaku"], &entry["video_review"]),

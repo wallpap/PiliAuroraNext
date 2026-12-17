@@ -222,7 +222,7 @@ mod tests {
         let (catalog, listener) = setup();
         let server = thread::spawn(move || {
             let rows = vec![
-                json!({"bvid":"BV1Kb411W75C","title":"video","duration":"1:02:03","play":"12001","video_review":"236"});
+                json!({"bvid":"BV1Kb411W75C","title":"video","duration":"1:02:03","play":"12001","video_review":"236","rcmd_reason":{"content":" 近期热门 "}});
                 100
             ];
             let data = json!({"code":0,"data":{"list":rows}});
@@ -252,6 +252,8 @@ mod tests {
         assert_eq!(first["items"][0]["duration"], 3723);
         assert_eq!(first["items"][0]["views"], 12001);
         assert_eq!(first["items"][0]["danmaku"], 236);
+        assert_eq!(first["items"][0]["badge"], "近期热门");
+        assert!(last["items"][0].get("badge").is_none());
         assert_eq!(last["hasMore"], false);
         assert!(last["items"][0].get("duration").is_none());
         assert!(last["items"][0].get("views").is_none());
