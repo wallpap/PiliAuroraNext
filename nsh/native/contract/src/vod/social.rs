@@ -66,6 +66,8 @@ impl Catalog {
         self.check_role(Role::Main, role_revision(&session))?;
         Ok(json!({
             "name": name,
+            "avatar": card["face"].as_str().and_then(|path| thumbnail(path, "144w_144h_1c")),
+            "followingCount": card["attention"].as_u64(),
             "signature": card["sign"].as_str().unwrap_or_default(),
             "fans": data["follower"].as_u64().or_else(|| card["fans"].as_u64()),
             "following": following,
@@ -199,6 +201,35 @@ mod tests {
     use crate::profile::{Command, tests::sample_profile};
     use crate::vod::test_http::serve;
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn creator_card_separates_follow_count_from_relationship_and_limits_avatar_hosts() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            profile: Some(sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            for face in ["//i0.hdslb.com/me.jpg", "https://example.org/me.jpg"] {
+                let response = json!({"code":0,"data":{"follower":0,"card":{
+                    "mid":"10001","name":"用户","attention":42,"face":face
+                }}})
+                .to_string();
+                serve(&listener, &response, || {});
+            }
+        });
+        let card = catalog.creator("10001").unwrap();
+        assert_eq!(
+            card["avatar"],
+            "https://i0.hdslb.com/me.jpg@144w_144h_1c.webp"
+        );
+        assert_eq!(card["followingCount"], 42);
+        assert_eq!(card["fans"], 0);
+        assert!(card["following"].is_null());
+        assert!(catalog.creator("10001").unwrap()["avatar"].is_null());
+        server.join().unwrap();
+    }
 
     #[test]
     fn creator_search_uses_the_main_role_and_keeps_raw_pagination() {
