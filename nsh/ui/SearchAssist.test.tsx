@@ -96,12 +96,15 @@ test("rules, links, IDs and cleared or submitted drafts never trigger online hin
   await app.press("label:历史：原词 -排除");
   await app.clear("id:vod-input");
   await app.type("id:vod-input", "废弃");
-  await app.clear("id:vod-input");
+  await app.press("label:清除搜索输入");
+  expect(app.value("id:vod-input")).toBe("");
+  expect(app.count("label:清除搜索输入")).toBe(0);
   await wait(300);
   await app.type("id:vod-input", "明确提交");
   await app.submit("id:vod-input");
   await wait(300);
-  await app.clear("id:vod-input");
+  await app.press("label:清除搜索输入");
+  expect(app.count("text:搜索结果 · 明确提交")).toBe(1);
   await app.type("id:vod-input", "av123");
   await app.press("id:vod-submit");
   await app.waitFor("text:打开视频");

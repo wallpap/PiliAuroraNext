@@ -17,7 +17,7 @@ function Tab(props: { label: string; selected: boolean; run: () => void }) {
         borderBottomColor: "transparent" }}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       selectedStyle={{ borderBottomColor: color.accent }}>
-      <Text style={{ color: props.selected ? color.accent : color.text, fontSize: 14 }}>{props.label}</Text>
+      <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14, fontWeight: props.selected ? "600" : "400" }}>{props.label}</Text>
     </Button>
   );
 }
@@ -138,6 +138,10 @@ export function Discovery(props: {
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
   const refreshBySearch = () => !search() && width() < 380;
+  const changeInput = (value: string) => {
+    input.set(value);
+    assist.change(value);
+  };
   const isWeekly = () => !search() && feed() === "weekly";
   const isRanking = () => !search() && feed() === "ranking";
 
@@ -147,18 +151,28 @@ export function Discovery(props: {
     }}>
       <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Input
-            testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
-            placeholder={refreshBySearch() ? "关键词、编号或链接" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
-            value={input()} onChange={({ value }) => { input.set(value); assist.change(value); }}
-            onSubmit={({ text }) => props.submit(text)}
-            style={{
-              flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 10,
-              color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
-            }}
-          />
-          <Action label={wide() ? "搜索或打开" : "搜索"} accessibilityLabel="搜索或打开" testID="vod-submit" primary run={() => props.submit(input())} />
-          {refreshBySearch() && <Action label="刷新" disabled={loading()} run={reload} />}
+          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
+            backgroundColor: color.surface, borderRadius: 12 }}>
+            <Input
+              testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
+              placeholder={width() < 440 ? "关键词、编号或链接" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
+              value={input()} onChange={({ value }) => changeInput(value)}
+              onSubmit={({ text }) => props.submit(text)}
+              style={{
+                flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 12,
+                color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
+              }}
+            />
+            {!!input() && <Action quiet label="×" accessibilityLabel="清除搜索输入" run={() => changeInput("")} />}
+            <View style={{ width: 1, height: 18, backgroundColor: color.divider }} />
+            <Button accessibilityLabel="搜索或打开" testID="vod-submit" onPress={() => props.submit(input())}
+              style={{ minHeight: 44, paddingHorizontal: 12, justifyContent: "center", borderRadius: 12 }}
+              hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}
+              activeStyle={{ backgroundColor: color.background }}>
+              <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600" }}>{wide() ? "搜索或打开" : "搜索"}</Text>
+            </Button>
+          </View>
+          {refreshBySearch() && <Action quiet label="刷新" disabled={loading()} run={reload} />}
         </View>
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
@@ -191,7 +205,7 @@ export function Discovery(props: {
         ) : <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 2 }}>
           {feeds.map((entry) => <Tab label={entry.label} selected={feed() === entry.id} run={() => selectFeed(entry.id)} />)}
         </View>}
-        {!refreshBySearch() && <Action label="刷新" disabled={loading()} run={reload} />}
+        {!refreshBySearch() && <Action quiet label="刷新" disabled={loading()} run={reload} />}
       </View>
       {isWeekly() && props.session.issues().length > 0 && (
         <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
