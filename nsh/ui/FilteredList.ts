@@ -11,7 +11,7 @@ type Position = { firstVisible: number };
 export function listViewport(list: {
   position: () => Position;
   items: () => readonly unknown[];
-  prefetch: () => void;
+  prefetch?: () => void;
 }, columns?: () => number) {
   const position = list.position();
   return {
@@ -27,7 +27,7 @@ export function listViewport(list: {
       const advancing = first > position.firstVisible;
       position.firstVisible = first;
       // A short page or a restored list is not a request for another page.
-      if (advancing && last + (columns?.() ?? 1) >= list.items().length - 1) list.prefetch();
+      if (list.prefetch && advancing && last + (columns?.() ?? 1) >= list.items().length - 1) list.prefetch();
     },
   };
 }

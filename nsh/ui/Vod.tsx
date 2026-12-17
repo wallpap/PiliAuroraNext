@@ -14,7 +14,8 @@ import { History } from "./History";
 import { createHistorySession, type HistorySession } from "./HistorySession";
 import { Favorites } from "./Favorites";
 import { createFavoritesSession, type FavoritesSession } from "./FavoritesSession";
-import { Downloads, DownloadVideo, type DownloadJob } from "./Downloads";
+import { Downloads, DownloadVideo } from "./Downloads";
+import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
@@ -34,9 +35,9 @@ import { VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
-type Shelf = HistorySession | FavoritesSession | WatchLaterSession
+type Shelf = HistorySession | FavoritesSession | WatchLaterSession | DownloadSession
   | ReturnType<typeof createFollowingSession> | ReturnType<typeof createLiveSession> | ReturnType<typeof createSeasonSession>;
-type StaticPage = "searchHistory" | "downloads" | "creator" | "dynamics" | "messages";
+type StaticPage = "searchHistory" | "creator" | "dynamics" | "messages";
 type LibraryPage = Shelf["mode"] | StaticPage;
 
 const libraryTitles: Record<LibraryPage, string> = {
@@ -52,8 +53,7 @@ type Resume = { cid: string | null; positionMs: number };
 type Query =
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
-  | { action: "episodeResume"; id: string; cid: string }
-  | { action: "offlineIndex" };
+  | { action: "episodeResume"; id: string; cid: string };
 
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
@@ -102,6 +102,7 @@ export function Vod() {
     return owner?.mode === "following" ? owner.reload : undefined;
   };
   const libraryRoute = (page: LibraryPage | null): Shelf | StaticPage | null => {
+    if (page === "downloads") return createDownloadSession();
     if (page === "live") return createLiveSession(mainRevision());
     if (page === "seasons") return createSeasonSession(cinema);
     const status = accountStatus();
@@ -206,6 +207,10 @@ export function Vod() {
   const open = async (address: string, restoredCid?: string, restoredPosition?: number, keepLibrary = false) => {
     retryDetail = undefined;
     playback.close();
+    // Cover the library before replacing it so the destination list never
+    // mounts or requests a snapshot underneath a direct detail launch.
+    const revision = ++routeRevision;
+    route.set(address);
     profileOpen.set(false);
     settingsOpen.set(false);
     discovery.editing.set(false);
@@ -223,18 +228,15 @@ export function Vod() {
     chatOpen.set(false);
     setFullScreen(false);
     detached.set(false);
-    const revision = ++routeRevision;
-    route.set(address);
     speed.set(accountStatus()?.preferences.speed ?? 1);
     pipError.set("");
     detail.set(null);
     detailError.set("");
     host.post("vod.has-back", true);
     try {
-      if (address.startsWith("offline:") && !address.startsWith("offline:nsh-")) {
-        const index = await query({ action: "offlineIndex" });
-        if (revision !== routeRevision) return;
-        if (!index) await host.call("legacy.restore");
+      const owner = shelf();
+      if (owner?.mode === "downloads" && !keepLibrary) {
+        await owner.restore(address);
         if (revision !== routeRevision) return;
       }
       const result = await query<Detail>({ action: "detail", input: address });
@@ -426,7 +428,7 @@ export function Vod() {
             status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors) owner.reload();
       } else if (owner.mode === "history") {
         if (previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged)) selectLibrary(owner.mode);
-      } else if (mainChanged) {
+      } else if (mainChanged && owner.mode !== "downloads") {
         if (owner.mode === "following") creator.set(null);
         selectLibrary(owner.mode);
       }
@@ -620,12 +622,12 @@ export function Vod() {
         : !route() && library() === "searchHistory" ? (
           <SearchHistory assist={discovery.assist} submit={(word) => { selectLibrary(null); submit(word); }} />
         )
-        : !route() && library() === "downloads" ? <Downloads open={openFromLibrary} />
         : !route() && (creator() || library() === "dynamics" || library() === "messages") ? null
         : !route() && shelf() ? (
           <Each of={[shelf()!]}>{(session) => {
             const owner = session();
             switch (owner.mode) {
+              case "downloads": return <Downloads session={owner} open={openFromLibrary} />;
               case "following": return <Following session={owner} open={creator.set} />;
               case "live": return <LiveRooms session={owner} open={openFromLibrary} />;
               case "seasons": return <Seasons session={owner} signedIn={mainRevision() !== undefined} open={openFromLibrary} />;

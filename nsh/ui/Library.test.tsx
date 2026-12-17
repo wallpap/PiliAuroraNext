@@ -46,7 +46,7 @@ test("downloads poll only the running transfer, then reconcile once after the wo
   });
   await app.press("label:下载");
   await app.waitFor("text:下载中");
-  await app.clock!.runFor(2100);
+  await app.clock!.runFor(2500);
   expect(app.count("text:3.0 MiB / 5.0 MiB")).toBe(1);
   expect(app.count("text:1.0 MiB / 5.0 MiB")).toBe(1);
   expect(lists).toBe(1);
@@ -78,6 +78,107 @@ test("pausing and leaving downloads cancel scheduled progress reads", async () =
   await app.press("id:vod-back");
   await app.clock!.runFor(2000);
   expect(calls).toEqual(["downloadJobs", "pauseDownload", "downloadJobs", "startDownload", "downloadJobs"]);
+});
+
+test("offline playback preserves the legacy filter and viewport without another index transfer", async () => {
+  let reads = 0;
+  let lists = 0;
+  const entries = Array.from({ length: 50 }, (_, i) => ({
+    id: `av1:${i + 1}`, title: `合集 ${i}`, part: "测试", completed: true,
+  }));
+  const app = await launch((q) => {
+    if (q.action === "downloadJobs") { ++lists; return []; }
+    if (q.action === "offlineIndex") {
+      ++reads;
+      return { entries: [{ title: "另一项", id: "ep33", completed: true }, ...entries], skipped: 0 };
+    }
+    if (q.action === "detail") return { ...detail, offline: q.input.slice(8) };
+    if (q.action === "offlineMedia") return { ticket: 1 };
+  });
+  await app.press("label:下载");
+  await app.press("label:旧版目录");
+  await app.type("label:搜索下载", "合集");
+  await app.scroll("text:合集 0", 1100);
+  const target = "text:合集 17";
+  expect(app.layout(target)?.clipped).toBe(false);
+  await app.press("id:legacy-play-av1:18");
+  await app.waitFor("text:正在缓冲…");
+  await app.press("id:vod-back");
+  expect(app.value("label:搜索下载")).toBe("合集");
+  expect(app.layout(target)?.clipped).toBe(false);
+  await app.press("label:我的下载");
+  await app.press("label:旧版目录");
+  expect(app.layout(target)?.clipped).toBe(false);
+  expect(reads).toBe(1);
+  expect(lists).toBe(1);
+});
+
+test("a legacy startup address restores its directory once and returns directly to that index", async () => {
+  const calls: string[] = [];
+  const id = "av1:77";
+  const app = await open("./App.tsx", {
+    width: 380, height: 850, clock: {},
+    host: { params: { startVideo: `offline:${id}` }, handlers: {
+      "profile.command": { revision: 1, roles: [], roleRevisions: [], preferences: {} },
+      "legacy.restore": () => {
+        calls.push("restore");
+        return { entries: [{ id, title: "旧版视频", completed: true }], skipped: 0 };
+      },
+      "vod.query": (data: unknown) => {
+        const { action } = data as Request;
+        calls.push(action);
+        if (action === "detail") return { ...detail, offline: id };
+        if (action === "offlineMedia") return { ticket: 1 };
+        return null;
+      },
+    } },
+  });
+  await app.waitFor("text:正在缓冲…");
+  await app.press("id:vod-back");
+  await app.waitFor("text:旧版视频");
+  expect(calls).toEqual(["offlineIndex", "restore", "detail", "offlineMedia"]);
+});
+
+test("covered downloads defer progress reads, check the active worker on return and reuse idle rows", async () => {
+  const reads: string[] = [];
+  let running = true;
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    id: `nsh-${i + 1}`, job: { title: `下载项 ${i + 1}`, part: `第 ${i + 1} 集` }, total: 0, bytes: 0,
+    running: false, stopping: false, completed: true, error: null,
+  }));
+  const app = await launch((q) => {
+    if (q.action === "downloadJobs") {
+      reads.push("list");
+      return rows.map((row) => row.id === "nsh-2" ? { ...row, running, completed: false } : row);
+    }
+    if (q.action === "downloadProgress") {
+      reads.push(q.id);
+      return running ? { total: 100, bytes: 30 } : Promise.resolve(null);
+    }
+    if (q.action === "detail") return { ...detail, offline: q.input.slice(8) };
+    if (q.action === "offlineMedia") return { ticket: 1 };
+  });
+  await app.press("label:下载");
+  const target = "text:下载项 21";
+  await app.scroll("text:下载项 1", 2500);
+  expect(app.layout(target)?.clipped).toBe(false);
+  let expectedReads = [...reads];
+  for (const next of [true, false, false]) {
+    await app.press("id:managed-play-nsh-21");
+    await app.waitFor("text:正在缓冲…");
+    expectedReads = [...reads];
+    const wasActive = running;
+    running = next;
+    await app.clock!.runFor(3200);
+    expect(reads).toEqual(expectedReads);
+    await app.press("id:vod-back");
+    expect(app.layout(target)?.clipped).toBe(false);
+    if (wasActive) {
+      expectedReads.push("nsh-2");
+      if (!running) expectedReads.push("list");
+    }
+    expect(reads).toEqual(expectedReads);
+  }
 });
 
 test("season catalogs and subscriptions retain independent scroll positions and invalidate only after a write", async () => {

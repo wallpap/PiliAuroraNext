@@ -1,17 +1,10 @@
-import { cleanup, host, List, signal, Text, View } from "nsh";
+import { cleanup, List, signal, Text, View } from "nsh";
 import { Progress } from "nsh/base";
 import { Action, color } from "./Controls";
+import { addDownload, type DownloadJob, type DownloadSession } from "./DownloadSession";
+import { listViewport } from "./FilteredList";
 import { LegacyDownloads } from "./LegacyDownloads";
 
-export type DownloadJob = { source: string; cid: string; quality: number; title: string; part: string };
-type Transfer = { bytes: number; total: number };
-type Row = Transfer & {
-  id: string; job: DownloadJob;
-  completed: boolean; running: boolean; stopping: boolean; error: string | null;
-};
-type Command = "startDownload" | "pauseDownload" | "removeDownload";
-const query = <T,>(request: object) => host.call<T>("vod.query", request);
-const message = (error: unknown) => error instanceof Error ? error.message : "下载操作失败";
 const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
 export function DownloadVideo(props: { job?: DownloadJob }) {
@@ -24,20 +17,12 @@ export function DownloadVideo(props: { job?: DownloadJob }) {
     const job = props.job;
     if (!job || busy()) return;
     const owner = key();
-    let id: string | undefined;
     busy.set(true);
     notice.set({ key: owner, text: "" });
-    try {
-      id = await query<string>({ action: "createDownload", job });
-      await query({ action: "startDownload", id });
-      if (alive) notice.set({ key: owner, text: "已加入下载，可在下载页查看" });
-    } catch (error) {
-      if (alive) notice.set({
-        key: owner, text: id ? `已保存任务。${message(error)}` : message(error),
-      });
-    } finally {
-      if (alive) busy.set(false);
-    }
+    const text = await addDownload(job);
+    if (!alive) return;
+    notice.set({ key: owner, text });
+    busy.set(false);
   };
   return (
     <View style={{ gap: 6, alignItems: "flex-start" }}>
@@ -49,98 +34,40 @@ export function DownloadVideo(props: { job?: DownloadJob }) {
   );
 }
 
-export function Downloads(props: { open: (address: string) => void }) {
-  const legacy = signal(false);
+export function Downloads(props: { session: DownloadSession; open: (address: string) => void }) {
+  const { legacy, managed, directory } = props.session;
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingTop: 12 }}>
         <Action label="我的下载" primary={!legacy()} run={() => legacy.set(false)} />
         <Action label="旧版目录" primary={legacy()} run={() => legacy.set(true)} />
       </View>
-      {legacy() ? <LegacyDownloads open={props.open} /> : <ManagedDownloads open={props.open} />}
+      {legacy() ? <LegacyDownloads session={directory} open={props.open} />
+        : <ManagedDownloads session={managed} open={props.open} />}
     </View>
   );
 }
 
-function ManagedDownloads(props: { open: (address: string) => void }) {
-  const rows = signal<Row[] | null>(null);
-  const active = signal<Row | undefined>(undefined);
-  const progress = signal<Transfer | null>(null);
-  const transfer = (row: Row) => row.running ? progress() ?? row : row;
-  const error = signal("");
-  const notice = signal("");
-  const pending = signal("");
-  const refreshing = signal(false);
+function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (address: string) => void }) {
+  const { rows, active, transfer, error, notice, busy, refresh, setVisible } = props.session;
+  setVisible(true);
+  cleanup(() => setVisible(false));
+  const viewport = listViewport(props.session);
   const confirm = signal("");
-  let alive = true;
-  let revision = 0;
-  let next: ReturnType<typeof setTimeout> | undefined;
-  const invalidate = () => {
-    ++revision;
-    clearTimeout(next);
-  };
-  cleanup(() => { alive = false; invalidate(); });
-  const refresh = async (running?: Row) => {
-    if (!alive || pending()) return;
-    invalidate();
-    const request = revision;
-    if (!running) refreshing.set(true);
-    try {
-      if (running) {
-        const update = await query<Transfer | null>({ action: "downloadProgress", id: running.id });
-        if (request !== revision) return;
-        if (update) {
-          progress.set(update);
-          error.set("");
-          return;
-        }
-        // The worker has stopped. Reconcile completion, pause or failure once.
-        refreshing.set(true);
-      }
-      const result = await query<Row[]>({ action: "downloadJobs" });
-      if (request !== revision) return;
-      progress.set(null);
-      active.set(result.find((row) => row.running));
-      rows.set(result);
-      error.set("");
-    } catch (failure) {
-      if (request === revision) error.set(message(failure));
-    } finally {
-      if (request === revision) {
-        refreshing.set(false);
-        const current = active();
-        if (current) next = setTimeout(() => void refresh(current), 1000);
-      }
-    }
-  };
-  const command = async (action: Command, id: string) => {
-    if (!alive || pending()) return;
-    invalidate();
-    pending.set(id);
+  const command: typeof props.session.command = (action, id) => {
     confirm.set("");
-    notice.set("");
-    try {
-      await query({ action, id });
-    } catch (failure) {
-      if (alive) notice.set(message(failure));
-    } finally {
-      if (alive) {
-        pending.set("");
-        void refresh();
-      }
-    }
+    return props.session.command(action, id);
   };
-  void refresh();
   return (
     <View style={{ flex: 1, padding: 16, gap: 12 }}>
       <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新下载" disabled={refreshing() || !!pending()} run={() => void refresh()} />
+        <Action label="刷新下载" disabled={busy()} run={() => { confirm.set(""); void refresh(); }} />
       </View>
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
       {!error() && !rows()?.length &&
         <Text style={{ color: color.secondary }}>{rows() ? "从视频或剧集详情添加下载" : "正在读取下载…"}</Text>}
-      <List each={rows() ?? []} keyExtractor={(row) => row.id} estimatedItemSize={144}
+      <List {...viewport} each={rows() ?? []} keyExtractor={(row) => row.id} estimatedItemSize={144}
         style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
         {(row) => (
           <View style={{
@@ -165,19 +92,20 @@ function ManagedDownloads(props: { open: (address: string) => void }) {
                 </Text>
               </View>
             )}
-            {row().error && <Text style={{ color: color.secondary }}>{row().error}</Text>}
+            {!!row().error && <Text style={{ color: color.secondary }}>{row().error}</Text>}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {row().completed ? <Action label="离线播放" primary run={() => props.open(`offline:${row().id}`)} />
-                : row().running ? <Action label="暂停" disabled={!!pending() || row().stopping}
+              {row().completed ? <Action label="离线播放" testID={`managed-play-${row().id}`} primary
+                disabled={busy()} run={() => props.open(`offline:${row().id}`)} />
+                : row().running ? <Action label="暂停" disabled={busy() || row().stopping}
                   run={() => void command("pauseDownload", row().id)} />
-                : <Action label="继续下载" disabled={!!pending() || !!active()}
+                : <Action label="继续下载" disabled={busy() || !!active()}
                   run={() => void command("startDownload", row().id)} />}
               {!row().running && (confirm() === row().id
                 ? <>
-                  <Action label="确认删除" disabled={!!pending()} run={() => void command("removeDownload", row().id)} />
+                  <Action label="确认删除" disabled={busy()} run={() => void command("removeDownload", row().id)} />
                   <Action label="取消" run={() => confirm.set("")} />
                 </>
-                : <Action label="删除" disabled={!!pending()} run={() => confirm.set(row().id)} />)}
+                : <Action label="删除" disabled={busy()} run={() => confirm.set(row().id)} />)}
             </View>
           </View>
         )}
