@@ -12,7 +12,8 @@ type Change =
   | { kind: Vote; id: string; enabled: boolean }
   | { kind: "delete"; id: string; author: string };
 type Receipt = { state: "confirmed"; item: Comment | null } | { state: "rejected"; message: string } | { state: "unknown" };
-type Target = { aid: string; roleRevision: number | null };
+type Subject = { video: string } | { article: string };
+type Target = { subject: Subject; roleRevision: number | null };
 type Read = Target & { action: "comments"; root: string | null; page: number; offset: string; hot: boolean };
 type Write = Target & { action: "commentWrite"; request: Change };
 export type CommentQuery = Read | Write;
@@ -104,9 +105,9 @@ type Reader = ReturnType<typeof createReader>;
 type Draft = { text: string; state: "editing" | "unknown" | "review" };
 const empty: Draft = { text: "", state: "editing" };
 
-export function createCommentSession(aid: string, revision?: number,
+export function createCommentSession(subject: Subject, revision?: number,
   request: Request = (query) => host.call("vod.query", query)) {
-  const target = { aid, roleRevision: revision ?? null };
+  const target = { subject, roleRevision: revision ?? null };
   const popular = createReader(target, request, true, null);
   const latest = createReader(target, request, false, null);
   const main = signal(popular);

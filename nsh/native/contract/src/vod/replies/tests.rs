@@ -21,7 +21,7 @@ fn setup() -> (Catalog, TcpListener, u32) {
 
 fn read(revision: u32, root: Option<&str>) -> Query {
     serde_json::from_value(json!({
-        "action":"comments", "aid":AID, "roleRevision":revision,
+        "action":"comments", "subject":{"video":AID}, "roleRevision":revision,
         "root":root, "page":1, "offset":"", "hot":false,
     }))
     .unwrap()
@@ -29,9 +29,60 @@ fn read(revision: u32, root: Option<&str>) -> Query {
 
 fn write(revision: u32, request: Value) -> Query {
     serde_json::from_value(json!({
-        "action":"commentWrite", "aid":AID, "roleRevision":revision, "request":request,
+        "action":"commentWrite", "subject":{"video":AID}, "roleRevision":revision, "request":request,
     }))
     .unwrap()
+}
+
+#[test]
+fn article_reads_and_writes_are_isolated_from_video_ids_and_echoes() {
+    let (catalog, listener, revision) = setup();
+    catalog
+        .comment_writes
+        .lock()
+        .unwrap()
+        .insert((revision, Subject::Video(AID.into())));
+    let server = thread::spawn(move || {
+        let (path, _) = serve(
+            &listener,
+            r#"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#,
+            || {},
+        );
+        assert!(path.starts_with("GET /x/v2/reply?"));
+        assert!(path.contains(&format!("oid={AID}&type=12&")));
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[],"total":0}}"#,
+            || {},
+        );
+        for kind in [1, 12] {
+            let response = json!({"code":0, "data":{"reply":{
+                "rpid":78, "oid":AID, "type":kind, "mid":10001, "content":{"message":"正文"}
+            }}});
+            let (_, form) = serve(&listener, &response.to_string(), || {});
+            assert!(form.starts_with(&format!("oid={AID}&type=12&")));
+        }
+    });
+    catalog
+        .query(
+            serde_json::from_value(json!({
+                "action":"comments", "subject":{"article":AID}, "roleRevision":revision,
+                "root":null, "page":1, "offset":"", "hot":true
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    for valid in [false, true] {
+        let query = serde_json::from_value(json!({
+            "action":"commentWrite", "subject":{"article":AID}, "roleRevision":revision,
+            "request":{"kind":"publish","message":"正文"}
+        }))
+        .unwrap();
+        let receipt = catalog.query(query).unwrap();
+        assert_eq!(receipt["state"], "confirmed");
+        assert_eq!(receipt["item"].is_object(), valid);
+    }
+    server.join().unwrap();
 }
 
 #[test]
@@ -86,7 +137,7 @@ fn anonymous_cursor_is_opaque_and_end_or_self_loop_stops_reads() {
     let catalog = Catalog::default();
     let filter = catalog.author_filter(&None).unwrap();
     let read = Read {
-        aid: AID.into(),
+        subject: Subject::Video(AID.into()),
         role_revision: None,
         page: 2,
         offset: "a\"b".into(),
@@ -198,8 +249,8 @@ fn rejects_invalid_targets_stale_accounts_and_overlapping_writes_before_http() {
     let publish = json!({"kind":"publish", "message":"text"});
     assert!(catalog.query(write(revision + 1, publish.clone())).is_err());
     assert!(catalog.query(read(revision + 1, None)).is_err());
-    let key = (revision, AID.parse().unwrap());
-    catalog.comment_writes.lock().unwrap().insert(key);
+    let key = (revision, Subject::Video(AID.into()));
+    catalog.comment_writes.lock().unwrap().insert(key.clone());
     assert!(
         catalog
             .query(read(revision, None))

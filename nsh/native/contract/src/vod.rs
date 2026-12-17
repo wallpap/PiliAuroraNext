@@ -161,7 +161,7 @@ pub enum Query {
     Comments(replies::Read),
     #[serde(rename_all = "camelCase")]
     CommentWrite {
-        aid: String,
+        subject: replies::Subject,
         role_revision: u32,
         request: replies::Change,
     },
@@ -539,7 +539,7 @@ pub struct Catalog {
     reaction_writes: Mutex<HashSet<(u32, u64)>>,
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
-    comment_writes: Mutex<HashSet<(u32, u64)>>,
+    comment_writes: Mutex<HashSet<(u32, replies::Subject)>>,
     relation_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     dynamic_publish_write: Mutex<()>,
@@ -685,10 +685,10 @@ impl Catalog {
             } => return self.messages(request, role_revision),
             Query::Comments(read) => return self.comments(read),
             Query::CommentWrite {
-                aid,
+                subject,
                 role_revision,
                 request,
-            } => return self.comment_write(&aid, role_revision, request),
+            } => return self.comment_write(&subject, role_revision, request),
             Query::Detail { input } => return self.detail(&input),
             Query::Media { bvid, cid, quality } => {
                 serde_json::to_value(self.media(bvid, cid, quality)?)
@@ -1308,22 +1308,20 @@ fn valid_bvid(value: &str) -> bool {
 }
 
 // A detail can be reopened while its write is still in flight. Keep reads and
-// writes for that account and video behind the write until the HTTP call ends.
-fn with_video_access(
-    writes: &Mutex<HashSet<(u32, u64)>>,
-    revision: u32,
-    aid: &str,
+// writes for that account and subject behind the write until the HTTP call ends.
+fn with_access<K: Eq + std::hash::Hash + Clone>(
+    writes: &Mutex<HashSet<K>>,
+    key: K,
     writing: bool,
     run: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
-    let key = (revision, aid.parse::<u64>().map_err(|_| "视频标识无效")?);
     {
         let mut active = writes.lock().map_err(|_| "无法获取互动状态")?;
         if active.contains(&key) {
             return Err("互动处理中，请稍后刷新".into());
         }
         if writing {
-            active.insert(key);
+            active.insert(key.clone());
         }
     }
     let result = run();

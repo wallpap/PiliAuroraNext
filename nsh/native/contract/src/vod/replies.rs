@@ -8,12 +8,33 @@ mod tests;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Read {
-    aid: String,
+    subject: Subject,
     role_revision: Option<u32>,
     page: u32,
     offset: String,
     hot: bool,
     root: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Subject {
+    Video(String),
+    Article(String),
+}
+
+impl Subject {
+    fn fields(&self) -> Result<(&str, &'static str)> {
+        let (oid, kind) = match self {
+            Self::Video(id) => (id, "1"),
+            Self::Article(id) => (id, "12"),
+        };
+        // Require a canonical ID so aliases cannot bypass the pending write.
+        if !crate::profile::valid_uid(oid) {
+            return Err("评论目标无效".into());
+        }
+        Ok((oid, kind))
+    }
 }
 
 #[derive(Deserialize)]
@@ -40,7 +61,10 @@ pub enum Change {
 
 impl Catalog {
     pub(super) fn comments(&self, read: Read) -> Result<Value> {
-        check_target(&read.aid, read.root.as_deref())?;
+        let (oid, kind) = read.subject.fields()?;
+        if let Some(root) = &read.root {
+            check_reply(root)?;
+        }
         valid_page(read.page)?;
         let numbered = read.role_revision.is_some() || read.root.is_some();
         if read.offset.len() > 4096
@@ -59,11 +83,14 @@ impl Catalog {
         if main.filter(|_| account.is_some()).map(|s| s.revision) != read.role_revision {
             return Err("主账号已变更，请刷新评论".into());
         }
-        let fetch = || self.fetch_comments(&read, account);
+        let fetch = || self.fetch_comments(&read, account, oid, kind);
         let data = match read.role_revision {
-            Some(revision) => {
-                with_video_access(&self.comment_writes, revision, &read.aid, false, fetch)
-            }
+            Some(revision) => with_access(
+                &self.comment_writes,
+                (revision, read.subject.clone()),
+                false,
+                fetch,
+            ),
             None => fetch(),
         }?;
         let filter = self.author_filter(&scope)?;
@@ -72,9 +99,15 @@ impl Catalog {
         Ok(page)
     }
 
-    fn fetch_comments(&self, read: &Read, account: Option<&Credentials>) -> Result<Value> {
+    fn fetch_comments(
+        &self,
+        read: &Read,
+        account: Option<&Credentials>,
+        oid: &str,
+        kind: &str,
+    ) -> Result<Value> {
         let page = read.page.to_string();
-        let mut parameters = vec![("oid", read.aid.as_str()), ("type", "1")];
+        let mut parameters = vec![("oid", oid), ("type", kind)];
         let pagination;
         let path = if let Some(root) = &read.root {
             parameters.extend([("root", root.as_str()), ("pn", &page), ("sort", "1")]);
@@ -100,66 +133,80 @@ impl Catalog {
         self.get_data_for(path, &parameters, account)
     }
 
-    pub(super) fn comment_write(&self, aid: &str, revision: u32, change: Change) -> Result<Value> {
-        check_target(aid, None)?;
+    pub(super) fn comment_write(
+        &self,
+        subject: &Subject,
+        revision: u32,
+        change: Change,
+    ) -> Result<Value> {
+        let (oid, kind) = subject.fields()?;
         let (current, account) = self.main_account()?;
         if current != revision {
             return Err("主账号已变更，请刷新评论".into());
         }
-        let result = with_video_access(&self.comment_writes, revision, aid, true, || {
-            let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
-            let mut fields = vec![("oid", aid), ("type", "1"), ("csrf", csrf)];
-            let path = match &change {
-                Change::Publish {
-                    root,
-                    parent,
-                    message,
-                } => {
-                    let message = message.trim();
-                    if message.is_empty() || message.chars().count() > 1000 {
-                        return Err("请输入 1 至 1000 个字符的评论".into());
-                    }
-                    fields.push(("message", message));
-                    match (root, parent) {
-                        (None, None) => {}
-                        (Some(root), Some(parent)) if positive_id(root) && positive_id(parent) => {
-                            fields.extend([("root", root.as_str()), ("parent", parent.as_str())]);
+        let result = with_access(
+            &self.comment_writes,
+            (revision, subject.clone()),
+            true,
+            || {
+                let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+                let mut fields = vec![("oid", oid), ("type", kind), ("csrf", csrf)];
+                let path = match &change {
+                    Change::Publish {
+                        root,
+                        parent,
+                        message,
+                    } => {
+                        let message = message.trim();
+                        if message.is_empty() || message.chars().count() > 1000 {
+                            return Err("请输入 1 至 1000 个字符的评论".into());
                         }
-                        _ => return Err("回复目标无效".into()),
+                        fields.push(("message", message));
+                        match (root, parent) {
+                            (None, None) => {}
+                            (Some(root), Some(parent))
+                                if positive_id(root) && positive_id(parent) =>
+                            {
+                                fields
+                                    .extend([("root", root.as_str()), ("parent", parent.as_str())]);
+                            }
+                            _ => return Err("回复目标无效".into()),
+                        }
+                        "/x/v2/reply/add"
                     }
-                    "/x/v2/reply/add"
-                }
-                Change::Like { id, enabled } | Change::Dislike { id, enabled } => {
-                    check_target(aid, Some(id))?;
-                    fields.extend([
-                        ("rpid", id.as_str()),
-                        ("action", if *enabled { "1" } else { "0" }),
-                    ]);
-                    if matches!(change, Change::Like { .. }) {
-                        "/x/v2/reply/action"
-                    } else {
-                        "/x/v2/reply/hate"
+                    Change::Like { id, enabled } | Change::Dislike { id, enabled } => {
+                        check_reply(id)?;
+                        fields.extend([
+                            ("rpid", id.as_str()),
+                            ("action", if *enabled { "1" } else { "0" }),
+                        ]);
+                        if matches!(change, Change::Like { .. }) {
+                            "/x/v2/reply/action"
+                        } else {
+                            "/x/v2/reply/hate"
+                        }
                     }
-                }
-                Change::Delete { id, author } => {
-                    check_target(aid, Some(id))?;
-                    if author != account.uid() {
-                        return Err("只能删除自己的评论".into());
+                    Change::Delete { id, author } => {
+                        check_reply(id)?;
+                        if author != account.uid() {
+                            return Err("只能删除自己的评论".into());
+                        }
+                        fields.push(("rpid", id));
+                        "/x/v2/reply/del"
                     }
-                    fields.push(("rpid", id));
-                    "/x/v2/reply/del"
+                };
+                self.check_role(Role::Main, Some(revision))?;
+                match self.post_data_for(path, &fields, &account) {
+                    Ok(data) => {
+                        let item =
+                            published_item(&change, oid, kind, &data["reply"], account.uid());
+                        Ok(json!({"state":"confirmed", "item":item}))
+                    }
+                    Err(MutationError::Rejected(message)) => Err(message),
+                    Err(MutationError::Unknown) => Ok(json!({"state":"unknown"})),
                 }
-            };
-            self.check_role(Role::Main, Some(revision))?;
-            match self.post_data_for(path, &fields, &account) {
-                Ok(data) => {
-                    let item = published_item(&change, aid, &data["reply"], account.uid());
-                    Ok(json!({"state":"confirmed", "item":item}))
-                }
-                Err(MutationError::Rejected(message)) => Err(message),
-                Err(MutationError::Unknown) => Ok(json!({"state":"unknown"})),
-            }
-        });
+            },
+        );
         self.check_role(Role::Main, Some(revision))?;
         Ok(result.unwrap_or_else(|message| json!({"state":"rejected", "message":message})))
     }
@@ -228,8 +275,8 @@ fn comment_page(
     Ok(json!({"items":items, "count":count, "offset":next, "hasMore":more && read.page < 100}))
 }
 
-fn check_target(aid: &str, reply: Option<&str>) -> Result<()> {
-    if !positive_id(aid) || reply.is_some_and(|value| !positive_id(value)) {
+fn check_reply(reply: &str) -> Result<()> {
+    if !positive_id(reply) {
         return Err("评论目标无效".into());
     }
     Ok(())
@@ -259,7 +306,13 @@ fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
 }
 
 // A successful POST stays successful when the optional echo cannot be trusted.
-fn published_item(change: &Change, aid: &str, reply: &Value, owner: &str) -> Option<Value> {
+fn published_item(
+    change: &Change,
+    oid: &str,
+    kind: &str,
+    reply: &Value,
+    owner: &str,
+) -> Option<Value> {
     let Change::Publish { root, parent, .. } = change else {
         return None;
     };
@@ -267,8 +320,8 @@ fn published_item(change: &Change, aid: &str, reply: &Value, owner: &str) -> Opt
         Some(expected) => id(value).is_some_and(|actual| expected.parse() == Ok(actual)),
         None => value.is_null() || value.as_u64() == Some(0) || value.as_str() == Some("0"),
     };
-    if !matches(&reply["oid"], Some(aid))
-        || reply["type"].as_u64() != Some(1)
+    if !matches(&reply["oid"], Some(oid))
+        || !matches(&reply["type"], Some(kind))
         || !matches(&reply["root"], root.as_deref())
         || !matches(&reply["parent"], parent.as_deref())
         || reply["content"]["message"].as_str().is_none()

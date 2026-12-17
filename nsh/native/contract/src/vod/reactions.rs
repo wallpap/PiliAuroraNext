@@ -65,13 +65,15 @@ impl Catalog {
             return Err("主账号已变更，请重新打开视频".into());
         }
         let writing = !matches!(request, Request::Read);
-        let result =
-            with_video_access(&self.reaction_writes, revision, aid, writing, || match self
-                .react(aid, revision, &account, request)
-            {
+        let result = with_access(
+            &self.reaction_writes,
+            (revision, aid.parse().map_err(|_| "视频标识无效")?),
+            writing,
+            || match self.react(aid, revision, &account, request) {
                 Err(message) if writing => Ok(json!({"state":"rejected", "message":message})),
                 result => result,
-            });
+            },
+        );
         self.check_role(Role::Main, Some(revision))?;
         result
     }

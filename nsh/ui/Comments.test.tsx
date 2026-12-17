@@ -30,7 +30,7 @@ async function launch(handler: (q: Query) => unknown, signedIn = true, width = 3
           case "resume": return null;
           case "videoReaction": return { state: "current", snapshot: { like: false, coin: 0, favorite: false } };
           case "commentWrite": case "comments":
-            if (q.aid !== aid || q.roleRevision !== (signedIn ? 9 : null)) throw new Error("评论归属错误");
+            if ((q.subject as { video?: string })?.video !== aid || q.roleRevision !== (signedIn ? 9 : null)) throw new Error("评论归属错误");
             return handler(data as Query);
           default: return page([]);
         }
@@ -40,6 +40,49 @@ async function launch(handler: (q: Query) => unknown, signedIn = true, width = 3
   await app.waitFor("label:评论");
   return app;
 }
+
+test("article comments retain their draft and thread without starting playback", async () => {
+  const requests: Query[] = [];
+  const other: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 390, height: 800,
+    host: { params: { startVideo: `cv${aid}` }, handlers: {
+      "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null],
+        roleRevisions: [9, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string };
+        if (q.action === "detail") return { article: { id: aid, title: "专栏", author: "作者",
+          blocks: [{ kind: "text", text: "文章正文" }], truncated: false } };
+        if (q.action === "comments" || q.action === "commentWrite") {
+          const query = data as Query;
+          requests.push(query);
+          if (query.action === "comments") return page(query.root ? [reply] : [top]);
+          return { state: "confirmed", item: row("77", "专栏回复", { ownUid: "1" }) };
+        }
+        if (q.action === "media" || q.action === "resume") other.push(q.action);
+        return page([]);
+      },
+    } },
+  });
+  await app.waitFor("text:文章正文");
+  expect(requests.length).toBe(0);
+  await app.press("label:评论");
+  await app.press(`id:comment-thread-${root}`);
+  await app.type("label:回复评论", "专栏回复");
+  await app.press("label:收起评论");
+  await app.waitFor("text:文章正文");
+  await app.press("label:评论");
+  expect(app.value("label:回复评论")).toBe("专栏回复");
+  await app.press("label:发布回复");
+  await app.press("id:vod-back");
+  await app.waitFor("text:主评论");
+  await app.press("id:vod-back");
+  await app.waitFor("text:文章正文");
+  expect(other).toEqual([]);
+  expect(requests.map((q) => q.subject)).toEqual(Array(3).fill({ article: aid }));
+  expect(requests[2]).toEqual({ action: "commentWrite", subject: { article: aid }, roleRevision: 9,
+    request: { kind: "publish", root, parent: root, message: "专栏回复" } });
+});
 
 test("comments open lazily and keep the main viewport across replies, ordering and closing", async () => {
   const reads: string[] = [];
@@ -97,7 +140,7 @@ test("nested replies submit the selected parent and keep independent drafts and 
   expect(app.value("label:评论内容")).toBe("主草稿");
   expect(app.count("label:2 条回复")).toBe(1);
   expect(requests.length).toBe(3);
-  expect(requests[2]).toEqual({ action: "commentWrite", aid, roleRevision: 9,
+  expect(requests[2]).toEqual({ action: "commentWrite", subject: { video: aid }, roleRevision: 9,
     request: { kind: "publish", root, parent: child, message: "我的回复" } });
 });
 
@@ -256,7 +299,7 @@ test("only forward scrolling prefetches and five empty pages require a manual co
 function controlled() {
   const requests: Query[] = [];
   const pending: ((value: unknown) => void)[] = [];
-  const session = createCommentSession(aid, 9, <T,>(request: Query) => {
+  const session = createCommentSession({ video: aid }, 9, <T,>(request: Query) => {
     requests.push(request);
     return new Promise<T>((resolve) => pending.push((value) => resolve(value as T)));
   });

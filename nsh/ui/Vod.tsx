@@ -149,8 +149,10 @@ export function Vod() {
   };
   const openComments = () => {
     const aid = detail()?.aid;
-    if (!aid) return;
-    if (!comments()) comments.set(createCommentSession(aid, mainRevision()));
+    const cv = article()?.id;
+    const subject = cv ? { article: cv } : aid ? { video: aid } : null;
+    if (!subject) return;
+    if (!comments()) comments.set(createCommentSession(subject, mainRevision()));
     commentsOpen.set(true);
   };
   const chatOpen = signal(false);
@@ -579,6 +581,7 @@ export function Vod() {
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
           {pageTitle()}
         </Text>
+        {article() && !readingComments() && <Action label="评论" run={openComments} />}
         {!route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing() && (
           <View style={{ flexGrow: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
             <Action label="设置" run={() => {
@@ -665,7 +668,12 @@ export function Vod() {
             openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
             open={(bvid) => void open(bvid)} />
         )
-        : article() ? <Article data={article()!} hidden={false} />
+        : article() ? (
+          <>
+            <Article data={article()!} hidden={readingComments()} />
+            {readingComments() && <Comments session={comments()!} close={() => commentsOpen.set(false)} />}
+          </>
+        )
         : detail() ? (
           <View style={{ flex: 1, flexDirection: commentsBesidePlayer() ? "row" : "column" }}>
             <Scroll style={{
