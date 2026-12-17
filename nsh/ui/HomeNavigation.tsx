@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color } from "./Controls";
+import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
 
 export type HomeActions = { settings: () => void; profile: () => void; messages?: Destination };
@@ -59,8 +60,8 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
       activeStyle={{ backgroundColor: color.divider }}
       style={{ flex: props.rail ? undefined : 1, minHeight: 60, alignItems: "center", justifyContent: "center",
         borderRadius: 14, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
-      <View style={{ width: 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15,
-        backgroundColor: item().icon === "home" ? color.divider : "transparent" }}>
+      <View style={{ width: 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
+        {item().icon === "home" && <Surface kind="selection" />}
         <HomeIcon name={item().icon} />
       </View>
       <Text style={{ fontSize: props.rail ? 14 : 12, color: item().icon === "home" ? color.accent : color.secondary }}>

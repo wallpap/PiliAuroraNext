@@ -1,0 +1,30 @@
+import { expect, open, test } from "nsh/test";
+
+test("painted controls expose confirmed switch and speed states at phone width", async () => {
+  let preferences = {};
+  const app = await open("./App.tsx", {
+    width: 320, height: 900,
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; preferences: object };
+        if (q.action === "setPreferences") preferences = { ...preferences, ...q.preferences };
+        return { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences };
+      },
+      "vod.query": () => ({ items: [], hasMore: false }),
+    } },
+  });
+  await app.press("label:设置");
+  const filter = "label:按主账号黑名单过滤作者";
+  await app.waitFor(filter);
+  expect(app.accessibility(filter)?.checked).toBe("true");
+  await app.press(filter);
+  expect(app.accessibility(filter)?.checked).toBe("false");
+  expect(app.enabled("label:检查合作视频作者")).toBe(false);
+  expect(app.layout("label:1.25×")?.clipped).toBe(false);
+  expect(app.layout("text:1.25×")?.height).toBe(app.layout("text:1×")?.height);
+  await app.press("label:1.25×");
+  expect(app.accessibility("label:1.25×")?.selected).toBe(true);
+  expect(app.accessibility("label:1×")?.selected).toBe(false);
+  await app.press("label:返回");
+  await app.waitFor("id:home-bar");
+});

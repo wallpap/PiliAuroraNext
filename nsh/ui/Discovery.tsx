@@ -5,6 +5,7 @@ import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { Surface, TabMark } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
 import { HomeTools, type HomeActions } from "./HomeNavigation";
 import { SearchHints } from "./SearchHistory";
@@ -15,11 +16,10 @@ import { WeeklyPicker } from "./WeeklyPicker";
 function Tab(props: { label: string; selected: boolean; run: () => void }) {
   return (
     <Button accessibilityLabel={props.label} selected={props.selected} onPress={props.run}
-      style={{ minHeight: 44, paddingHorizontal: 6, justifyContent: "center", borderBottomWidth: 2,
-        borderBottomColor: "transparent" }}
-      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
-      selectedStyle={{ borderBottomColor: color.accent }}>
+      style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 12 }}
+      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
       <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14, fontWeight: props.selected ? "600" : "400" }}>{props.label}</Text>
+      {props.selected && <TabMark />}
     </Button>
   );
 }
@@ -161,7 +161,8 @@ export function Discovery(props: {
       <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
-            backgroundColor: color.surface, borderRadius: 22 }}>
+            borderRadius: 22 }}>
+            <Surface kind="field" />
             <Button accessibilityLabel="搜索或打开" testID="vod-submit" onPress={() => props.submit(input())}
               style={{ width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 }}
               hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
@@ -174,7 +175,7 @@ export function Discovery(props: {
               onSubmit={({ text }) => props.submit(text)}
               style={{
                 flex: 1, minWidth: 0, minHeight: 44, paddingRight: 8, borderRadius: 22,
-                color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary,
+                color: color.text, backgroundColor: "transparent", placeholderColor: color.secondary,
               }}
             />
             {!!input() && <Action quiet label="×" accessibilityLabel="清除搜索输入" run={() => changeInput("")} />}

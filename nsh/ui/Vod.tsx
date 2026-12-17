@@ -5,7 +5,7 @@ import { Article, type ArticleData } from "./Article";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
-import { Action, color } from "./Controls";
+import { Action, BackButton, color } from "./Controls";
 import { Discovery } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
@@ -608,7 +608,7 @@ export function Vod() {
         display: fullScreen() || inPip() ? "none" : "flex",
       }}>
         {(route() || profileOpen() || settingsOpen() || library() || discovery.search()) &&
-          <Action label="返回" testID="vod-back" run={back} />}
+          <BackButton run={back} />}
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
           {pageTitle()}
         </Text>
