@@ -125,6 +125,38 @@ test("live recovery runs once per room and stops on back", async () => {
   expect(lines).toEqual([0, 1, 2, 0]);
 });
 
+test("mobile fullscreen overlays controls without resizing or replacing the playing surface", async () => {
+  let plans = 0;
+  const app = await open("./App.tsx", {
+    width: 854, height: 480,
+    host: { params: { startVideo: bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [null, null, null, null],
+        roleRevisions: [0, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        switch ((data as { action: string }).action) {
+          case "detail": return { video: { bvid, title: "画面测试", author: "" }, parts, selected: "11" };
+          case "media": return { ticket: ++plans, quality: 64 };
+          default: return { items: [], hasMore: false };
+        }
+      },
+    } },
+  });
+  await app.waitFor("label:全屏播放");
+  await app.host.send("preview.player-state", { ...frame, playing: false, playWhenReady: false });
+  await app.press("label:全屏播放");
+  expect(app.layout("id:fullscreen-surface")!.height).toBe(480);
+  expect(app.count("label:退出全屏")).toBe(0);
+  await app.press("label:显示播放控件");
+  await app.press("label:播放倍速");
+  expect(app.layout("id:fullscreen-surface")!.height).toBe(480);
+  await app.press("label:隐藏播放控件");
+  await app.press("label:显示播放控件");
+  expect(app.count("label:0.5×")).toBe(0);
+  await app.press("label:退出全屏");
+  await app.waitFor("label:播放视频");
+  expect(plans).toBe(1);
+});
+
 test("controls, retries and history share the selected part even if its request fails", async () => {
   const reads: string[] = [];
   const reports: string[] = [];

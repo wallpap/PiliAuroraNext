@@ -17,7 +17,7 @@ pwsh -NoProfile -File tool/nsh/smoke.ps1 -Platform android -Serial <adb-serial>
 
 ## 点播
 
-直接启动 Windows EXE 或 Android Release APK 进入推荐页。搜索框支持关键词、BV/av 号、视频长链接和 `b23.tv` 短链，长链接可用 `?p=` 指定分 P。Android 注册视频、番剧、直播和专栏链接，Windows 可传 `--open <链接或编号>`。详情页支持分 P、播放和暂停、拖动、全屏及错误重试。返回列表时释放播放器。
+直接启动 Windows EXE 或 Android Release APK 进入推荐页。搜索框支持关键词、BV/av 号、视频长链接和 `b23.tv` 短链，长链接可用 `?p=` 指定分 P。Android 注册视频、番剧、直播和专栏链接，Windows 可传 `--open <链接或编号>`。详情页支持分 P、播放和暂停、拖动、全屏及错误重试。Android 进入全屏后轻触画面可显示或隐藏播放控件，系统返回键先退出全屏。返回列表时释放播放器。
 
 首页宽度达到 760 逻辑像素时，左侧栏按「发现」和「我的」分组。窄窗在底部显示番剧、直播和「我的」，配置主账号后还会显示动态和消息。下文提到的首页历史、收藏、稍后再看、关注、下载及搜索历史，在窄窗中从「我的」进入。搜索时隐藏导航，返回后恢复。
 

@@ -53,6 +53,9 @@ export function Player(props: {
   plan?: LoadRequest;
   disabled?: boolean;
   fullScreen?: boolean;
+  immersiveHeight?: number;
+  controlsVisible?: boolean;
+  toggleControls?: () => void;
   toggleFullscreen?: () => void;
   speed?: number;
   onSpeed?: (speed: number) => void;
@@ -115,6 +118,7 @@ export function Player(props: {
     player.set(data);
     if (becameReady && !props.live && !props.offline && danmaku()) setDanmaku(true);
   }));
+  const immersive = () => !!props.immersiveHeight;
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
 
   return (
@@ -122,7 +126,8 @@ export function Player(props: {
       <View
         style={{
           position: "relative", alignSelf: "center",
-          width: props.width || "100%", aspectRatio: 16 / 9, backgroundColor: "#0d151e",
+          width: props.width || "100%", backgroundColor: "#000000",
+          ...(immersive() ? { height: props.immersiveHeight } : { aspectRatio: 16 / 9 }),
         }}
       >
         <VideoSurface
@@ -130,9 +135,15 @@ export function Player(props: {
           plan={props.plan ?? null}
           style={{ width: "100%", height: "100%" }}
         />
+        {immersive() && (
+          <View role="button" testID="fullscreen-surface"
+            accessibilityLabel={props.controlsVisible ? "隐藏播放控件" : "显示播放控件"}
+            onPress={() => { panel.set(null); props.toggleControls?.(); }}
+            style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
+        )}
         {!!subtitle() && (
           <Text style={{
-            position: "absolute", bottom: 12, left: 12, right: 12,
+            position: "absolute", bottom: immersive() && props.controlsVisible ? 112 : 12, left: 12, right: 12,
             alignSelf: "center", textAlign: "center", paddingHorizontal: 8,
             color: "#ffffff", backgroundColor: "#000000b0", fontSize: 16, numberOfLines: 4,
           }}>{subtitle()}</Text>
@@ -151,7 +162,14 @@ export function Player(props: {
           </>
         )}
       </View>
-      {!props.compact && <>
+      {!props.compact && (!immersive() || props.controlsVisible) && (
+      <View style={{
+        gap: 8,
+        ...(immersive() ? {
+          position: "absolute" as const, bottom: 0, left: 0, right: 0,
+          backgroundColor: "#0d151edf", padding: 12,
+        } : {}),
+      }}>
       <View style={{ alignSelf: "flex-start", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <View
           role="button"
@@ -308,7 +326,8 @@ export function Player(props: {
           {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
         </Text>
       )}
-      </>}
+      </View>
+      )}
     </>
   );
 }

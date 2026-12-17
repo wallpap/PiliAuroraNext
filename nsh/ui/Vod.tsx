@@ -88,6 +88,8 @@ export function Vod() {
   };
   const viewport = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
+  const controlsVisible = signal(false);
+  const immersive = () => !desktopWindowAvailable && fullScreen() && !inPip() && !playbackFailed();
   const inPip = signal(false);
   const pipError = signal("");
   const detached = signal(false);
@@ -183,6 +185,7 @@ export function Vod() {
 
   const setFullScreen = (enabled: boolean) => {
     if (fullScreen() === enabled) return;
+    controlsVisible.set(false);
     fullScreen.set(enabled);
     if (desktopWindowAvailable) {
       window.setMode(enabled ? "fullScreen" : "normal");
@@ -537,6 +540,7 @@ export function Vod() {
   const playerWidth = () => {
     const { width, height } = viewport();
     if (inPip()) return Math.max(1, Math.min(width, height * 16 / 9));
+    if (immersive()) return width;
     if (fullScreen()) return Math.max(1, Math.min(width - 2 * detailInset, (height - 136) * 16 / 9));
     if (commentsBesidePlayer()) return commentPlayerWidth();
     if (splitDetail()) return playbackColumnWidth();
@@ -562,9 +566,9 @@ export function Vod() {
         viewport.set({ width: bounds.size.width, height: bounds.size.height });
       }}
       style={{
-        flex: 1, backgroundColor: inPip() ? "#000000" : color.background,
-        paddingTop: inPip() ? 0 : "env(safe-area-inset-top)",
-        paddingBottom: inPip() ? 0 : "env(safe-area-inset-bottom)",
+        flex: 1, backgroundColor: inPip() || immersive() ? "#000000" : color.background,
+        paddingTop: inPip() || immersive() ? 0 : "env(safe-area-inset-top)",
+        paddingBottom: inPip() || immersive() ? 0 : "env(safe-area-inset-bottom)",
       }}
     >
       {desktopWindowAvailable && <Window id="vod-playback" parent="main" kind="normal"
@@ -711,7 +715,7 @@ export function Vod() {
               flex: readingComments() ? (commentsBesidePlayer() ? undefined : detached() ? 0.15 : 0.75) : 1,
               width: commentsBesidePlayer() ? commentPlayerWidth() + 2 * detailInset : undefined,
               minWidth: 0, minHeight: 0,
-            }} scrollable={!fullScreen() && !inPip()} contentStyle={{ padding: inPip() ? 0 : detailInset }}>
+            }} scrollable={!fullScreen() && !inPip()} contentStyle={{ padding: inPip() || immersive() ? 0 : detailInset }}>
             <View style={{
               flexDirection: splitDetail() ? "row" : "column",
               alignItems: splitDetail() ? "flex-start" : "stretch",
@@ -732,6 +736,9 @@ export function Vod() {
                   enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
                   detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
                   fullScreen={fullScreen()}
+                  immersiveHeight={immersive() ? viewport().height : undefined}
+                  controlsVisible={controlsVisible()}
+                  toggleControls={() => controlsVisible.set(!controlsVisible())}
                   toggleFullscreen={() => setFullScreen(!fullScreen())}
                 />}
                 {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
