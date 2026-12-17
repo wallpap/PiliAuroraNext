@@ -364,8 +364,34 @@ struct Part {
 }
 
 #[derive(Serialize)]
+struct VideoIntro {
+    avatar: Option<String>,
+    views: Option<u64>,
+    danmaku: Option<u64>,
+    replies: Option<u64>,
+    published: Option<u64>,
+}
+
+impl VideoIntro {
+    fn from_view(data: &Value) -> Self {
+        let stat = &data["stat"];
+        Self {
+            avatar: data["owner"]["face"]
+                .as_str()
+                .and_then(|path| thumbnail(path, "144w_144h_1c")),
+            views: stat["view"].as_u64(),
+            danmaku: stat["danmaku"].as_u64(),
+            replies: stat["reply"].as_u64(),
+            published: data["pubdate"].as_u64().filter(|&ts| ts > 0),
+        }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Detail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intro: Option<VideoIntro>,
     aid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     coin_limit: Option<u8>,
@@ -940,6 +966,7 @@ impl Catalog {
                 .as_u64()
                 .filter(|aid| *aid > 0)
                 .map(|aid| aid.to_string()),
+            intro: Some(VideoIntro::from_view(&data)),
             coin_limit: reactions::coin_limit(&data["copyright"]),
             author_id: library::number_string(&data["owner"]["mid"]),
             is_season: false,
@@ -1642,6 +1669,17 @@ mod tests {
     }
 
     #[test]
+    fn video_intro_rejects_external_avatars_and_keeps_unknown_counts_distinct_from_zero() {
+        let intro = VideoIntro::from_view(&json!({
+            "owner": {"face": "https://example.com/avatar"},
+            "stat": {"view": "--", "reply": -1}, "pubdate": 0
+        }));
+        assert!(intro.avatar.is_none());
+        assert!(intro.views.is_none() && intro.replies.is_none() && intro.danmaku.is_none());
+        assert!(intro.published.is_none());
+    }
+
+    #[test]
     fn replays_catalog_detail_and_dash_using_the_public_request_contract() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -1681,6 +1719,8 @@ mod tests {
                         ]}})
                     }
                     "/x/web-interface/wbi/view" => json!({"code":0, "data":{
+                        "owner": {"face": "//i0.hdslb.com/face.jpg?secret=1"},
+                        "stat": {"view": 12345, "danmaku": 0, "reply": 48}, "pubdate": 1700000000,
                         "bvid": bvid, "title": "视频", "pages":[
                             {"cid": 24, "page": 1, "part": "第一段"},
                             {"cid": 9007199254740993_u64, "page": 2, "part": "第二段"}
@@ -1772,6 +1812,13 @@ mod tests {
             })
             .unwrap();
         assert_eq!(details["selected"], cid);
+        assert_eq!(
+            details["intro"],
+            json!({
+                "avatar": "https://i0.hdslb.com/face.jpg@144w_144h_1c.webp",
+                "views": 12345, "danmaku": 0, "replies": 48, "published": 1700000000
+            })
+        );
         let ticket = catalog
             .query(Query::Media {
                 bvid: bvid.into(),

@@ -232,6 +232,7 @@ impl Catalog {
                 }),
             live: None,
             offline: None,
+            intro: None,
             collection: None,
             video: VideoCard {
                 bvid: String::new(),
