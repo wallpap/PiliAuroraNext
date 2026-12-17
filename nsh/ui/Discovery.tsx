@@ -211,10 +211,18 @@ export function Discovery(props: {
         <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
       )}
       {isRanking() && (
-        <List each={categories} horizontal estimatedItemSize={72} keyExtractor={(entry) => entry.id.toString()}
-          style={{ height: 48, marginTop: 8 }} contentStyle={{ paddingHorizontal: inset(), gap: 8 }}>
-          {(entry) => <Action label={entry().title} primary={category() === entry().id}
-            run={() => selectCategory(entry().id)} />}
+        <List each={categories} horizontal estimatedItemSize={54} keyExtractor={(entry) => entry.id.toString()}
+          style={{ height: 44, marginTop: 4 }} contentStyle={{ paddingHorizontal: inset(), gap: 4 }}>
+          {(entry) => (
+            <Button accessibilityLabel={entry().title} selected={category() === entry().id}
+              onPress={() => selectCategory(entry().id)}
+              style={{ height: 44, justifyContent: "center", borderRadius: 16 }}
+              hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+              <Text style={{ paddingHorizontal: 11, lineHeight: 30, fontSize: 14, borderRadius: 15,
+                backgroundColor: category() === entry().id ? color.accent : color.surface,
+                color: category() === entry().id ? color.background : color.secondary }}>{entry().title}</Text>
+            </Button>
+          )}
         </List>
       )}
       <Each of={width() > 0 ? [active()] : []}>

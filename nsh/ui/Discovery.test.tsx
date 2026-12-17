@@ -121,6 +121,28 @@ test("cards and rows keep real zero plays, omit unknown stats and announce the e
   expect(app.accessibility("label:第 1 名 普通视频")?.description).toBe("作者，123456789 次播放，99999999 条弹幕，时长 1:01");
 });
 
+test("ranking selects a category and replaces the previous ranks on a narrow screen", async () => {
+  const app = await open("./App.tsx", {
+    width: 320, height: 680,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { category } = data as { category?: number };
+        return { items: [category === 1005 ? { ...last, position: 100 } : video], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:排行榜");
+  await app.waitFor("label:第 1 名 普通视频");
+  expect(app.accessibility("label:全站")?.selected).toBe(true);
+  await app.press("label:动画");
+  await app.waitFor("label:第 100 名 最后一条");
+  expect(app.count("text:100")).toBe(1);
+  expect(app.count("text:普通视频")).toBe(0);
+  expect(app.accessibility("label:全站")?.selected).toBe(false);
+  expect(app.accessibility("label:动画")?.selected).toBe(true);
+});
+
 test("limits empty-page reads and retries only the failed search page", async () => {
   const pages: unknown[] = [];
   const app = await open("./App.tsx", {
