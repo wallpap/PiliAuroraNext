@@ -150,7 +150,7 @@ mod tests {
             .0;
             let data = json!({"code":0,"data":{"config":{"number":41},"list":[
                 {"bvid":"BV1Kb411W75A","title":"blocked","owner":{"mid":10}},
-                {"bvid":"BV1Kb411W75B","title":"video","duration":3723,"stat":{"view":0},"is_cooperation":1}
+                {"bvid":"BV1Kb411W75B","title":"video","duration":3723,"stat":{"view":0,"danmaku":0},"is_cooperation":1}
             ]}});
             let path = serve_from(
                 &listener,
@@ -188,6 +188,7 @@ mod tests {
         let video = &videos["items"][0];
         assert_eq!(video["duration"], 3723);
         assert_eq!(video["views"], 0);
+        assert_eq!(video["danmaku"], 0);
         assert_eq!(video["position"], 2);
         assert!(video["checkAuthors"].is_number());
     }
@@ -221,7 +222,7 @@ mod tests {
         let (catalog, listener) = setup();
         let server = thread::spawn(move || {
             let rows = vec![
-                json!({"bvid":"BV1Kb411W75C","title":"video","duration":"1:02:03","play":"12001"});
+                json!({"bvid":"BV1Kb411W75C","title":"video","duration":"1:02:03","play":"12001","video_review":"236"});
                 100
             ];
             let data = json!({"code":0,"data":{"list":rows}});
@@ -238,7 +239,7 @@ mod tests {
                 r#"{"code":0,"data":{"list":[],"total":0}}"#,
                 || {},
             );
-            let last = json!({"code":0,"data":{"list":[{"bvid":"BV1Kb411W75D","title":"video","duration":"2:70","play":"--"}]}});
+            let last = json!({"code":0,"data":{"list":[{"bvid":"BV1Kb411W75D","title":"video","duration":"2:70","play":"--","video_review":-2}]}});
             serve_for(&listener, "sample-b", &last.to_string(), || {});
             path
         });
@@ -250,8 +251,10 @@ mod tests {
         assert_eq!(first["items"].as_array().unwrap().len(), 1);
         assert_eq!(first["items"][0]["duration"], 3723);
         assert_eq!(first["items"][0]["views"], 12001);
+        assert_eq!(first["items"][0]["danmaku"], 236);
         assert_eq!(last["hasMore"], false);
         assert!(last["items"][0].get("duration").is_none());
         assert!(last["items"][0].get("views").is_none());
+        assert!(last["items"][0].get("danmaku").is_none());
     }
 }

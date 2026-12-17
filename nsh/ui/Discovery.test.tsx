@@ -95,23 +95,29 @@ test("cards and rows keep real zero plays, omit unknown stats and announce the e
       "profile.command": profile,
       "vod.query": (data: unknown) => {
         const { action } = data as { action: string };
-        if (action === "ranking") return { items: [{ ...video, views: 123456789, duration: 61 }], hasMore: false };
+        if (action === "ranking") return { items: [{ ...video, views: 123456789, danmaku: 99999999, duration: 61 }], hasMore: false };
         if (action === "popular") return { items: [video], hasMore: false };
-        return { items: [{ ...video, views: 0, duration: 3723 }, { ...last, views: 12001 }], hasMore: false };
+        return { items: [{ ...video, views: 0, danmaku: 0, duration: 3723 },
+          { ...last, views: 12001, danmaku: 1234567 }], hasMore: false };
       },
     } },
   });
   await app.waitFor("text:1:02:03");
   expect(app.count("text:0 播放")).toBe(1);
   expect(app.count("text:1.2万 播放")).toBe(1);
+  expect(app.count("text:0 弹幕")).toBe(1);
+  expect(app.count("text:123万 弹幕")).toBe(1);
+  expect(app.accessibility("label:最后一条")?.description).toBe("作者，12001 次播放，1234567 条弹幕");
   await app.press("label:热门");
   await app.waitFor("text:普通视频");
   expect(app.count("text:0 播放")).toBe(0);
+  expect(app.count("text:0 弹幕")).toBe(0);
   expect(app.count("text:1:02:03")).toBe(0);
   await app.press("label:排行榜");
   await app.waitFor("text:1.2亿 播放");
+  expect(app.count("text:9999万 弹幕")).toBe(1);
   expect(app.count("text:1:01")).toBe(1);
-  expect(app.accessibility("label:第 1 名 普通视频")?.description).toBe("作者，123456789 次播放，时长 1:01");
+  expect(app.accessibility("label:第 1 名 普通视频")?.description).toBe("作者，123456789 次播放，99999999 条弹幕，时长 1:01");
 });
 
 test("limits empty-page reads and retries only the failed search page", async () => {

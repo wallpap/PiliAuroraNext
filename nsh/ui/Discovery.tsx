@@ -7,7 +7,7 @@ import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
 import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
-import { VideoCard, VideoRow } from "./VideoRow";
+import { cardDetailsHeight, VideoCard, VideoRow } from "./VideoRow";
 import { WeeklyPicker } from "./WeeklyPicker";
 
 function Tab(props: { label: string; selected: boolean; run: () => void }) {
@@ -64,7 +64,7 @@ function Results(props: {
   };
   const estimatedHeight = () => {
     const cellWidth = (gridWidth() - (columns() - 1) * gridGap) / columns();
-    return Math.max(150, cellWidth * 9 / 16 + 74);
+    return Math.max(150, (cellWidth - 2) * 9 / 16 + cardDetailsHeight);
   };
   const viewport = listViewport(panel.list, grid ? columns : undefined);
   const footer = <DiscoveryFooter session={props.session} inset={props.inset} />;

@@ -9,16 +9,21 @@ export type Video = {
   cover: string | null;
   duration?: number;
   views?: number;
+  danmaku?: number;
 };
 
-function viewCount(views: number) {
-  if (views >= 100_000_000) return `${Math.floor(views / 10_000_000) / 10}亿`;
-  if (views >= 10_000) return `${Math.floor(views / 1_000) / 10}万`;
-  return String(views);
+function compactCount(count: number) {
+  if (count < 10_000) return String(count);
+  const large = count >= 100_000_000;
+  const unit = large ? 100_000_000 : 10_000;
+  // Leave room for both labels on a 140px card. Screen readers get the exact counts.
+  const scale = count >= 100 * unit ? 1 : 10;
+  return Math.floor(count / (unit / scale)) / scale + (large ? "亿" : "万");
 }
 
 function description(video: Video) {
   return [video.author, video.views !== undefined && `${video.views} 次播放`,
+    video.danmaku !== undefined && `${video.danmaku} 条弹幕`,
     video.duration && `时长 ${playbackTime(video.duration * 1000)}`].filter(Boolean).join("，");
 }
 
@@ -26,7 +31,7 @@ function Cover(props: { video: Video; compact?: boolean }) {
   return (
     <View style={{
       width: props.compact ? 116 : "100%", aspectRatio: 16 / 9,
-      borderRadius: props.compact ? 6 : 8, overflow: "hidden", backgroundColor: color.surface,
+      borderRadius: props.compact ? 6 : 0, overflow: "hidden", backgroundColor: color.surface,
     }}>
       {props.video.cover && <Image src={props.video.cover} style={{ width: "100%", height: "100%" }} />}
       {!!props.video.duration && (
@@ -42,17 +47,34 @@ function Cover(props: { video: Video; compact?: boolean }) {
 function Byline(props: { video: Video }) {
   return (
     <>
-      {(!!props.video.author || props.video.views !== undefined) && (
-        <View style={{ flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "space-between" }}>
-          {!!props.video.author && <Text style={{ flexShrink: 1, numberOfLines: 1, color: color.secondary, fontSize: 12 }}>
-            {props.video.author}
+      {(props.video.views !== undefined || props.video.danmaku !== undefined) && (
+        <View style={{ flexDirection: "row", gap: 4 }}>
+          {props.video.views !== undefined && <Text style={{ color: color.secondary, fontSize: 11, lineHeight: 15, numberOfLines: 1 }}>
+            {`${compactCount(props.video.views)} 播放`}
           </Text>}
-          {props.video.views !== undefined && <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 12 }}>
-            {`${viewCount(props.video.views)} 播放`}
+          {props.video.danmaku !== undefined && <Text style={{ color: color.secondary, fontSize: 11, lineHeight: 15, numberOfLines: 1 }}>
+            {`${compactCount(props.video.danmaku)} 弹幕`}
           </Text>}
         </View>
       )}
+      {!!props.video.author && <Text style={{ color: color.secondary, fontSize: 12, lineHeight: 15, numberOfLines: 1 }}>
+        {props.video.author}
+      </Text>}
     </>
+  );
+}
+
+// Includes the card border, but not the responsive 16:9 cover.
+export const cardDetailsHeight = 86;
+
+function CardDetails(props: { video: Video }) {
+  return (
+    <View style={{ minHeight: cardDetailsHeight - 2, paddingHorizontal: 7, paddingVertical: 6, gap: 2 }}>
+      <Text style={{ minHeight: 38, numberOfLines: 2, lineHeight: 19, fontSize: 14, fontWeight: "500", color: color.text }}>
+        {props.video.title}
+      </Text>
+      <Byline video={props.video} />
+    </View>
   );
 }
 
@@ -62,18 +84,15 @@ export function VideoCard(props: { video: Video; open: () => void }) {
       testID={`vod-card-${props.video.bvid}`} accessibilityLabel={props.video.title}
       accessibilityDescription={description(props.video)} onPress={props.open}
       style={{
-        width: "100%", minWidth: 0, alignItems: "stretch", borderRadius: 10,
+        width: "100%", minWidth: 0, alignItems: "stretch", borderRadius: 12, overflow: "hidden",
+        backgroundColor: color.surface,
         borderWidth: 1, borderColor: "transparent",
       }}
-      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}
+      hoverStyle={{ borderColor: color.secondary }} activeStyle={{ backgroundColor: color.divider }}
+      focusVisibleStyle={{ borderColor: color.accent }}
     >
       <Cover video={props.video} />
-      <View style={{ minHeight: 72, paddingHorizontal: 6, paddingTop: 6, paddingBottom: 8, gap: 4 }}>
-        <Text style={{ minHeight: 38, numberOfLines: 2, lineHeight: 19, fontSize: 15, fontWeight: "600", color: color.text }}>
-          {props.video.title}
-        </Text>
-        <Byline video={props.video} />
-      </View>
+      <CardDetails video={props.video} />
     </Button>
   );
 }
@@ -87,12 +106,12 @@ export function VideoRow(props: { video: Video; open: () => void; rank?: number;
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}
       style={{
         flexGrow: 1, flexShrink: 1, minWidth: 0, height: 101, flexDirection: "row", justifyContent: "flex-start",
-        alignItems: "center", gap: 12, borderBottomColor: color.divider, borderBottomWidth: 1,
+        alignItems: "center", gap: props.rank ? 6 : 12, borderBottomColor: color.divider, borderBottomWidth: 1,
       }}
     >
       {props.rank !== undefined && <Text style={{ width: 24, color: color.accent, fontWeight: "700" }}>{props.rank}</Text>}
       <Cover video={props.video} compact />
-      <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={{ numberOfLines: 2, color: color.text, fontSize: 16, fontWeight: "600" }}>{props.video.title}</Text>
         <Byline video={props.video} />
         {!!props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12 }}>{props.note}</Text>}

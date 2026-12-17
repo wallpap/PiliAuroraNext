@@ -15,6 +15,8 @@ pub(super) struct DiscoveryCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     views: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    danmaku: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) check_authors: Option<u32>,
 }
 
@@ -36,8 +38,8 @@ fn duration(value: &Value) -> Option<u32> {
     (seconds > 0).then_some(seconds)
 }
 
-fn views(entry: &Value) -> Option<u64> {
-    [&entry["stat"]["view"], &entry["play"]]
+fn count(primary: &Value, fallback: &Value) -> Option<u64> {
+    [primary, fallback]
         .into_iter()
         .find_map(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
         .filter(|&n| n <= 9_007_199_254_740_991)
@@ -142,7 +144,8 @@ impl Catalog {
                     video,
                     position: index + 1,
                     duration: duration(&entry["duration"]),
-                    views: views(entry),
+                    views: count(&entry["stat"]["view"], &entry["play"]),
+                    danmaku: count(&entry["stat"]["danmaku"], &entry["video_review"]),
                     check_authors,
                 });
             }
