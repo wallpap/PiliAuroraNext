@@ -1,7 +1,7 @@
-import { cleanup, computed, host, nativeComponent, signal, Text, View, type NativeComponentRef } from "nsh";
-import { Slider } from "nsh/base";
+import { cleanup, computed, effect, host, nativeComponent, Scroll, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Action, color, playbackTime } from "./Controls";
+import { ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
 
 export type LoadRequest = {
@@ -22,6 +22,7 @@ export type PlayerState = {
   playWhenReady?: boolean;
   ended?: boolean;
   durationMs: number;
+  bufferedMs?: number;
   positionMs: number;
   message: string;
   failed: boolean;
@@ -35,8 +36,9 @@ function isPlayerState(data: unknown): data is PlayerState {
     "playing" in data && typeof data.playing === "boolean" &&
     (!("playWhenReady" in data) || typeof data.playWhenReady === "boolean") &&
     (!("ended" in data) || typeof data.ended === "boolean") &&
-    "durationMs" in data && typeof data.durationMs === "number" &&
-    "positionMs" in data && typeof data.positionMs === "number" &&
+    "durationMs" in data && typeof data.durationMs === "number" && Number.isFinite(data.durationMs) &&
+    "positionMs" in data && typeof data.positionMs === "number" && Number.isFinite(data.positionMs) &&
+    (!("bufferedMs" in data) || typeof data.bufferedMs === "number") &&
     "message" in data && typeof data.message === "string" &&
     "failed" in data && typeof data.failed === "boolean";
 }
@@ -89,7 +91,7 @@ export function Player(props: {
   const playing = () => ready() && !player().ended && (player().playWhenReady ?? player().playing);
   const subtitles = useSubtitles(() => props.subtitles);
   const subtitle = () => ready() ? subtitles.textAt(player().positionMs) : "";
-  const seekGeneration = computed(() => ready() ? player().generation : undefined);
+  const seekGeneration = computed(() => ready() && player().durationMs > 0 ? player().generation : undefined);
   const seekGenerations = computed(() => {
     const generation = seekGeneration();
     return generation === undefined ? [] : [generation];
@@ -102,6 +104,8 @@ export function Player(props: {
   };
   const setDanmaku = (enabled: boolean) =>
     surface?.command("danmaku", { generation: player().generation, enabled });
+  const extras = signal(false);
+  const collapse = () => { extras.set(false); panel.set(null); };
   const togglePanel = (next: "quality" | "speed" | "volume" | "subtitles") =>
     panel.set(panel() === next ? null : next);
   const setVolume = (value: number) => {
@@ -115,10 +119,38 @@ export function Player(props: {
     if (!isPlayerState(data)) return;
     if (props.fixture ? data.generation < player().generation : !props.onState?.(data)) return;
     const becameReady = data.ready && (!player().ready || data.generation !== player().generation);
+    if (data.generation !== player().generation) collapse();
     player.set(data);
     if (becameReady && !props.live && !props.offline && danmaku()) setDanmaku(true);
   }));
   const immersive = () => !!props.immersiveHeight;
+  const barWidth = signal(props.width);
+  const narrow = () => barWidth() < (props.live || props.offline ? 420 : 560);
+  const showSpeed = () => barWidth() >= (immersive() ? 380 : 356);
+  const fullscreen = () => props.fullScreen || window.state()?.mode === "fullScreen";
+  // System Back and PiP can change presentation without pressing a toolbar button.
+  const presentation = computed(() => props.compact ? "pip" : fullscreen() ? "fullscreen" : "inline");
+  effect(() => {
+    presentation();
+    collapse();
+  });
+
+  function SecondaryControls() {
+    return <>
+      {props.plan?.quality !== undefined &&
+        <PlayerButton label="选择画质" text={qualityLabel(props.plan.quality)} disabled={!ready()}
+          selected={panel() === "quality"} run={() => togglePanel("quality")} />}
+      {props.subtitles && <PlayerButton label={subtitles.current()?.track ? "字幕已开" : "字幕"} icon="captions"
+        selected={panel() === "subtitles" || !!subtitles.current()?.track} disabled={!ready()} run={() => {
+          togglePanel("subtitles");
+          if (panel() === "subtitles" && !subtitles.current()?.loaded && !subtitles.current()?.busy) void subtitles.load();
+        }} />}
+      <PlayerButton label="播放音量" icon={volume() === 0 ? "mute" : "volume"}
+        selected={panel() === "volume"} disabled={!ready()} run={() => togglePanel("volume")} />
+      {props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
+      {props.detach && <PlayerButton label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
+    </>;
+  }
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
 
   return (
@@ -138,7 +170,7 @@ export function Player(props: {
         {immersive() && (
           <View role="button" testID="fullscreen-surface"
             accessibilityLabel={props.controlsVisible ? "隐藏播放控件" : "显示播放控件"}
-            onPress={() => { panel.set(null); props.toggleControls?.(); }}
+            onPress={() => { collapse(); props.toggleControls?.(); }}
             style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
         )}
         {!!subtitle() && (
@@ -163,170 +195,111 @@ export function Player(props: {
         )}
       </View>
       {!props.compact && (!immersive() || props.controlsVisible) && (
-      <View style={{
-        gap: 8,
-        ...(immersive() ? {
-          position: "absolute" as const, bottom: 0, left: 0, right: 0,
-          backgroundColor: "#0d151edf", padding: 12,
-        } : {}),
-      }}>
-      <View style={{ alignSelf: "flex-start", flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <View
-          role="button"
-          accessibilityLabel={props.fixture
-            ? (playing() ? "暂停样片" : "播放样片")
-            : props.live ? (playing() ? "暂停直播" : "播放直播")
-              : (playing() ? "暂停视频" : "播放视频")}
-          accessibilityState={{ disabled: !ready() }}
-          onPress={() => command("toggle")}
-          style={{ padding: 10, backgroundColor: ready() ? "#23536b" : "#39485d" }}
-        >
-          <Text style={{ color: "#ffffff" }}>{playing() ? "暂停" : "播放"}</Text>
-        </View>
-        {!props.fixture && !props.live && ready() && (
-          <Text style={{
-            alignSelf: "center", color: "#c8d2e4", fontSize: 13,
-            fontVariant: ["tabular-nums"],
-          }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>
-        )}
-        {!props.fixture && !props.live && !props.offline && (
-          <View
-            role="button"
-            accessibilityLabel={danmaku() ? "关闭弹幕" : "开启弹幕"}
-            accessibilityState={{ disabled: !ready(), selected: danmaku() }}
-            onPress={() => {
-              if (!ready()) return;
-              const enabled = !danmaku();
-              danmaku.set(enabled);
-              setDanmaku(enabled);
-            }}
-            style={{ padding: 10, backgroundColor: danmaku() ? "#23536b" : "#39485d" }}
-          >
-            <Text style={{ color: "#ffffff" }}>弹幕</Text>
+        <View onLayout={({ bounds }) => {
+          if (bounds.size.width !== barWidth()) {
+            barWidth.set(bounds.size.width);
+            if (!narrow()) extras.set(false);
+          }
+        }}
+          style={immersive() ? { position: "absolute", bottom: 0, left: 0, right: 0,
+            paddingHorizontal: 12, paddingBottom: 8 } : {}}>
+          {immersive() && <ControlShade />}
+          {!props.live && <View style={{ height: 36 }}>
+            <Each of={seekGenerations()} key={(generation) => generation}>
+              {(item) => {
+                // A new native load must retire even a gesture still held on the old thumb.
+                const generation = item();
+                return <MediaSlider label={props.fixture ? "样片进度" : "视频进度"}
+                  value={player().positionMs} max={player().durationMs} buffered={player().bufferedMs}
+                  commit={(positionMs) => {
+                    if (seekGeneration() === generation) surface?.command("seek", { generation, positionMs });
+                  }} />;
+              }}
+            </Each>
+          </View>}
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <PlayerButton icon={playing() ? "pause" : "play"} disabled={!ready()} run={() => command("toggle")}
+              label={props.fixture ? (playing() ? "暂停样片" : "播放样片")
+                : props.live ? (playing() ? "暂停直播" : "播放直播") : (playing() ? "暂停视频" : "播放视频")} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              {!props.live && ready() && <Text style={{ color: color.text, fontSize: 12, numberOfLines: 1,
+                fontVariant: ["tabular-nums"] }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>}
+            </View>
+            {hasAlternate && <PlayerButton label="切换样片" text="切换样片"
+              disabled={!ready()} run={() => command("switch-source")} />}
+            {!props.fixture && !props.live && !props.offline &&
+              <PlayerButton label={danmaku() ? "关闭弹幕" : "开启弹幕"} icon="danmaku"
+                disabled={!ready()} selected={danmaku()} run={() => {
+                  if (!ready()) return;
+                  danmaku.set(!danmaku());
+                  setDanmaku(danmaku());
+                }} />}
+            {!props.fixture && !props.live && showSpeed() &&
+              <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} disabled={!ready()}
+                selected={panel() === "speed"} run={() => togglePanel("speed")} />}
+            {!props.fixture && (narrow() ?
+              <PlayerButton label="更多播放选项" icon="more" disabled={!ready()}
+                selected={extras()} run={() => { panel.set(null); extras.set(!extras()); }} />
+              : <SecondaryControls />)}
+            {(desktopWindowAvailable || props.toggleFullscreen) &&
+              <PlayerButton label={fullscreen() ? "退出全屏" : "全屏播放"} icon={fullscreen() ? "collapse" : "expand"}
+                run={() => {
+                  if (props.toggleFullscreen) props.toggleFullscreen();
+                  else window.setMode(fullscreen() ? "normal" : "fullScreen");
+                }} />}
           </View>
-        )}
-        {hasAlternate && (
-          <View
-            role="button"
-            accessibilityLabel="切换样片"
-            accessibilityState={{ disabled: !player().ready }}
-            onPress={() => command("switch-source")}
-            style={{ padding: 10, backgroundColor: player().ready ? "#23536b" : "#39485d" }}
-          >
-            <Text style={{ color: "#ffffff" }}>切换样片</Text>
-          </View>
-        )}
-        {(desktopWindowAvailable || props.toggleFullscreen) && (
-          <View
-            role="button"
-            accessibilityLabel={props.fullScreen || window.state()?.mode === "fullScreen" ? "退出全屏" : "全屏播放"}
-            onPress={() => {
-              if (props.toggleFullscreen) props.toggleFullscreen();
-              else window.setMode(window.state()?.mode === "fullScreen" ? "normal" : "fullScreen");
-            }}
-            style={{ padding: 10, backgroundColor: "#23536b" }}
-          >
-            <Text style={{ color: "#ffffff" }}>
-              {props.fullScreen || window.state()?.mode === "fullScreen" ? "退出全屏" : "全屏"}
-            </Text>
-          </View>
-        )}
-        {!props.fixture && props.plan?.quality !== undefined &&
-          <Action label={qualityLabel(props.plan.quality)} accessibilityLabel="选择画质"
-            disabled={!ready()} run={() => togglePanel("quality")} />}
-        {!props.fixture && !props.live &&
-          <Action label={`${props.speed ?? 1}×`} accessibilityLabel="播放倍速"
-            disabled={!ready()} run={() => togglePanel("speed")} />}
-        {props.subtitles &&
-          <Action label={subtitles.current()?.track ? "字幕已开" : "字幕"}
-            disabled={!ready()} run={() => {
-              togglePanel("subtitles");
-              if (panel() === "subtitles" && !subtitles.current()?.loaded && !subtitles.current()?.busy) {
-                void subtitles.load();
-              }
-            }} />}
-        {!props.fixture &&
-          <Action label={volume() === 0 ? "已静音" : "音量"} accessibilityLabel="播放音量"
-            disabled={!ready()} run={() => togglePanel("volume")} />}
-        {props.enterPip && <Action label="画中画" disabled={!ready()} run={props.enterPip} />}
-        {props.detach && <Action label="独立播放" disabled={!ready()} run={props.detach} />}
-      </View>
-      {panel() === "quality" && ready() && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Each of={[...(props.plan?.qualities ?? [])].reverse()}>
-            {(item) => <Action label={qualityLabel(item())} primary={item() === props.plan?.quality}
-              run={() => {
-                panel.set(null);
-                if (ready() && item() !== props.plan?.quality) props.onQuality?.(item());
-              }} />}
-          </Each>
+          {ready() && (panel() !== null || (narrow() && extras())) &&
+            <Scroll style={{ maxHeight: immersive() ? Math.max(88, props.immersiveHeight! - 150) : 216,
+              backgroundColor: color.surface, borderRadius: 16,
+              ...(props.fullScreen ? { position: "absolute" as const, bottom: props.live ? 56 : 92, left: 12, right: 12 } : {}) }}
+              contentStyle={{ padding: 8, gap: 4 }}>
+              {narrow() && extras() && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+                {!showSpeed() && !props.live &&
+                  <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
+                    run={() => togglePanel("speed")} />}
+                <SecondaryControls />
+              </View>}
+              {panel() === "quality" && (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                  <Each of={[...(props.plan?.qualities ?? [])].reverse()}>
+                    {(item) => <Action label={qualityLabel(item())} primary={item() === props.plan?.quality} selected={item() === props.plan?.quality}
+                      run={() => {
+                        panel.set(null);
+                        if (ready() && item() !== props.plan?.quality) props.onQuality?.(item());
+                      }} />}
+                  </Each>
+                </View>
+              )}
+              {panel() === "subtitles" && props.subtitles &&
+                <SubtitleMenu subtitles={subtitles} />}
+              {panel() === "speed" && (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                  <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>
+                    {(item) => <Action label={`${item()}×`} primary={item() === props.speed} selected={item() === props.speed}
+                      run={() => {
+                        if (!ready()) return;
+                        surface?.command("speed", { generation: player().generation, speed: item() });
+                        props.onSpeed?.(item());
+                        panel.set(null);
+                      }} />}
+                  </Each>
+                </View>
+              )}
+              {panel() === "volume" && (
+                <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
+                  <Action label={volume() === 0 ? "解除静音" : "静音"}
+                    run={() => setVolume(volume() === 0 ? lastVolume : 0)} />
+                  <View style={{ flex: 1 }}>
+                    <MediaSlider label="音量" volume value={volume()} max={100} commit={setVolume} />
+                  </View>
+                  <Text style={{ color: color.secondary }}>{`${Math.round(volume())}%`}</Text>
+                </View>
+              )}
+            </Scroll>}
+          {props.fixture && <Text style={{ color: color.secondary }}>
+            {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
+          </Text>}
         </View>
-      )}
-      {panel() === "subtitles" && props.subtitles && ready() &&
-        <SubtitleMenu subtitles={subtitles} />}
-      {panel() === "speed" && ready() && (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>
-            {(item) => <Action label={`${item()}×`} primary={item() === props.speed}
-              run={() => {
-                if (!ready()) return;
-                surface?.command("speed", { generation: player().generation, speed: item() });
-                props.onSpeed?.(item());
-                panel.set(null);
-              }} />}
-          </Each>
-        </View>
-      )}
-      {panel() === "volume" && ready() && (
-        <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-          <Action label={volume() === 0 ? "解除静音" : "静音"}
-            run={() => setVolume(volume() === 0 ? lastVolume : 0)} />
-          <Slider accessibilityLabel="音量" min={0} max={100} value={volume()}
-            style={{ flex: 1, minHeight: 28 }}
-            trackStyle={{ backgroundColor: color.divider, height: 6 }}
-            rangeStyle={{ backgroundColor: color.accent }}
-            onChangeEnd={({ value }) => { if (typeof value === "number") setVolume(value); }} />
-          <Text style={{ color: color.secondary }}>{`${Math.round(volume())}%`}</Text>
-        </View>
-      )}
-      {!props.live && <View style={{ width: "100%", minHeight: 28 }}>
-        <Each of={seekGenerations()}>
-          {(item) => {
-            // Replacing the slider ends any in-progress gesture on the previous load.
-            const generation = item();
-            const thumb = signal<number | null>(null);
-            return (
-              <Slider
-                accessibilityLabel={props.fixture ? "样片进度" : "视频进度"}
-                style={{ width: "100%", minHeight: 28 }}
-                trackStyle={{ backgroundColor: "#39485d", height: 6 }}
-                indicatorStyle={{ height: 6 }}
-                rangeStyle={{ backgroundColor: "#67c8e9" }}
-                thumbStyle={{ backgroundColor: "#d4f0fc", width: 14, height: 14 }}
-                value={thumb() ?? player().positionMs}
-                max={Math.max(1, player().durationMs)}
-                onChange={({ value }) => {
-                  if (typeof value === "number") thumb.set(value);
-                }}
-                onChangeEnd={({ value }) => {
-                  const state = player();
-                  if (typeof value === "number" && ready() && generation === state.generation) {
-                    player.set({ ...state, positionMs: value });
-                    surface?.command("seek", { generation, positionMs: value });
-                  }
-                  thumb.set(null);
-                }}
-              />
-            );
-          }}
-        </Each>
-      </View>}
-      {props.fixture && (
-        <Text style={{ color: "#c8d2e4" }}>
-          {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
-        </Text>
-      )}
-      </View>
       )}
     </>
   );
