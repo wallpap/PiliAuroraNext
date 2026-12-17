@@ -6,7 +6,8 @@ import type { Inbox } from "./Messages";
 import { complete, createReactions, type Change, type Reactions, type Receipt } from "./VideoReactions";
 import type { Video } from "./VideoRow";
 import { VideoSharing } from "./VideoSharing";
-import { AddWatchLater } from "./WatchLater";
+import { createAddWatchLater } from "./WatchLater";
+import { VideoTool } from "./VideoTool";
 
 export type VideoPanel = "favorite" | "share" | "coin" | "triple" | null;
 
@@ -54,6 +55,7 @@ function summary(s: Reactions) {
 // Mounted per video and main-account revision, independently of part and quality changes.
 export function VideoActions(props: Props) {
   const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged, laterChanged } = props;
+  const later = createAddWatchLater({ aid, revision, onAdded: laterChanged });
   const reactions = createReactions(async (request) => {
     const receipt = await host.call<Receipt>("vod.query", {
       action: "videoReaction", aid, roleRevision: revision, request,
@@ -78,22 +80,28 @@ export function VideoActions(props: Props) {
   const checking = () => phase() === "checking" || phase() === "unchecked" || phase() === "review";
   return (
     <View style={{ width: "100%", gap: 8, alignItems: "flex-start" }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" }}>
+      <View style={{ width: "100%", flexDirection: "row", flexWrap: "wrap" }}>
         {snapshot() && <>
-          <Action label={snapshot()!.like ? "已点赞" : "点赞"} primary={snapshot()!.like} disabled={blocked()}
-            run={() => submit({ kind: "like", liked: !snapshot()!.like })} />
-          <Action label={snapshot()!.coin ? `已投 ${snapshot()!.coin} 枚` : "投币"} primary={snapshot()!.coin > 0}
+          <VideoTool icon="like" caption={snapshot()!.like ? "已赞" : "点赞"} label={snapshot()!.like ? "已点赞" : "点赞"}
+            selected={snapshot()!.like} disabled={blocked()} run={() => submit({ kind: "like", liked: !snapshot()!.like })} />
+          <VideoTool icon="coin" caption={snapshot()!.coin ? `已投${snapshot()!.coin}` : "投币"}
+            label={snapshot()!.coin ? `已投 ${snapshot()!.coin} 枚` : "投币"} selected={snapshot()!.coin > 0 || props.panel === "coin"}
             disabled={blocked() || snapshot()!.coin >= limit} run={() => toggle("coin")} />
-          <Action label={complete(snapshot()!) ? "已三连" : "一键三连"}
-            disabled={blocked() || !limit || complete(snapshot()!)} run={() => toggle("triple")} />
         </>}
-        <Action label={props.panel === "favorite" ? "关闭收藏" : snapshot()?.favorite ? "已收藏" : "收藏到…"}
-          primary={!!snapshot()?.favorite} disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
+        <VideoTool icon="star" caption={snapshot()?.favorite ? "已收藏" : "收藏"}
+          label={props.panel === "favorite" ? "关闭收藏" : snapshot()?.favorite ? "已收藏" : "收藏到…"}
+          selected={!!snapshot()?.favorite || props.panel === "favorite"}
+          disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
           run={() => toggle("favorite")} />
-        <AddWatchLater aid={aid} revision={revision} onAdded={laterChanged} />
-        {authorId && <Action label={props.panel === "share" ? "收起分享" : "私信分享"}
-          disabled={savingFavorite()} run={() => toggle("share")} />}
+        <VideoTool icon="later" caption={later.added() ? "已加入" : "稍后看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
+          selected={later.added()} disabled={later.disabled()} run={() => void later.add()} />
+        {authorId && <VideoTool icon="share" caption="分享" label={props.panel === "share" ? "收起分享" : "私信分享"}
+          selected={props.panel === "share"} disabled={savingFavorite()} run={() => toggle("share")} />}
+        {snapshot() && <VideoTool icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
+          label={complete(snapshot()!) ? "已三连" : "一键三连"} selected={complete(snapshot()!) || props.panel === "triple"}
+          disabled={blocked() || !limit || complete(snapshot()!)} run={() => toggle("triple")} />}
       </View>
+      {!!later.message() && <Text style={{ color: color.text }}>{later.message()}</Text>}
       {phase() === "loading" && <Text style={{ color: color.secondary }}>正在读取互动状态…</Text>}
       {phase() === "writing" && <Text style={{ color: color.secondary }}>正在提交…</Text>}
       {checking() && <Text style={{ color: color.text }}>{phase() === "review"

@@ -108,7 +108,7 @@ export function WatchLater(props: Props) {
   );
 }
 
-export function AddWatchLater(props: { aid: string; revision: number; onAdded?: () => void }) {
+export function createAddWatchLater(props: { aid: string; revision: number; onAdded?: () => void }) {
   const { aid, revision, onAdded } = props;
   const busy = signal(false);
   const added = signal(false);
@@ -135,10 +135,5 @@ export function AddWatchLater(props: { aid: string; revision: number; onAdded?: 
       if (alive) busy.set(false);
     }
   };
-  return (
-    <View style={{ alignItems: "flex-start", gap: 6 }}>
-      <Action label={added() ? "已加入稍后再看" : "加入稍后再看"} disabled={busy() || added() || review()} run={() => void add()} />
-      {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
-    </View>
-  );
+  return { added, message, disabled: () => busy() || added() || review(), add };
 }
