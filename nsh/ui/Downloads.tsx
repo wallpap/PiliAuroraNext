@@ -3,6 +3,8 @@ import { Progress } from "nsh/base";
 import { Action, color } from "./Controls";
 import { addDownload, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { listViewport } from "./FilteredList";
+import { qualityLabel } from "./Player";
+import { SheetChoice, VideoSheet } from "./VideoSheet";
 import { LegacyDownloads } from "./LegacyDownloads";
 
 const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
@@ -13,18 +15,48 @@ export function createVideoDownload(target: () => DownloadJob | undefined) {
   const key = (job = target()) => job ? `${job.source}:${job.cid}:${job.quality}` : "";
   let alive = true;
   cleanup(() => { alive = false; });
-  const add = async () => {
+  const add = async (source: DownloadJob, quality: number) => {
     const job = target();
-    if (!job || busy()) return;
+    if (!alive || !job || key(job) !== key(source) || busy()) return;
     const owner = key(job);
     busy.set(true);
     notice.set({ key: owner, text: "" });
-    const text = await addDownload(job);
+    const text = await addDownload({ ...job, quality });
     if (!alive) return;
     notice.set({ key: owner, text });
     busy.set(false);
   };
   return { add, busy, message: () => notice().key === key() ? notice().text : "" };
+}
+
+export function DownloadSheet(props: {
+  job?: DownloadJob; qualities?: number[]; close: () => void; add: (job: DownloadJob, quality: number) => void;
+}) {
+  const { job } = props;
+  if (!job) return null;
+  const choices = [...new Set([job.quality, ...(props.qualities ?? [])])].sort((a, b) => b - a);
+  const selected = signal(job.quality);
+  const valid = () => props.job?.source === job.source && props.job.cid === job.cid && props.job.quality === job.quality &&
+    (selected() === job.quality || !!props.qualities?.includes(selected()));
+  return (
+    <VideoSheet title="下载画质" dismiss="取消下载" close={props.close}
+      footer={<Action label={`确认下载 ${qualityLabel(selected())}`} primary disabled={!valid()} run={() => {
+        if (!valid()) return;
+        props.add(job, selected());
+        props.close();
+      }} />}>
+      <View style={{ gap: 8 }}>
+        <Text style={{ color: color.text, numberOfLines: 2 }}>{job.title}</Text>
+        <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>{job.part}</Text>
+        <Each of={choices}>
+          {(quality) => <SheetChoice label={`下载画质 ${qualityLabel(quality())}`} title={qualityLabel(quality())}
+            hint={quality() === job.quality ? "当前播放画质" : undefined}
+            selected={selected() === quality()} run={() => selected.set(quality())} />}
+        </Each>
+        {!valid() && <Text style={{ color: color.accent }}>播放源已变更，请重新选择下载画质。</Text>}
+      </View>
+    </VideoSheet>
+  );
 }
 
 export function Downloads(props: { session: DownloadSession; open: (address: string) => void }) {

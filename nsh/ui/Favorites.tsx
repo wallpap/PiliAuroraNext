@@ -4,6 +4,7 @@ import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { Action, color } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
+import { SheetChoice } from "./VideoSheet";
 import { VideoRow } from "./VideoRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
@@ -176,23 +177,18 @@ export function FavoriteEditor(props: {
   };
   void load();
   return (
-    <View style={{ width: "100%", maxWidth: 520, padding: 12, gap: 8, backgroundColor: color.surface }}>
+    <View style={{ width: "100%", gap: 8 }}>
       {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
       {refreshRequired() && <Action label="刷新收藏状态" disabled={busy()} run={() => void load()} />}
       {busy() && <Text style={{ color: color.secondary }}>正在处理…</Text>}
       {!busy() && !refreshRequired() && !folders().length && <Text style={{ color: color.secondary }}>没有收藏夹</Text>}
       {!!folders().length && (
-        <Scroll style={{ maxHeight: 208 }}>
-          <Each of={folders()}>
-            {(item) => (
-              <Action
-                label={`${item().selected ? "移出" : "添加到"} ${item().title}`}
-                disabled={busy() || refreshRequired()}
-                run={() => void load(item())}
-              />
-            )}
-          </Each>
-        </Scroll>
+        <Each of={folders()} key={(item) => item.id}>
+          {(item) => <SheetChoice folder title={item().title} selected={item().selected}
+            hint={`${item().count} 项 · ${item().selected ? "点击移出" : "点击添加"}`}
+            label={`${item().selected ? "移出" : "添加到"} ${item().title}`}
+            disabled={busy() || refreshRequired()} run={() => void load(item())} />}
+        </Each>
       )}
     </View>
   );

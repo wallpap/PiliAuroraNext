@@ -23,7 +23,7 @@ async function launch(entries = parts, selected = "11", withCollection = false) 
           case "related": return [{ ...video, title: "推荐视频", bvid: "BV1xx411c7mD", duration: 81, views: 300, danmaku: 7 }];
           case "creator": reads.push(q.action); return { name: video.author, fans: 0, following: false, blocked: false };
           case "setFollowing": relations.push(q); return true;
-          case "media": return { ticket: media.push(q.cid), quality: 64, qualities: [64] };
+          case "media": return { ticket: media.push(q.cid), quality: 64, qualities: [32, 64, 80] };
           case "createDownload": downloads.push(q.job); return "job";
           case "startDownload": return true;
           case "resume": return null;
@@ -107,17 +107,38 @@ test("the full part list opens near the selected part and back never restarts pl
   expect(media).toEqual(["403", "405"]);
 });
 
+test("choosing a download quality neither changes playback nor queues a canceled choice", async () => {
+  const { app, media, downloads } = await launch();
+  await app.press("label:选择下载画质");
+  await app.press("label:下载画质 1080P");
+  await app.press("label:取消下载");
+  expect(downloads).toEqual([]);
+  await app.press("label:选择下载画质");
+  expect(app.accessibility("label:下载画质 720P")?.selected).toBe(true);
+  await app.setViewport(820, 300);
+  expect(app.layout("label:确认下载 720P")?.clipped).toBe(false);
+  await app.scroll("id:sheet-content", 300);
+  await app.press("label:下载画质 480P");
+  expect(app.layout("label:确认下载 480P")?.clipped).toBe(false);
+  await app.press("label:确认下载 480P");
+  await app.waitFor("text:已加入下载，可在下载页查看");
+  expect(media).toEqual(["11"]);
+  expect(downloads).toEqual([{ source: video.bvid, cid: "11", quality: 32, title: video.title, part: "P1 第一节" }]);
+});
+
 test("part selection and download use the same confirmed source, not the old notice", async () => {
   const { app, media, downloads } = await launch();
   await app.press("id:vod-part-1");
-  await app.press("label:下载当前画质");
+  await app.press("label:选择下载画质");
+  await app.press("label:确认下载 720P");
   await app.waitFor("text:已加入下载，可在下载页查看");
   await app.press("id:vod-part-2");
   expect(app.count("text:已加入下载，可在下载页查看")).toBe(0);
   expect(app.accessibility("id:vod-part-1")?.selected).toBe(false);
   expect(app.accessibility("id:vod-part-2")?.selected).toBe(true);
   expect(app.count("text:正在播放：P2 第二节")).toBe(1);
-  await app.press("label:下载当前画质");
+  await app.press("label:选择下载画质");
+  await app.press("label:确认下载 720P");
   await app.waitFor("text:已加入下载，可在下载页查看");
   expect(media).toEqual(["11", "22"]);
   expect(downloads).toEqual(parts.map((part) => ({ source: video.bvid, cid: part.cid, quality: 64,

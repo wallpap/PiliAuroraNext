@@ -15,7 +15,7 @@ import { History } from "./History";
 import { createHistorySession, type HistorySession } from "./HistorySession";
 import { Favorites } from "./Favorites";
 import { createFavoritesSession, type FavoritesSession } from "./FavoritesSession";
-import { Downloads, createVideoDownload } from "./Downloads";
+import { Downloads, DownloadSheet, createVideoDownload } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
 import { HomeBar, HomeRail, HomeTools, type Destination } from "./HomeNavigation";
@@ -564,13 +564,15 @@ export function Vod() {
     return <>
       <View style={{ flexDirection: "row", borderTopWidth: 1, borderTopColor: color.divider, paddingTop: 6 }}>
         <VideoTool icon="download" caption={download.busy() ? "准备中" : "下载"}
-          label={download.busy() ? "正在准备下载…" : "下载当前画质"}
-          disabled={!downloadTarget() || download.busy()} run={() => void download.add()} />
+          label={download.busy() ? "正在准备下载…" : "选择下载画质"}
+          disabled={!downloadTarget() || download.busy()} run={() => videoPanel.set("download")} />
         {!detail()?.isSeason && <VideoTool icon="related" caption="相关推荐"
           label={relatedOpen() ? "收起相关推荐" : "相关推荐"} selected={relatedOpen()} run={() => relatedOpen.set(!relatedOpen())} />}
         {detail()?.collection && <VideoTool icon="collection" caption="合集"
           label={collectionOpen() ? "收起合集" : "查看合集"} selected={collectionOpen()} run={() => collectionOpen.set(!collectionOpen())} />}
       </View>
+      {videoPanel() === "download" && <DownloadSheet job={downloadTarget()} qualities={plan()?.qualities}
+        close={() => videoPanel.set(null)} add={download.add} />}
       {!!download.message() && <Text style={{ color: color.secondary }}>{download.message()}</Text>}
     </>;
   }

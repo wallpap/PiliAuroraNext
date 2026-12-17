@@ -1,5 +1,6 @@
 import { cleanup, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
+import { HomeIcon } from "./HomeIcon";
 import { Action, color } from "./Controls";
 import type { Contact, Direct, VideoShare } from "./DirectSession";
 
@@ -35,7 +36,7 @@ export function ShareEditor(props: { direct: Direct; peer: string; close?: () =>
         multiline maxLength={500} readonly={blocked()} value={state.note()}
         onChange={({ value }) => { if (!blocked() && state.share()) state.note.set(value); }}
         style={{ minHeight: 44, maxHeight: 100, padding: 10, borderRadius: 8,
-          backgroundColor: color.surface, color: color.text, fontSize: 15 }} />
+          backgroundColor: props.close ? color.background : color.surface, color: color.text, fontSize: 15 }} />
       {!!state.feedback() && <Text style={{ color: color.secondary }}>{state.feedback()}</Text>}
       {!props.close && state.phase() === "review" && <ReviewShare state={state} />}
       {!state.uncertain() && (
@@ -59,13 +60,30 @@ function ConfirmRecipient(props: {
   const conflict = () => state.share() ? state.share()!.card.aid !== card.aid : state.phase() !== "idle";
   return (
     <View style={{ gap: 8 }}>
-      <Text style={{ color: color.accent, fontSize: 15 }}>{`收件人：${contact.name || "用户"} · UID ${contact.peer}`}</Text>
+      <Recipient contact={contact} confirmed />
       {conflict() ? <Text style={{ color: color.secondary }}>该会话还有待处理的消息，请先查看私信。</Text>
         : state.share() ? <ShareEditor direct={direct} peer={contact.peer} close={props.close} />
           : <Text style={{ color: color.text }}>{state.feedback()}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <Action label="更换收件人" disabled={state.sending()} run={props.close} />
         <Action label="查看私信" disabled={state.sending()} run={props.openChat} />
+      </View>
+    </View>
+  );
+}
+
+function Recipient(props: { contact: Contact; confirmed?: boolean }) {
+  return (
+    <View style={{ flexDirection: "row", gap: 10, alignItems: "center", width: "100%", minHeight: 54 }}>
+      <View style={{ width: 40, height: 40, borderRadius: 20, overflow: "hidden", backgroundColor: color.divider,
+        justifyContent: "center", alignItems: "center" }}>
+        {props.contact.avatar ? <Image src={props.contact.avatar} style={{ width: 40, height: 40 }} /> : <HomeIcon name="mine" />}
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text style={{ color: props.confirmed ? color.accent : color.text, numberOfLines: 1, fontWeight: "600" }}>
+          {`${props.confirmed ? "收件人：" : ""}${props.contact.name || "用户"}`}
+        </Text>
+        <Text style={{ color: color.secondary, fontSize: 12 }}>{`UID ${props.contact.peer}`}</Text>
       </View>
     </View>
   );
@@ -78,21 +96,23 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
   return (
     <View style={{ width: "100%", maxWidth: 520, gap: 8, paddingVertical: 8 }}>
       {!selected() && <>
-        <Text style={{ color: color.text, fontSize: 16 }}>选择最近的私信联系人</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", padding: 8, gap: 10, borderRadius: 12, backgroundColor: color.background }}>
+          {props.card.cover && <Image src={props.card.cover} style={{ width: 80, height: 45, borderRadius: 6 }} />}
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <Text style={{ color: color.text, numberOfLines: 2, fontSize: 14 }}>{props.card.title}</Text>
+            <Text style={{ color: color.secondary, numberOfLines: 1, fontSize: 12 }}>{props.card.author}</Text>
+          </View>
+        </View>
+        <Text style={{ color: color.secondary, fontSize: 13 }}>选择最近的私信联系人</Text>
         {!!list.contacts().length && (
           <List each={list.contacts()} keyExtractor={(row) => row.peer} estimatedItemSize={64}
             style={{ height: Math.min(240, list.contacts().length * 64) }}>
             {(row) => (
               <Button accessibilityLabel={`分享给${row().name || row().peer}`} disabled={props.direct.management.pending() === row().peer}
                 onPress={() => selected.set(row())}
-                style={{ width: "100%", height: 64, flexDirection: "row", gap: 10, paddingHorizontal: 8,
-                  alignItems: "center", borderBottomWidth: 1, borderBottomColor: color.divider }}
-                hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>
-                {row().avatar && <Image src={row().avatar!} style={{ width: 40, height: 40, borderRadius: 20 }} />}
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={{ color: color.text, numberOfLines: 1 }}>{row().name || "用户"}</Text>
-                  <Text style={{ color: color.secondary, fontSize: 13 }}>{`UID ${row().peer}`}</Text>
-                </View>
+                style={{ width: "100%", height: 64, justifyContent: "center", paddingHorizontal: 8, borderRadius: 12 }}
+                hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+                <Recipient contact={row()} />
               </Button>
             )}
           </List>

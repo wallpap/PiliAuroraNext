@@ -69,6 +69,24 @@ test("retries a failed read and changes like state only after confirmed writes",
     { kind: "like", liked: true }, { kind: "like", liked: false }]);
 });
 
+test("the spend sheet fits a narrow viewport and backdrop dismissal never submits", async () => {
+  const writes: ReactionRequest[] = [];
+  const app = await launch((request) => {
+    if (request.kind !== "read") writes.push(request);
+    return current;
+  });
+  await app.setViewport(320, 700);
+  await app.press("label:投币");
+  await app.press("label:2 枚");
+  expect(app.accessibility("label:2 枚")?.selected).toBe(true);
+  for (const label of ["1 枚", "2 枚", "同时点赞", "确认投 2 枚"]) {
+    expect(app.layout(`label:${label}`)?.clipped).toBe(false);
+  }
+  await app.press("id:sheet-backdrop");
+  expect(app.count("id:video-sheet")).toBe(0);
+  expect(writes).toEqual([]);
+});
+
 test("requires explicit coin confirmation, resets canceled choices and enforces the limit", async () => {
   const writes: ReactionRequest[] = [];
   const app = await launch((request) => {
@@ -101,7 +119,9 @@ test("preflight changes update the snapshot without charging and folder edits up
   await app.waitFor("text:互动状态已变化，本次没有提交。请重新确认。");
   expect(app.enabled("label:已投 1 枚")).toBe(false);
   await app.press("label:收藏到…");
+  expect(app.accessibility("label:添加到 默认收藏夹")?.selected).toBe(false);
   await app.press("label:添加到 默认收藏夹");
+  expect(app.accessibility("label:移出 默认收藏夹")?.selected).toBe(true);
   await app.waitFor("label:已三连");
   expect(app.enabled("label:已三连")).toBe(false);
   await app.press("label:关闭收藏");

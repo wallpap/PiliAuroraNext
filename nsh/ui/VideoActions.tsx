@@ -1,4 +1,7 @@
-import { cleanup, host, signal, Text, View } from "nsh";
+import { Canvas, cleanup, host, Path2D, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { SwitchArt } from "./Paint";
+import { VideoSheet } from "./VideoSheet";
 import { Action, color } from "./Controls";
 import type { Contact } from "./DirectSession";
 import { FavoriteEditor } from "./Favorites";
@@ -9,7 +12,7 @@ import { VideoSharing } from "./VideoSharing";
 import { createAddWatchLater } from "./WatchLater";
 import { VideoTool } from "./VideoTool";
 
-export type VideoPanel = "favorite" | "share" | "coin" | "triple" | null;
+export type VideoPanel = "favorite" | "share" | "coin" | "triple" | "download" | null;
 
 type Props = {
   aid: string; authorId: string | null; video: Video; coinLimit?: number;
@@ -17,6 +20,32 @@ type Props = {
   panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
   openChat: (owner: Inbox, contact: Contact) => void;
 };
+
+function CoinChoice(props: { amount: number; selected: boolean; run: () => void }) {
+  return (
+    <Button accessibilityLabel={`${props.amount} 枚`} selected={props.selected} onPress={props.run}
+      style={{ flex: 1, minWidth: 0, height: 92, alignItems: "center", justifyContent: "center", gap: 4,
+        borderRadius: 14, borderWidth: 1, borderColor: props.selected ? color.accent : color.divider,
+        backgroundColor: props.selected ? "#402438" : color.background }}
+      hoverStyle={{ borderColor: color.secondary }} focusVisibleStyle={{ borderColor: color.text }}>
+      <Canvas accessible={false} style={{ width: 72, height: 48, pointerEvents: "none" }} draw={(cx) => {
+        const gold = props.selected ? "#ffd481" : color.secondary;
+        cx.lineWidth = 2;
+        cx.lineJoin = "round";
+        for (const x of props.amount === 1 ? [36] : [24, 47]) {
+          cx.beginPath();
+          cx.roundRect(x - 19, 5, 38, 38, 19);
+          cx.fillStyle = props.selected ? "#71462f" : color.divider;
+          cx.fill();
+          cx.strokeStyle = gold;
+          cx.stroke();
+          cx.stroke(new Path2D(`M${x-9} 16 H${x+9} M${x} 16 V34 M${x-7} 31 V22 H${x+7} V31`));
+        }
+      }} />
+      <Text style={{ color: props.selected ? color.accent : color.secondary, fontWeight: "600" }}>{`${props.amount} 枚`}</Text>
+    </Button>
+  );
+}
 
 function ConfirmSpend(props: {
   snapshot: Reactions; limit: number; triple: boolean; submit: (change: Change) => void; close: () => void;
@@ -26,25 +55,31 @@ function ConfirmSpend(props: {
   const amount = signal(1);
   const withLike = signal(false);
   return (
-    <View style={{ width: "100%", maxWidth: 520, gap: 8, padding: 12, borderWidth: 1,
-      borderColor: color.divider, borderRadius: 10 }}>
-      <Text style={{ color: color.text, fontWeight: "600" }}>{props.triple ? "确认一键三连" : "选择投币数量"}</Text>
-      <Text style={{ color: color.secondary }}>{props.triple
-        ? `将点赞、投币并收藏。${remaining > 0 ? `最多再消耗 ${remaining} 枚硬币，投币后无法撤回。` : "投币已达上限。"}`
-        : `已投 ${expected.coin} / ${limit} 枚，投币后无法撤回。`}</Text>
-      {!props.triple && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        <Action label="1 枚" primary={amount() === 1} run={() => amount.set(1)} />
-        {remaining >= 2 && <Action label="2 枚" primary={amount() === 2} run={() => amount.set(2)} />}
-        {!expected.like && <Action label={withLike() ? "✓ 同时点赞" : "同时点赞"} primary={withLike()}
-          run={() => withLike.set(!withLike())} />}
-      </View>}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        <Action label="取消" run={props.close} />
-        <Action label={props.triple ? "确认三连" : `确认投 ${amount()} 枚`} primary run={() => props.submit(props.triple
-          ? { kind: "triple", expected, limit }
-          : { kind: "coin", expected, limit, amount: amount(), withLike: withLike() })} />
+    <VideoSheet title={props.triple ? "确认一键三连" : "选择投币数量"} dismiss={props.triple ? "关闭三连面板" : "关闭投币面板"} close={props.close}>
+      <View style={{ gap: 12 }}>
+        <Text style={{ color: color.secondary }}>{props.triple
+          ? `将点赞、投币并收藏。${remaining > 0 ? `最多再消耗 ${remaining} 枚硬币，投币后无法撤回。` : "投币已达上限。"}`
+          : `已投 ${expected.coin} / ${limit} 枚，投币后无法撤回。`}</Text>
+        {!props.triple && <>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <CoinChoice amount={1} selected={amount() === 1} run={() => amount.set(1)} />
+            {remaining >= 2 && <CoinChoice amount={2} selected={amount() === 2} run={() => amount.set(2)} />}
+          </View>
+          {!expected.like && <Button accessibilityLabel="同时点赞" selected={withLike()} onPress={() => withLike.set(!withLike())}
+            style={{ flexDirection: "row", minHeight: 44, alignItems: "center", borderRadius: 10, paddingHorizontal: 8 }}
+            focusVisibleStyle={{ backgroundColor: color.divider }} hoverStyle={{ backgroundColor: color.divider }}>
+            <Text style={{ flex: 1, color: color.text }}>同时点赞</Text>
+            <SwitchArt checked={withLike()} disabled={false} />
+          </Button>}
+        </>}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+          <Action label="取消" run={props.close} />
+          <Action label={props.triple ? "确认三连" : `确认投 ${amount()} 枚`} primary run={() => props.submit(props.triple
+            ? { kind: "triple", expected, limit }
+            : { kind: "coin", expected, limit, amount: amount(), withLike: withLike() })} />
+        </View>
       </View>
-    </View>
+    </VideoSheet>
   );
 }
 
@@ -89,13 +124,13 @@ export function VideoActions(props: Props) {
             disabled={blocked() || snapshot()!.coin >= limit} run={() => toggle("coin")} />
         </>}
         <VideoTool icon="star" caption={snapshot()?.favorite ? "已收藏" : "收藏"}
-          label={props.panel === "favorite" ? "关闭收藏" : snapshot()?.favorite ? "已收藏" : "收藏到…"}
+          label={snapshot()?.favorite ? "已收藏" : "收藏到…"}
           selected={!!snapshot()?.favorite || props.panel === "favorite"}
           disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
           run={() => toggle("favorite")} />
         <VideoTool icon="later" caption={later.added() ? "已加入" : "稍后看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
           selected={later.added()} disabled={later.disabled()} run={() => void later.add()} />
-        {authorId && <VideoTool icon="share" caption="分享" label={props.panel === "share" ? "收起分享" : "私信分享"}
+        {authorId && <VideoTool icon="share" caption="分享" label="私信分享"
           selected={props.panel === "share"} disabled={savingFavorite()} run={() => toggle("share")} />}
         {snapshot() && <VideoTool icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
           label={complete(snapshot()!) ? "已三连" : "一键三连"} selected={complete(snapshot()!) || props.panel === "triple"}
@@ -116,11 +151,15 @@ export function VideoActions(props: Props) {
         triple={false} submit={submit} close={() => props.setPanel(null)} />}
       {props.panel === "triple" && snapshot() && <ConfirmSpend snapshot={snapshot()!} limit={limit}
         triple submit={submit} close={() => props.setPanel(null)} />}
-      {props.panel === "share" && authorId && <VideoSharing direct={inbox.direct} card={{
-        aid, authorId, title: video.title, author: video.author, cover: video.cover,
-      }} openChat={(contact) => props.openChat(inbox, contact)} />}
-      {props.panel === "favorite" && <FavoriteEditor aid={aid} revision={revision}
-        onMembership={reactions.membership} onSaving={savingFavorite.set} onChanged={favoritesChanged} />}
+      {props.panel === "share" && authorId && <VideoSheet title="私信分享" dismiss="收起分享" close={() => props.setPanel(null)}>
+        <VideoSharing direct={inbox.direct} card={{
+          aid, authorId, title: video.title, author: video.author, cover: video.cover,
+        }} openChat={(contact) => props.openChat(inbox, contact)} />
+      </VideoSheet>}
+      {props.panel === "favorite" && <VideoSheet title="收藏到" dismiss="关闭收藏" locked={savingFavorite()} close={() => props.setPanel(null)}>
+        <FavoriteEditor aid={aid} revision={revision}
+          onMembership={reactions.membership} onSaving={savingFavorite.set} onChanged={favoritesChanged} />
+      </VideoSheet>}
     </View>
   );
 }
