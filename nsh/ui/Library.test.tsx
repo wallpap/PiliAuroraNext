@@ -46,12 +46,17 @@ test("downloads poll only the running transfer, then reconcile once after the wo
   });
   await app.press("label:下载");
   await app.waitFor("text:下载中");
-  await app.clock!.runFor(2500);
-  expect(app.count("text:3.0 MiB / 5.0 MiB")).toBe(1);
+  // The host resolves each poll asynchronously. Let the reply schedule the
+  // next timer before advancing the manual clock past another interval.
+  await app.clock!.runFor(1000);
+  await app.waitFor("text:2.0 MiB / 5.0 MiB");
+  await app.clock!.runFor(1000);
+  await app.waitFor("text:3.0 MiB / 5.0 MiB");
   expect(app.count("text:1.0 MiB / 5.0 MiB")).toBe(1);
   expect(lists).toBe(1);
+  await app.clock!.runFor(1000);
+  await app.waitFor("label:离线播放");
   await app.clock!.runFor(5000);
-  expect(app.count("label:离线播放")).toBe(1);
   expect(ticks).toBe(3);
   expect(lists).toBe(2);
 });
