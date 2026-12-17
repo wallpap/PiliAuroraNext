@@ -1,0 +1,103 @@
+import { expect, open, test } from "nsh/test";
+
+const video = { bvid: "BV1Kb411W75N", title: "很长的视频标题，测试简介未展开时两行文字是否影响其他控件的布局", author: "作者甲", cover: null };
+const parts = [{ cid: "11", number: 1, title: "第一节" }, { cid: "22", number: 2, title: "第二节" }];
+
+async function launch(entries = parts, selected = "11") {
+  const media: string[] = [];
+  const relations: unknown[] = [];
+  const downloads: unknown[] = [];
+  const reads: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 840,
+    host: { params: { startVideo: video.bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [9, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; cid: string; job: unknown; request: { kind: string } };
+        switch (q.action) {
+          case "detail": return { aid: "12", authorId: "42", video, parts: entries, selected, explicitPart: true, coinLimit: 2,
+            intro: { views: 123456, danmaku: 0, replies: 15000 }, description: "展开后的正文" };
+          case "creator": reads.push(q.action); return { name: video.author, fans: 0, following: false, blocked: false };
+          case "setFollowing": relations.push(q); return true;
+          case "media": return { ticket: media.push(q.cid), quality: 64, qualities: [64] };
+          case "createDownload": downloads.push(q.job); return "job";
+          case "startDownload": return true;
+          case "resume": return null;
+          case "messages": return q.request.kind === "unread" ? {} : 0;
+          case "videoReaction": return { state: "current", snapshot: { like: true, coin: 0, favorite: false } };
+          case "comments": case "creatorVideos": reads.push(q.action); return { items: [], hasMore: false, count: 0 };
+          default: return { items: [], hasMore: false };
+        }
+      },
+    } },
+  });
+  await app.waitFor("label:已点赞");
+  return { app, media, reads, relations, downloads };
+}
+
+test("narrow intro keeps owner, statistics and six tools in bounds; comments preserve the expanded title", async () => {
+  const { app, reads, media, relations } = await launch();
+  expect(reads).toEqual(["creator"]);
+  expect(app.count("text:评论 1.5万")).toBe(1);
+  expect(app.count("label:123456 次播放，0 条弹幕")).toBe(1);
+  expect(app.count("text:0 粉丝")).toBe(1);
+  expect(app.count("text:展开后的正文")).toBe(0);
+  expect(app.layout("label:关注")?.clipped).toBe(false);
+  expect(app.accessibility("label:已点赞")?.selected).toBe(true);
+  for (const label of ["已点赞", "投币", "收藏到…", "加入稍后再看", "私信分享", "一键三连"]) {
+    const bounds = app.layout(`label:${label}`)!;
+    expect(bounds.clipped).toBe(false);
+    expect(bounds.width >= 44).toBe(true);
+    expect(bounds.y).toBe(app.layout("label:已点赞")!.y);
+  }
+  await app.press("label:关注");
+  await app.waitFor("label:取消关注");
+  expect(relations).toEqual([{ action: "setFollowing", mid: "42", selected: true, roleRevision: 9 }]);
+  await app.press("label:展开视频简介");
+  await app.waitFor("text:展开后的正文");
+  await app.press("label:评论");
+  await app.waitFor("text:评论 0");
+  await app.setViewport(854, 480);
+  expect(app.layout("label:评论")!.x > app.layout("label:全屏播放")!.x).toBe(true);
+  await app.press("label:简介");
+  await app.waitFor("text:展开后的正文");
+  await app.press("label:作者甲");
+  await app.waitFor("text:暂无投稿");
+  expect(app.count("label:取消关注")).toBe(1);
+  expect(reads).toEqual(["creator", "comments", "creatorVideos"]);
+  expect(media).toEqual(["11"]);
+});
+
+test("the full part list opens near the selected part and back never restarts playback", async () => {
+  const entries = Array.from({ length: 715 }, (_, i) => ({ number: i + 1, cid: String(i + 1), title: "长视频" }));
+  const { app, media } = await launch(entries, "403");
+  expect(app.layout("id:vod-part-403")?.clipped).toBe(false);
+  await app.press("label:查看全部 715 集");
+  expect(app.layout("id:vod-part-403")?.clipped).toBe(false);
+  expect(app.layout("id:vod-part-403")!.width > 240).toBe(true);
+  await app.host.send("vod.back");
+  expect(app.count("id:vod-all-parts")).toBe(0);
+  await app.press("label:查看全部 715 集");
+  await app.press("id:vod-part-405");
+  expect(app.count("id:vod-all-parts")).toBe(0);
+  expect(app.layout("id:vod-part-405")?.clipped).toBe(false);
+  expect(app.accessibility("id:vod-part-405")?.selected).toBe(true);
+  expect(media).toEqual(["403", "405"]);
+});
+
+test("part selection and download use the same confirmed source, not the old notice", async () => {
+  const { app, media, downloads } = await launch();
+  await app.press("id:vod-part-1");
+  await app.press("label:下载当前画质");
+  await app.waitFor("text:已加入下载，可在下载页查看");
+  await app.press("id:vod-part-2");
+  expect(app.count("text:已加入下载，可在下载页查看")).toBe(0);
+  expect(app.accessibility("id:vod-part-1")?.selected).toBe(false);
+  expect(app.accessibility("id:vod-part-2")?.selected).toBe(true);
+  expect(app.count("text:正在播放：P2 第二节")).toBe(1);
+  await app.press("label:下载当前画质");
+  await app.waitFor("text:已加入下载，可在下载页查看");
+  expect(media).toEqual(["11", "22"]);
+  expect(downloads).toEqual(parts.map((part) => ({ source: video.bvid, cid: part.cid, quality: 64,
+    title: video.title, part: `P${part.number} ${part.title}` })));
+});

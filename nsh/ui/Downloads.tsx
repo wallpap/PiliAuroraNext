@@ -7,16 +7,16 @@ import { LegacyDownloads } from "./LegacyDownloads";
 
 const size = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 
-export function DownloadVideo(props: { job?: DownloadJob }) {
+export function createVideoDownload(target: () => DownloadJob | undefined) {
   const busy = signal(false);
   const notice = signal({ key: "", text: "" });
-  const key = () => props.job ? `${props.job.source}:${props.job.cid}:${props.job.quality}` : "";
+  const key = (job = target()) => job ? `${job.source}:${job.cid}:${job.quality}` : "";
   let alive = true;
   cleanup(() => { alive = false; });
   const add = async () => {
-    const job = props.job;
+    const job = target();
     if (!job || busy()) return;
-    const owner = key();
+    const owner = key(job);
     busy.set(true);
     notice.set({ key: owner, text: "" });
     const text = await addDownload(job);
@@ -24,14 +24,7 @@ export function DownloadVideo(props: { job?: DownloadJob }) {
     notice.set({ key: owner, text });
     busy.set(false);
   };
-  return (
-    <View style={{ gap: 6, alignItems: "flex-start" }}>
-      <Action label={busy() ? "正在准备下载…" : "下载当前画质"}
-        disabled={!props.job || busy()} run={() => void add()} />
-      {notice().key === key() && !!notice().text &&
-        <Text style={{ color: color.secondary }}>{notice().text}</Text>}
-    </View>
-  );
+  return { add, busy, message: () => notice().key === key() ? notice().text : "" };
 }
 
 export function Downloads(props: { session: DownloadSession; open: (address: string) => void }) {

@@ -265,7 +265,7 @@ export function createCommentSession(subject: Subject, revision?: number,
     }
   };
   return {
-    signedIn: revision !== undefined, active, thread, parent, hot: () => main() === popular,
+    signedIn: revision !== undefined, active, thread, parent, total: () => main().count(), hot: () => main() === popular,
     draft, deleting, busy, canWrite, writing, notice, uncertain, needsReview,
     setVisible, switchSort, openThread, back, refresh, invalidate,
     closeThread() {

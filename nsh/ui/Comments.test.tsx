@@ -126,7 +126,9 @@ test("comments open lazily and keep the main viewport across replies, ordering a
   await app.waitFor("text:最新评论");
   await app.press("label:最热");
   expect(app.layout(button)?.clipped).toBe(false);
-  await app.press("label:收起评论");
+  expect(app.accessibility("label:评论")?.selected).toBe(true);
+  await app.press("label:简介");
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
   await app.press("label:评论");
   expect(app.layout(button)?.clipped).toBe(false);
   await app.press("id:vod-back");
@@ -243,7 +245,7 @@ test("a refresh keeps confirmed rows until a successful replacement and never un
   await app.press("label:刷新并核对");
   expect(app.count("text:主评论")).toBe(1);
   expect(app.count("text:读取失败")).toBe(1);
-  await app.press("label:收起评论");
+  await app.press("label:简介");
   await app.press("label:评论");
   await app.press("label:最新");
   expect(app.count("label:已赞 6")).toBe(1);

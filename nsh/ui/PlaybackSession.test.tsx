@@ -182,6 +182,11 @@ test("mobile fullscreen overlays controls without resizing or replacing the play
   await app.press("label:1.5×");
   await app.waitFor("text:1.5×");
   await app.setViewport(854, 480);
+  expect(app.layout("id:vod-intro")!.x > app.layout("label:全屏播放")!.x).toBe(true);
+  expect(app.layout("id:vod-part-1")?.clipped).toBe(false);
+  await app.press("label:更多播放选项");
+  expect(app.count("label:选择画质")).toBe(1);
+  await app.setViewport(1200, 720);
   expect(app.count("label:更多播放选项")).toBe(0);
   expect(app.count("label:选择画质")).toBe(1);
   expect(app.count("label:关闭弹幕")).toBe(1);

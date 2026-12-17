@@ -1,14 +1,15 @@
-import { cleanup, host, List, signal, Text, View } from "nsh";
+import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
 import { Action, color } from "./Controls";
 import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
-import { VideoRow, type Video } from "./VideoRow";
+import { HomeIcon } from "./HomeIcon";
+import { compactCount, VideoRow, type Video } from "./VideoRow";
 
 type Followed = { mid: string; name: string; signature: string };
 type CreatorCard = {
-  name: string; signature: string; fans: number | null; following: boolean | null; blocked: boolean | null;
+  name: string; avatar?: string | null; signature: string; fans: number | null; following: boolean | null; blocked: boolean | null;
 };
 type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
@@ -56,7 +57,9 @@ function FollowingRows(props: FollowingProps) {
 
 type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBlock; followingChanged?: () => void };
 
-function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => void }) {
+type InlineOwner = { name: string; avatar?: string | null; expanded: boolean; toggle: () => void };
+
+function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => void; owner?: InlineOwner }) {
   const card = signal<CreatorCard | null>(null);
   const busy = signal(false);
   const confirming = signal(false);
@@ -128,45 +131,92 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
   };
   void load();
 
+  const name = () => card()?.name || props.owner?.name || "作者空间";
+  const face = () => card()?.avatar || props.owner?.avatar;
+  const canFollow = () => props.revision !== undefined && card()?.following != null && !card()?.blocked;
+  function FollowButton() {
+    return <Action label={card()?.following ? "取消关注" : "关注"} primary={!card()?.following}
+      disabled={busy() || needsRefresh() || confirming()} run={() => void toggle()} />;
+  }
+
   return (
     <>
-      {card() && (
-        <View style={{ gap: 6 }}>
-          <Text style={{ color: color.text, fontSize: 19, fontWeight: "700" }}>{card()?.name}</Text>
-          <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text>
-          {card()?.fans != null && <Text style={{ color: color.secondary }}>{`${card()?.fans} 粉丝`}</Text>}
-          {!!card()?.signature && <Text style={{ color: color.secondary }}>{card()?.signature}</Text>}
+      {props.owner && (
+        <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+          <Button accessibilityLabel={props.owner.expanded ? "收起作者空间" : name()}
+            accessibilityHint="作者空间" expanded={props.owner.expanded}
+            onPress={props.owner.toggle} focusVisibleStyle={{ backgroundColor: color.divider }}
+            activeStyle={{ opacity: 0.7 }} hoverStyle={{ backgroundColor: color.surface }}
+            style={{ flex: 1, minWidth: 0, minHeight: 46, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12 }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, overflow: "hidden", backgroundColor: color.surface,
+              justifyContent: "center", alignItems: "center" }}>
+              {face() ? <Image src={face()!} style={{ width: 40, height: 40 }} /> : <HomeIcon name="mine" />}
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text style={{ color: color.text, fontSize: 15, fontWeight: "600", numberOfLines: 1 }}>{name()}</Text>
+              <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
+                {card()?.fans != null ? `${compactCount(card()!.fans!)} 粉丝` : `UID ${props.mid}`}
+              </Text>
+            </View>
+          </Button>
+          {canFollow() && <FollowButton />}
         </View>
       )}
-      <View style={{ alignItems: "flex-start", gap: 8 }}>
-        {props.revision !== undefined && (confirming() ? (
-          <ConfirmBlock mid={props.mid} name={card()!.name} blocked={card()!.blocked!}
-            confirm={() => void confirmBlock()} cancel={() => confirming.set(false)} />
-        ) : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {card()?.following != null && !card()?.blocked && (
-              <Action label={card()?.following ? "取消关注" : "关注"} primary={!card()?.following}
-                disabled={busy() || needsRefresh()} run={() => void toggle()} />
-            )}
-            {card()?.blocked != null && <Action label={card()?.blocked ? "解除拉黑" : "拉黑"}
-              disabled={busy() || needsRefresh()} run={() => { message.set(""); confirming.set(true); }} />}
+      {(!props.owner || props.owner.expanded) && <>
+        {card() && (
+          <View style={{ gap: 6 }}>
+            {!props.owner && <Text style={{ color: color.text, fontSize: 19, fontWeight: "700" }}>{card()?.name}</Text>}
+            <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text>
+            {!props.owner && card()?.fans != null && <Text style={{ color: color.secondary }}>{`${card()?.fans} 粉丝`}</Text>}
+            {!!card()?.signature && <Text style={{ color: color.secondary }}>{card()?.signature}</Text>}
           </View>
-        ))}
-        {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
-        {!!message() && <Action label="刷新名片" disabled={busy()} run={() => void load()} />}
-      </View>
+        )}
+        <View style={{ alignItems: "flex-start", gap: 8 }}>
+          {props.revision !== undefined && (confirming() ? (
+            <ConfirmBlock mid={props.mid} name={card()!.name} blocked={card()!.blocked!}
+              confirm={() => void confirmBlock()} cancel={() => confirming.set(false)} />
+          ) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {!props.owner && canFollow() && <FollowButton />}
+              {card()?.blocked != null && <Action label={card()?.blocked ? "解除拉黑" : "拉黑"}
+                disabled={busy() || needsRefresh()} run={() => { message.set(""); confirming.set(true); }} />}
+            </View>
+          ))}
+        </View>
+      </>}
+      {!!message() && (!props.owner || props.owner.expanded || needsRefresh()) && (
+        <View style={{ alignItems: "flex-start", gap: 8 }}>
+          <Text style={{ color: color.text }}>{message()}</Text>
+          <Action label="刷新名片" disabled={busy()} run={() => void load()} />
+        </View>
+      )}
     </>
   );
 }
 
-export function Creator(props: CreatorIdentity & {
-  open: (bvid: string) => void; currentVideo?: string; hidden?: boolean;
+type CreatorProps = CreatorIdentity & {
+  open: (bvid: string) => void; currentVideo?: string; hidden?: boolean; owner?: InlineOwner;
   searchPublic?: (keyword: string, mid: string) => void;
-}) {
+};
+
+export function Creator(props: CreatorProps) {
   const name = signal("");
+  return (
+    <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
+      {/* A nested video's author panel can change the relationship while the list is hidden. */}
+      {(props.revision === undefined || !props.hidden) && (
+        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
+          followingChanged={props.followingChanged} onName={name.set} owner={props.owner} />
+      )}
+      {(!props.owner || props.owner.expanded) && <CreatorVideos {...props} name={name()} />}
+    </View>
+  );
+}
+
+function CreatorVideos(props: CreatorProps & { name: string }) {
   const input = signal("");
   const submitted = signal("");
-  const publicKeyword = () => submitted() || name().trim();
+  const publicKeyword = () => submitted() || props.name.trim();
   const page = createNumberedList<Video>((item) => item.bvid);
   cleanup(page.dispose);
   const search = (text: string) => {
@@ -181,12 +231,7 @@ export function Creator(props: CreatorIdentity & {
   search("");
 
   return (
-    <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
-      {/* A nested video's author panel can change the relationship while the list is hidden. */}
-      {(props.revision === undefined || !props.hidden) && (
-        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
-          followingChanged={props.followingChanged} onName={name.set} />
-      )}
+    <>
       <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Input accessibilityLabel="作者投稿关键词" placeholder="搜索这位作者的投稿" returnKeyType="search"
@@ -214,6 +259,6 @@ export function Creator(props: CreatorIdentity & {
           <Action label="转到视频搜索" run={() => props.searchPublic?.(publicKeyword(), props.mid)} />
         </View>
       )}
-    </View>
+    </>
   );
 }

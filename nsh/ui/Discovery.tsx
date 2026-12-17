@@ -1,28 +1,17 @@
 import { cleanup, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, Tab } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
-import { Surface, TabMark } from "./Paint";
+import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
 import { HomeTools, type HomeActions } from "./HomeNavigation";
 import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
 import { cardDetailsHeight, VideoCard, VideoRow } from "./VideoRow";
 import { WeeklyPicker } from "./WeeklyPicker";
-
-function Tab(props: { label: string; selected: boolean; run: () => void }) {
-  return (
-    <Button accessibilityLabel={props.label} selected={props.selected} onPress={props.run}
-      style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 12 }}
-      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-      <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14, fontWeight: props.selected ? "600" : "400" }}>{props.label}</Text>
-      {props.selected && <TabMark />}
-    </Button>
-  );
-}
 
 const channels = [
   { id: "live", label: "直播" }, ...feeds.slice(0, 3),

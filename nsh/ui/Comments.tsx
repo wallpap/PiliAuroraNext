@@ -1,7 +1,7 @@
 import { cleanup, List, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Comment, CommentSession } from "./CommentSession";
-import { Action, color } from "./Controls";
+import { Action, color, Tab } from "./Controls";
 import { listViewport } from "./FilteredList";
 
 type Reader = ReturnType<CommentSession["active"]>;
@@ -101,7 +101,7 @@ function Composer(props: { session: CommentSession }) {
   );
 }
 
-export function Comments(props: { session: CommentSession; close?: () => void }) {
+export function Comments(props: { session: CommentSession }) {
   const { session } = props;
   const { active, hot, thread, writing, notice, needsReview } = session;
   session.setVisible(true);
@@ -110,12 +110,11 @@ export function Comments(props: { session: CommentSession; close?: () => void })
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, paddingHorizontal: 14, paddingVertical: 10, gap: 8 }}>
       <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {thread() ? <Action label="返回评论列表" disabled={writing()} run={session.closeThread} /> : <>
-          <Action label="最热" primary={hot()} disabled={writing()} run={() => session.switchSort(true)} />
-          <Action label="最新" primary={!hot()} disabled={writing()} run={() => session.switchSort(false)} />
+          <Tab label="最热" selected={hot()} disabled={writing()} run={() => session.switchSort(true)} />
+          <Tab label="最新" selected={!hot()} disabled={writing()} run={() => session.switchSort(false)} />
         </>}
-        <Action label={needsReview() ? "刷新并核对" : "刷新评论"} disabled={session.busy()}
+        <Action quiet label={needsReview() ? "刷新并核对" : "刷新评论"} disabled={session.busy()}
           run={() => void session.refresh()} />
-        {props.close && <Action label="收起评论" run={props.close} />}
       </View>
       {active().count() !== null && <Text style={{ color: color.secondary }}>
         {`${active().count()} 条${thread() ? "回复" : "评论"}`}

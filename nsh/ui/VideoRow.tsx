@@ -14,7 +14,7 @@ export type Video = {
   badge?: string;
 };
 
-function compactCount(count: number) {
+export function compactCount(count: number) {
   if (count < 10_000) return String(count);
   const large = count >= 100_000_000;
   const unit = large ? 100_000_000 : 10_000;
@@ -70,14 +70,20 @@ function Stat(props: { src: string; count: number }) {
   );
 }
 
+export function VideoStats(props: { views?: number | null; danmaku?: number | null }) {
+  return (
+    <View style={{ flexDirection: "row", gap: 5 }}>
+      {props.views != null && <Stat src={playIcon} count={props.views} />}
+      {props.danmaku != null && <Stat src={danmakuIcon} count={props.danmaku} />}
+    </View>
+  );
+}
+
 function Byline(props: { video: Video }) {
   return (
     <>
       {(props.video.views !== undefined || props.video.danmaku !== undefined) && (
-        <View style={{ flexDirection: "row", gap: 4 }}>
-          {props.video.views !== undefined && <Stat src={playIcon} count={props.video.views} />}
-          {props.video.danmaku !== undefined && <Stat src={danmakuIcon} count={props.video.danmaku} />}
-        </View>
+        <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
       )}
       {(!!props.video.author || !!props.video.badge) && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

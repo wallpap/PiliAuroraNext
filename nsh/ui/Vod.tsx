@@ -1,5 +1,5 @@
-import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { cleanup, host, Scroll, signal, Text, View } from "nsh";
+import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Article, type ArticleData } from "./Article";
 import { Blacklist, blockWriter } from "./Blacklist";
@@ -15,7 +15,7 @@ import { History } from "./History";
 import { createHistorySession, type HistorySession } from "./HistorySession";
 import { Favorites } from "./Favorites";
 import { createFavoritesSession, type FavoritesSession } from "./FavoritesSession";
-import { Downloads, DownloadVideo } from "./Downloads";
+import { Downloads, createVideoDownload } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
 import { HomeBar, HomeRail, HomeTools, type Destination } from "./HomeNavigation";
@@ -32,6 +32,7 @@ import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { SearchHistory } from "./SearchHistory";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
+import { VideoTool } from "./VideoTool";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
 import { VideoActions, type VideoPanel } from "./VideoActions";
@@ -50,7 +51,7 @@ const libraryTitles: Record<LibraryPage, string> = {
 type Detail = PlaybackDetail & {
   aid: string | null; authorId: string | null; video: Video; description: string; coinLimit?: number;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
-  collection?: Collection;
+  collection?: Collection; intro?: Intro;
 };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
@@ -61,7 +62,6 @@ type Query =
 const query = <T,>(request: Query) => host.call<T>("vod.query", request);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 const detailInset = 16;
-const detailColumnGap = 20;
 const detailSplitWidth = 920;
 
 export function Vod() {
@@ -160,7 +160,16 @@ export function Vod() {
     commentsOpen.set(true);
   };
   const chatOpen = signal(false);
+  // Detail mounts before playback.select publishes the first selection. List reads its start index only once.
   let initialPartIndex = 0;
+  const allParts = signal(false);
+  const hideIntro = () => readingComments() || allParts();
+  const interactiveVideo = () => !!detail()?.aid && !detail()?.offline;
+  const selectPart = (part: Part) => {
+    const video = detail();
+    if (video && partKey(part) !== selectedPart()) void playback.select(video, part);
+    allParts.set(false);
+  };
   let routeRevision = 0;
   let alive = true;
 
@@ -237,6 +246,7 @@ export function Vod() {
       composingDynamic.set(false);
     }
     creatorOpen.set(false);
+    allParts.set(false);
     videoPanel.set(null);
     relatedOpen.set(false);
     collectionOpen.set(false);
@@ -369,6 +379,10 @@ export function Vod() {
     }
     if (commentsOpen()) {
       if (!comments()?.back()) commentsOpen.set(false);
+      return;
+    }
+    if (allParts()) {
+      allParts.set(false);
       return;
     }
     if (videoPanel()) {
@@ -545,21 +559,34 @@ export function Vod() {
     if (discovery.editing()) return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
     return discovery.search() ? "搜索" : "PiliAurora";
   };
-  const splitDetail = () => desktopWindowAvailable && viewport().width >= detailSplitWidth &&
-    !fullScreen() && !inPip() && !detached();
+  function VideoExtras() {
+    const download = createVideoDownload(downloadTarget);
+    return <>
+      <View style={{ flexDirection: "row", borderTopWidth: 1, borderTopColor: color.divider, paddingTop: 6 }}>
+        <VideoTool icon="download" caption={download.busy() ? "准备中" : "下载"}
+          label={download.busy() ? "正在准备下载…" : "下载当前画质"}
+          disabled={!downloadTarget() || download.busy()} run={() => void download.add()} />
+        {!detail()?.isSeason && <VideoTool icon="related" caption="相关推荐"
+          label={relatedOpen() ? "收起相关推荐" : "相关推荐"} selected={relatedOpen()} run={() => relatedOpen.set(!relatedOpen())} />}
+        {detail()?.collection && <VideoTool icon="collection" caption="合集"
+          label={collectionOpen() ? "收起合集" : "查看合集"} selected={collectionOpen()} run={() => collectionOpen.set(!collectionOpen())} />}
+      </View>
+      {!!download.message() && <Text style={{ color: color.secondary }}>{download.message()}</Text>}
+    </>;
+  }
+
   const splitArticle = () => readingComments() && viewport().width >= detailSplitWidth;
-  const commentsBesidePlayer = () => readingComments() && (splitDetail() ||
-    (viewport().width >= 650 && viewport().height < 520));
-  const playbackColumnWidth = () => Math.floor((viewport().width - 2 * detailInset - detailColumnGap) * 0.62);
-  const commentPlayerWidth = () => Math.min(playbackColumnWidth(), viewport().width - 360 - 2 * detailInset);
+  const splitDetail = () => !fullScreen() && !inPip() && !detached() &&
+    (viewport().width >= detailSplitWidth || (viewport().width >= 650 && viewport().height < 520));
+  const playerInset = () => inPip() || immersive() ? 0 : desktopWindowAvailable ? detailInset : 8;
+  const playerColumn = () => Math.min(Math.floor(viewport().width * 0.62), viewport().width - 320);
   const playerWidth = () => {
     const { width, height } = viewport();
     if (inPip()) return Math.max(1, Math.min(width, height * 16 / 9));
     if (immersive()) return width;
-    if (fullScreen()) return Math.max(1, Math.min(width - 2 * detailInset, (height - 136) * 16 / 9));
-    if (commentsBesidePlayer()) return commentPlayerWidth();
-    if (splitDetail()) return playbackColumnWidth();
-    return Math.max(0, Math.min(width - 2 * detailInset, Math.max(172, height - 224) * 16 / 9));
+    const available = (splitDetail() ? playerColumn() : width) - 2 * playerInset();
+    if (fullScreen()) return Math.max(1, Math.min(available, (height - 136) * 16 / 9));
+    return Math.max(1, Math.min(available, Math.max(148, height - 208) * 16 / 9));
   };
   const playbackProps = {
     get plan() { return plan(); },
@@ -721,61 +748,60 @@ export function Vod() {
           </View>
         )
         : detail() ? (
-          <View style={{ flex: 1, flexDirection: commentsBesidePlayer() ? "row" : "column" }}>
-            <Scroll style={{
-              flex: readingComments() ? (commentsBesidePlayer() ? undefined : detached() ? 0.15 : 0.75) : 1,
-              width: commentsBesidePlayer() ? commentPlayerWidth() + 2 * detailInset : undefined,
+          <View style={{ flex: 1, minHeight: 0, flexDirection: splitDetail() ? "row" : "column" }}>
+            <Scroll testID="vod-player-column" style={{
               minWidth: 0, minHeight: 0,
-            }} scrollable={!fullScreen() && !inPip()} contentStyle={{ padding: inPip() || immersive() ? 0 : detailInset }}>
-            <View style={{
-              flexDirection: splitDetail() ? "row" : "column",
-              alignItems: splitDetail() ? "flex-start" : "stretch",
-              gap: splitDetail() ? detailColumnGap : inPip() ? 0 : 12,
+              ...(splitDetail() ? { width: playerColumn() }
+                : fullScreen() || inPip() ? { flex: 1 } : { maxHeight: readingComments() ? "49%" : "65%" }),
+            }} scrollable={!fullScreen() && !inPip()} contentStyle={{ padding: playerInset(), gap: inPip() || immersive() ? 0 : 4 }}>
+              {detached() ? (
+                <View style={{ alignItems: "flex-start" }}>
+                  <Action label="查看独立播放窗口" run={() => Window.get("vod-playback")?.focus()} />
+                </View>
+              ) : <Player
+                width={playerWidth()}
+                {...playbackProps}
+                compact={inPip()}
+                enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
+                detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
+                fullScreen={fullScreen()}
+                immersiveHeight={immersive() ? viewport().height : undefined}
+                controlsVisible={controlsVisible()}
+                toggleControls={() => controlsVisible.set(!controlsVisible())}
+                toggleFullscreen={() => setFullScreen(!fullScreen())}
+              />}
+              {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
+              {!inPip() && !detached() && <>
+                {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
+                {detail()?.offline && !!progressError() && <Text style={{ color: color.secondary }}>{progressError()}</Text>}
+                {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
+                {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
+              </>}
+            </Scroll>
+            {!inPip() && <View accessibilityElementsHidden={fullScreen()} style={{
+              display: fullScreen() ? "none" : "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0,
+              borderLeftWidth: splitDetail() ? 1 : 0, borderLeftColor: color.divider,
             }}>
-              <View style={{
-                flexDirection: "column", width: splitDetail() && !readingComments() ? playbackColumnWidth() : "100%",
-                minWidth: 0, gap: inPip() ? 0 : 12,
-              }}>
-                {detached() ? (
-                  <View style={{ alignItems: "flex-start" }}>
-                    <Action label="查看独立播放窗口" run={() => Window.get("vod-playback")?.focus()} />
-                  </View>
-                ) : <Player
-                  width={playerWidth()}
-                  {...playbackProps}
-                  compact={inPip()}
-                  enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
-                  detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
-                  fullScreen={fullScreen()}
-                  immersiveHeight={immersive() ? viewport().height : undefined}
-                  controlsVisible={controlsVisible()}
-                  toggleControls={() => controlsVisible.set(!controlsVisible())}
-                  toggleFullscreen={() => setFullScreen(!fullScreen())}
-                />}
-                {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
-                {!inPip() && !detached() && <>
-                  {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-                  {detail()?.offline && !!progressError() && <Text style={{ color: color.secondary }}>{progressError()}</Text>}
-                  {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
-                  {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
-                </>}
-              </View>
-              {!inPip() && <View accessibilityElementsHidden={fullScreen() || readingComments()} style={{
-                display: fullScreen() || readingComments() ? "none" : "flex", flex: splitDetail() ? 1 : undefined,
-                flexDirection: "column", minWidth: 0, gap: 12,
-              }}>
-                <Text style={{ color: color.text, fontSize: 21, fontWeight: "700" }}>{detail()?.video.title}</Text>
-                {detail()?.authorId ? (
-                  <View style={{ alignItems: "flex-start", gap: 8 }}>
-                    <Action label={creatorOpen() ? "收起作者空间" : detail()!.video.author || "作者空间"}
-                      run={() => creatorOpen.set(!creatorOpen())} />
-                    <Each of={creatorOpen() ? [`${detail()!.authorId}:${mainRevision()}`] : []}>
-                      {() => <Creator mid={detail()!.authorId!} revision={mainRevision()} changeBlock={changeBlock}
-                        followingChanged={followingChanged()} open={openFromLibrary} currentVideo={detail()!.video.bvid} />}
-                    </Each>
-                  </View>
+              {!allParts() && interactiveVideo() && <VideoTabs comments={readingComments()}
+                count={comments()?.total() ?? detail()?.intro?.replies}
+                select={(show) => show ? openComments() : commentsOpen.set(false)} />}
+              <Scroll testID="vod-intro" accessibilityElementsHidden={hideIntro()}
+                style={{ flex: 1, minHeight: 0, flexDirection: "column", display: hideIntro() ? "none" : "flex" }}
+                contentStyle={{ padding: detailInset, gap: 12 }}>
+                {detail()?.authorId && !detail()?.offline ? (
+                  <Each of={[`${detail()!.authorId}:${mainRevision()}`]}>
+                    {() => <Creator mid={detail()!.authorId!} revision={mainRevision()} changeBlock={changeBlock}
+                      owner={{ name: detail()!.video.author, avatar: detail()!.intro?.avatar, expanded: creatorOpen(),
+                        toggle: () => creatorOpen.set(!creatorOpen()) }}
+                      followingChanged={followingChanged()} open={openFromLibrary} currentVideo={detail()!.video.bvid} />}
+                  </Each>
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
-                <Each of={detail()?.aid && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
+                {interactiveVideo() ? <VideoTitle title={detail()!.video.title} description={detail()!.description}
+                  intro={detail()!.intro} bvid={detail()!.video.bvid} /> : <>
+                  <Text style={{ color: color.text, fontSize: 18, fontWeight: "600" }}>{detail()?.video.title}</Text>
+                  {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+                </>}
+                <Each of={interactiveVideo() && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
                   {() => {
                     const owner = shelf();
                     return <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
@@ -784,38 +810,9 @@ export function Vod() {
                       revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />;
                   }}
                 </Each>
-                {(detail()?.parts.length ?? 0) > 1 && (
-                <List
-                  each={detail()?.parts ?? []} horizontal estimatedItemSize={156}
-                  initialScrollIndex={initialPartIndex}
-                  keyExtractor={partKey} style={{ height: 52 }}
-                  contentStyle={{ gap: 8 }}
-                >
-                    {(part) => (
-                      <View style={{ width: 148, justifyContent: "center" }}>
-                        <Button
-                          testID={`vod-part-${part().number}`}
-                          accessibilityLabel={partTitle(part())}
-                          accessibilityState={{ selected: partKey(part()) === selectedPart() }}
-                          onPress={() => {
-                            const video = detail();
-                            if (video && partKey(part()) !== selectedPart()) void playback.select(video, part());
-                          }}
-                          style={{
-                            minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 6,
-                            backgroundColor: partKey(part()) === selectedPart() ? color.accent : color.surface,
-                          }}
-                        >
-                          <Text style={{
-                            numberOfLines: 2, fontSize: 13,
-                            color: partKey(part()) === selectedPart() ? color.background : color.text,
-                          }}>{partTitle(part())}</Text>
-                        </Button>
-                      </View>
-                    )}
-                </List>
-                )}
-                {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
+                {!allParts() && (detail()?.parts.length ?? 0) > 1 &&
+                  <VideoParts parts={detail()!.parts} current={playback.selected() ?? detail()!.parts[initialPartIndex]} all={false}
+                    select={selectPart} toggle={() => allParts.set(true)} />}
                 {detail()?.season && mainRevision() !== undefined && (
                   <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
                     {() => {
@@ -825,18 +822,9 @@ export function Vod() {
                     }}
                   </Each>
                 )}
-                {!detail()?.live && !detail()?.offline && <DownloadVideo job={downloadTarget()} />}
+                {!detail()?.live && !detail()?.offline && <VideoExtras />}
                 <View style={{ alignItems: "flex-start", gap: 8 }}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                    {!detail()?.isSeason && !detail()?.live && !detail()?.offline && (
-                      <Action label={relatedOpen() ? "收起相关推荐" : "相关推荐"} run={() => relatedOpen.set(!relatedOpen())} />
-                    )}
-                    {detail()?.collection && (
-                      <Action label={collectionOpen() ? "收起合集" : "查看合集"} run={() => collectionOpen.set(!collectionOpen())} />
-                    )}
-                    {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
-                    {detail()?.aid && <Action label="评论" run={openComments} />}
-                  </View>
+                  {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
                   <Each of={relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
                     {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
                   </Each>
@@ -849,7 +837,7 @@ export function Vod() {
                           if (!entry.cid || entry.cid === selectedPart()) return;
                           const part = current.parts.find((item) => item.cid === entry.cid);
                           if (part) {
-                            void playback.select(current, part);
+                            selectPart(part);
                             return;
                           }
                         }
@@ -858,10 +846,11 @@ export function Vod() {
                   )}
                   {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
                 </View>
-              </View>}
-            </View>
-            </Scroll>
-            {readingComments() && <Comments session={comments()!} close={() => commentsOpen.set(false)} />}
+              </Scroll>
+              {allParts() && <VideoParts parts={detail()!.parts} current={playback.selected()} all
+                select={selectPart} toggle={() => allParts.set(false)} />}
+              {readingComments() && <Comments session={comments()!} />}
+            </View>}
           </View>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
