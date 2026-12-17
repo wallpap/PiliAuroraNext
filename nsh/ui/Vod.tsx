@@ -18,7 +18,8 @@ import { createFavoritesSession, type FavoritesSession } from "./FavoritesSessio
 import { Downloads, DownloadVideo } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
-import { HomeBar, HomeRail, HomeTools, PersonalMenu, type Destination } from "./HomeNavigation";
+import { HomeBar, HomeRail, HomeTools, type Destination } from "./HomeNavigation";
+import { PersonalMenu } from "./PersonalMenu";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
@@ -322,7 +323,7 @@ export function Vod() {
   const back = () => {
     if (profileOpen()) {
       profileOpen.set(false);
-      host.post("vod.has-back", !!discovery.search());
+      host.post("vod.has-back", !!library() || !!discovery.search());
       return;
     }
     if (settingsOpen() === "blacklist") {
@@ -331,7 +332,7 @@ export function Vod() {
     }
     if (settingsOpen()) {
       settingsOpen.set(false);
-      host.post("vod.has-back", !!discovery.search());
+      host.post("vod.has-back", !!library() || !!discovery.search());
       return;
     }
     if (library() && !route()) {
@@ -666,7 +667,9 @@ export function Vod() {
             {(revision) => <Blacklist revision={revision()} changeBlock={changeBlock} />}
           </Each>
         ) : settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
-        : !route() && library() === "personal" ? <PersonalMenu items={personal()} />
+        : !route() && library() === "personal" ? (
+          <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} />
+        )
         : !route() && library() === "searchHistory" ? (
           <SearchHistory assist={discovery.assist} submit={(word) => { selectLibrary(null); submit(word); }} />
         )

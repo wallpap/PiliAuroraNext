@@ -88,13 +88,3 @@ export function HomeBar(props: { nav: Navigation }) {
     </View>
   );
 }
-
-export function PersonalMenu(props: { items: Destination[] }) {
-  return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, alignItems: "center" }}>
-      <View style={{ width: "100%", maxWidth: 520, backgroundColor: color.surface, borderRadius: 14, padding: 6 }}>
-        <Links items={props.items} />
-      </View>
-    </Scroll>
-  );
-}

@@ -61,7 +61,7 @@ test("guards both relationship buttons until an uncertain change is checked", as
   let reads = 0;
   let writes = 0;
   const app = await launch((request) => {
-    if (request.action === "creator") {
+    if (request.action === "creator" && request.mid === mid) {
       if (++reads === 1) return card;
       return { ...card, blocked: reads === 2 ? null : true, following: false };
     }

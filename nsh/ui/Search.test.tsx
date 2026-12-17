@@ -8,7 +8,7 @@ const profile = {
 const empty = { items: [], hasMore: false };
 const initial = { order: "totalrank", duration: 0, tids: 0, titleOnly: false };
 const keyword = 'AV1 “编码 教程” -"性能 测试"';
-type Query = { action: string; keyword?: string; page: number; filters?: typeof initial & { pubBegin?: number; pubEnd?: number } };
+type Query = { action: string; mid?: string; keyword?: string; page: number; filters?: typeof initial & { pubBegin?: number; pubEnd?: number } };
 
 test("search applies a draft once, freezes dates and retries against the submitted expression", async () => {
   const requests: Query[] = [];
@@ -152,7 +152,7 @@ test("rechecks the signed-in creator relationship after playback without discard
       "vod.query": (data: unknown) => {
         const q = data as Query;
         if (q.action === "following") return { items: [{ mid: "42", name: "作者甲", signature: "签名" }], hasMore: false };
-        if (q.action === "creator") return { name: "作者甲", following: ++profiles === 1, blocked: false };
+        if (q.action === "creator" && q.mid === "42") return { name: "作者甲", following: ++profiles === 1, blocked: false };
         if (q.action === "creatorVideos") { ++archives; return { items: [video], hasMore: false }; }
         if (q.action === "detail") throw new Error("测试播放");
         return empty;
