@@ -5,6 +5,7 @@ import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { HomeTools, type HomeActions } from "./HomeNavigation";
 import { SearchHints } from "./SearchHistory";
 import { SearchRow } from "./SearchRow";
 import { cardDetailsHeight, VideoCard, VideoRow } from "./VideoRow";
@@ -123,6 +124,7 @@ function DiscoveryFooter(props: { session: Session; inset: number }) {
 }
 
 export function Discovery(props: {
+  tools?: HomeActions;
   session: Session;
   submit: (value: string) => void;
   openCreator: (mid: string) => void;
@@ -172,6 +174,7 @@ export function Discovery(props: {
               <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600" }}>{wide() ? "搜索或打开" : "搜索"}</Text>
             </Button>
           </View>
+          {props.tools && <HomeTools actions={props.tools} />}
           {refreshBySearch() && <Action quiet label="刷新" disabled={loading()} run={reload} />}
         </View>
         <SearchHints assist={assist} submit={props.submit} />

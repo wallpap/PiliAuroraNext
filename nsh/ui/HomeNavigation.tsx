@@ -1,6 +1,17 @@
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Controls";
+import { Action, color } from "./Controls";
+
+export type HomeActions = { settings: () => void; profile: () => void };
+
+export function HomeTools(props: { actions: HomeActions }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Action quiet label="设置" run={props.actions.settings} />
+      <Action label="账号与备份" testID="profile-open" run={props.actions.profile} />
+    </View>
+  );
+}
 
 export type Destination = {
   label: string;
@@ -39,6 +50,9 @@ export function HomeRail(props: { explore: Destination[]; personal: Destination[
   return (
     <Scroll testID="home-rail" style={{ width: 152, borderRightWidth: 1, borderRightColor: color.divider }}
       contentStyle={{ padding: 12, gap: 2 }}>
+      <View style={{ height: 44, paddingHorizontal: 10, justifyContent: "center" }}>
+        <Text style={{ color: color.accent, fontSize: 20, fontWeight: "700" }}>PiliAurora</Text>
+      </View>
       <Text style={{ color: color.secondary, fontSize: 13, paddingHorizontal: 14, paddingVertical: 6 }}>发现</Text>
       <Links items={props.explore} />
       <View style={{ height: 1, marginVertical: 8, backgroundColor: color.divider }} />

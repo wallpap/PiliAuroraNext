@@ -18,7 +18,7 @@ import { createFavoritesSession, type FavoritesSession } from "./FavoritesSessio
 import { Downloads, DownloadVideo } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
-import { HomeBar, HomeRail, PersonalMenu, type Destination } from "./HomeNavigation";
+import { HomeBar, HomeRail, HomeTools, PersonalMenu, type Destination } from "./HomeNavigation";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
@@ -493,6 +493,18 @@ export function Vod() {
     void open(address, cid, positionMs, true);
   };
   const rail = () => viewport().width >= 760;
+  const showTools = () => !route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing();
+  const railHome = () => showTools() && !discovery.search() && rail();
+  const tools = {
+    settings: () => {
+      settingsOpen.set("settings");
+      host.post("vod.has-back", true);
+    },
+    profile: () => {
+      profileOpen.set(true);
+      host.post("vod.has-back", true);
+    },
+  };
   const link = (page: LibraryPage, label = libraryTitles[page]): Destination =>
     ({ label, run: () => openLibrary(page) });
   const explore = (): Destination[] => {
@@ -587,7 +599,7 @@ export function Vod() {
           {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
         </Scroll>
       </Window>}
-      <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
+      {!railHome() && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
@@ -603,19 +615,12 @@ export function Vod() {
               run={() => readingComments() ? commentsOpen.set(false) : openComments()} />
           </View>
         )}
-        {!route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing() && (
-          <View style={{ flexGrow: 1, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-            <Action label="设置" run={() => {
-              settingsOpen.set("settings");
-              host.post("vod.has-back", true);
-            }} />
-            <Action label="账号与备份" testID="profile-open" run={() => {
-              profileOpen.set(true);
-              host.post("vod.has-back", true);
-            }} />
+        {showTools() && (
+          <View style={{ flexGrow: 1, alignItems: "flex-end" }}>
+            <HomeTools actions={tools} />
           </View>
         )}
-      </View>
+      </View>}
       {library() === "messages" && (
         <View accessibilityElementsHidden={!!route()} style={{
           flex: 1, flexDirection: "column", display: route() ? "none" : "flex",
@@ -688,7 +693,7 @@ export function Vod() {
         : route() === null ? (
           <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
             {!discovery.search() && rail() && <HomeRail explore={explore()} personal={personal()} />}
-            <Discovery session={discovery} submit={submit}
+            <Discovery session={discovery} submit={submit} tools={railHome() ? tools : undefined}
               openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
               open={(bvid) => void open(bvid)} />
             {!discovery.search() && !rail() && <HomeBar explore={explore()} showPersonal={() => openLibrary("personal")} />}
