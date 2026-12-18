@@ -3,7 +3,7 @@ import { createNumberedList } from "./FilteredList";
 import { createLibraryWrite, type Receipt } from "./LibraryWrite";
 import type { Video } from "./VideoRow";
 
-export type Folder = { id: string; title: string; count: number; selected: boolean };
+export type Folder = { id: string; title: string; count: number; cover?: string | null; selected: boolean };
 export const orders = [["mtime", "最近收藏"], ["view", "最多播放"], ["pubtime", "最近投稿"]] as const;
 type Order = (typeof orders)[number][0];
 type Page<T> = { items: T[]; hasMore: boolean };
@@ -14,7 +14,7 @@ type Change =
   | { kind: "edit"; original: Info; draft: Draft }
   | { kind: "delete"; original: Info };
 type Query =
-  | { action: "folders" }
+  | { action: "folderDirectory"; page: number }
   | { action: "folder"; id: string; keyword: string; order: Order; page: number }
   | { action: "folderInfo"; id: string }
   | { action: "manageFolder"; change: Change };
@@ -121,7 +121,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
       void videos.load((page) => read<Page<Video>>({ action: "folder", id: selected.id, keyword: term, order: sort, page }));
     } else {
       directoryDirty = false;
-      void folders.load(async () => ({ items: await read<Folder[]>({ action: "folders" }), hasMore: false }));
+      void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page }));
     }
   };
   const submit = (value: string) => {

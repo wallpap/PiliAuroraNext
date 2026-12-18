@@ -7,7 +7,7 @@ import type { Video } from "./VideoRow";
 type Owner = [number, number | null];
 type Entry = {
   key: string; address: string; video: Video; removable?: boolean;
-  cid?: string | null; positionMs?: number; completed?: boolean;
+  viewAt?: number | null; cid?: string | null; positionMs?: number; completed?: boolean;
 };
 type Cursor = { max: string; viewed: string };
 type Change = { kind: "remove"; keys: string[] } | { kind: "clear" } | { kind: "pause"; paused: boolean };

@@ -46,7 +46,8 @@ fn history_entry(entry: &Value) -> Option<Value> {
     let removable = kid.is_some() && history["business"].is_string();
     let seconds = entry["progress"].as_i64().unwrap_or_default();
     Some(json!({
-        "key": format!("{business}:{key}"), "address": address, "video": video,
+        "key": format!("{business}:{key}"), "address": address, "video": library_video(entry, video),
+        "viewAt": entry["view_at"].as_u64().filter(|&time| time > 0),
         "removable": removable, "cid": number_string(&history["cid"]),
         "completed": seconds == -1,
         "positionMs": u64::from(u32::try_from(seconds).unwrap_or_default()) * 1000,

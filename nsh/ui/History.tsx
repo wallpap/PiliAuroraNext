@@ -1,9 +1,9 @@
 import { cleanup, List, Text, View } from "nsh";
-import { Action, color, playbackTime } from "./Controls";
+import { Action, color, dateLabel } from "./Controls";
 import { listViewport } from "./FilteredList";
 import type { HistorySession } from "./HistorySession";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
-import { VideoRow } from "./VideoRow";
+import { LibraryTool, LibraryVideo } from "./LibraryRow";
 
 type Props = {
   session: HistorySession;
@@ -59,24 +59,39 @@ function HistoryTools(props: { session: HistorySession }) {
   );
 }
 
+function clock(seconds?: number | null) {
+  if (!seconds || !dateLabel(seconds)) return "";
+  const date = new Date(seconds * 1000);
+  return [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
 function HistoryRows(props: Props) {
   const { active, items, editing, selection, toggle } = props.session;
   const viewport = listViewport(active());
+  const day = (index: number) => {
+    const seconds = items()[index]?.viewAt;
+    return seconds ? dateLabel(seconds) : "";
+  };
   return (
     <List {...viewport} each={items()} estimatedItemSize={101} keyExtractor={(row) => row.key} style={{ flex: 1 }}>
-      {(row) => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <VideoRow video={row().video} testID={`library-${row().key}`}
-            note={row().completed ? "已看完" : row().positionMs ? `上次看到 ${playbackTime(row().positionMs!)}` : undefined}
-            open={() => {
-              if (!editing()) props.open(row().address, row().cid ?? undefined, row().positionMs);
-              else if (row().removable) toggle(row().key);
-            }} />
-          {editing() && (row().removable ? (
-            <Action label={selection().has(row().key) ? "已选" : "选择"} primary={selection().has(row().key)}
-              accessibilityLabel={`${selection().has(row().key) ? "取消选择" : "选择"} ${row().video.title}`}
-              run={() => toggle(row().key)} />
-          ) : <Text style={{ color: color.secondary }}>缺少记录编号</Text>)}
+      {(row, index) => (
+        <View>
+          {!!day(index()) && day(index()) !== day(index() - 1) && (
+            <Text style={{ color: color.text, fontSize: 15, fontWeight: "600", paddingVertical: 8 }}>{day(index())}</Text>
+          )}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <LibraryVideo video={row().video} testID={`library-${row().key}`}
+              completed={row().completed} positionMs={row().positionMs} time={clock(row().viewAt)}
+              open={() => {
+                if (!editing()) props.open(row().address, row().cid ?? undefined, row().positionMs);
+                else if (row().removable) toggle(row().key);
+              }} />
+            {editing() && (row().removable ? (
+              <LibraryTool name={selection().has(row().key) ? "checked" : "select"}
+                label={`${selection().has(row().key) ? "取消选择" : "选择"} ${row().video.title}`}
+                run={() => toggle(row().key)} />
+            ) : <Text style={{ color: color.secondary }}>缺少记录编号</Text>)}
+          </View>
         </View>
       )}
     </List>
@@ -97,15 +112,15 @@ export function History(props: Props) {
               <LibrarySearch label="搜索观看历史" input={input} submit={submit} loading={active().loading()} reload={reload} />
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, color: color.secondary }}>
-                  {keyword() ? `搜索结果 · ${keyword()}` : ""}
+                  {keyword() ? `搜索结果 · ${keyword()}` : "观看记录"}
                 </Text>
                 {!!keyword() && <Action label="清除搜索" run={() => submit("")} />}
-                <Action label="管理" disabled={!ready()} run={manage} />
+                <Action quiet label="管理" disabled={!ready()} run={manage} />
               </View>
             </>
           )}
-          <Each of={[active().position()]}>{() => <HistoryRows session={session} open={props.open} />}</Each>
-          <LibraryFooter list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
+          <Each of={session.items().length ? [active().position()] : []}>{() => <HistoryRows session={session} open={props.open} />}</Each>
+          <LibraryFooter centerEmpty list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
         </>
       )}
     </View>

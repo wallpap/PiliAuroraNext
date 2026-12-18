@@ -29,7 +29,7 @@ fn watch_later_page(data: &Value, page: u32) -> Result<Value> {
             let video = card(entry)?;
             let seconds = entry["progress"].as_i64().unwrap_or_default();
             Some(json!({
-                "aid": aid, "video": video, "completed": seconds == -1,
+                "aid": aid, "video": library_video(entry, video), "completed": seconds == -1,
                 "positionMs": u64::from(u32::try_from(seconds).unwrap_or_default()) * 1000,
             }))
         })

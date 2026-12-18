@@ -62,7 +62,7 @@ fn feed_badges_prefer_follow_status_and_skip_non_reasons() {
 
 // The feeds give seconds and stat.view, while search uses M:SS or H:MM:SS
 // and play. Don't turn missing counts or malformed timecodes into zeros.
-fn duration(value: &Value) -> Option<u32> {
+pub(super) fn duration(value: &Value) -> Option<u32> {
     if let Some(seconds) = value.as_u64() {
         return u32::try_from(seconds).ok().filter(|&n| n > 0);
     }

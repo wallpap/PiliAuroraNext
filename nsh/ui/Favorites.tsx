@@ -1,11 +1,12 @@
-import { cleanup, host, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
-import { Action, color } from "./Controls";
+import { icon } from "./IconSource";
+import { Action, color, Tab } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { SheetChoice } from "./VideoSheet";
-import { VideoRow } from "./VideoRow";
+import { LibraryTool, LibraryVideo } from "./LibraryRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 
@@ -81,7 +82,7 @@ function BrowseFavorites(props: Props) {
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
           <Text style={{ flex: 1, color: color.text, fontWeight: "600" }}>我的收藏夹</Text>
           <Action label="新建收藏夹" primary disabled={active().loading() || !!active().error()} run={() => void editor.open("new")} />
-          <Action label="刷新" disabled={active().loading()} run={reload} />
+          <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
         </View>
       ) : <LibrarySearch label="搜索当前收藏夹" input={input} submit={submit} loading={active().loading()} reload={reload} />}
       {folder() && (
@@ -91,7 +92,7 @@ function BrowseFavorites(props: Props) {
             <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.text, fontWeight: "600" }}>{folder()?.title}</Text>
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {orders.map(([value, label]) => <Action label={label} primary={order() === value} run={() => sort(value)} />)}
+            {orders.map(([value, label]) => <Tab label={label} selected={order() === value} run={() => sort(value)} />)}
           </View>
         </>
       )}
@@ -101,37 +102,44 @@ function BrowseFavorites(props: Props) {
           <Action label="清除搜索" run={() => submit("")} />
         </View>
       )}
-      <Each of={[active().position()]}>{() => <LibraryRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
+      <Each of={active().items().length ? [active().position()] : []}>{() => <LibraryRows session={props.session} open={props.open} />}</Each>
+      <LibraryFooter centerEmpty list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
     </>
   );
 }
+
+const folderIcon = icon("M2 6H10L12 8H22V20H2Z M2 10H22", color.accent);
 
 function LibraryRows(props: Props) {
   const { active, directory, folders, browse, items, editor } = props.session;
   const viewport = listViewport(active());
   if (directory()) return (
-    <List {...viewport} each={folders()} estimatedItemSize={68} keyExtractor={(row) => row.id}
+    <List {...viewport} each={folders()} estimatedItemSize={88} keyExtractor={(row) => row.id}
       style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
       {(row) => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button accessibilityLabel={`${row().title}，${row().count} 项`} onPress={() => browse(row())}
-            style={{
-              flex: 1, minWidth: 0, minHeight: 60, paddingHorizontal: 12, flexDirection: "row", alignItems: "center",
-              justifyContent: "space-between", gap: 12, borderRadius: 8, borderWidth: 1, borderColor: color.divider,
-            }}
-            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderColor: color.accent }}>
+            style={{ flex: 1, minWidth: 0, minHeight: 80, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 10 }}
+            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+            <View style={{ width: 108, height: 66, borderRadius: 9, overflow: "hidden", backgroundColor: "#382737",
+              alignItems: "center", justifyContent: "center" }}>
+              {row().cover ? <Image src={row().cover!} style={{ width: 108, height: 66 }} />
+                : <Image src={folderIcon} style={{ width: 30, height: 30 }} />}
+              <Text style={{ position: "absolute", bottom: 4, right: 4, paddingHorizontal: 5, borderRadius: 4,
+                backgroundColor: "#000000aa", color: color.text, fontSize: 12 }}>{`${row().count} 项`}</Text>
+            </View>
             <Text style={{ flex: 1, minWidth: 0, color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
-            <Text style={{ color: color.secondary, fontSize: 13 }}>{`${row().count} 项`}</Text>
           </Button>
-          <Action label="编辑" accessibilityLabel={`编辑 ${row().title}`} run={() => void editor.open(row())} />
+          <LibraryTool name="edit" label={`编辑 ${row().title}`} run={() => void editor.open(row())} />
         </View>
       )}
     </List>
   );
   return (
     <List {...viewport} each={items()} estimatedItemSize={101} keyExtractor={(row) => row.bvid} style={{ flex: 1 }}>
-      {(row) => <VideoRow video={row()} testID={`library-${row().bvid}`} open={() => props.open(row().bvid)} />}
+      {(row) => <View style={{ flexDirection: "row" }}>
+        <LibraryVideo video={row()} testID={`library-${row().bvid}`} open={() => props.open(row().bvid)} />
+      </View>}
     </List>
   );
 }

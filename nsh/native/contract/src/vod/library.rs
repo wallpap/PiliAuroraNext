@@ -12,6 +12,14 @@ pub use favorites::FolderChange;
 pub use history::HistoryChange;
 pub use later::LaterChange;
 
+fn library_video(entry: &Value, card: VideoCard) -> Value {
+    let mut video = json!(card);
+    if let Some(seconds) = filtering::duration(&entry["duration"]) {
+        video["duration"] = json!(seconds);
+    }
+    video
+}
+
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Receipt {

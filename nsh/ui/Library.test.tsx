@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { dateLabel } from "./Controls";
 import { createSeasonSession } from "./Seasons";
 import { createHistorySession } from "./HistorySession";
 import { createFavoritesSession } from "./FavoritesSession";
@@ -22,6 +23,58 @@ const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
       roleRevisions: [1, 2, 0, 0], preferences: {} },
     "vod.query": (data: unknown) => query(data as Request) ?? page(),
   } },
+});
+
+test("history groups adjacent dates across pages and preserves rows with missing timestamps", async () => {
+  const first = 1700000000;
+  const app = await launch((q) => {
+    if (q.action === "history") return q.max === "0"
+      ? { items: [{ ...entry, viewAt: first, video: { ...video, duration: 120 } }], cursor: { max: "33", viewed: "10" } }
+      : { items: [{ ...episode, viewAt: first }, { ...entry, key: "archive:44", viewAt: first - 86400 },
+        { ...entry, key: "archive:55", viewAt: null }], cursor: null };
+  });
+  await app.press("label:我的");
+  await app.press("label:历史");
+  await app.waitFor("text:2:00");
+  await app.press("label:加载更多");
+  await app.waitFor("id:library-archive:55");
+  expect(app.count("text:" + dateLabel(first))).toBe(1);
+  expect(app.count("text:" + dateLabel(first - 86400))).toBe(1);
+});
+
+test("empty library pages center their hints and keep refresh available", async () => {
+  const app = await launch((q) => q.action === "downloadJobs" ? [] : page());
+  await app.press("label:我的");
+  await app.press("label:下载");
+  const centered = async (label: string) => {
+    await app.waitFor(label);
+    const hint = app.layout(label)!;
+    expect(hint.clipped).toBe(false);
+    expect(hint.y > 350 && hint.y < 650).toBe(true);
+  };
+  await centered("text:从视频或剧集详情添加下载");
+  await app.press("label:刷新下载");
+  await app.press("id:vod-back");
+  await app.press("label:我的");
+  await app.press("label:收藏");
+  await centered("text:暂无条目");
+  await app.press("label:刷新");
+});
+
+test("folder directory appends the next page and retains it after browsing", async () => {
+  const pages: number[] = [];
+  const app = await launch((q) => {
+    if (q.action !== "folderDirectory") return page();
+    pages.push(q.page);
+    return q.page === 1 ? { items: [folder], hasMore: true } : page({ ...folder, id: "12", title: "摄影" });
+  });
+  await app.press("label:我的");
+  await app.press("label:收藏");
+  await app.press("label:加载更多");
+  await app.press("label:摄影，2 项");
+  await app.press("label:收藏夹列表");
+  await app.waitFor("label:摄影，2 项");
+  expect(pages).toEqual([1, 2]);
 });
 
 test("downloads poll only the running transfer, then reconcile once after the worker stops", async () => {
@@ -51,6 +104,7 @@ test("downloads poll only the running transfer, then reconcile once after the wo
   // next timer before advancing the manual clock past another interval.
   await app.clock!.runFor(1000);
   await app.waitFor("text:2.0 MiB / 5.0 MiB");
+  expect(app.count("text:40%")).toBe(1);
   await app.clock!.runFor(1000);
   await app.waitFor("text:3.0 MiB / 5.0 MiB");
   expect(app.count("text:1.0 MiB / 5.0 MiB")).toBe(1);
@@ -378,7 +432,7 @@ test("folder sort and retries freeze the submitted term, and back unwinds search
   const requests: Request[] = [];
   let attempts = 0;
   const app = await launch((q) => {
-    if (q.action === "folders") return [folder];
+    if (q.action === "folderDirectory") return page(folder);
     if (q.action === "folder") {
       requests.push(q);
       if (!q.keyword) return page(video);
@@ -423,6 +477,7 @@ test("a confirmed membership change invalidates both the open folder boundary an
   let removed = false;
   const pages: number[] = [];
   const app = await launch((q) => {
+    if (q.action === "folderDirectory") return page({ ...folder, count: removed ? 1 : 2 });
     if (q.action === "folders") return [{ ...folder, count: removed ? 1 : 2 }];
     if (q.action === "favorite") { removed = true; return [{ ...folder, selected: false }]; }
     if (q.action === "folder") { pages.push(q.page); return removed ? page(next) : page(video, next); }
@@ -452,9 +507,9 @@ test("folder creation retains rejected drafts, then editing reads current metada
   const writes: unknown[] = [];
   let reads = 0;
   const app = await launch((q) => {
-    if (q.action === "folders") {
+    if (q.action === "folderDirectory") {
       ++reads;
-      return [folder, { ...folder, id: "11", title: "默认收藏夹" }];
+      return page(folder, { ...folder, id: "11", title: "默认收藏夹" });
     }
     if (q.action === "folderInfo") return q.id === "11"
       ? { ...folderInfo, id: "11", defaultFolder: true, title: "默认收藏夹" } : folderInfo;
@@ -499,7 +554,7 @@ test("folder deletion confirms the saved name, keeps the draft on back, and re-r
   const writes: unknown[] = [];
   let attempts = 0;
   const app = await launch((q) => {
-    if (q.action === "folders") return writes.length ? [] : [folder];
+    if (q.action === "folderDirectory") return writes.length ? page() : page(folder);
     if (q.action === "folderInfo") {
       if (++attempts === 1) throw new Error("详情读取失败");
       return folderInfo;
@@ -530,7 +585,7 @@ test("folder details cannot overwrite a replacement draft or a released route", 
   const pending: Array<(value: unknown) => void> = [];
   const shelf = createFavoritesSession(3, <T,>() => new Promise<T>((resolve) => pending.push((v) => resolve(v as T))));
   const { editor } = shelf;
-  pending[0]([folder]);
+  pending[0](page(folder));
   const old = editor.open(folder);
   shelf.back();
   await editor.open("new");

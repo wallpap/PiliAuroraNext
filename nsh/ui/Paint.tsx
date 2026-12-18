@@ -20,6 +20,20 @@ function blend(cx: CanvasRenderingContext2D, width: number, height: number, from
   return gradient;
 }
 
+export function ProfileBackdrop() {
+  return <Canvas accessible={false} style={overlay} draw={(cx, { width, height }) => {
+    if (width < 2 || height < 2) return;
+    cx.fillStyle = blend(cx, width, height, "#522e46", "#202438");
+    cx.fillRect(0, 0, width, height);
+    for (const radius of [42, 76, 110]) {
+      cx.beginPath();
+      cx.arc(width - 24, 0, radius, 0, Math.PI * 2);
+      cx.fillStyle = "#ffb0cb0c";
+      cx.fill();
+    }
+  }} />;
+}
+
 // Decorative layers only. The parent owns hit testing, focus, text and semantics.
 export function Surface(props: { kind: "primary" | "tonal" | "field" | "selection"; disabled?: boolean }) {
   return <Canvas accessible={false} style={overlay} draw={(cx, { width, height }) => {

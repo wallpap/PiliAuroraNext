@@ -1,8 +1,8 @@
 import { cleanup, List, Scroll, signal, Text, View } from "nsh";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
-import { Action, color, playbackTime } from "./Controls";
+import { Action, color, Tab } from "./Controls";
 import { listViewport } from "./FilteredList";
-import { VideoRow } from "./VideoRow";
+import { LibraryTool, LibraryVideo } from "./LibraryRow";
 import { clearLabels, saveLater, type LaterEntry, type WatchLaterSession } from "./WatchLaterSession";
 
 type Props = { session: WatchLaterSession; open: (bvid: string) => void };
@@ -39,15 +39,15 @@ function LaterRows(props: Props) {
     <List {...viewport} each={list.items()} keyExtractor={(entry) => entry.aid} estimatedItemSize={101} style={{ flex: 1 }}>
       {(entry) => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <VideoRow video={entry().video} testID={`later-${entry().aid}`}
-            note={entry().completed ? "已看完" : entry().positionMs ? `上次看到 ${playbackTime(entry().positionMs!)}` : undefined}
+          <LibraryVideo video={entry().video} testID={`later-${entry().aid}`}
+            completed={entry().completed} positionMs={entry().positionMs}
             open={() => editing() === "select" ? toggle(entry()) : props.open(entry().video.bvid)} />
           {editing() === "select" ? (
-            <Action label={selected(entry()) ? "已选" : "选择"} primary={selected(entry())}
-              accessibilityLabel={`${selected(entry()) ? "取消选择" : "选择"} ${entry().video.title}`}
+            <LibraryTool name={selected(entry()) ? "checked" : "select"}
+              label={`${selected(entry()) ? "取消选择" : "选择"} ${entry().video.title}`}
               run={() => toggle(entry())} />
           ) : (
-            <Action label="移除" accessibilityLabel={`移除 ${entry().video.title}`} disabled={!canManage()}
+            <LibraryTool name="remove" label={`移除 ${entry().video.title}`} disabled={!canManage()}
               run={() => prepare({ kind: "remove", aids: [entry().aid] })} />
           )}
         </View>
@@ -85,9 +85,9 @@ export function WatchLater(props: Props) {
             <>
               <LibrarySearch label="搜索稍后再看" input={input} submit={submit} loading={list.loading()} reload={() => reload()} />
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                <Action label="全部" primary={!filters().viewed} run={() => reload({ viewed: 0 })} />
-                <Action label="未看完" primary={!!filters().viewed} run={() => reload({ viewed: 2 })} />
-                <Action label={filters().ascending ? "添加时间升序" : "添加时间降序"}
+                <Tab label="全部" selected={!filters().viewed} run={() => reload({ viewed: 0 })} />
+                <Tab label="未看完" selected={!!filters().viewed} run={() => reload({ viewed: 2 })} />
+                <Action quiet label={filters().ascending ? "添加时间升序" : "添加时间降序"}
                   run={() => reload({ ascending: !filters().ascending })} />
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -96,12 +96,12 @@ export function WatchLater(props: Props) {
                 </Text>
                 {!!filters().keyword && <Action label="清除搜索" run={() => submit("")} />}
                 <Action label="多选" disabled={!canManage() || !list.items().length} run={() => editing.set("select")} />
-                {canClear() && <Action label="清空" disabled={!canManage()} run={() => editing.set("clear")} />}
+                {canClear() && <Action quiet label="清空" disabled={!canManage()} run={() => editing.set("clear")} />}
               </View>
             </>
           )}
-          <Each of={[list.position()]}>{() => <LaterRows session={session} open={props.open} />}</Each>
-          <LibraryFooter list={list} empty="暂无可播放的视频" />
+          <Each of={list.items().length ? [list.position()] : []}>{() => <LaterRows session={session} open={props.open} />}</Each>
+          <LibraryFooter centerEmpty list={list} empty="暂无可播放的视频" />
         </>
       )}
     </View>

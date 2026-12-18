@@ -283,6 +283,11 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    FolderDirectory {
+        page: u32,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     Folder {
         id: String,
         page: u32,
@@ -788,6 +793,12 @@ impl Catalog {
             } => return self.report(&bvid, &cid, seconds, role_revision, season.as_ref()),
             Query::Folders { aid, role_revision } => {
                 return self.folders(aid.as_deref(), role_revision);
+            }
+            Query::FolderDirectory {
+                page,
+                role_revision,
+            } => {
+                return self.folder_directory(page, role_revision);
             }
             Query::Folder {
                 id,

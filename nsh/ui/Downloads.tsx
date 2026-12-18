@@ -1,6 +1,8 @@
 import { cleanup, List, signal, Text, View } from "nsh";
 import { Progress } from "nsh/base";
-import { Action, color } from "./Controls";
+import { LibraryEmpty } from "./LibraryControls";
+import { LibraryTool } from "./LibraryRow";
+import { Action, color, Tab } from "./Controls";
 import { addDownload, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { listViewport } from "./FilteredList";
 import { qualityLabel } from "./Player";
@@ -64,8 +66,8 @@ export function Downloads(props: { session: DownloadSession; open: (address: str
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingTop: 12 }}>
-        <Action label="我的下载" primary={!legacy()} run={() => legacy.set(false)} />
-        <Action label="旧版目录" primary={legacy()} run={() => legacy.set(true)} />
+        <Tab label="我的下载" selected={!legacy()} run={() => legacy.set(false)} />
+        <Tab label="旧版目录" selected={legacy()} run={() => legacy.set(true)} />
       </View>
       {legacy() ? <LegacyDownloads session={directory} open={props.open} />
         : <ManagedDownloads session={managed} open={props.open} />}
@@ -84,24 +86,30 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
     return props.session.command(action, id);
   };
   return (
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
-      <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新下载" disabled={busy()} run={() => { confirm.set(""); void refresh(); }} />
+    <View style={{ flex: 1, width: "100%", maxWidth: 940, alignSelf: "center", paddingHorizontal: 12, gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Text style={{ flex: 1, fontSize: 13, color: color.secondary }}>
+          {rows() ? `共 ${rows()!.length} 项 · 已完成 ${rows()!.filter((item) => item.completed).length} 项` : "下载任务"}
+        </Text>
+        <LibraryTool name="refresh" label="刷新下载" disabled={busy()} run={() => { confirm.set(""); void refresh(); }} />
       </View>
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
-      {!error() && !rows()?.length &&
-        <Text style={{ color: color.secondary }}>{rows() ? "从视频或剧集详情添加下载" : "正在读取下载…"}</Text>}
+      {!error() && !rows()?.length && (
+        <LibraryEmpty message={rows() ? "从视频或剧集详情添加下载" : "正在读取下载…"} />
+      )}
       <List {...viewport} each={rows() ?? []} keyExtractor={(row) => row.id} estimatedItemSize={144}
-        style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+        style={{ flex: rows()?.length ? 1 : 0 }} contentStyle={{ gap: 10 }}>
         {(row) => (
           <View style={{
-            padding: 12, gap: 8, borderRadius: 10, borderWidth: 1, borderColor: color.divider,
+            padding: 12, gap: 8, borderRadius: 16, backgroundColor: color.surface,
           }}>
             <Text style={{ color: color.text, fontSize: 16, fontWeight: "600", numberOfLines: 2 }}>{row().job.title}</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 4 }}>
-              <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1, flexShrink: 1 }}>{row().job.part}</Text>
-              <Text style={{ color: row().completed ? color.accent : color.secondary, fontSize: 13 }}>
+              {!!row().job.quality && <Text style={{ color: color.accent, fontSize: 12, paddingHorizontal: 5,
+                borderRadius: 4, backgroundColor: "#ff99b818" }}>{qualityLabel(row().job.quality)}</Text>}
+              <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{row().job.part}</Text>
+              <Text style={{ color: row().completed ? "#8ee3c2" : row().running ? color.accent : color.secondary, fontSize: 13 }}>
                 {row().completed ? "可离线播放" : row().stopping ? "正在暂停" : row().running ? "下载中" : "已暂停"}
               </Text>
             </View>
@@ -109,12 +117,17 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
               <View style={{ gap: 4 }}>
                 {transfer(row()).total > 0 && <Progress
                   value={transfer(row()).bytes / transfer(row()).total * 100} accessibilityLabel="下载进度"
-                  trackStyle={{ height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: color.divider }}
+                  trackStyle={{ height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: color.divider }}
                   indicatorStyle={{ height: "100%", backgroundColor: color.accent }}
                 />}
-                <Text style={{ color: color.secondary, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-                  {`${size(transfer(row()).bytes)}${transfer(row()).total > 0 ? ` / ${size(transfer(row()).total)}` : ""}`}
-                </Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" }}>
+                  <Text style={{ color: color.secondary, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+                    {`${size(transfer(row()).bytes)}${transfer(row()).total > 0 ? ` / ${size(transfer(row()).total)}` : ""}`}
+                  </Text>
+                  {transfer(row()).total > 0 && <Text style={{ color: color.accent, fontSize: 12 }}>
+                    {`${Math.min(100, Math.floor(transfer(row()).bytes / transfer(row()).total * 100))}%`}
+                  </Text>}
+                </View>
               </View>
             )}
             {!!row().error && <Text style={{ color: color.secondary }}>{row().error}</Text>}
@@ -123,14 +136,14 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
                 disabled={busy()} run={() => props.open(`offline:${row().id}`)} />
                 : row().running ? <Action label="暂停" disabled={busy() || row().stopping}
                   run={() => void command("pauseDownload", row().id)} />
-                : <Action label="继续下载" disabled={busy() || !!active()}
+                : <Action label="继续下载" primary disabled={busy() || !!active()}
                   run={() => void command("startDownload", row().id)} />}
               {!row().running && (confirm() === row().id
                 ? <>
                   <Action label="确认删除" disabled={busy()} run={() => void command("removeDownload", row().id)} />
                   <Action label="取消" run={() => confirm.set("")} />
                 </>
-                : <Action label="删除" disabled={busy()} run={() => confirm.set(row().id)} />)}
+                : <Action label="删除" quiet disabled={busy()} run={() => confirm.set(row().id)} />)}
             </View>
           </View>
         )}

@@ -31,7 +31,7 @@ export function description(video: Video) {
 
 const medals = ["#ffda80", "#d6e2ef", "#f6b791"];
 
-export function Cover(props: { video: Video; compact?: boolean; rank?: number; related?: boolean }) {
+export function Cover(props: { video: Video; compact?: boolean; rank?: number; related?: boolean; progress?: number }) {
   return (
     <View style={{
       width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: 16 / 9,
@@ -45,6 +45,11 @@ export function Cover(props: { video: Video; compact?: boolean; rank?: number; r
           backgroundColor: medals[props.rank - 1] ?? "#000000bf",
           color: props.rank <= medals.length ? color.background : "#ffffff",
         }}>{props.rank}</Text>
+      )}
+      {!!props.progress && (
+        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 3, backgroundColor: "#00000080" }}>
+          <View style={{ height: 3, width: `${props.progress}%`, backgroundColor: color.accent }} />
+        </View>
       )}
       {!!props.video.duration && (
         <Text style={{ position: "absolute", bottom: 5, right: 5, paddingHorizontal: 4, paddingVertical: 2,

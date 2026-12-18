@@ -24,7 +24,7 @@ fn later_uses_raw_count_and_main_role_and_preserves_progress_and_large_ids() {
     *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
     let server = thread::spawn(move || {
         let data = json!({"code":0,"data":{"count":41,"list":[
-            {"aid":9007199254740993_u64,"bvid":"BV1Kb411W75N","title":"音乐","progress":65},
+            {"aid":9007199254740993_u64,"bvid":"BV1Kb411W75N","title":"音乐","progress":65,"duration":130},
             {"aid":31,"bvid":"BV1Kb411W75A","title":"舞蹈","progress":-1},
             {"aid":32,"title":"失效视频"}
         ]}});
@@ -43,6 +43,7 @@ fn later_uses_raw_count_and_main_role_and_preserves_progress_and_large_ids() {
     assert_eq!(page["items"].as_array().unwrap().len(), 2);
     assert_eq!(page["items"][0]["aid"], "9007199254740993");
     assert_eq!(page["items"][0]["positionMs"], 65000);
+    assert_eq!(page["items"][0]["video"]["duration"], 130);
     assert_eq!(page["items"][1]["completed"], true);
     assert_eq!(page["items"][1]["positionMs"], 0);
     let empty = query(
@@ -144,7 +145,7 @@ fn history_search_uses_heartbeat_and_counts_raw_rows_before_projection() {
     let server = thread::spawn(move || {
         let mut rows = vec![json!({"history":{"business":"article"}}); 16];
         rows.extend([
-            json!({"kid":9007199254740993_u64,"progress":17,"title":"<em class='keyword'>投稿</em>",
+            json!({"kid":9007199254740993_u64,"progress":17,"view_at":1700000000,"duration":34,"title":"<em class='keyword'>投稿</em>",
                 "history":{"business":"archive","cid":42,"bvid":"BV1Kb411W75N"}}),
             json!({"kid":9007199254740993_u64,"progress":-1,"title":"剧集",
                 "history":{"business":"pgc","epid":99,"cid":43,"bvid":"BV1Kb411W75N"}}),
@@ -171,6 +172,9 @@ fn history_search_uses_heartbeat_and_counts_raw_rows_before_projection() {
     assert_eq!(items[0]["video"]["title"], "投稿");
     assert_eq!(items[0]["cid"], "42");
     assert_eq!(items[0]["positionMs"], 17000);
+    assert_eq!(items[0]["viewAt"], 1700000000);
+    assert_eq!(items[0]["video"]["duration"], 34);
+    assert!(items[1]["viewAt"].is_null());
     assert_eq!(items[1]["key"], "pgc:9007199254740993");
     assert_eq!(items[1]["address"], "ep99");
     assert_eq!(items[1]["completed"], true);
@@ -433,6 +437,37 @@ fn folder_creation_shares_membership_lock_and_requires_a_matching_receipt() {
     assert_eq!(create(revision, "music").unwrap()["state"], "unknown");
     assert_eq!(create(revision, "music").unwrap()["state"], "saved");
     server.join().unwrap();
+}
+
+#[test]
+fn folder_directory_pages_with_main_and_only_projects_trusted_covers() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let server = thread::spawn(move || {
+        let reply = json!({"code":0,"data":{"count":41,"list":[
+            {"id":1,"title":"one","cover":"https://i0.hdslb.com/a.jpg","media_count":7},
+            {"id":2,"title":"two","cover":"https://example.org/x.jpg"}
+        ]}});
+        serve(&listener, &reply.to_string(), || {}).0
+    });
+    let page = query(
+        &catalog,
+        json!({"action":"folderDirectory","page":2,"roleRevision":revision}),
+    )
+    .unwrap();
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .contains("/folder/created/list?pn=2&ps=20&up_mid=")
+    );
+    assert_eq!(page["hasMore"], true);
+    assert_eq!(page["items"][0]["count"], 7);
+    assert_eq!(
+        page["items"][0]["cover"],
+        "https://i0.hdslb.com/a.jpg@480w_270h_1c.webp"
+    );
+    assert!(page["items"][1]["cover"].is_null());
 }
 
 #[test]

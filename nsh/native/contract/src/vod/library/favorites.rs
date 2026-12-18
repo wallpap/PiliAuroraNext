@@ -192,6 +192,32 @@ impl Catalog {
             parameters.extend([("rid", aid), ("type", "2")]);
         }
         let data = self.account_data("/x/v3/fav/folder/created/list-all", &parameters, account)?;
+        Self::folder_rows(&data)
+    }
+
+    pub(in crate::vod) fn folder_directory(&self, page: u32, revision: u32) -> Result<Value> {
+        let pn = valid_page(page)?.to_string();
+        let (_, account) = self.favorites_account(Some(revision))?;
+        let result = self.account_data(
+            "/x/v3/fav/folder/created/list",
+            &[
+                ("pn", &pn),
+                ("ps", &PAGE_SIZE.to_string()),
+                ("up_mid", account.uid()),
+            ],
+            &account,
+        );
+        self.check_role(Role::Main, Some(revision))?;
+        let data = result?;
+        let items = Self::folder_rows(&data)?;
+        let len = data["list"].as_array().map_or(0, Vec::len);
+        let more = data["has_more"]
+            .as_bool()
+            .unwrap_or_else(|| has_next_page(page, len, data["count"].as_u64()));
+        Ok(json!({"items": items, "hasMore": more}))
+    }
+
+    fn folder_rows(data: &Value) -> Result<Vec<Value>> {
         let list = match data.get("list") {
             Some(Value::Null) => return Ok(Vec::new()),
             Some(Value::Array(list)) => list,
@@ -205,6 +231,7 @@ impl Catalog {
                 Some(json!({
                     "id": id,
                     "title": title,
+                    "cover": folder["cover"].as_str().and_then(|path| thumbnail(path, "480w_270h_1c")),
                     "count": folder["media_count"].as_u64().unwrap_or_default(),
                     "selected": folder["fav_state"].as_u64() == Some(1),
                 }))
@@ -322,7 +349,7 @@ impl Catalog {
         let items: Vec<_> = rows
             .iter()
             .filter(|entry| entry["type"].as_u64() == Some(2))
-            .filter_map(card)
+            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
             .collect();
         let more = data["has_more"]
             .as_bool()
