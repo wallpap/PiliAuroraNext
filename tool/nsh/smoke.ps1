@@ -54,7 +54,7 @@ if ($PlaybackFixture) {
     $report.nativeViewDrawn = $false
 }
 
-function Read-Markers {
+function Read-Marker {
     param([string]$Line)
     $lines.Add($Line)
     if ($Line -match 'tsx-rust-ready=1$') { $report.tsxRustReady = $true }
@@ -89,7 +89,7 @@ function Read-Until {
         $Pending.Value ??= $Reader.ReadLineAsync()
         $remaining = [Math]::Max(0, $TimeoutMs - [int]$timer.ElapsedMilliseconds)
         if (!$Pending.Value.Wait($remaining) -or $null -eq $Pending.Value.Result) { break }
-        Read-Markers $Pending.Value.Result
+        Read-Marker $Pending.Value.Result
         $Pending.Value = $null
     }
     & $Condition
@@ -281,8 +281,8 @@ public static class NshPreviewWindow {
             throw 'Preview did not close after WM_CLOSE.'
         }
         $report.exitCode = $process.ExitCode
-        if ($pending -and $null -ne $pending.GetAwaiter().GetResult()) { Read-Markers $pending.Result }
-        while ($null -ne ($line = $process.StandardError.ReadLine())) { Read-Markers $line }
+        if ($pending -and $null -ne $pending.GetAwaiter().GetResult()) { Read-Marker $pending.Result }
+        while ($null -ne ($line = $process.StandardError.ReadLine())) { Read-Marker $line }
         if ($process.ExitCode -ne 0) { throw "Preview exit code: $($process.ExitCode)" }
         if ($interactionFailure) { throw $interactionFailure }
         if ($SourceSwitches) {
@@ -319,7 +319,7 @@ public static class NshPreviewWindow {
             $nativeLog = & $adb @target logcat -d "--pid=$previewPid" -s 'PiliAuroraNsh:V'
             if ($nativeLog) {
                 $lines.Clear()
-                foreach ($line in $nativeLog) { Read-Markers $line }
+                foreach ($line in $nativeLog) { Read-Marker $line }
             }
             if ($report.tsxRustReady -and $report.nativeViewDrawn) { break }
             Start-Sleep -Milliseconds 250

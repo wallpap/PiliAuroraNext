@@ -79,11 +79,11 @@ $output = Join-Path $repo 'build/nsh/preview/windows'
 $artifact = (Resolve-Path -LiteralPath (Join-Path $output 'piliaurora-nsh-preview.exe')).Path
 if (!$ReportDirectory) { $ReportDirectory = $output }
 $logPath = Join-Path (New-Item -ItemType Directory -Path $ReportDirectory -Force).FullName 'offline-and-detach-windows.log'
-$profile = [IO.Directory]::CreateTempSubdirectory('nsh-offline ').FullName
+$testProfile = [IO.Directory]::CreateTempSubdirectory('nsh-offline ').FullName
 $preview = $null
 $title = 'NSH 离线验证样片'
 try {
-    $folder = Join-Path $profile 'PiliAuroraNext.NSHPreview/downloads/nsh-BV1xx411c7mD-1-64'
+    $folder = Join-Path $testProfile 'PiliAuroraNext.NSHPreview/downloads/nsh-BV1xx411c7mD-1-64'
     $null = [IO.Directory]::CreateDirectory($folder)
     @{ source = 'BV1xx411c7mD'; cid = '1'; quality = 64; title = $title; part = 'P1' } |
         ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $folder 'job.json')
@@ -101,7 +101,7 @@ try {
     $start = [Diagnostics.ProcessStartInfo]::new($artifact)
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $output
-    $start.Environment['LOCALAPPDATA'] = $profile
+    $start.Environment['LOCALAPPDATA'] = $testProfile
     $start.RedirectStandardError = $true
     $start.ArgumentList.Add('--mute')
     $preview = [Diagnostics.Process]::Start($start)
@@ -141,7 +141,7 @@ try {
         $log.GetAwaiter().GetResult() | Set-Content -LiteralPath $logPath
         $preview.Dispose()
     }
-    Remove-Item -LiteralPath $profile -Recurse -Force
+    Remove-Item -LiteralPath $testProfile -Recurse -Force
 }
 
 $markers = Get-Content -LiteralPath $logPath

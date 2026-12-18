@@ -5,6 +5,7 @@
 | 位置 | 用途 |
 | --- | --- |
 | `build.ps1`、`jnigen.dart` | 平台构建与 JNI 生成，保留稳定入口。 |
+| [`nsh/`](../nsh/README.md) | Native Shell 预览：`check.ps1` 检查 UI 和 Rust 合同，`build.ps1` 构建，`-Smoke` 追加启动验证。 |
 | `build-android-test.ps1` | 构建独立包名的 arm64 Release 测试包。 |
 | `setup-android-signing.ps1`（本地保留，Git 忽略） | 交互配置 Android Release 签名，可显式同步 GitHub Actions Secrets。 |
 | `run-ci-tests.ps1` | 本地运行 GitHub Actions 选择的测试范围。 |

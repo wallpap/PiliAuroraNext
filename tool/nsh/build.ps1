@@ -9,18 +9,26 @@ param(
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [string]$PlaybackFixture,
     [string]$LibmpvDirectory,
-    [switch]$WriteDependencyLocks
+    [switch]$WriteDependencyLocks,
+    [switch]$Smoke,
+    [string]$Serial
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ProgressPreference = 'SilentlyContinue'
-$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$tools = Join-Path $repo 'build/nsh/tools'
+. (Join-Path $PSScriptRoot 'toolchain.ps1')
 $output = Join-Path $repo "build/nsh/preview/$Platform"
-$version = 'v0.8.1'
-$nshTools = Join-Path $tools $version
-$nshRelease = "https://github.com/longbridge/nsh/releases/download/$version"
+
+if ($Smoke -and $PlaybackFixture) {
+    throw 'Use playback_android.ps1 for a fixture build, not -Smoke.'
+}
+if ($Serial -and (!$Smoke -or $Platform -ne 'android')) {
+    throw '-Serial requires -Platform android -Smoke.'
+}
+if ($Smoke -and $Platform -eq 'android' -and [string]::IsNullOrWhiteSpace($Serial)) {
+    throw 'Specify -Serial for Android smoke testing.'
+}
 
 if ($Platform -eq 'windows' -and ($PlaybackFixture -or $WriteDependencyLocks)) {
     throw '-PlaybackFixture and -WriteDependencyLocks require -Platform android.'
@@ -50,34 +58,7 @@ if ($PlaybackFixture) {
     $output = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
 }
 
-function Get-VerifiedArchive {
-    param([string]$Path, [string]$Url, [string]$Sha256)
-
-    New-Item -ItemType Directory -Force (Split-Path $Path) | Out-Null
-    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) {
-        $temporary = "$Path.$([guid]::NewGuid()).partial"
-        try {
-            curl.exe --fail --silent --show-error --location --retry 2 --output $temporary $Url
-            if ((Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash -ne $Sha256) {
-                throw "SHA-256 mismatch for $Url"
-            }
-            Move-Item -LiteralPath $temporary -Destination $Path -Force
-        } finally {
-            if (Test-Path -LiteralPath $temporary) {
-                Remove-Item -LiteralPath $temporary
-            }
-        }
-    }
-    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Sha256) {
-        throw "SHA-256 mismatch for $Path"
-    }
-    $Path
-}
-
 function Get-Gradle {
-    if ($Gradle) {
-        return (Resolve-Path -LiteralPath $Gradle).Path
-    }
     $version = '9.6.0'
     $folder = Join-Path $tools "gradle-$version"
     $launcher = Join-Path $folder "gradle-$version/bin/gradle.bat"
@@ -95,9 +76,6 @@ function Get-Gradle {
 }
 
 function Get-LibClang {
-    if ($LlvmBin) {
-        return (Resolve-Path -LiteralPath $LlvmBin).Path
-    }
     $version = '21.1.8'
     $folder = Join-Path $tools "llvm-$version"
     $bin = Join-Path $folder 'bin'
@@ -114,27 +92,6 @@ function Get-LibClang {
             Out-Host
     }
     $bin
-}
-
-function Invoke-Bundler {
-    param([string]$Destination)
-
-    $cli = Join-Path $nshTools 'nsh/bin/nsh.exe'
-    if (!(Test-Path -LiteralPath $cli)) {
-        $archive = Get-VerifiedArchive (Join-Path $nshTools 'nsh-windows-x86_64.zip') `
-            "$nshRelease/nsh-windows-x86_64.zip" `
-            '8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274'
-        Expand-Archive -LiteralPath $archive -DestinationPath $nshTools -Force
-    }
-    if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne
-        '16fd5acd1fa68cf2ff355af55ed5c01d8c33a5efb985b1d34f47e8dc9392596c') {
-        throw "Unexpected NSH CLI checksum: $cli"
-    }
-    $actualVersion = & $cli --version
-    if ($actualVersion -ne 'nsh 0.8.1 (98b97b1)') {
-        throw "Unexpected NSH CLI version: $actualVersion"
-    }
-    & $cli build (Join-Path $repo 'nsh/ui') --release --out $Destination
 }
 
 function Get-NshAar {
@@ -168,16 +125,19 @@ foreach ($name in $environment) {
 Push-Location (Join-Path $repo 'nsh/native')
 try {
     $bundle = Join-Path $output 'bundle'
-    Invoke-Bundler $bundle
+    $cli = Get-NshCli
+    & $cli build (Join-Path $repo 'nsh/ui') --release --out $bundle
+    if ($LASTEXITCODE -ne 0) { throw 'NSH bundle build failed.' }
 
     if ($Platform -eq 'windows') {
         $env:CARGO_TARGET_DIR = Join-Path $repo 'build/nsh/preview/cargo'
-        $env:LIBCLANG_PATH = Get-LibClang
+        $env:LIBCLANG_PATH = if ($LlvmBin) { (Resolve-Path -LiteralPath $LlvmBin).Path } else { Get-LibClang }
         $env:PATH = "$env:LIBCLANG_PATH;$env:PATH"
         $env:PILIAURORA_NSH_BUNDLE = Join-Path $bundle 'bundle.nshc'
         $env:PILIAURORA_NSH_CAPABILITIES = Join-Path $bundle 'capabilities.json'
         $env:PILIAURORA_NSH_APP_CONFIG = Join-Path $bundle 'app.json'
         cargo build --locked --release -p piliaurora-nsh-preview
+        if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed.' }
         $artifact = Join-Path $output 'piliaurora-nsh-preview.exe'
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/piliaurora-nsh-preview.exe') -Destination $artifact
         $package = Join-Path $repo 'third_party/media_kit_libs_windows_video/windows'
@@ -218,6 +178,7 @@ try {
         $env:CFLAGS_aarch64_linux_android = '--target=aarch64-linux-android33'
         rustup target add aarch64-linux-android --toolchain 1.98.0
         cargo build --locked --release --target aarch64-linux-android -p preview-android
+        if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed.' }
 
         $assets = (New-Item -ItemType Directory -Force (Join-Path $output 'assets/nsh')).FullName
         foreach ($file in @('app.json', 'capabilities.json', 'bundle.nshc')) {
@@ -225,7 +186,7 @@ try {
         }
         $jni = (New-Item -ItemType Directory -Force (Join-Path $output 'jni/arm64-v8a')).FullName
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'aarch64-linux-android/release/libpreview_android.so') -Destination $jni
-        $gradleExe = Get-Gradle
+        $gradleExe = if ($Gradle) { (Resolve-Path -LiteralPath $Gradle).Path } else { Get-Gradle }
         $aar = Get-NshAar
         $project = Join-Path $repo 'nsh/android'
         $gradleArguments = @(
@@ -235,6 +196,7 @@ try {
         if ($PlaybackFixture) { $gradleArguments += "-PplaybackFixture=$PlaybackFixture" }
         if ($WriteDependencyLocks) { $gradleArguments += '--write-locks' }
         & $gradleExe @gradleArguments
+        if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed.' }
         $artifact = Join-Path $output 'piliaurora-nsh-preview.apk'
         Copy-Item -LiteralPath (Join-Path $project 'app/build/outputs/apk/release/app-release.apk') -Destination $artifact
     }
@@ -244,4 +206,8 @@ try {
     foreach ($name in $environment) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name])
     }
+}
+
+if ($Smoke) {
+    & (Join-Path $PSScriptRoot 'smoke.ps1') -Platform $Platform -Serial $Serial -AndroidSdk $AndroidSdk
 }

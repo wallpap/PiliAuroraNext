@@ -7,7 +7,8 @@ param(
     [int]$Rounds = 1,
     [string]$AndroidSdk = $env:ANDROID_HOME,
     [ValidateSet('1080p30', '4k60')]
-    [string]$Profile = '1080p30',
+    [Alias('Profile')]
+    [string]$FixtureProfile = '1080p30',
     [switch]$ExerciseRotation,
     [ValidateRange(0, 100)]
     [int]$SourceSwitches = 0,
@@ -18,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$AndroidSdk) { throw 'Set ANDROID_HOME or specify -AndroidSdk.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$fixtureName = if ($SourceSwitches) { "$Profile-source-switch" } else { $Profile }
+$fixtureName = if ($SourceSwitches) { "$FixtureProfile-source-switch" } else { $FixtureProfile }
 $artifactDirectory = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
 $artifact = (Resolve-Path (Join-Path $artifactDirectory 'piliaurora-nsh-preview.apk')).Path
 $out = $artifactDirectory
@@ -68,7 +69,7 @@ function Get-Layout {
     [xml]((& $adb @target shell cat $remoteLayout) -join '')
 }
 
-function Get-NodeBounds {
+function Get-NodeRect {
     param([xml]$Layout, [string]$Label)
 
     $node = $Layout.SelectSingleNode("//node[@package='$app' and @content-desc='$Label']")
@@ -83,7 +84,7 @@ function Get-NodeBounds {
     }
 }
 
-function Tap-Center {
+function Invoke-CenterTap {
     param($Bounds)
 
     $x = [int](($Bounds.Left + $Bounds.Right) / 2)
@@ -116,23 +117,23 @@ try {
         $releaseCount = 1
         if ($round -eq 1) {
             $layout = Get-Layout
-            $play = Get-NodeBounds $layout '播放样片'
-            $seek = Get-NodeBounds $layout '样片进度'
+            $play = Get-NodeRect $layout '播放样片'
+            $seek = Get-NodeRect $layout '样片进度'
             $layout.Save((Join-Path $out 'layout.xml'))
             $playingCount = @($log -match 'fixture-playing=true$').Count
-            Tap-Center $play
+            Invoke-CenterTap $play
             try {
                 $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1) -TimeoutMs 2000)
             } catch {
                 if ($_.Exception.Message -ne 'Timed out waiting for fixture-playing=true$') { throw }
                 # The first tap can be lost while the window is entering. Only retry while it still offers Play.
-                $play = Get-NodeBounds (Get-Layout) '播放样片'
-                Tap-Center $play
+                $play = Get-NodeRect (Get-Layout) '播放样片'
+                Invoke-CenterTap $play
                 $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1))
             }
             Start-Sleep -Milliseconds 1200
             $pausedCount = @($log -match 'fixture-playing=false$').Count
-            Tap-Center $play
+            Invoke-CenterTap $play
             $null = Wait-LogMarker $previewPid $since 'fixture-playing=false$' ($pausedCount + 1)
             & $adb @target shell screencap -p $remoteScreenshot
             & $adb @target pull $remoteScreenshot (Join-Path $out 'screen.png') | Out-Null
@@ -167,15 +168,15 @@ try {
             }
             $rotationPosition = $backwardSeek.toMs
             if ($SourceSwitches) {
-                $switch = Get-NodeBounds $layout '切换样片'
+                $switch = Get-NodeRect $layout '切换样片'
                 $playingCount = @($log -match 'fixture-playing=true$').Count
-                Tap-Center $play
+                Invoke-CenterTap $play
                 $log = @(Wait-LogMarker $previewPid $since 'fixture-playing=true$' ($playingCount + 1))
                 $switches = @(for ($index = 1; $index -le $SourceSwitches; $index++) {
                     $generation = $index + 1
                     $source = if ($index % 2) { 'alternate' } else { 'primary' }
                     $marker = "fixture-source-ready generation=$generation source=$source paused=true positionMs=(\d+) elapsedMs=(\d+)$"
-                    Tap-Center $switch
+                    Invoke-CenterTap $switch
                     $log = @(Wait-LogMarker $previewPid $since $marker)
                     if (@($log -match $marker).Count -ne 1 -or
                         !($log -match "fixture-tracks video=true audio=true generation=$generation source=$source$")) {

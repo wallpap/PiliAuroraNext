@@ -15,30 +15,17 @@
 
 ## 开发
 
-首次构建从[环境配置](development/build-and-test.md#环境)开始。准备好环境后，按下表定位代码和验证入口。协作流程见 [AGENTS.md](../AGENTS.md)。
+先按目标选择源码入口。具体行为查调用链和测试，版本与默认值查配置及构建脚本。协作约定见 [AGENTS.md](../AGENTS.md)。
 
-| 任务 | 文档 |
+| 任务 | 入口 |
 | --- | --- |
-| 定位功能、源码与测试入口 | [功能领域地图](development/features.md) |
-| 理解模块、平台边界和术语 | [架构](development/architecture.md)、[架构图](diagrams/README.md) |
-| 追踪启动、请求、播放、下载、消息 | [运行流程](development/runtime-flows.md) |
-| 修改账号、状态、分页或异步结果 | [状态与异步结果](development/state-management.md)、[账号拦截器](../lib/features/account/data/account_manager/README.md) |
-| 修改播放状态、原生输出与释放 | [播放状态模型](development/playback-model.md)、[Windows 视频输出](maintenance/windows-video-output.md) |
-| 修改播放器控件、手势、选集或截图 | [播放器展示模块](../lib/plugin/pl_player/view/README.md) |
-| 修改图片加载、交互预览与资源释放 | [图片模块](../lib/common/widgets/image/README.md)、[图片测试契约](../test/common/widgets/image/CONTRACTS.md) |
-| 核对设置的生效时机 | [设置行为](development/settings-behavior.md) |
-| 修改桌面标题栏与提示浮层 | [桌面窗口与标题栏](development/architecture.md#桌面窗口与标题栏) |
-| 修改下载、离线列表或任务生命周期 | [下载模块](../lib/features/download/README.md) |
-| 修改共享账号资料、个人中心或无痕角色 | [账号模块](../lib/features/account/README.md) |
-| 修改首页推荐、视口补位、作者过滤或推荐偏好 | [内容发现模块](../lib/features/content_discovery/README.md) |
-| 修改动态列表、空间管理、互动名单、话题、小站、表情或发布选择/编辑 | [社区模块](../lib/features/community/README.md) |
-| 修改订阅列表、合集详情或失效清理 | [订阅模块](../lib/features/subscriptions/README.md) |
-| 修改消息、私信、未读或分享 | [消息模块](../lib/services/messaging/README.md) |
-| 运行检查、构建或制作发布包 | [构建与测试](development/build-and-test.md)、[测试目录](../test/README.md)、[工具入口](../tool/README.md) |
-| 查阅日志字段、窗口去重与导出规则 | [诊断模块](../lib/services/diagnostics/README.md#应用与播放日志) |
-| 核对默认引擎、缓存与资源策略 | [默认构建与策略](development/build-defaults.md) |
-| 更新依赖或定制引擎 | [第三方依赖](../third_party/README.md)、[引擎差异](development/engine-patches/README.md)、[引擎工具](../tool/engine/README.md) |
-| 排查设备、性能与内存问题 | [维护与排障](maintenance/troubleshooting.md)、[探针](../tool/probes/README.md)、[实验](../tool/experiments/README.md) |
+| Flutter 页面与业务 | [路由表](../lib/router/app_pages.dart) · [功能与测试地图](development/features.md) · [设置行为](development/settings-behavior.md) |
+| Native Shell 预览 | [源码、构建与验证](../nsh/README.md) |
+| 模块边界与生命周期 | [架构](development/architecture.md) · [架构图](diagrams/README.md) · [运行流程](development/runtime-flows.md) · [状态与异步结果](development/state-management.md) |
+| 播放与原生输出 | [播放状态模型](development/playback-model.md) · [播放器控件](../lib/plugin/pl_player/view/README.md) · [Windows 输出](maintenance/windows-video-output.md) |
+| 构建、测试与发布 | [环境与命令](development/build-and-test.md) · [测试](../test/README.md) · [工具](../tool/README.md) · [默认策略](development/build-defaults.md) |
+| 引擎与依赖 | [引擎差异](development/engine-patches/README.md) · [引擎工具](../tool/engine/README.md) · [第三方登记](../third_party/README.md) |
+| 排障与测量 | [复现步骤](maintenance/troubleshooting.md) · [诊断](../lib/services/diagnostics/README.md) · [探针](../tool/probes/README.md) · [实验](../tool/experiments/README.md) |
 
 ## 维护与历史
 
@@ -47,10 +34,7 @@
 
 ## 维护文档
 
-应用行为变化时，更新说明该行为的原文。用户指南写操作入口、生效时机和失败后的处理。开发文档写模块边界、设计原因、源码入口和验证方法。模块契约随源码维护，协作入口按任务链接相关文档。
-
-版本、默认值、依赖清单和 CI 选中文件以配置或脚本为准。具体用例链接测试源码，许可证、上游来源和兼容性要求随对应组件维护。
-
-迁移计划、进度、设计草稿和单次验证报告放在 Git 忽略的 `doc/dev/`。原始日志和可再生产物放在 `build/`。能复用的结论写入对应的行为约束或排障步骤，并标明适用范围。
-
-公开导航链接 Git 跟踪的资料。移动页面或改标题时，更新仓库内引用，检查相对链接和锚点，并保留仍需兼容的旧入口。
+- 用户指南保留操作入口、影响和失败处理；开发文档保留设计原因、约束、源码入口和验证方法。同一规则只维护一处。
+- 不抄录易变的实现细节、参数表或测试数量。安全、许可、兼容性及升级回退要求随对应模块维护。
+- 迁移计划、进度、草稿和单次报告如需保留，放在 Git 忽略的 `doc/dev/`；原始日志和可再生产物放在 `build/`。不将历史快照当作当前开发指令。
+- 公开导航只链接 Git 跟踪的资料。移动页面或改标题时检查引用及锚点，保留必要的兼容入口。
