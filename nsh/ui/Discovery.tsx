@@ -5,6 +5,7 @@ import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { PopularLinks } from "./PopularLinks";
 import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
 import { HomeTools, type HomeActions } from "./HomeNavigation";
@@ -51,10 +52,12 @@ function Results(props: {
   openCreator: (mid: string) => void;
 }) {
   const panel = props.panel;
-  const grid = panel.tab === "video" && panel.key !== "video" && panel.key !== "ranking";
+  const grid = panel.key === "recommendations";
+  const curated = panel.tab === "video" && !grid && panel.key !== "video";
   const gridWidth = () => Math.max(0, props.width - 2 * props.inset);
   const columns = () => {
     const available = gridWidth();
+    if (curated) return Math.max(1, Math.min(4, Math.floor((available + gridGap) / (360 + gridGap))));
     if (available < 2 * 140 + gridGap) return 1;
     return Math.max(2, Math.min(6, Math.floor((available + gridGap) / (192 + gridGap))));
   };
@@ -62,7 +65,7 @@ function Results(props: {
     const cellWidth = (gridWidth() - (columns() - 1) * gridGap) / columns();
     return Math.max(150, (cellWidth - 2) * 9 / 16 + cardDetailsHeight);
   };
-  const viewport = listViewport(panel.list, grid ? columns : undefined);
+  const viewport = listViewport(panel.list, grid || curated ? columns : undefined);
   const footer = <DiscoveryFooter session={props.session} inset={props.inset} />;
   if (panel.tab !== "video") return (
     <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
@@ -79,11 +82,15 @@ function Results(props: {
         : <VideoCard video={item()} open={() => props.open(item().bvid)} />}</>}
     </List>
   );
+  // An explicit index 0 scrolls past the popular shortcuts to the first video.
   return (
     <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
-      style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
+      initialScrollIndex={viewport.initialScrollIndex || undefined}
+      header={panel.key === "popular" && <PopularLinks select={props.session.selectFeed} />}
+      numColumns={curated ? columns() : 1} style={{ flex: 1 }}
+      contentStyle={{ paddingHorizontal: props.inset, gap: curated && columns() > 1 ? gridGap : 0 }}>
       {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
-        : <VideoRow video={item()} open={() => props.open(item().bvid)}
+        : <VideoRow video={item()} responsive={curated} open={() => props.open(item().bvid)}
           rank={panel.key === "ranking" ? item().position ?? index() + 1 : undefined} />}</>}
     </List>
   );

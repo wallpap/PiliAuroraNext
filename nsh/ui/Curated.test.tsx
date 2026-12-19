@@ -126,6 +126,34 @@ test("home readers retain pagination through a search, but never across recommen
 
 const many = (prefix: string) => Array.from({ length: 60 }, (_, i) => video(`${prefix}-${i}`));
 
+test("popular rows adapt to available width and the shortcut opens the cached ranking feed", async () => {
+  const reads: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 360, height: 740,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action } = data as { action: string };
+        reads.push(action);
+        return { items: many(action), hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:热门");
+  await app.waitFor("label:打开排行榜");
+  const row = (index: number) => app.layout(`id:vod-card-popular-${index}`)!;
+  expect(row(1).y > row(0).y).toBe(true);
+  expect(app.layout("label:打开入站必刷")?.clipped).toBe(false);
+  await app.setViewport(1080, 740);
+  expect(row(1).y).toBe(row(0).y);
+  expect(row(1).x > row(0).x).toBe(true);
+  await app.press("label:打开排行榜");
+  await app.waitFor("label:第 1 名 ranking-0");
+  await app.press("label:热门");
+  await app.press("label:打开排行榜");
+  expect(reads).toEqual(["recommendations", "popular", "ranking"]);
+});
+
 test("a grid and a search reader restore their own visible rows after navigation, but not on refresh", async () => {
   const reads: string[] = [];
   const app = await open("./App.tsx", {

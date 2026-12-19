@@ -136,7 +136,7 @@ export function VideoCard(props: { video: Video; open: () => void }) {
   );
 }
 
-export function VideoRow(props: { video: Video; open: () => void; rank?: number; note?: string; testID?: string }) {
+export function VideoRow(props: { video: Video; open: () => void; rank?: number; responsive?: boolean; note?: string; testID?: string }) {
   return (
     <Button
       testID={props.testID ?? `vod-card-${props.video.bvid}`}
@@ -148,7 +148,7 @@ export function VideoRow(props: { video: Video; open: () => void; rank?: number;
         alignItems: "center", gap: 12, borderBottomColor: color.divider, borderBottomWidth: 1,
       }}
     >
-      <Cover video={props.video} compact rank={props.rank} />
+      <Cover video={props.video} compact related={props.responsive} rank={props.rank} />
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={{ numberOfLines: 2, color: color.text, fontSize: 16, fontWeight: "600" }}>{props.video.title}</Text>
         <Byline video={props.video} />
