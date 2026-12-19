@@ -88,6 +88,8 @@ test("article search retries the exact cv address and retains the category on re
     }
   });
   await app.press("label:专栏");
+  await app.waitFor("text:专栏简介");
+  await app.waitFor("text:科技 · 0 阅读");
   await app.press(`id:search-article-${item.id}`);
   await app.waitFor("text:专栏暂不可用");
   await app.press("label:重试");
@@ -114,6 +116,9 @@ test("season and live routes do not confuse equal numeric IDs or reuse stale row
   ]) {
     await app.press(`label:${tab}`);
     await app.waitFor(`text:${title}`);
+    expect(app.accessibility(`label:${tab}`)?.selected).toBe(true);
+    expect(app.count("text:全 3 集")).toBe(tab === "直播间" ? 0 : 1);
+    expect(app.count("text:游戏")).toBe(tab === "直播间" ? 1 : 0);
     expect(app.count("label:筛选")).toBe(0);
     await app.press(`label:${title}`);
     await app.waitFor(`text:详情 ${address}`);

@@ -66,7 +66,7 @@ function Results(props: {
   const footer = <DiscoveryFooter session={props.session} inset={props.inset} />;
   if (panel.tab !== "video") return (
     <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
-      estimatedItemSize={104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
+      estimatedItemSize={panel.tab === "bangumi" || panel.tab === "cinema" ? 168 : 104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
       {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
     </List>
   );
@@ -181,9 +181,10 @@ export function Discovery(props: {
             }} />
           </View>
         )}
-        {search() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-          {tabs.map((entry) => <Tab label={entry.label} selected={tab() === entry.id} run={() => selectTab(entry.id)} />)}
-        </View>}
+        {search() && <List horizontal each={tabs} keyExtractor={(entry) => entry.id} estimatedItemSize={48}
+          style={{ height: 44 }} contentStyle={{ gap: 4 }}>
+          {(entry) => <Tab label={entry().label} selected={tab() === entry().id} run={() => selectTab(entry().id)} />}
+        </List>}
       </View>
       <View style={{
         flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
