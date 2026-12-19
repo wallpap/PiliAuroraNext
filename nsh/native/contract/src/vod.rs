@@ -1145,8 +1145,7 @@ impl Catalog {
     }
 
     fn decode_data(bytes: Vec<u8>) -> Result<Value> {
-        let response =
-            serde_json::from_slice(&bytes).map_err(|_| "视频服务返回了无法读取的响应")?;
+        let response = serde_json::from_slice(&bytes).map_err(|_| "服务端返回了无法读取的响应")?;
         checked_data(response)
     }
 
@@ -1265,9 +1264,9 @@ fn credentials(session: &Option<RoleAccount>) -> Option<&Credentials> {
 
 fn request_error(error: ureq::Error) -> String {
     match error {
-        ureq::Error::StatusCode(status) => format!("视频服务请求失败（HTTP {status}）"),
-        ureq::Error::Timeout(_) => "视频服务请求超时，请重试".into(),
-        _ => "无法连接视频服务，请检查网络后重试".into(),
+        ureq::Error::StatusCode(status) => format!("请求失败（HTTP {status}）"),
+        ureq::Error::Timeout(_) => "请求超时，请重试".into(),
+        _ => "无法连接服务，请检查网络后重试".into(),
     }
 }
 
@@ -1278,8 +1277,8 @@ fn checked_data(mut response: Value) -> Result<Value> {
         Some(-352) => Err("服务端要求额外验证，请检查登录状态或稍后重试（-352）".into()),
         Some(-404) => Err("此内容不可用".into()),
         Some(62002 | 62004) => Err("此视频不可用".into()),
-        Some(code) => Err(format!("视频服务暂未返回内容（{code}）")),
-        None => Err("视频服务响应缺少状态".into()),
+        Some(code) => Err(format!("暂未获取内容，请稍后重试（{code}）")),
+        None => Err("服务响应缺少状态".into()),
     }
 }
 
@@ -1615,6 +1614,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn shared_service_errors_keep_the_code_without_echoing_remote_messages() {
+        let error = checked_data(json!({"code": -509, "message": "private"})).unwrap_err();
+        assert_eq!(error, "暂未获取内容，请稍后重试（-509）");
+    }
 
     #[test]
     fn followed_seasons_stop_at_the_short_final_page() {
