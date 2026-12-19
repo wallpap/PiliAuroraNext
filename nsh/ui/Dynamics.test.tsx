@@ -280,6 +280,29 @@ test("refreshes an uncertain like before accepting another write", async () => {
   ]);
 });
 
+test("discard requires confirmation and keeping a draft preserves its text and code point count", async () => {
+  const app = await open("./App.tsx", {
+    width: 320, height: 600,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": { items: [], offset: null, hasMore: false },
+    } },
+  });
+  await app.press("label:动态");
+  await app.press("label:写动态");
+  await app.type("label:动态正文", "你好🌙");
+  await app.waitFor("text:3/1000");
+  await app.press("label:丢弃草稿");
+  expect(app.count("label:发布动态")).toBe(0);
+  await app.press("label:保留草稿");
+  expect(app.value("label:动态正文")).toBe("你好🌙");
+  await app.press("label:丢弃草稿");
+  await app.press("label:确认丢弃");
+  await app.press("label:写动态");
+  expect(app.value("label:动态正文")).toBe("");
+  expect(app.enabled("label:发布动态")).toBe(false);
+});
+
 test("keeps a draft and waits for an own-feed read before resubmission", async () => {
   const id = "903455619683459751";
   const message = "今天的第一条动态";
