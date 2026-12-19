@@ -226,7 +226,7 @@ test("live rooms skip filtered and duplicate pages, then retry from the failed p
 
 test("followed rooms are independent of recommendations and stop at the distinct live count", async () => {
   const pages: number[] = [];
-  const first = { id: "42", title: "直播甲", author: "主播甲", cover: null };
+  const first = { id: "42", title: "直播甲", author: "主播甲", cover: null, area: "音乐", watched: "2万人看过" };
   let recommendations = 0;
   const app = await open("./App.tsx", {
     width: 380, height: 820, clock: {},
@@ -254,6 +254,9 @@ test("followed rooms are independent of recommendations and stop at the distinct
   expect(pages).toEqual([]);
   await app.press("label:关注直播");
   await app.waitFor("text:2 人正在直播");
+  expect(app.accessibility("label:关注直播")?.selected).toBe(true);
+  expect(app.accessibility("label:直播甲")?.description).toBe("主播甲，音乐，2万人看过");
+  expect(app.count("text:2万人看过")).toBe(1);
   await app.press("label:加载更多");
   await app.waitFor("text:关注翻页失败");
   await app.press("label:重试");
@@ -325,7 +328,11 @@ test("live room back restores the input and viewport and continues from the next
   });
   await app.press("label:直播");
   await app.type("label:直播间链接或房间号", "123");
-  await app.scroll("label:房间0", 1515);
+  const top = app.layout("label:房间0")!.y;
+  expect(app.layout("label:房间1")!.y).toBe(top);
+  const stride = app.layout("label:房间2")!.y - top;
+  expect(stride > 0).toBe(true);
+  await app.scroll("label:房间0", stride * 7 + 4);
   await app.press("label:房间16");
   await app.waitFor("text:直播间暂不可用");
   await app.press("id:vod-back");

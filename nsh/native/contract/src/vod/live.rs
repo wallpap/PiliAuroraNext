@@ -185,6 +185,8 @@ fn room_card(room: &Value) -> Option<Value> {
     Some(json!({
         "id": id, "title": title, "cover": cover,
         "author": room["uname"].as_str().unwrap_or_default(),
+        "area": room["area_name"].as_str().or_else(|| room["area_v2_name"].as_str()),
+        "watched": room["watched_show"]["text_large"].as_str(),
     }))
 }
 
@@ -325,7 +327,7 @@ mod tests {
             let body = json!({"code":0,"data":{"live_count":2,"totalPage":3,"list":[
                 {"roomid":41,"live_status":0,"title":"离线"},
                 {"roomid":9007199254740993_u64,"live_status":1,"title":"已开播","uname":"甲",
-                    "room_cover":"//i0.hdslb.com/cover.jpg"}
+                    "area_name":"音乐","room_cover":"//i0.hdslb.com/cover.jpg"}
             ]}});
             let (path, _) = test_http::serve(&listener, &body.to_string(), || {});
             assert!(path.starts_with(
@@ -344,7 +346,7 @@ mod tests {
         let first = query(1, revision).unwrap();
         assert_eq!(
             first["items"],
-            json!([{"id":"9007199254740993","title":"已开播","author":"甲",
+            json!([{"id":"9007199254740993","title":"已开播","author":"甲","area":"音乐","watched":null,
             "cover":"https://i0.hdslb.com/cover.jpg@480w_270h_1c.webp"}])
         );
         assert_eq!(first["hasMore"], true);
@@ -375,11 +377,13 @@ mod tests {
     fn filters_by_streamer_not_room_id_and_preserves_raw_page_boundary() {
         let data = json!({"list":[
             {"uid":"42","roomid":77,"title":"屏蔽"},
-            {"uid":77,"roomid":42,"title":"保留"}
+            {"uid":77,"roomid":42,"title":"保留","area_v2_name":"游戏","watched_show":{"text_large":"3万人看过"}}
         ], "has_more":true});
         let page = room_page(&data, |uid| blacklist::uid(uid) == Some(42)).unwrap();
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["title"], "保留");
+        assert_eq!(page["items"][0]["area"], "游戏");
+        assert_eq!(page["items"][0]["watched"], "3万人看过");
         let empty = room_page(&data, |_| true).unwrap();
         assert_eq!(empty["items"], json!([]));
         assert_eq!(empty["hasMore"], true);
