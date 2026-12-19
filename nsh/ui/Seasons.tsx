@@ -1,6 +1,8 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color } from "./Controls";
+import { catalogGap, catalogGrid } from "./CatalogGrid";
+import { LibraryTool } from "./LibraryRow";
+import { Action, color, Tab } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 
@@ -43,42 +45,52 @@ type SeasonProps = { session: ReturnType<typeof createSeasonSession>; open: (id:
 
 export function Seasons(props: SeasonProps & { signedIn: boolean }) {
   const { cinema, following, active, setVisible, select } = props.session;
+  const width = signal(0);
   setVisible(true);
   cleanup(() => setVisible(false));
   return (
-    <View style={{ flex: 1, padding: 16, gap: 10 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action label="番剧" primary={!cinema()} run={() => select(false, following())} />
-        <Action label="影视" primary={cinema()} run={() => select(true, following())} />
-        {props.signedIn && <Action label={following() ? "返回目录" : "我的追番追剧"} primary={following()}
+    <View style={{ flex: 1, paddingHorizontal: 12, paddingBottom: 8, gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}
+        onLayout={({ bounds }) => width.set(bounds.size.width)}>
+        <Tab label="番剧" selected={!cinema()} run={() => select(false, following())} />
+        <Tab label="影视" selected={cinema()} run={() => select(true, following())} />
+        <View style={{ flex: 1 }} />
+        {props.signedIn && <Action label={following() ? "返回目录" : "我的追番追剧"} selected={following()}
           run={() => select(cinema(), !following())} />}
-        <Action label="刷新" disabled={active().list.loading()} run={() => active().reload()} />
+        <LibraryTool name="refresh" label="刷新" disabled={active().list.loading()} run={() => active().reload()} />
       </View>
-      <Each of={[active().list.position()]}>{() => <SeasonRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter list={active().list} empty={following() ? "暂无追更" : "暂无剧集"} />
+      <Each of={width() > 0 && active().list.items().length ? [active().list.position()] : []}>
+        {() => <SeasonGrid session={props.session} open={props.open} width={width()} />}
+      </Each>
+      <LibraryFooter list={active().list} centerEmpty empty={following() ? "暂无追更" : "暂无剧集"} />
     </View>
   );
 }
 
-function SeasonRows(props: SeasonProps) {
+function SeasonGrid(props: SeasonProps & { width: number }) {
   const { list } = props.session.active();
-  const viewport = listViewport(list);
+  const { columns, estimatedHeight } = catalogGrid(() => props.width, 98, 3 / 4, 44);
+  const viewport = listViewport(list, columns);
   return (
-    <List {...viewport} each={list.items()} keyExtractor={(item) => item.id} estimatedItemSize={124} style={{ flex: 1 }}>
+    <List {...viewport} each={list.items()} keyExtractor={(item) => item.id} numColumns={columns()}
+      estimatedItemSize={estimatedHeight()} style={{ flex: 1 }} contentStyle={{ gap: catalogGap }}>
       {(item) => (
         <Button onPress={() => props.open(`ss${item().id}`)} accessibilityLabel={item().title}
-          style={{
-            height: 124, flexDirection: "row", gap: 14, alignItems: "center", justifyContent: "flex-start",
-            borderBottomWidth: 1, borderBottomColor: color.divider,
-          }}>
-          <View style={{ width: 74, height: 100, borderRadius: 5, overflow: "hidden", backgroundColor: color.surface }}>
+          accessibilityDescription={[item().badge, item().status].filter(Boolean).join("，")}
+          style={{ width: "100%", minWidth: 0, gap: 6, borderRadius: 10 }}
+          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
+          activeStyle={{ opacity: 0.75 }}>
+          <View style={{ width: "100%", aspectRatio: 3 / 4, borderRadius: 10, overflow: "hidden", backgroundColor: color.surface }}>
             {item().cover && <Image src={item().cover!} style={{ width: "100%", height: "100%" }} />}
+            {!!item().badge && <Text style={{ position: "absolute", right: 0, top: 0, maxWidth: "95%",
+              numberOfLines: 1, fontSize: 11, lineHeight: 19, paddingHorizontal: 5, borderRadius: 5,
+              color: color.background, backgroundColor: color.accent }}>{item().badge}</Text>}
+            {!!item().status && <Text style={{ position: "absolute", bottom: 0, left: 0, right: 0, textAlign: "right",
+              numberOfLines: 1, fontSize: 12, lineHeight: 23, paddingHorizontal: 6,
+              color: color.text, backgroundColor: "#00000099" }}>{item().status}</Text>}
           </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-            <Text style={{ color: color.text, fontSize: 17, fontWeight: "600", numberOfLines: 2 }}>{item().title}</Text>
-            <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{item().status}</Text>
-            {!!item().badge && <Text style={{ color: color.accent, fontSize: 12 }}>{item().badge}</Text>}
-          </View>
+          <Text style={{ color: color.text, fontSize: 14, fontWeight: "500", numberOfLines: 2,
+            lineHeight: 19, height: 38 }}>{item().title}</Text>
         </Button>
       )}
     </List>

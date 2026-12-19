@@ -246,7 +246,7 @@ test("covered downloads defer progress reads, check the active worker on return 
 
 test("season catalogs and subscriptions retain independent scroll positions and invalidate only after a write", async () => {
   const reads: string[] = [];
-  const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `追剧${i}`, status: "更新中" }));
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `追剧${i}`, status: "更新中", badge: "会员" }));
   let following = true;
   const app = await launch((q) => {
     if (q.action === "seasons" || q.action === "followedSeasons") {
@@ -273,7 +273,13 @@ test("season catalogs and subscriptions retain independent scroll positions and 
   await app.waitFor("label:影视目录");
   await app.press("label:我的追番追剧");
   await app.waitFor("label:追剧0");
-  await app.scroll("label:追剧0", 1500);
+  expect(app.accessibility("label:影视")?.selected).toBe(true);
+  expect(app.accessibility("label:追剧0")?.description).toBe("会员，更新中");
+  const top = app.layout("label:追剧0")!.y;
+  expect(app.layout("label:追剧2")!.y).toBe(top);
+  const stride = app.layout("label:追剧3")!.y - top;
+  expect(stride > 0).toBe(true);
+  await app.scroll("label:追剧0", stride * 3 + 4);
   await app.press("label:番剧");
   await app.waitFor("label:追番记录");
   await app.press("label:影视");
