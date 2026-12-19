@@ -17,7 +17,7 @@ import { Favorites } from "./Favorites";
 import { createFavoritesSession, type FavoritesSession } from "./FavoritesSession";
 import { Downloads, DownloadSheet, createVideoDownload } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
-import { createLiveSession, LiveRooms, RecentLiveChat } from "./Live";
+import { createLiveSession, LivePanel, LiveRooms } from "./Live";
 import { HomeBar, HomeRail, HomeTools, type Destination } from "./HomeNavigation";
 import { PersonalMenu } from "./PersonalMenu";
 import { badge } from "./DirectMessages";
@@ -826,7 +826,8 @@ export function Vod() {
                 )}
                 {!detail()?.live && !detail()?.offline && <VideoExtras />}
                 <View style={{ alignItems: "flex-start", gap: 8 }}>
-                  {detail()?.live && <Action label={chatOpen() ? "收起近期弹幕" : "近期弹幕"} run={() => chatOpen.set(!chatOpen())} />}
+                  {detail()?.live && <LivePanel room={detail()!.live!} expanded={chatOpen()} visible={!fullScreen()}
+                    toggle={() => chatOpen.set(!chatOpen())} />}
                   <Each of={relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
                     {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
                   </Each>
@@ -846,7 +847,6 @@ export function Vod() {
                         openFromLibrary(entry.address);
                       }} />
                   )}
-                  {chatOpen() && !fullScreen() && detail()?.live && <RecentLiveChat room={detail()!.live!.id} />}
                 </View>
               </Scroll>
               {allParts() && <VideoParts parts={detail()!.parts} current={playback.selected()} all

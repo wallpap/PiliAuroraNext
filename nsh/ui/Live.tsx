@@ -130,7 +130,29 @@ function RoomGrid(props: LiveProps & { width: number }) {
   );
 }
 
-export function RecentLiveChat(props: { room: string }) {
+export function LivePanel(props: {
+  room: { id: string; status: number | null }; expanded: boolean; visible: boolean; toggle: () => void;
+}) {
+  const status = () => props.room.status === 1 ? "直播中" : props.room.status === 2 ? "轮播中"
+    : props.room.status === 0 ? "未开播" : "";
+  return (
+    <View style={{ width: "100%", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {!!status() && <Text style={{ fontSize: 12, lineHeight: 22, color: props.room.status === 1 ? color.accent : color.secondary,
+          backgroundColor: color.surface, borderRadius: 6, paddingHorizontal: 6 }}>{status()}</Text>}
+        <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
+          {`房间号 ${props.room.id}`}
+        </Text>
+        <Action label={props.expanded ? "收起近期弹幕" : "近期弹幕"} selected={props.expanded} run={props.toggle} />
+      </View>
+      <Each of={props.expanded && props.visible ? [props.room.id] : []}>
+        {(id) => <RecentLiveChat room={id()} />}
+      </Each>
+    </View>
+  );
+}
+
+function RecentLiveChat(props: { room: string }) {
   const messages = signal<Message[]>([]);
   const error = signal("");
   const busy = signal(false);
@@ -161,15 +183,24 @@ export function RecentLiveChat(props: { room: string }) {
   };
   void load();
   return (
-    <View style={{ width: "100%", maxWidth: 760, gap: 8 }}>
-      {error() && <Text style={{ color: color.text }}>{error()}</Text>}
+    <View style={{ gap: 6, backgroundColor: color.surface, borderRadius: 14, padding: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={{ color: color.secondary, fontSize: 13 }}>近期弹幕 · 每 12 秒更新</Text>
+        <LibraryTool name="refresh" label="刷新近期弹幕" disabled={busy()} run={() => void load()} />
+      </View>
+      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {!messages().length && !error() && <Text style={{ color: color.secondary }}>
         {busy() ? "正在读取近期弹幕…" : "暂无近期弹幕"}
       </Text>}
       <Each of={messages()}>
-        {(message) => <Text style={{ color: color.text, paddingVertical: 3 }}>
-          {`${message().user}　${message().message}`}
-        </Text>}
+        {(message) => (
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <Text style={{ maxWidth: "32%", color: color.accent, fontSize: 13, lineHeight: 21, numberOfLines: 1 }}>
+              {message().user}
+            </Text>
+            <Text style={{ flex: 1, minWidth: 0, color: color.text, fontSize: 14, lineHeight: 21 }}>{message().message}</Text>
+          </View>
+        )}
       </Each>
     </View>
   );

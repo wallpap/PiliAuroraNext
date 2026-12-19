@@ -92,6 +92,41 @@ test("live handoff respects a user pause and discards the raw stream position", 
   expect(playback.plan()).toMatchObject({ ticket: 3, positionMs: 0, autoplay: true });
 });
 
+test("room chat is opt-in, allows an immediate retry and stops polling when collapsed", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    width: 380, height: 850, clock: {},
+    host: { params: { startVideo: "live11" }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; room: string };
+        if (q.action === "detail") return { video: { bvid: "live11", title: "直播" },
+          live: { id: "11", status: 1 }, parts: [parts[0]], selected: "11" };
+        if (q.action === "liveMedia") return { ticket: 1, line: 0 };
+        if (q.action === "liveChat") {
+          expect(q.room).toBe("11");
+          if (++reads === 1) throw new Error("读取失败");
+          return [{ user: "甲", message: `发言${reads}` }];
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.waitFor("text:直播中");
+  expect(app.count("text:房间号 11")).toBe(1);
+  expect(reads).toBe(0);
+  await app.press("label:近期弹幕");
+  await app.waitFor("text:读取失败");
+  await app.press("label:刷新近期弹幕");
+  await app.waitFor("text:发言2");
+  await app.clock!.runFor(12100);
+  await app.waitFor("text:发言3");
+  expect(app.count("text:发言2")).toBe(0);
+  await app.press("label:收起近期弹幕");
+  await app.clock!.runFor(13000);
+  expect(reads).toBe(3);
+});
+
 test("live recovery runs once per room and stops on back", async () => {
   const lines: number[] = [];
   const app = await open("./App.tsx", {
