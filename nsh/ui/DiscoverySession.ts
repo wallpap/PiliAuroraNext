@@ -32,6 +32,7 @@ export type SearchEntry = { id: string; title: string; cover: string | null } & 
 );
 const createCategoryList = () => createNumberedList<SearchEntry>((item) => item.id);
 type Issue = { number: number; name: string };
+type WeeklyInfo = { label?: string | null; reminder?: string | null };
 type Directory = { revision: number | null; issues: Issue[] };
 type Panel =
   | { key: Feed | "video"; tab: "video"; list: ReturnType<typeof createDiscoveryList> }
@@ -49,6 +50,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const editing = signal(false);
   const directory = signal<Directory | null>(null);
   const issue = signal<number | null>(null);
+  const weeklyInfo = signal<WeeklyInfo>({});
   const panels = new Map<Tab | Feed, Panel>();
   const panel = (key: Tab | Feed): Panel => {
     const cached = panels.get(key);
@@ -99,9 +101,11 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       directory.set(catalog);
     }
     if (issue() === null) return { items: [], hasMore: false };
-    return request<{ items: DiscoveryVideo[]; hasMore: boolean }>(owner, {
+    const page = await request<WeeklyInfo & { items: DiscoveryVideo[]; hasMore: boolean }>(owner, {
       action: "weekly", number: issue(), revision: catalog.revision,
     });
+    if (panels.get("weekly") === owner) weeklyInfo.set({ label: page.label, reminder: page.reminder });
+    return page;
   };
   const start = (next: Panel) => {
     const selected = search();
@@ -128,6 +132,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     else start(next);
   };
   const discard = (page: Panel) => {
+    if (page.key === "weekly") weeklyInfo.set({});
     panels.delete(page.key);
     page.list.dispose();
     wake(page);
@@ -177,7 +182,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   return {
     input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
-    active, issue, issues: () => directory()?.issues ?? [],
+    active, issue, weeklyInfo, issues: () => directory()?.issues ?? [],
     setVisible(value: boolean) {
       visible = value;
       if (visible) wake(active());

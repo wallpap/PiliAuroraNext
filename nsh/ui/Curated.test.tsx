@@ -20,19 +20,22 @@ test("weekly uses directory order, skips gaps, and retries an issue without refe
         if (q.action !== "weekly") return page("其他频道");
         queries.push(q);
         if (queries.length === 3) throw new Error("期数读取失败");
-        return page(`周刊 ${q.number}`);
+        return { ...page(`周刊 ${q.number}`), label: `精选 ${q.number}`, reminder: "周五更新" };
       },
     } },
   });
   await app.press("label:每周必看");
   await app.waitFor("text:周刊 53");
   expect(app.enabled("label:下期")).toBe(false);
+  expect(app.count("text:精选 53 · 周五更新")).toBe(1);
   await app.press("label:上期");
   await app.waitFor("text:期数读取失败");
   expect(app.count("text:周刊 53")).toBe(0);
+  expect(app.count("text:精选 53 · 周五更新")).toBe(0);
   await app.press("label:重试");
   await app.waitFor("text:周刊 51");
   await app.press("label:选择期数");
+  expect(app.accessibility("label:第 51 期 · 往期")?.selected).toBe(true);
   await app.press("label:第 50 期");
   await app.waitFor("text:周刊 50");
   expect(app.enabled("label:上期")).toBe(false);
@@ -253,10 +256,12 @@ test("late directories cannot start a second request after reset or disposal; hi
   await Promise.resolve();
   expect(queries[3]).toEqual({ action: "weekly", number: 53, revision: null });
   session.selectIssue(51);
-  await finish(3, page("旧期"));
+  await finish(3, { ...page("旧期"), label: "旧标签" });
+  expect(session.weeklyInfo().label).toBe(undefined);
   expect(queries[4]).toEqual({ action: "weekly", number: 51, revision: null });
   expect(session.items()).toEqual([]);
-  await finish(4, page("新期"));
+  await finish(4, { ...page("新期"), label: "新标签" });
+  expect(session.weeklyInfo().label).toBe("新标签");
   expect(session.items()).toEqual([video("新期")]);
   session.reload();
   session.dispose();

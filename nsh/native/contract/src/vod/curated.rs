@@ -11,6 +11,14 @@ pub(super) struct WeeklyIssues {
 }
 
 #[derive(Serialize)]
+pub(super) struct WeeklyPage {
+    #[serde(flatten)]
+    videos: VideoPage,
+    label: Option<String>,
+    reminder: Option<String>,
+}
+
+#[derive(Serialize)]
 struct Issue {
     number: u32,
     name: String,
@@ -50,7 +58,7 @@ impl Catalog {
         })
     }
 
-    pub(super) fn weekly(&self, number: u32, revision: Option<u32>) -> Result<VideoPage> {
+    pub(super) fn weekly(&self, number: u32, revision: Option<u32>) -> Result<WeeklyPage> {
         if number == 0 {
             return Err("每周必看期数无效".into());
         }
@@ -74,9 +82,20 @@ impl Catalog {
         let list = data["list"].as_array().ok_or("每周必看缺少视频列表")?;
         let items = self.filtered_cards(list, &scope)?;
         self.check_role(Role::Recommend, revision)?;
-        Ok(VideoPage {
-            items,
-            has_more: false,
+        let caption = |value: &Value| {
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        Ok(WeeklyPage {
+            videos: VideoPage {
+                items,
+                has_more: false,
+            },
+            label: caption(&data["config"]["label"]),
+            reminder: caption(&data["reminder"]),
         })
     }
 
@@ -148,7 +167,8 @@ mod tests {
                 || {},
             )
             .0;
-            let data = json!({"code":0,"data":{"config":{"number":41},"list":[
+            let data = json!({"code":0,"data":{"config":{"number":41,"label":"  第41期  "},
+            "reminder":"周五更新","list":[
                 {"bvid":"BV1Kb411W75A","title":"blocked","owner":{"mid":10}},
                 {"bvid":"BV1Kb411W75B","title":"video","duration":3723,"stat":{"view":0,"danmaku":0},"is_cooperation":1}
             ]}});
@@ -183,6 +203,8 @@ mod tests {
         let (list, path) = server.join().unwrap();
         assert!(list.starts_with("GET /x/web-interface/popular/series/list?"));
         assert!(path.contains("number=41") && path.contains("w_rid="));
+        assert_eq!(videos["label"], "第41期");
+        assert_eq!(videos["reminder"], "周五更新");
         assert_eq!(videos["hasMore"], false);
         assert_eq!(videos["items"].as_array().unwrap().len(), 1);
         let video = &videos["items"][0];
