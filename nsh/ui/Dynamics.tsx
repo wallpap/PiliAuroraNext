@@ -1,6 +1,8 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color } from "./Controls";
+import { LibraryEmpty } from "./LibraryControls";
+import { LibraryTool } from "./LibraryRow";
+import { Action, color, Tab } from "./Controls";
 import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createFilteredList } from "./FilteredList";
@@ -31,9 +33,12 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : "
 function PostHeading(props: { post: Post }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      {props.post.avatar && (
-        <Image src={props.post.avatar} style={{ width: 36, height: 36, borderRadius: 18, objectFit: "cover" }} />
-      )}
+      <View style={{ width: 40, height: 40, borderRadius: 20, overflow: "hidden", backgroundColor: color.divider,
+        alignItems: "center", justifyContent: "center" }}>
+        {props.post.avatar
+          ? <Image src={props.post.avatar} style={{ width: 40, height: 40, objectFit: "cover" }} />
+          : <Text style={{ color: color.accent, fontSize: 17 }}>{Array.from(props.post.author)[0]}</Text>}
+      </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={{ color: color.text, fontSize: 15, fontWeight: "600", numberOfLines: 1 }}>{props.post.author}</Text>
         {!!props.post.published && <Text style={{ color: color.secondary, fontSize: 12 }}>{props.post.published}</Text>}
@@ -50,7 +55,7 @@ function PostText(props: { post: Post; short?: boolean }) {
         color: color.text, fontSize: 17, fontWeight: "600", numberOfLines: props.short ? 2 : undefined,
       }}>{props.post.title}</Text>}
       {!!props.post.text && <Text style={{
-        color: color.text, fontSize: 15, numberOfLines: props.short ? 3 : undefined,
+        color: color.text, fontSize: 15, lineHeight: 23, numberOfLines: props.short ? 4 : undefined,
       }}>{props.post.text}</Text>}
     </>
   );
@@ -142,14 +147,14 @@ function DynamicDetail(props: {
           <>
             <PostBody post={post()!} open={props.open} />
             {post()?.original && (
-              <View style={{ paddingLeft: 12, gap: 12, borderLeftWidth: 2, borderLeftColor: color.divider }}>
+              <View style={{ padding: 12, gap: 10, borderRadius: 12, backgroundColor: color.surface }}>
                 <PostBody post={post()!.original!} open={props.open} />
               </View>
             )}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
               {post()?.like && (
                 <>
-                  <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked}
+                  <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked} selected={post()!.like!.liked}
                     disabled={savingLike() || loading() || likeNeedsRefresh()} run={() => void toggleLike()} />
                   {post()!.like!.count !== null && <Text style={{ color: color.secondary }}>{`${post()!.like!.count} 赞`}</Text>}
                   {likeNeedsRefresh() && <Action label="刷新点赞状态" disabled={loading()} run={() => void load()} />}
@@ -175,28 +180,63 @@ function DynamicDetail(props: {
   );
 }
 
+function PictureGrid(props: { pictures: string[]; id: string }) {
+  const columns = () => props.pictures.length === 1 ? 1 : [2, 4].includes(props.pictures.length) ? 2 : 3;
+  const rows = () => Array.from({ length: Math.ceil(props.pictures.length / columns()) }, (_, i) => i);
+  return (
+    <View style={{ gap: 4, width: "100%", maxWidth: 460, borderRadius: 10, overflow: "hidden" }}>
+      <Each of={rows()}>
+        {(row) => (
+          <View style={{ flexDirection: "row", gap: 4 }}>
+            <Each of={Array.from({ length: columns() }, (_, i) => row() * columns() + i)}>
+              {(index) => (
+                <View style={{ flex: 1, minWidth: 0, aspectRatio: columns() === 1 ? 4 / 3 : 1 }}>
+                  {props.pictures[index()] && <Image testID={`post-${props.id}-image-${index()}`} src={props.pictures[index()]}
+                    style={{ width: "100%", height: "100%", objectFit: "cover", backgroundColor: color.divider }} />}
+                </View>
+              )}
+            </Each>
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
+function PostPreview(props: { post: Post }) {
+  return (
+    <>
+      {!!props.post.pictures.length && <PictureGrid pictures={props.post.pictures} id={props.post.id} />}
+      {props.post.video && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+          {props.post.video.cover && <Image src={props.post.video.cover} style={{
+            width: "36%", maxWidth: 150, aspectRatio: 16 / 9, objectFit: "cover", borderRadius: 8,
+          }} />}
+          <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{props.post.video.title}</Text>
+        </View>
+      )}
+      {!!props.post.articleId && <Text style={{ fontSize: 13, color: color.accent }}>专栏 · 阅读全文</Text>}
+    </>
+  );
+}
+
 function PostRow(props: { post: Post; select: (id: string) => void }) {
   const attachment = () => props.post.video ?? props.post.original?.video;
-  const picture = () => attachment()?.cover ?? props.post.pictures[0] ?? props.post.original?.pictures[0];
   return (
     <Button accessibilityLabel={`${props.post.author}的动态，${props.post.title ?? attachment()?.title ?? props.post.text.slice(0, 60)}`}
       onPress={() => props.select(props.post.id)}
-      style={{
-        width: "100%", alignItems: "stretch", gap: 8, paddingVertical: 12, paddingHorizontal: 8,
-        borderBottomWidth: 1, borderBottomColor: color.divider,
-      }}
-      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}>
+      style={{ width: "100%", flexDirection: "column", alignItems: "stretch", gap: 8, padding: 12, borderRadius: 14,
+        backgroundColor: color.surface, borderWidth: 1, borderColor: "transparent" }}
+      hoverStyle={{ borderColor: color.secondary }} focusVisibleStyle={{ borderColor: color.accent }}>
       <PostHeading post={props.post} />
       <PostText post={props.post} short />
-      {props.post.original && !attachment() && (
-        <Text style={{ color: color.secondary, numberOfLines: 2 }}>{`转发 ${props.post.original!.author}：${props.post.original!.title ?? props.post.original!.text}`}</Text>
-      )}
-      {(picture() || attachment()) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          {picture() && <Image src={picture()!} style={{
-            width: 104, height: 64, objectFit: "cover", borderRadius: 6, backgroundColor: color.surface,
-          }} />}
-          {attachment() && <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{attachment()!.title}</Text>}
+      <PostPreview post={props.post} />
+      {props.post.original && (
+        <View style={{ padding: 10, gap: 8, borderRadius: 10, backgroundColor: color.background }}>
+          <Text style={{ color: color.secondary, numberOfLines: 2 }}>
+            {`转发 ${props.post.original.author}：${props.post.original.title ?? props.post.original.text}`}
+          </Text>
+          <PostPreview post={props.post.original} />
         </View>
       )}
     </Button>
@@ -248,14 +288,16 @@ function DynamicTimeline(props: {
 
   return (
     <>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <Action label="全部" primary={mode === "all"} run={() => props.setFilter("all")} />
-        <Action label="视频投稿" primary={mode === "videos"} run={() => props.setFilter("videos")} />
-        <Action label="我的动态" primary={mode === "own"} run={() => props.setFilter("own")} />
-        <Action label={props.draft() ? "继续草稿" : "写动态"} run={props.compose} />
-        <Action label="刷新" disabled={loading()} run={() => void loadPage(true)} />
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
+        <Tab label="全部" selected={mode === "all"} run={() => props.setFilter("all")} />
+        <Tab label="视频投稿" selected={mode === "videos"} run={() => props.setFilter("videos")} />
+        <Tab label="我的动态" selected={mode === "own"} run={() => props.setFilter("own")} />
+        <View style={{ flex: 1 }} />
+        <LibraryTool name="refresh" label="刷新" disabled={loading()} run={() => void loadPage(true)} />
+        <Action primary compact label={props.draft() ? "继续草稿" : "写动态"} run={props.compose} />
       </View>
-      <List each={items()} keyExtractor={(post) => post.id} estimatedItemSize={150} style={{ flex: 1 }}>
+      <List each={items()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
+        contentStyle={{ gap: 10 }}>
         {(post) => <>{post().checkAuthors?.length
           ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
           : <PostRow post={post()} select={props.select} />}</>}
@@ -269,6 +311,15 @@ function DynamicTimeline(props: {
         : more() ? <Action label="加载更多" run={() => void loadPage()} />
         : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
     </>
+  );
+}
+
+export function GuestDynamics(props: { profile: () => void }) {
+  return (
+    <View style={{ flex: 1, padding: 20, alignItems: "center", gap: 12 }}>
+      <LibraryEmpty message="设置主账号后，就能查看关注动态和发布内容。" />
+      <Action primary label="前往账号与备份" run={props.profile} />
+    </View>
   );
 }
 
@@ -385,7 +436,7 @@ export function Dynamics(props: {
   return (
     <>
       <View accessibilityElementsHidden={!!props.selected || props.composing} style={{
-        flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10,
+        flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, padding: 10, gap: 8,
         display: props.selected || props.composing ? "none" : "flex",
       }}>
         <Each of={[`${feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
@@ -395,7 +446,7 @@ export function Dynamics(props: {
       </View>
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
-          <View accessibilityElementsHidden={props.composing} style={{ flex: 1, display: props.composing ? "none" : "flex" }}>
+          <View accessibilityElementsHidden={props.composing} style={{ flex: 1, flexDirection: "column", display: props.composing ? "none" : "flex" }}>
             <DynamicDetail id={id()} revision={props.revision} open={props.open}
               hasDraft={!!draft()} repost={beginDraft} />
           </View>

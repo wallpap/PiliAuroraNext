@@ -9,7 +9,7 @@ import { Action, BackButton, color } from "./Controls";
 import { Discovery } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
-import { Dynamics } from "./Dynamics";
+import { Dynamics, GuestDynamics } from "./Dynamics";
 import { createFollowingSession, Creator, Following } from "./Following";
 import { History } from "./History";
 import { createHistorySession, type HistorySession } from "./HistorySession";
@@ -524,7 +524,7 @@ export function Vod() {
     ({ label, run: () => openLibrary(page) });
   const navigation = () => ({
     home: () => discovery.selectFeed("recommendations"),
-    dynamics: accountStatus()?.roles[0] ? () => openLibrary("dynamics") : undefined,
+    dynamics: () => openLibrary("dynamics"),
     mine: () => openLibrary("personal"),
   });
   const homeTools = () => {
@@ -663,8 +663,8 @@ export function Vod() {
         </View>
       )}
       {dynamicsVisited() && (
-        <View accessibilityElementsHidden={library() !== "dynamics" || !!route()} style={{
-          flex: 1, display: library() === "dynamics" && !route() ? "flex" : "none",
+        <View accessibilityElementsHidden={library() !== "dynamics" || !!route() || profileOpen()} style={{
+          flex: 1, flexDirection: "column", display: library() === "dynamics" && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
             {(revision) => <Dynamics revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
@@ -672,7 +672,7 @@ export function Vod() {
               setComposing={composingDynamic.set} open={openFromLibrary} />}
           </Each>
           {mainRevision() === undefined && (
-            <Text style={{ padding: 16, color: color.secondary }}>请先在账号与备份中设置主账号</Text>
+            <GuestDynamics profile={tools.profile} />
           )}
         </View>
       )}

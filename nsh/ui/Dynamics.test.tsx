@@ -5,6 +5,50 @@ const mainProfile = {
   roleRevisions: [8, 0, 0, 0], preferences: {},
 };
 
+test("guest dynamics opens account setup and returns without requesting a private feed", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    width: 320, height: 640,
+    host: { handlers: {
+      "profile.command": { ...mainProfile, accounts: [], roles: [null, null, null, null] },
+      "vod.query": (value: unknown) => {
+        if ((value as { action: string }).action === "dynamics") ++reads;
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.press("label:前往账号与备份");
+  await app.waitFor("text:账号与备份");
+  await app.press("id:vod-back");
+  await app.waitFor("label:前往账号与备份");
+  expect(reads).toBe(0);
+});
+
+test("a repost keeps both galleries and aligns an incomplete final row", async () => {
+  const src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const post = { id: "1", author: "甲", text: "转发", pictures: [src, src, src, src],
+    original: { id: "2", author: "乙", text: "照片", pictures: Array(5).fill(src) } };
+  const app = await open("./App.tsx", {
+    width: 360, height: 920,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (value: unknown) => (value as { action: string }).action === "dynamics"
+        ? { items: [post], offset: null } : { items: [], hasMore: false },
+    } },
+  });
+  await app.press("label:动态");
+  await app.waitFor("text:转发 乙：照片");
+  const picture = (id: number, n: number) => app.layout(`id:post-${id}-image-${n}`)!;
+  expect(app.layout("label:甲的动态，转发")?.clipped).toBe(false);
+  expect(picture(1, 0).width > 100).toBe(true);
+  expect(picture(1, 0).y).toBe(picture(1, 1).y);
+  expect(picture(1, 2).y > picture(1, 1).y).toBe(true);
+  expect(picture(2, 0).y).toBe(picture(2, 2).y);
+  expect(picture(2, 1).x).toBe(picture(2, 4).x);
+  expect(app.accessibility("label:全部")?.selected).toBe(true);
+});
+
 test("keeps the dynamic feed and detail when returning from a video", async () => {
   const post = {
     id: "903455619683459751", author: "动态作者", avatar: null, published: "",

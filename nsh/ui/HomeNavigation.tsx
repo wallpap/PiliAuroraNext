@@ -46,12 +46,12 @@ function Links(props: { items: Destination[] }) {
   )}</Each>;
 }
 
-type Navigation = { home: () => void; dynamics?: () => void; mine: () => void };
+type Navigation = { home: () => void; dynamics: () => void; mine: () => void };
 
 function Destinations(props: { nav: Navigation; rail?: boolean }) {
   const items = () => [
     { icon: "home", label: "首页", run: props.nav.home },
-    ...(props.nav.dynamics ? [{ icon: "dynamics", label: "动态", run: props.nav.dynamics } as const] : []),
+    { icon: "dynamics", label: "动态", run: props.nav.dynamics },
     { icon: "mine", label: "我的", run: props.nav.mine },
   ] as const;
   return <Each of={items()}>{(item) => (
