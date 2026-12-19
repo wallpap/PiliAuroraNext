@@ -5,6 +5,7 @@ import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { RankingTabs, rankingRailWidth } from "./RankingTabs";
 import { PopularLinks } from "./PopularLinks";
 import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
@@ -18,14 +19,6 @@ const channels = [
   { id: "live", label: "直播" }, ...feeds.slice(0, 3),
   { id: "seasons", label: "番剧与影视" }, ...feeds.slice(3),
 ] as const;
-
-const categories = [
-  { id: 0, title: "全站" }, { id: 1005, title: "动画" }, { id: 1003, title: "音乐" },
-  { id: 1004, title: "舞蹈" }, { id: 1008, title: "游戏" }, { id: 1010, title: "知识" },
-  { id: 1012, title: "科技" }, { id: 1018, title: "运动" }, { id: 1013, title: "汽车" },
-  { id: 1020, title: "美食" }, { id: 1024, title: "动物" }, { id: 1007, title: "鬼畜" },
-  { id: 1014, title: "时尚" }, { id: 1002, title: "娱乐" }, { id: 1001, title: "影视" },
-];
 
 const gridGap = 12;
 const videoKey = (video: DiscoveryVideo) => video.bvid;
@@ -149,6 +142,7 @@ export function Discovery(props: {
   };
   const isWeekly = () => !search() && feed() === "weekly";
   const isRanking = () => !search() && feed() === "ranking";
+  const rail = () => isRanking() && width() >= 400;
 
   return (
     <View style={{ flex: 1 }} onLayout={({ bounds }) => {
@@ -225,25 +219,16 @@ export function Discovery(props: {
       {isWeekly() && props.session.issues().length > 0 && (
         <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
       )}
-      {isRanking() && (
-        <List each={categories} horizontal estimatedItemSize={54} keyExtractor={(entry) => entry.id.toString()}
-          style={{ height: 44, marginTop: 4 }} contentStyle={{ paddingHorizontal: inset(), gap: 4 }}>
-          {(entry) => (
-            <Button accessibilityLabel={entry().title} selected={category() === entry().id}
-              onPress={() => selectCategory(entry().id)}
-              style={{ height: 44, justifyContent: "center", borderRadius: 16 }}
-              hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-              <Text style={{ paddingHorizontal: 11, lineHeight: 30, fontSize: 14, borderRadius: 15,
-                backgroundColor: category() === entry().id ? color.accent : color.surface,
-                color: category() === entry().id ? color.background : color.secondary }}>{entry().title}</Text>
-            </Button>
-          )}
-        </List>
-      )}
-      <Each of={width() > 0 ? [active()] : []}>
-        {(panel) => <Results session={props.session} panel={panel()} width={width()} inset={inset()}
-          open={props.open} openCreator={props.openCreator} />}
-      </Each>
+      <View style={{ flex: 1, minHeight: 0, flexDirection: rail() ? "row" : "column" }}>
+        <Each of={isRanking() ? [rail()] : []}>
+          {(vertical) => <RankingTabs rail={vertical()} selected={category()} select={selectCategory} />}
+        </Each>
+        <Each of={width() > 0 ? [active()] : []}>
+          {(panel) => <Results session={props.session} panel={panel()}
+            width={width() - (rail() ? rankingRailWidth : 0)} inset={inset()}
+            open={props.open} openCreator={props.openCreator} />}
+        </Each>
+      </View>
     </View>
   );
 }

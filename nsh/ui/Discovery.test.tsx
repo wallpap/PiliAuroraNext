@@ -151,6 +151,15 @@ test("ranking selects a category and replaces the previous ranks on a narrow scr
   expect(app.count("text:普通视频")).toBe(0);
   expect(app.accessibility("label:全站")?.selected).toBe(false);
   expect(app.accessibility("label:动画")?.selected).toBe(true);
+  const y = (label: string) => app.layout(`label:${label}`)!.y;
+  expect(y("全站")).toBe(y("动画"));
+  await app.setViewport(480, 680);
+  expect(y("全站") < y("动画")).toBe(true);
+  expect(app.layout("label:动画")!.x < app.layout("label:第 100 名 最后一条")!.x).toBe(true);
+  expect(app.accessibility("label:动画")?.selected).toBe(true);
+  await app.press("label:全站");
+  await app.waitFor("label:第 1 名 普通视频");
+  expect(app.count("text:100")).toBe(0);
 });
 
 test("limits empty-page reads and retries only the failed search page", async () => {
