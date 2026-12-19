@@ -56,6 +56,13 @@ export function createInbox(revision: number) {
   void refresh();
   return {
     request, counts, pending, error, refresh, direct, selected,
+    title() {
+      const category = selected();
+      if (category) return badge(categories[category], counts()[category]);
+      if (direct.management.contact()) return "私信设置";
+      const contact = direct.selected();
+      return contact ? contact.name || `UID ${contact.peer}` : "消息";
+    },
     refreshAll() {
       if (pending() || direct.list.loading()) return;
       void direct.list.load(true);
@@ -79,12 +86,34 @@ export function createInbox(revision: number) {
 
 export type Inbox = ReturnType<typeof createInbox>;
 
+function NoticeBody(props: { item: Notice; category: Category }) {
+  return (
+    <View style={{ width: "100%", flexDirection: "row", gap: 10, paddingVertical: 14, paddingHorizontal: 6,
+      borderBottomWidth: 1, borderBottomColor: color.divider }}>
+      <Image src={props.item.avatar || symbols[props.category]} style={{ width: 42, height: 42, borderRadius: 21,
+        backgroundColor: color.surface, padding: props.item.avatar ? 0 : 10 }} />
+      <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+        <Text style={{ fontSize: 15, fontWeight: "600", color: color.text, lineHeight: 22 }}>
+          {`${props.item.latest ? "最新 · " : ""}${props.item.title}`}
+        </Text>
+        <Text style={{ fontSize: 12, color: color.secondary }}>{props.item.date ?? messageTime(props.item.timestamp)}</Text>
+        {!!props.item.body && <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{props.item.body}</Text>}
+        {!!props.item.quote && <View style={{ padding: 10, backgroundColor: color.surface, borderRadius: 8 }}>
+          <Text style={{ color: color.secondary, fontSize: 14, lineHeight: 21 }}>{props.item.quote}</Text>
+        </View>}
+        {!!props.item.video && <Text style={{ color: color.accent, fontSize: 13 }}>查看视频 ›</Text>}
+      </View>
+    </View>
+  );
+}
+
 function Notifications(props: { inbox: Inbox; category: Category; openVideo: (video: string) => void }) {
   const { inbox, category } = props;
   const items = signal<Notice[]>([]);
   const cursor = signal<Cursor | null>(null);
   const loading = signal(false);
   const failure = signal<{ message: string; first: boolean } | null>(null);
+  const refreshing = signal(false);
   const retryAck = signal<string | null>(null);
   const acknowledging = signal(false);
   const seen = new Set<string>();
@@ -104,7 +133,8 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
     }
   };
   const load = async (first: boolean) => {
-    if (loading() || (!first && !cursor())) return;
+    if (loading() || (first ? acknowledging() : !cursor())) return;
+    refreshing.set(first && !!items().length);
     loading.set(true);
     failure.set(null);
     try {
@@ -127,31 +157,29 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
     } catch (error) {
       if (alive) failure.set({ message: error instanceof Error ? error.message : "加载消息失败", first });
     } finally {
-      if (alive) loading.set(false);
+      if (alive) {
+        loading.set(false);
+        refreshing.set(false);
+      }
     }
   };
   void load(true);
   return (
-    <View style={{ flex: 1, gap: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: color.text, fontSize: 17 }}>{badge(categories[category], inbox.counts()[category])}</Text>
-        <Action label="刷新" disabled={loading() || acknowledging()} run={() => void load(true)} />
-      </View>
-      <List testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={112} style={{ flex: 1 }}>
-        {(notice) => (
-          <View style={{ width: "100%", paddingVertical: 12, gap: 6, borderBottomWidth: 1, borderBottomColor: color.divider }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              {notice().avatar && <Image src={notice().avatar!} style={{ width: 32, height: 32, borderRadius: 16 }} />}
-              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                <Text style={{ color: color.accent, fontSize: 15 }}>{`${notice().latest ? "最新 · " : ""}${notice().title}`}</Text>
-                <Text style={{ color: color.secondary, fontSize: 12 }}>{notice().date ?? messageTime(notice().timestamp)}</Text>
-              </View>
-            </View>
-            {!!notice().body && <Text style={{ color: color.text, fontSize: 15 }}>{notice().body}</Text>}
-            {!!notice().quote && <Text style={{ color: color.secondary }}>{`「${notice().quote}」`}</Text>}
-            {notice().video && <Action label="查看视频" run={() => props.openVideo(notice().video!)} />}
-          </View>
-        )}
+    <View style={{ flex: 1, flexDirection: "column", gap: 8 }}>
+      <List testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={124} style={{ flex: 1 }}
+        refreshing={refreshing()} onRefresh={() => void load(true)}
+        onLoadMore={() => { if (!failure()) void load(false); }}
+        header={<View style={{ alignItems: "flex-end" }}>
+          <Action quiet compact label="刷新" disabled={loading() || acknowledging()} run={() => void load(true)} />
+        </View>}>
+        {(notice) => notice().video ? (
+          <Button accessibilityLabel="查看视频" accessibilityHint={notice().title}
+            onPress={() => { if (notice().video) props.openVideo(notice().video!); }}
+            style={{ width: "100%", borderRadius: 10 }} hoverStyle={{ backgroundColor: color.surface }}
+            focusVisibleStyle={{ backgroundColor: color.divider }}>
+            <NoticeBody item={notice()} category={category} />
+          </Button>
+        ) : <NoticeBody item={notice()} category={category} />}
       </List>
       {retryAck() && <Action label="已读确认失败，重试确认" disabled={acknowledging()}
         run={() => void acknowledge(retryAck()!)} />}

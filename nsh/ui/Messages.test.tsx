@@ -58,7 +58,7 @@ test("opens the four shortcuts above sessions and returns without fetching sessi
 
 test("retries a notification cursor, deduplicates and returns from a video", async () => {
   const cursor = { id: "1705288500000000001", time: "1705288500" };
-  const row = { id: "1", title: "回复", body: "第一条", video: "av1234" };
+  const row = { id: "1", title: "回复", body: "第一条", quote: "引用的原文", video: "av1234" };
   const requests: unknown[] = [];
   const app = await launch((request, revision) => {
     if (request.kind === "unread") return { reply: 2, at: 1 };
@@ -70,7 +70,11 @@ test("retries a notification cursor, deduplicates and returns from a video", asy
   });
   await app.press("label:消息 · 3");
   await app.press("label:回复我的");
-  await app.press("label:加载更多");
+  await app.waitFor("text:引用的原文");
+  const card = app.layout("label:查看视频")!;
+  expect(card.width).toBeGreaterThan(300);
+  expect(card.height).toBeGreaterThan(100);
+  // A short first page fills the remaining viewport automatically.
   await app.waitFor("text:下一页失败");
   await app.press("label:重试");
   await app.waitFor("text:第二条");

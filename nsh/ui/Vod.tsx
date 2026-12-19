@@ -555,6 +555,7 @@ export function Vod() {
     if (composingDynamic()) return "动态编辑";
     if (selectedDynamic()) return "动态详情";
     const page = library();
+    if (page === "messages") return inbox()?.title() ?? "消息";
     if (page) return libraryTitles[page];
     if (discovery.editing()) return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
     return discovery.search() ? "搜索" : "PiliAurora";
