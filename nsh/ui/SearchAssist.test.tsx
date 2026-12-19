@@ -74,6 +74,7 @@ test("ordinary input matches local history first; remote hints require opt-in an
   expect(suggestions).toEqual([{ action: "searchSuggestions", keyword: "Rust", revision: 8 }]);
   expect(app.count("label:历史：Rust 教程")).toBe(1);
   expect(app.count("label:联想：RUST 教程")).toBe(0);
+  expect(app.layout("label:联想：Rust 入门")!.y > app.layout("label:历史：Rust 教程")!.y).toBe(true);
   await app.press("label:联想：Rust 入门");
   expect(searches).toEqual(["Rust 入门"]);
   expect(app.value("id:vod-input")).toBe("Rust 入门");
@@ -195,6 +196,19 @@ test("turning off local recording hides matches but still permits review, reuse,
   await app.waitFor("text:暂无搜索历史");
   await app.press("id:vod-back");
   expect(edits.map((q) => q.operation)).toEqual(["list", "list", "remove", "clear"]);
+});
+
+test("history chips wrap without hiding the delete target or shortening the submitted word", async () => {
+  const word = "搜索".repeat(30);
+  const { app, searches } = await start({ history: ["甲", "乙", word] });
+  await app.press("label:我的");
+  await app.press("label:搜索历史");
+  const first = app.layout("label:重新搜索：甲")!;
+  expect(app.layout("label:重新搜索：乙")!.y).toBe(first.y);
+  expect(app.layout(`label:重新搜索：${word}`)!.y > first.y).toBe(true);
+  expect(app.layout(`label:删除搜索：${word}`)?.clipped).toBe(false);
+  await app.press(`label:重新搜索：${word}`);
+  expect(searches).toEqual([word]);
 });
 
 test("a failed history edit preserves the last confirmed words and does not block search", async () => {
