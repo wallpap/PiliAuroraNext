@@ -1,10 +1,18 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { icon } from "./IconSource";
 import { Action, color } from "./Controls";
 import { badge, DirectMessages, messageTime } from "./DirectMessages";
 import { createDirectMessages } from "./DirectSession";
 
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
+const symbols = {
+  reply: icon("M3 4H21V17H9L4 21V17H3Z M7 9H17 M7 13H13", color.accent),
+  at: icon("M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M16 8V14Q16 18 20 15Q23 11 19 6A9 9 0 1 0 16 20", color.accent),
+  like: icon("M12 21L4 13C-2 6 7 0 12 7C17 0 26 6 20 13Z", color.accent),
+  system: icon("M4 17Q6 14 6 10A6 6 0 0 1 18 10Q18 14 20 17Z M10 20Q12 22 14 20 M12 3V2", color.accent),
+};
 type Counts = Partial<Record<Category, number | null>>;
 type Cursor = { id: string; time?: string };
 type Notice = {
@@ -20,7 +28,7 @@ export function createInbox(revision: number) {
   const request = <Result,>(data: Record<string, unknown>) =>
     host.call<Result>("vod.query", { action: "messages", roleRevision: revision, request: data });
   const direct = createDirectMessages(request);
-  const selected = signal<Category | "direct" | null>(null);
+  const selected = signal<Category | null>(null);
   let alive = true;
   const changes: Counts = {};
   const refresh = async () => {
@@ -48,6 +56,17 @@ export function createInbox(revision: number) {
   void refresh();
   return {
     request, counts, pending, error, refresh, direct, selected,
+    refreshAll() {
+      if (pending() || direct.list.loading()) return;
+      void direct.list.load(true);
+      void refresh();
+    },
+    back() {
+      if (direct.back()) return true;
+      if (!selected()) return false;
+      selected.set(null);
+      return true;
+    },
     total: () => Object.values(counts()).reduce<number>((sum, count) => sum + (count ?? 0), direct.unread() ?? 0),
     read(category: Category) {
       if (!alive) return;
@@ -115,7 +134,7 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
   return (
     <View style={{ flex: 1, gap: 10 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ flex: 1, color: color.text, fontSize: 17 }}>{categories[category]}</Text>
+        <Text style={{ flex: 1, color: color.text, fontSize: 17 }}>{badge(categories[category], inbox.counts()[category])}</Text>
         <Action label="刷新" disabled={loading() || acknowledging()} run={() => void load(true)} />
       </View>
       <List testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={112} style={{ flex: 1 }}>
@@ -148,30 +167,53 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
   );
 }
 
+function Shortcuts(props: { inbox: Inbox }) {
+  const { inbox } = props;
+  return (
+    <View style={{ width: "100%", gap: 6, paddingTop: 6 }}>
+      <View style={{ flexDirection: "row" }}>
+        {(Object.keys(categories) as Category[]).map((category) => (
+          <Button accessibilityLabel={categories[category]} accessibilityHint={badge(categories[category], inbox.counts()[category])}
+            onPress={() => inbox.selected.set(category)}
+            style={{ flex: 1, minWidth: 0, alignItems: "center", paddingVertical: 8, gap: 7, borderRadius: 12 }}
+            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.surface,
+              alignItems: "center", justifyContent: "center" }}>
+              <Image src={symbols[category]} style={{ width: 24, height: 24 }} />
+              {!!inbox.counts()[category] && <Text style={{ position: "absolute", right: -9, top: -3,
+                backgroundColor: color.accent, color: color.background, fontSize: 11, minWidth: 18,
+                lineHeight: 18, paddingHorizontal: 4, textAlign: "center", borderRadius: 9 }}>
+                {inbox.counts()[category]! > 99 ? "99+" : inbox.counts()[category]}
+              </Text>}
+            </View>
+            <Text style={{ fontSize: 13, color: color.text }}>{category === "at" ? "@我" : categories[category]}</Text>
+          </Button>
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 6 }}>
+        <Text style={{ flex: 1, fontSize: 15, color: color.secondary }}>{badge("私信", inbox.direct.unread())}</Text>
+        <Action quiet compact label="刷新会话" disabled={inbox.pending() || inbox.direct.list.loading()}
+          run={inbox.refreshAll} />
+      </View>
+      {!!inbox.error() && <Text style={{ color: color.secondary }}>{inbox.error()}</Text>}
+    </View>
+  );
+}
+
 export function Messages(props: { inbox: Inbox; openVideo: (video: string) => void; visible: () => boolean }) {
-  const inbox = props.inbox;
+  const { inbox } = props;
   const selected = inbox.selected;
   cleanup(() => selected.set(null));
   return (
-    <View style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 752, padding: 16, gap: 10 }}>
-      {!inbox.direct.selected() && !inbox.direct.management.contact() && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        <Action label={badge("私信", inbox.direct.unread())} accessibilityLabel="私信"
-          primary={selected() === "direct"} run={() => selected.set("direct")} />
-        {(Object.keys(categories) as Category[]).map((category) => (
-          <Action label={badge(categories[category], inbox.counts()[category])} accessibilityLabel={categories[category]}
-            primary={selected() === category} run={() => selected.set(category)} />
-        ))}
-      </View>}
-      {selected() === "direct" && <DirectMessages direct={inbox.direct} openVideo={props.openVideo} visible={props.visible} />}
-      <Each of={selected() && selected() !== "direct" ? [selected() as Category] : []}>
+    <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, paddingHorizontal: 12, paddingBottom: 8 }}>
+      <View accessibilityElementsHidden={!!selected()} style={{ flex: 1, flexDirection: "column", display: selected() ? "none" : "flex" }}>
+        <DirectMessages direct={inbox.direct} refresh={inbox.refreshAll} refreshing={inbox.pending()}
+          header={<Shortcuts inbox={inbox} />}
+          openVideo={props.openVideo} visible={() => !selected() && props.visible()} />
+      </View>
+      <Each of={selected() ? [selected()!] : []}>
         {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo} />}
       </Each>
-      {!selected() && (
-        <>
-          <Text style={{ color: color.secondary }}>{inbox.error() || "选择分类查看消息"}</Text>
-          <Action label="刷新未读数" disabled={inbox.pending()} run={() => void inbox.refresh()} />
-        </>
-      )}
     </View>
   );
 }

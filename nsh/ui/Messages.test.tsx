@@ -23,6 +23,39 @@ function launch(handler: (request: Request, revision: number) => unknown) {
   });
 }
 
+test("opens the four shortcuts above sessions and returns without fetching sessions again", async () => {
+  let reads = 0;
+  const app = await launch((request) => {
+    if (request.kind === "unread") return { at: 104 };
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") {
+      reads++;
+      return { items: [contact], cursor: null };
+    }
+    return { items: [], cursor: null };
+  });
+  await app.setViewport(320, 600);
+  await app.press("label:消息 · 99+");
+  await app.waitFor("label:与收件人的私信");
+  const row = app.layout("label:与收件人的私信")!;
+  let x = -1;
+  for (const label of ["回复我的", "@我的", "收到的赞", "系统通知"]) {
+    const item = app.layout(`label:${label}`)!;
+    expect(item.clipped).toBe(false);
+    expect(item.y + item.height <= row.y).toBe(true);
+    expect(item.x > x).toBe(true);
+    x = item.x;
+  }
+  await app.press("label:@我的");
+  await app.waitFor("text:暂无消息");
+  await app.press("id:vod-back");
+  await app.waitFor("label:与收件人的私信");
+  expect(app.count("text:99+")).toBe(0);
+  expect(reads).toBe(1);
+  await app.press("label:刷新会话");
+  expect(reads).toBe(2);
+});
+
 test("retries a notification cursor, deduplicates and returns from a video", async () => {
   const cursor = { id: "1705288500000000001", time: "1705288500" };
   const row = { id: "1", title: "回复", body: "第一条", video: "av1234" };
@@ -30,6 +63,7 @@ test("retries a notification cursor, deduplicates and returns from a video", asy
   const app = await launch((request, revision) => {
     if (request.kind === "unread") return { reply: 2, at: 1 };
     if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
     requests.push([request.cursor, revision]);
     if (request.cursor && requests.length === 2) throw new Error("下一页失败");
     return { items: request.cursor ? [row, { id: "2", title: "回复", body: "第二条" }] : [row], cursor };
@@ -48,6 +82,8 @@ test("retries a notification cursor, deduplicates and returns from a video", asy
   await app.waitFor("text:第二条");
   expect(requests).toEqual([[null, 8], [cursor, 8], [cursor, 8]]);
   await app.press("id:vod-back");
+  await app.waitFor("label:与收件人的私信");
+  await app.press("id:vod-back");
   await app.waitFor("label:消息 · 1");
 });
 
@@ -57,6 +93,7 @@ test("keeps the system notice and badge until the first cursor is acknowledged",
   const app = await launch((request) => {
     if (request.kind === "unread") return { system: 4 };
     if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [], cursor: null };
     if (request.kind === "readSystem") {
       writes.push(request.cursor);
       if (writes.length === 1) throw new Error("确认失败");
@@ -71,6 +108,8 @@ test("keeps the system notice and badge until the first cursor is acknowledged",
   expect(app.count("text:系统通知 · 4")).toBe(1);
   expect(app.count("text:查看通知内容")).toBe(1);
   await app.press("label:已读确认失败，重试确认");
+  await app.press("id:vod-back");
+  await app.waitFor("label:系统通知");
   await app.press("id:vod-back");
   await app.waitFor("label:消息");
   expect(writes).toEqual([ack, ack]);
@@ -99,7 +138,6 @@ test("acknowledges visible messages only, retries a failed watermark and preserv
     return { ...page, cursor: "9007199254740994" };
   });
   await app.press("label:消息 · 3");
-  await app.press("label:私信");
   await app.waitFor("text:收件人 · 1");
   expect(writes.length).toBe(0);
   await app.press("label:与收件人的私信");
@@ -134,7 +172,6 @@ test("requires a successful history check before editing an uncertain direct mes
     return page;
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.type("label:私信正文", "保留这条私信");
   await app.press("label:发送");
@@ -147,7 +184,6 @@ test("requires a successful history check before editing an uncertain direct mes
   await app.press("id:vod-back");
   await app.press("id:vod-back");
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   expect(app.value("label:私信正文")).toBe("保留这条私信");
   await app.press("label:已核对，继续编辑");
@@ -168,7 +204,6 @@ test("returns from a shared video to the same chat and keeps the typed draft", a
     return { ...page, items: [{ ...message, media: "av1234", text: "视频分享" }] };
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.type("label:私信正文", "留在这里");
   await app.press("label:查看视频");
@@ -189,7 +224,6 @@ test("never resurrects a recalled share from another page or a stale session pre
     return { ...page, items: [{ ...message, media: "ep1234", text: "已撤回的标题" }] };
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.press("label:更早记录");
   await app.waitFor("text:消息已撤回");
@@ -218,7 +252,6 @@ test("manages notifications without marking a chat as read and checks an uncerta
     return { state: request.setting === "mute" ? "unknown" : "saved" };
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:管理收件人的私信");
   await app.waitFor("text:UID 42");
   await app.press("label:重试读取消息免打扰");
@@ -252,7 +285,6 @@ test("requires confirmation, keeps rejected sessions and refreshes only after un
     return null;
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:管理收件人的私信");
   await app.press("label:移除会话");
   await app.press("label:取消");
@@ -281,7 +313,6 @@ test("protects a draft while allowing removal of another session", async () => {
     return null;
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.type("label:私信正文", "保留草稿");
   await app.press("id:vod-back");
@@ -339,7 +370,6 @@ test("discards the old draft and history on main account change", async () => {
     return revision === 8 ? { ...page, items: [{ ...message, text: "原账号记录" }] } : page;
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.waitFor("text:原账号记录");
   await app.type("label:私信正文", "原账号草稿");
@@ -350,7 +380,6 @@ test("discards the old draft and history on main account change", async () => {
   await app.press("label:使用 2");
   await app.press("id:vod-back");
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.waitFor("text:聊天内容");
   expect(app.value("label:私信正文")).toBe("");

@@ -115,7 +115,6 @@ test("keeps the unrelated text draft when sharing back into the original chat", 
     return { state: "sent" };
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.type("label:私信正文", "聊天草稿");
   await app.press("label:查看视频");
@@ -165,7 +164,6 @@ test("routes a forward to a different peer without mixing the two chat drafts", 
     return { state: "sent" };
   });
   await app.press("label:消息");
-  await app.press("label:私信");
   await app.press("label:与收件人的私信");
   await app.type("label:私信正文", "原会话草稿");
   await app.press("label:查看视频");

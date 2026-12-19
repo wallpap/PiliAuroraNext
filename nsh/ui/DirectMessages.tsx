@@ -1,4 +1,4 @@
-import { cleanup, Image, List, Text, View } from "nsh";
+import { cleanup, Image, List, Text, View, type JSX } from "nsh";
 import { openTimeline, type Contact, type Direct } from "./DirectSession";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
@@ -92,7 +92,7 @@ function TextEditor(props: { direct: Direct; peer: string }) {
   );
 }
 
-export function DirectMessages(props: DirectProps) {
+export function DirectMessages(props: DirectProps & { header: JSX.Element; refresh: () => void; refreshing: boolean }) {
   const direct = props.direct;
   cleanup(direct.mount());
   const list = direct.list;
@@ -102,7 +102,9 @@ export function DirectMessages(props: DirectProps) {
       <View accessibilityElementsHidden={hidden()} style={{
         flex: 1, flexDirection: "column", gap: 8, display: hidden() ? "none" : "flex",
       }}>
-        <List each={list.contacts()} estimatedItemSize={80} keyExtractor={(item) => item.peer} style={{ flex: 1 }}>
+        <List header={props.header} onRefresh={props.refresh} refreshing={props.refreshing}
+          onLoadMore={() => { if (!list.failure() && !hidden()) void list.load(false); }}
+          each={list.contacts()} estimatedItemSize={80} keyExtractor={(item) => item.peer} style={{ flex: 1 }}>
           {(item) => (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, width: "100%",
               borderBottomWidth: 1, borderBottomColor: color.divider }}>
@@ -132,10 +134,6 @@ export function DirectMessages(props: DirectProps) {
               run={() => void list.load(list.failure()!.first)} />
             : list.cursor() ? <Action label="更多会话" run={() => void list.load(false)} />
               : !list.contacts().length && <Text style={{ color: color.secondary }}>暂无一对一私信</Text>}
-        <Action label="刷新会话" disabled={list.loading()} run={() => {
-          void list.load(true);
-          void direct.refreshUnread();
-        }} />
       </View>
       {direct.management.contact() && <ContactSettings panel={direct.management} />}
       <Each of={direct.selected() ? [direct.selected()!] : []}>

@@ -348,7 +348,7 @@ export function Vod() {
     if (library() && !route()) {
       const owner = shelf();
       if (owner && "back" in owner && owner.back()) return;
-      if (library() === "messages" && inbox()?.direct.back()) return;
+      if (library() === "messages" && inbox()?.back()) return;
       if (creator()) {
         creator.set(null);
         if (library() === "following") return;
@@ -501,7 +501,7 @@ export function Vod() {
     videoPanel.set(null);
     back();
     openLibrary("messages");
-    owner.selected.set("direct");
+    owner.selected.set(null);
     owner.direct.selected.set(contact);
   };
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
