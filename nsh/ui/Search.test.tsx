@@ -38,7 +38,9 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.press("label:筛选");
   for (const label of ["仅匹配标题", "新发布", "最近一周", "10–30 分钟", "科技"]) {
     await app.press(`label:${label}`);
+    expect(app.accessibility(`label:${label}`)?.selected).toBe(true);
   }
+  expect(app.accessibility("label:默认排序")?.selected).toBe(false);
   expect(requests).toEqual([{ action: "search", keyword, page: 1, filters: initial }]);
   await app.press("label:应用筛选");
   await app.waitFor("text:新发布 · 仅匹配标题 · 最近一周 · 10–30 分钟 · 科技");
