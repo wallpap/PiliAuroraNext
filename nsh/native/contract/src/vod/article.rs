@@ -23,6 +23,8 @@ struct Article {
     id: String,
     title: String,
     author: String,
+    avatar: Option<String>,
+    publish_time: Option<u64>,
     blocks: Vec<Block>,
     truncated: bool,
 }
@@ -241,6 +243,10 @@ fn project(id: &str, data: &Value) -> Result<Page> {
             id: id.to_owned(),
             title,
             author,
+            avatar: data["author"]["face"]
+                .as_str()
+                .and_then(|path| thumbnail(path, "96w_96h_1c")),
+            publish_time: data["publish_time"].as_u64().filter(|&time| time > 0),
             blocks: body.blocks,
             truncated: body.truncated,
         },

@@ -83,8 +83,9 @@ test("article search retries the exact cv address and retains the category on re
     if (q.action === "detail") {
       opened.push(q.input);
       if (opened.length === 1) throw new Error("专栏暂不可用");
-      return { article: { id: item.id, title: item.title, author: item.author, truncated: false,
-        blocks: [{ kind: "heading", text: "第一章" }, { kind: "text", text: "段落内容" }] } };
+      return { article: { id: item.id, title: item.title, author: item.author, truncated: true,
+        blocks: [{ kind: "heading", text: "第一章" }, { kind: "text", text: "段落内容" },
+          { kind: "divider" }, { kind: "code", text: "示例代码" }] } };
     }
   });
   await app.press("label:专栏");
@@ -95,6 +96,13 @@ test("article search retries the exact cv address and retains the category on re
   await app.press("label:重试");
   await app.waitFor("text:第一章");
   await app.waitFor("text:段落内容");
+  expect(app.count("text:文章过长，仅显示部分正文。")).toBe(1);
+  const normal = app.layout("text:段落内容")!.height;
+  await app.press("label:大字号");
+  expect(app.layout("text:段落内容")!.height > normal).toBe(true);
+  expect(app.count("text:示例代码")).toBe(1);
+  await app.press("label:标准字号");
+  expect(app.layout("text:段落内容")!.height).toBe(normal);
   await app.press("id:vod-back");
   await app.waitFor(`id:search-article-${item.id}`);
   expect(reads).toBe(1);

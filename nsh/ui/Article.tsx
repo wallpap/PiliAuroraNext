@@ -1,27 +1,33 @@
-import { Image, List, Text, View } from "nsh";
-import { color } from "./Controls";
+import { Image, List, signal, Text, View } from "nsh";
+import { Action, color, dateLabel } from "./Controls";
 
 type Block =
   | { kind: "text" | "heading" | "code"; text: string }
   | { kind: "image"; url: string; ratio: number }
   | { kind: "divider" };
-export type ArticleData = { id: string; title: string; author: string; blocks: Block[]; truncated: boolean };
+export type ArticleData = { id: string; title: string; author: string; avatar?: string | null;
+  publishTime?: number | null; blocks: Block[]; truncated: boolean };
 
 // The reader owns a single immutable edition. Cell accessors can be reused for
 // another block of a different kind as the user scrolls through a long article.
-function Paragraph(props: { block: Block }) {
+function Paragraph(props: { block: Block; large: boolean }) {
   return (
     <View style={{ width: "100%", paddingVertical: 7 }}>
       {props.block.kind === "image" ? (
-        <Image src={props.block.url} style={{ width: "100%", aspectRatio: props.block.ratio, objectFit: "contain" }} />
+        <Image src={props.block.url} style={{ width: "100%", aspectRatio: props.block.ratio, objectFit: "contain", borderRadius: 8 }} />
       ) : props.block.kind === "divider" ? (
         <View style={{ height: 1, backgroundColor: color.divider }} />
+      ) : props.block.kind === "heading" ? (
+        <View style={{ paddingLeft: 10, marginTop: 8, borderLeftWidth: 3, borderLeftColor: color.accent }}>
+          <Text style={{ color: color.text, fontSize: props.large ? 23 : 20, fontWeight: "700",
+            lineHeight: props.large ? 34 : 30 }}>{props.block.text}</Text>
+        </View>
+      ) : props.block.kind === "code" ? (
+        <Text style={{ color: color.text, fontSize: props.large ? 18 : 15, lineHeight: props.large ? 28 : 23,
+          backgroundColor: color.surface, padding: 14, borderRadius: 10 }}>{props.block.text}</Text>
       ) : (
-        <Text style={{
-          color: color.text, fontSize: props.block.kind === "heading" ? 20 : props.block.kind === "code" ? 15 : 17,
-          fontWeight: props.block.kind === "heading" ? "700" : "400", lineHeight: 28,
-          ...(props.block.kind === "code" ? { backgroundColor: color.surface, padding: 12, borderRadius: 8 } : {}),
-        }}>{props.block.text}</Text>
+        <Text style={{ color: color.text, fontSize: props.large ? 20 : 17,
+          lineHeight: props.large ? 34 : 29 }}>{props.block.text}</Text>
       )}
     </View>
   );
@@ -29,6 +35,8 @@ function Paragraph(props: { block: Block }) {
 
 export function Article(props: { data: ArticleData; hidden: boolean }) {
   const { data } = props;
+  const large = signal(false);
+  const meta = [data.publishTime && dateLabel(data.publishTime), `cv${data.id}`].filter(Boolean).join(" · ");
   return (
     <View selectable accessibilityElementsHidden={props.hidden} style={{
       flex: 1, minWidth: 0, maxWidth: 820,
@@ -37,12 +45,20 @@ export function Article(props: { data: ArticleData; hidden: boolean }) {
         estimatedItemSize={64} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 20, paddingVertical: 16 }}
         header={<View style={{ gap: 10, paddingBottom: 14 }}>
           <Text style={{ fontWeight: "700", fontSize: 23, lineHeight: 32, color: color.text }}>{data.title}</Text>
-          <Text style={{ fontSize: 14, color: color.secondary }}>
-            {`${data.author ? `${data.author} · ` : ""}cv${data.id}`}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingBottom: 12,
+            borderBottomWidth: 1, borderBottomColor: color.divider }}>
+            {!!data.avatar && <Image src={data.avatar} style={{ width: 40, height: 40, borderRadius: 20 }} />}
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              {!!data.author && <Text style={{ fontSize: 15, color: color.text, numberOfLines: 1 }}>{data.author}</Text>}
+              <Text style={{ fontSize: 12, color: color.secondary }}>{meta}</Text>
+            </View>
+            <Action label={large() ? "标准字号" : "大字号"} selected={large()} compact run={() => large.set(!large())} />
+          </View>
         </View>}
-        footer={data.truncated && <Text style={{ color: color.secondary }}>文章过长，仅显示部分正文。</Text>}>
-        {(block) => <Paragraph block={block()} />}
+        footer={<Text style={{ color: color.secondary, textAlign: "center", fontSize: 13, paddingVertical: 20 }}>
+          {data.truncated ? "文章过长，仅显示部分正文。" : "— 全文完 —"}
+        </Text>}>
+        {(block) => <Paragraph block={block()} large={large()} />}
       </List>
     </View>
   );

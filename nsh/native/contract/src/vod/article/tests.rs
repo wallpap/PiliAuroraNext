@@ -51,7 +51,8 @@ fn article_detail_uses_main_and_drops_a_late_page_after_role_replacement() {
         };
         *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
         let server = thread::spawn(move || {
-            let body = json!({"code":0,"data":{"id":9007199254740993_u64,"title":"标题","author":{"name":"作者"},
+            let body = json!({"code":0,"data":{"id":9007199254740993_u64,"title":"标题","author":{"name":"作者","face":"//i0.hdslb.com/a.jpg"},
+                "publish_time":1700000000,
                 "content":"<p>正文</p>","extra":"private"}});
             serve(&listener, &body.to_string(), || {
                 if change {
@@ -85,6 +86,7 @@ fn article_detail_uses_main_and_drops_a_late_page_after_role_replacement() {
             assert_eq!(
                 result.unwrap(),
                 json!({"article":{"id":"9007199254740993","title":"标题","author":"作者",
+                "avatar":"https://i0.hdslb.com/a.jpg@96w_96h_1c.webp","publishTime":1700000000,
                 "blocks":[{"kind":"text","text":"正文"}],"truncated":false}})
             );
         }
