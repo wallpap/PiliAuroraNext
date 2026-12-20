@@ -23,6 +23,29 @@ function launch(handler: (request: Request, revision: number) => unknown) {
   });
 }
 
+test("polls unread totals only in the foreground and restores polling on return", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", { clock: {}, host: { handlers: {
+    "profile.command": profile,
+    "vod.query": (data: unknown) => {
+      const q = data as Request;
+      if (q.action === "messages") {
+        const kind = (q.request as Request).kind;
+        if (kind === "unread") return { at: ++reads };
+        if (kind === "privateUnread") return 0;
+      }
+      return { items: [], hasMore: false };
+    },
+  } } });
+  await app.waitFor("label:消息 · 1");
+  await app.setLifecycle("background");
+  await app.clock!.runFor(301000);
+  expect(reads).toBe(1);
+  await app.setLifecycle("active");
+  await app.clock!.runFor(301000);
+  expect(reads >= 2).toBe(true);
+});
+
 test("opens the four shortcuts above sessions and returns without fetching sessions again", async () => {
   let reads = 0;
   const app = await launch((request) => {

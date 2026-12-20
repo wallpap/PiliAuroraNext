@@ -31,8 +31,10 @@ export function createInbox(revision: number) {
   const selected = signal<Category | null>(null);
   let alive = true;
   const changes: Counts = {};
+  let lastCheck = 0;
   const refresh = async () => {
     if (pending() || !alive) return;
+    lastCheck = Date.now();
     const before = { ...changes };
     pending.set(true);
     try {
@@ -56,6 +58,7 @@ export function createInbox(revision: number) {
   void refresh();
   return {
     request, counts, pending, error, refresh, direct, selected,
+    nextCheck: () => Math.max(0, lastCheck + 5 * 60_000 - Date.now()),
     title() {
       const category = selected();
       if (category) return badge(categories[category], counts()[category]);

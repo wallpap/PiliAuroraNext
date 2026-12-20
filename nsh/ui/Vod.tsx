@@ -1,4 +1,4 @@
-import { batch, cleanup, host, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, effect, host, lifecycle, Scroll, signal, Text, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Article, type ArticleData } from "./Article";
@@ -138,6 +138,12 @@ export function Vod() {
     currentLibrary.set(libraryRoute(page));
   };
   const inbox = signal<Inbox | null>(null);
+  effect(() => {
+    const owner = inbox();
+    if (!owner || lifecycle() !== "active" || owner.pending()) return;
+    const timer = setTimeout(() => void owner.refresh(), owner.nextCheck());
+    cleanup(() => clearTimeout(timer));
+  });
   const creator = signal<string | null>(null);
   const selectedDynamic = signal<string | null>(null);
   const dynamicsVisited = signal(false);
