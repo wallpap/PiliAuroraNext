@@ -33,7 +33,10 @@ const roles = [
 
 export const profileStatus = () => host.call<AccountStatus>("profile.command", { action: "status" });
 
-export function Profile(props: { onChange: (status: AccountStatus) => void }) {
+export function Profile(props: {
+  onChange: (status: AccountStatus) => void;
+  registerBack: (handler?: () => boolean) => void;
+}) {
   const status = signal<AccountStatus | null>(null);
   const busy = signal(false);
   const message = signal("");
@@ -46,7 +49,23 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
   const discard = (id: number) => {
     void host.call("profile.command", { action: "discard", id }).catch(() => {});
   };
+  const cancelImport = () => {
+    const draft = pending();
+    if (draft) discard(draft.inspection.id);
+    pending.set(null);
+  };
+  let savingLogin = false;
+  props.registerBack(() => {
+    if (savingLogin) return true;
+    if (login()) login.set(null);
+    else if (pending() && !busy()) cancelImport();
+    else if (remove() && !busy()) remove.set(null);
+    else if (roleIndex() !== null && !busy()) roleIndex.set(null);
+    else return false;
+    return true;
+  });
   cleanup(() => {
+    props.registerBack();
     alive = false;
     const draft = pending();
     if (draft) discard(draft.inspection.id);
@@ -138,7 +157,8 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
       <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
         {!!message() && <Text style={{ color: color.accent, fontSize: 14 }}>{message()}</Text>}
         {login() ? (
-          <AccountLogin uid={login()?.uid} onClose={() => login.set(null)} onSave={(next) => {
+          <AccountLogin uid={login()?.uid} onSaving={(value) => { savingLogin = value; }}
+            onClose={() => login.set(null)} onSave={(next) => {
             update(next);
             if (!alive) return;
             login.set(null);
@@ -227,7 +247,7 @@ export function Profile(props: { onChange: (status: AccountStatus) => void }) {
                     )}
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <Action label="确认导入" testID="profile-confirm-import" primary disabled={busy()} run={commit} />
-                      <Action label="取消" disabled={busy()} run={() => { discard(draft.inspection.id); pending.set(null); }} />
+                      <Action label="取消" disabled={busy()} run={cancelImport} />
                     </View>
                   </View>
                 );

@@ -9,6 +9,7 @@ let nextLoginId = Date.now() * 1000;
 export function AccountLogin(props: {
   uid?: string;
   onClose: () => void;
+  onSaving: (value: boolean) => void;
   onSave: (status: AccountStatus) => void;
 }) {
   const qr = signal<Qr | null>(null);
@@ -61,6 +62,7 @@ export function AccountLogin(props: {
     if (saving()) return;
     const id = active;
     saving.set(true);
+    props.onSaving(true);
     message.set("");
     try {
       const status = await host.call<AccountStatus>("profile.command", { action: "completeLogin", id });
@@ -68,17 +70,28 @@ export function AccountLogin(props: {
     } catch (error) {
       if (active === id) message.set(errorText(error));
     } finally {
+      props.onSaving(false);
       if (active === id) saving.set(false);
     }
   };
   void begin();
 
   return (
-    <View style={{ gap: 10, alignItems: "center", padding: 14, backgroundColor: color.surface }}>
-      <Text style={{ color: color.text, fontWeight: "700" }}>
+    <View style={{ width: "100%", maxWidth: 420, alignSelf: "center", borderRadius: 22, gap: 14,
+      alignItems: "center", padding: 18, backgroundColor: color.surface }}>
+      <Text style={{ color: color.text, fontSize: 19, textAlign: "center", fontWeight: "700" }}>
         {props.uid ? `更新账号 ${props.uid} 的凭据` : "扫码登录"}
       </Text>
-      {phase() !== "authorised" && phase() !== "failed" && qr() && (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        <Each of={["扫码", "确认", "保存"]}>
+          {(label, index) => (
+            <Text style={{ fontSize: 14, fontWeight: "600",
+              color: index() === (phase() === "authorised" ? 2 : phase() === "scanned" ? 1 : 0)
+                ? color.accent : color.secondary }}>{`${index() + 1}  ${label()}`}</Text>
+          )}
+        </Each>
+      </View>
+      {phase() === "waiting" && qr() && (
         <Canvas
           accessibilityLabel="哔哩哔哩登录二维码"
           style={{ width: 216, height: 216, maxWidth: "100%" }}
@@ -99,7 +112,7 @@ export function AccountLogin(props: {
           }}
         />
       )}
-      <Text style={{ color: color.text }}>
+      <Text style={{ color: message() ? color.accent : color.text, textAlign: "center", fontSize: 15 }}>
         {message() || {
           starting: "正在获取二维码…",
           waiting: "请用哔哩哔哩客户端扫码",
@@ -108,7 +121,7 @@ export function AccountLogin(props: {
           failed: "请重新获取二维码",
         }[phase()]}
       </Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
         {phase() === "failed" &&
           <Action label="重新获取" primary run={() => void begin()} />}
         {phase() === "authorised" &&

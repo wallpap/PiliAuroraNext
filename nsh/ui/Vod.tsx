@@ -96,6 +96,7 @@ export function Vod() {
   const detached = signal(false);
   const floating = signal(false);
   const profileOpen = signal(false);
+  let profileBack: (() => boolean) | undefined;
   const settingsOpen = signal<false | "settings" | "blacklist">(false);
   const filterRevision = signal(0);
   const currentLibrary = signal<Shelf | StaticPage | null>(null);
@@ -339,6 +340,7 @@ export function Vod() {
 
   const back = () => {
     if (profileOpen()) {
+      if (profileBack?.()) return;
       profileOpen.set(false);
       host.post("vod.has-back", !!library() || !!discovery.search());
       return;
@@ -710,7 +712,7 @@ export function Vod() {
           </Each>
         </View>
       )}
-      {profileOpen() ? <Profile onChange={updateProfile} />
+      {profileOpen() ? <Profile onChange={updateProfile} registerBack={(handler) => { profileBack = handler; }} />
         : !route() && settingsOpen() === "blacklist" && mainRevision() !== undefined ? null
         : !route() && settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
