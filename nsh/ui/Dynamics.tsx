@@ -13,6 +13,7 @@ type LikeResult = ({ state: "applied" } & Like) | { state: "unknown" };
 type Post = {
   id: string;
   author: string;
+  mid?: string;
   avatar: string | null;
   published: string;
   topic: string | null;
@@ -30,7 +31,18 @@ type Feed = "all" | "video" | "pgc" | "article" | "own";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取动态失败";
 
-function PostHeading(props: { post: Post }) {
+type CreatorLink = { openCreator: (mid: string) => void };
+
+function PostHeading(props: CreatorLink & { post: Post }) {
+  return props.post.mid ? (
+    <Button accessibilityLabel={`进入${props.post.author}的空间`} onPress={() => props.openCreator(props.post.mid!)}
+      style={{ alignItems: "stretch" }} activeStyle={{ opacity: 0.7 }}>
+      <AuthorIdentity post={props.post} />
+    </Button>
+  ) : <AuthorIdentity post={props.post} />;
+}
+
+function AuthorIdentity(props: { post: Post }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
       <View style={{ width: 40, height: 40, borderRadius: 20, overflow: "hidden", backgroundColor: color.divider,
@@ -61,10 +73,10 @@ function PostText(props: { post: Post; short?: boolean }) {
   );
 }
 
-function PostBody(props: { post: Post; open: (address: string) => void }) {
+function PostBody(props: CreatorLink & { post: Post; open: (address: string) => void }) {
   return (
     <>
-      <PostHeading post={props.post} />
+      <PostHeading post={props.post} openCreator={props.openCreator} />
       <PostText post={props.post} />
       <Each of={props.post.pictures}>
         {(picture) => <Image src={picture()} style={{
@@ -78,7 +90,7 @@ function PostBody(props: { post: Post; open: (address: string) => void }) {
   );
 }
 
-function DynamicDetail(props: {
+function DynamicDetail(props: CreatorLink & {
   id: string;
   revision: number;
   open: (address: string) => void;
@@ -145,10 +157,10 @@ function DynamicDetail(props: {
       <View style={{ width: "100%", maxWidth: 720, gap: 14 }}>
         {post() ? (
           <>
-            <PostBody post={post()!} open={props.open} />
+            <PostBody post={post()!} openCreator={props.openCreator} open={props.open} />
             {post()?.original && (
               <View style={{ padding: 12, gap: 10, borderRadius: 12, backgroundColor: color.surface }}>
-                <PostBody post={post()!.original!} open={props.open} />
+                <PostBody post={post()!.original!} openCreator={props.openCreator} open={props.open} />
               </View>
             )}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -220,30 +232,32 @@ function PostPreview(props: { post: Post }) {
   );
 }
 
-function PostRow(props: { post: Post; select: (id: string) => void }) {
+function PostRow(props: CreatorLink & { post: Post; select: (id: string) => void }) {
   const attachment = () => props.post.video ?? props.post.original?.video;
   return (
-    <Button accessibilityLabel={`${props.post.author}的动态，${props.post.title ?? attachment()?.title ?? props.post.text.slice(0, 60)}`}
-      onPress={() => props.select(props.post.id)}
-      style={{ width: "100%", flexDirection: "column", alignItems: "stretch", gap: 8, padding: 12, borderRadius: 14,
-        backgroundColor: color.surface, borderWidth: 1, borderColor: "transparent" }}
-      hoverStyle={{ borderColor: color.secondary }} focusVisibleStyle={{ borderColor: color.accent }}>
-      <PostHeading post={props.post} />
-      <PostText post={props.post} short />
-      <PostPreview post={props.post} />
-      {props.post.original && (
-        <View style={{ padding: 10, gap: 8, borderRadius: 10, backgroundColor: color.background }}>
-          <Text style={{ color: color.secondary, numberOfLines: 2 }}>
-            {`转发 ${props.post.original.author}：${props.post.original.title ?? props.post.original.text}`}
-          </Text>
-          <PostPreview post={props.post.original} />
-        </View>
-      )}
-    </Button>
+    <View style={{ width: "100%", flexDirection: "column", gap: 8, padding: 12, borderRadius: 14,
+      backgroundColor: color.surface }}>
+      <PostHeading post={props.post} openCreator={props.openCreator} />
+      <Button accessibilityLabel={`${props.post.author}的动态，${props.post.title ?? attachment()?.title ?? props.post.text.slice(0, 60)}`}
+        onPress={() => props.select(props.post.id)}
+        style={{ flexDirection: "column", alignItems: "stretch", gap: 8, minHeight: 32, borderRadius: 8 }}
+        hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+        <PostText post={props.post} short />
+        <PostPreview post={props.post} />
+        {props.post.original && (
+          <View style={{ padding: 10, gap: 8, borderRadius: 10, backgroundColor: color.background }}>
+            <Text style={{ color: color.secondary, numberOfLines: 2 }}>
+              {`转发 ${props.post.original.author}：${props.post.original.title ?? props.post.original.text}`}
+            </Text>
+            <PostPreview post={props.post.original} />
+          </View>
+        )}
+      </Button>
+    </View>
   );
 }
 
-function DynamicTimeline(props: {
+function DynamicTimeline(props: CreatorLink & {
   mode: Feed;
   revision: number;
   checks: AuthorChecks;
@@ -314,7 +328,7 @@ function DynamicTimeline(props: {
         contentStyle={{ gap: 10 }}>
         {(post) => <>{post().checkAuthors?.length
           ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
-          : <PostRow post={post()} select={props.select} />}</>}
+          : <PostRow post={post()} openCreator={props.openCreator} select={props.select} />}</>}
       </List>
       {error() ? (
         <View style={{ alignItems: "flex-start", gap: 8 }}>
@@ -337,7 +351,7 @@ export function GuestDynamics(props: { profile: () => void }) {
   );
 }
 
-export function Dynamics(props: {
+export function Dynamics(props: CreatorLink & {
   checks: AuthorChecks;
   filterRevision: number;
   revision: number;
@@ -454,14 +468,14 @@ export function Dynamics(props: {
         display: props.selected || props.composing ? "none" : "flex",
       }}>
         <Each of={[`${feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
-          {() => <DynamicTimeline mode={feed()} revision={props.revision} checks={props.checks}
+          {() => <DynamicTimeline openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
             draft={draft} verified={verified} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
         </Each>
       </View>
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
           <View accessibilityElementsHidden={props.composing} style={{ flex: 1, flexDirection: "column", display: props.composing ? "none" : "flex" }}>
-            <DynamicDetail id={id()} revision={props.revision} open={props.open}
+            <DynamicDetail openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
               hasDraft={!!draft()} repost={beginDraft} />
           </View>
         )}

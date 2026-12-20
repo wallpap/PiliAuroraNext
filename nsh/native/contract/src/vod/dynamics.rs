@@ -35,6 +35,8 @@ pub(super) struct DynamicPage {
 pub(super) struct DynamicPost {
     id: String,
     author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mid: Option<String>,
     avatar: Option<String>,
     published: String,
     topic: Option<String>,
@@ -444,6 +446,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
     .unwrap_or_default();
     Some(DynamicPost {
         id,
+        mid: blacklist::uid(&author["mid"]).map(|mid| mid.to_string()),
         author: nonempty_text(&author["name"])
             .unwrap_or("未知作者")
             .to_owned(),
@@ -534,7 +537,7 @@ mod tests {
         let post = dynamic_post(
             &json!({
                 "id_str": "903455619683459751",
-                "modules": { "module_dynamic": { "major": { "opus": {
+                "modules": { "module_author":{"mid":9007199254740999u64}, "module_dynamic": { "major": { "opus": {
                     "summary": { "text": " 转发正文 " },
                     "pics": [
                         { "url": "//i0.hdslb.com/bfs/new_dyn/a.jpg" },
@@ -552,6 +555,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(post.id, "903455619683459751");
+        assert_eq!(post.mid.as_deref(), Some("9007199254740999"));
         assert_eq!(post.text, "转发正文");
         assert_eq!(
             post.pictures,

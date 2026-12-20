@@ -96,6 +96,31 @@ test("refresh failure keeps this feed visible until a successful empty retry", a
   expect(reads).toBe(3);
 });
 
+test("author links return to the retained timeline or the original repost detail", async () => {
+  let reads = 0;
+  const post = { id: "7", author: "甲", mid: "42", text: "正文", pictures: [] };
+  const app = await open("./App.tsx", { host: { handlers: {
+    "profile.command": mainProfile,
+    "vod.query": (data: unknown) => {
+      const q = data as Record<string, unknown>;
+      if (q.action === "dynamics") { ++reads; return { items: [post], offset: null }; }
+      if (q.action === "dynamicDetail") return { ...post, original: { ...post, id: "8", author: "乙", mid: "43" } };
+      if (q.action === "creator") return { name: "作者" + q.mid, following: false, blocked: false };
+      return { items: [], hasMore: false };
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:进入甲的空间");
+  await app.waitFor("text:作者42");
+  await app.press("id:vod-back");
+  await app.press("label:甲的动态，正文");
+  await app.press("label:进入乙的空间");
+  await app.waitFor("text:作者43");
+  await app.press("id:vod-back");
+  await app.waitFor("label:进入乙的空间");
+  expect(reads).toBe(1);
+});
+
 test("guest dynamics opens account setup and returns without requesting a private feed", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {

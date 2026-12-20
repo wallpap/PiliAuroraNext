@@ -367,7 +367,7 @@ export function Vod() {
       if (library() === "messages" && inbox()?.back()) return;
       if (creator()) {
         creator.set(null);
-        if (library() === "following") return;
+        if (library() === "following" || library() === "dynamics") return;
       }
       if (library() === "dynamics" && composingDynamic()) {
         composingDynamic.set(false);
@@ -684,13 +684,13 @@ export function Vod() {
         </View>
       )}
       {dynamicsVisited() && (
-        <View accessibilityElementsHidden={library() !== "dynamics" || !!route() || profileOpen()} style={{
-          flex: 1, flexDirection: "column", display: library() === "dynamics" && !route() && !profileOpen() ? "flex" : "none",
+        <View accessibilityElementsHidden={library() !== "dynamics" || !!creator() || !!route() || profileOpen()} style={{
+          flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
             {(revision) => <Dynamics revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
               select={selectedDynamic.set} composing={composingDynamic()}
-              setComposing={composingDynamic.set} open={openFromLibrary} />}
+              setComposing={composingDynamic.set} open={openFromLibrary} openCreator={creator.set} />}
           </Each>
           {mainRevision() === undefined && (
             <GuestDynamics profile={tools.profile} />
