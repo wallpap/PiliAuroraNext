@@ -97,6 +97,7 @@ export function Vod() {
   const floating = signal(false);
   const profileOpen = signal(false);
   let profileBack: (() => boolean) | undefined;
+  const settingsQuery = signal("");
   const settingsOpen = signal<false | "settings" | "blacklist">(false);
   const filterRevision = signal(0);
   const currentLibrary = signal<Shelf | StaticPage | null>(null);
@@ -342,7 +343,7 @@ export function Vod() {
     if (profileOpen()) {
       if (profileBack?.()) return;
       profileOpen.set(false);
-      host.post("vod.has-back", !!library() || !!discovery.search());
+      host.post("vod.has-back", !!settingsOpen() || !!library() || !!discovery.search());
       return;
     }
     if (settingsOpen() === "blacklist" && !route()) {
@@ -351,6 +352,10 @@ export function Vod() {
       return;
     }
     if (settingsOpen() && !route()) {
+      if (settingsQuery()) {
+        settingsQuery.set("");
+        return;
+      }
       settingsOpen.set(false);
       host.post("vod.has-back", !!library() || !!discovery.search());
       return;
@@ -523,6 +528,7 @@ export function Vod() {
   const home = () => showTools() && !discovery.search();
   const tools = {
     settings: () => {
+      settingsQuery.set("");
       settingsOpen.set("settings");
       host.post("vod.has-back", true);
     },
@@ -714,7 +720,8 @@ export function Vod() {
       )}
       {profileOpen() ? <Profile onChange={updateProfile} registerBack={(handler) => { profileBack = handler; }} />
         : !route() && settingsOpen() === "blacklist" && mainRevision() !== undefined ? null
-        : !route() && settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
+        : !route() && settingsOpen() ? <Settings onChange={updateProfile} query={settingsQuery} profile={tools.profile}
+          manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
           <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} />
         )

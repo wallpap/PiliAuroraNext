@@ -1,5 +1,31 @@
 import { expect, open, test } from "nsh/test";
 
+test("settings search narrows individual controls and survives a round trip to accounts", async () => {
+  const app = await open("./App.tsx", {
+    width: 320, height: 600,
+    host: { handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: {} },
+      "vod.query": () => ({ items: [], hasMore: false }),
+    } },
+  });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "倍速");
+  expect(app.count("label:打开视频时自动播放")).toBe(0);
+  expect(app.layout("label:1.25×")?.clipped).toBe(false);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "备份");
+  await app.press("label:管理账号与备份");
+  await app.waitFor("label:扫码登录");
+  await app.press("id:vod-back");
+  expect(app.value("label:搜索设置")).toBe("备份");
+  await app.press("id:vod-back");
+  expect(app.value("label:搜索设置")).toBe("");
+  await app.type("label:搜索设置", "不存在的设置");
+  await app.waitFor("text:没有匹配的设置");
+  await app.press("label:清除设置搜索");
+  await app.waitFor("label:打开视频时自动播放");
+});
+
 test("painted controls expose confirmed switch and speed states at phone width", async () => {
   let preferences = {};
   const app = await open("./App.tsx", {

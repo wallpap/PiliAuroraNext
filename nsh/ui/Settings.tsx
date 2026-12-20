@@ -1,5 +1,5 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
-import { Switch } from "nsh/base";
+import { Input, Switch } from "nsh/base";
 import { SwitchArt } from "./Paint";
 import { Action, color } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
@@ -21,7 +21,19 @@ const groups: { id: "playback" | "filter" | "search"; title: string; items: { na
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
-export function Settings(props: { onChange: (next: AccountStatus) => void; manageBlacklist: () => void }) {
+export function Settings(props: {
+  onChange: (next: AccountStatus) => void; manageBlacklist: () => void; profile: () => void;
+  query: { (): string; set: (value: string) => void };
+}) {
+  const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
+  const showProfile = () => matches("账号与备份 扫码登录 用途 导入 导出");
+  const showSpeed = () => matches("播放 默认播放倍速 速度");
+  const showBlacklist = () => matches("内容过滤 管理黑名单");
+  const results = () => groups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => matches([group.title, item.label, item.hint].join(" "))),
+  })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
+    (group.id === "playback" && showSpeed()));
   const status = signal<AccountStatus | null>(null);
   const busy = signal(false);
   const error = signal("");
@@ -48,74 +60,99 @@ export function Settings(props: { onChange: (next: AccountStatus) => void; manag
   void run();
 
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
-      <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
-        {!!error() && (
-          <View style={{ alignItems: "flex-start", gap: 8 }}>
-            <Text style={{ color: color.text }}>{error()}</Text>
-            <Action label="刷新设置" disabled={busy()} run={() => void run()} />
-          </View>
-        )}
-        {status() ? (
-          <>
-            <Each of={groups}>
-              {(group) => (
-                <View style={{ gap: 8 }}>
-                  <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600", paddingHorizontal: 12 }}>
-                    {group().title}
-                  </Text>
-                  <View style={{ backgroundColor: color.surface, borderRadius: 20, paddingVertical: 4 }}>
-                    <Each of={group().items}>
-                      {(item) => {
-                        const enabled = () => status()?.preferences[item().name] ?? (item().name !== "searchSuggestion");
-                        const disabled = () => busy() || (item().name === "checkCooperativeAuthors" &&
-                          status()?.preferences.filterBlockedAuthors === false);
-                        return (
-                          <Switch accessibilityLabel={item().label} accessibilityHint={item().hint}
-                            checked={enabled()} disabled={disabled()}
-                            onChange={({ checked }) => void run({ [item().name]: checked })}
-                            style={{ flexDirection: "row", alignItems: "center", minHeight: 52,
-                              paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16 }}
-                            hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}
-                            trackStyle={{ display: "none" }}>
-                            <View style={{ flex: 1, minWidth: 0, paddingRight: 12, gap: 4 }}>
-                              <Text style={{ fontSize: 15, color: disabled() ? color.secondary : color.text }}>{item().label}</Text>
-                              {!!item().hint && <Text style={{ fontSize: 12, lineHeight: 17, color: color.secondary }}>{item().hint}</Text>}
-                            </View>
-                            <SwitchArt checked={enabled()} disabled={disabled()} />
-                          </Switch>
-                        );
-                      }}
-                    </Each>
-                    {group().id === "filter" && (
-                      <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
-                        {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
-                          : <Text style={{ color: color.secondary, padding: 6, fontSize: 13 }}>指定主账号后可管理黑名单</Text>}
-                      </View>
-                    )}
-                    {group().id === "playback" && (
-                      <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
-                        <Text style={{ color: color.text, fontSize: 15 }}>默认播放倍速</Text>
-                        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                          <Each of={speeds}>
-                            {(speed) => {
-                              const selected = () => (status()?.preferences.speed ?? 1) === speed();
-                              return <View style={{ width: "25%" }}>
-                                <Action compact label={`${speed()}×`} selected={selected()} primary={selected()}
-                                  disabled={busy()} run={() => void run({ speed: speed() })} />
-                              </View>;
-                            }}
-                          </Each>
-                        </View>
-                      </View>
-                    )}
+    <View style={{ flex: 1, flexDirection: "column" }}>
+      <View style={{ width: "100%", maxWidth: 712, alignSelf: "center", paddingHorizontal: 16,
+        paddingTop: 12, flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Input accessibilityLabel="搜索设置" placeholder="搜索设置" value={props.query()}
+          onChange={({ value }) => props.query.set(value)}
+          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 16, borderRadius: 22,
+            color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
+        {!!props.query() && <Action quiet label="清除" accessibilityLabel="清除设置搜索" run={() => props.query.set("")} />}
+      </View>
+      <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
+        <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
+          {!!error() && (
+            <View style={{ alignItems: "flex-start", gap: 8 }}>
+              <Text style={{ color: color.text }}>{error()}</Text>
+              <Action label="刷新设置" disabled={busy()} run={() => void run()} />
+            </View>
+          )}
+          {status() ? (
+            <>
+              {showProfile() && (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: color.surface,
+                  borderRadius: 20, padding: 12 }}>
+                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                    <Text style={{ color: color.text, fontSize: 15 }}>账号与备份</Text>
+                    <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
+                      {status()?.roles[0] ? `主账号 · ${status()?.roles[0]}` : "扫码登录、分配用途或导入备份"}
+                    </Text>
                   </View>
+                  <Action label="管理" accessibilityLabel="管理账号与备份" disabled={busy()} run={props.profile} />
                 </View>
               )}
-            </Each>
-          </>
-        ) : busy() && <Text style={{ color: color.secondary }}>正在读取设置…</Text>}
-      </View>
-    </Scroll>
+              {!showProfile() && !results().length && (
+                <Text style={{ color: color.secondary, textAlign: "center", padding: 24 }}>没有匹配的设置</Text>
+              )}
+              <Each of={results()}>
+                {(group) => (
+                  <View style={{ gap: 8 }}>
+                    <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600", paddingHorizontal: 12 }}>
+                      {group().title}
+                    </Text>
+                    <View style={{ backgroundColor: color.surface, borderRadius: 20, paddingVertical: 4 }}>
+                      <Each of={group().items}>
+                        {(item) => {
+                          const enabled = () => status()?.preferences[item().name] ?? (item().name !== "searchSuggestion");
+                          const disabled = () => busy() || (item().name === "checkCooperativeAuthors" &&
+                            status()?.preferences.filterBlockedAuthors === false);
+                          return (
+                            <Switch accessibilityLabel={item().label} accessibilityHint={item().hint}
+                              checked={enabled()} disabled={disabled()}
+                              onChange={({ checked }) => void run({ [item().name]: checked })}
+                              style={{ flexDirection: "row", alignItems: "center", minHeight: 52,
+                                paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16 }}
+                              hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}
+                              trackStyle={{ display: "none" }}>
+                              <View style={{ flex: 1, minWidth: 0, paddingRight: 12, gap: 4 }}>
+                                <Text style={{ fontSize: 15, color: disabled() ? color.secondary : color.text }}>{item().label}</Text>
+                                {!!item().hint && <Text style={{ fontSize: 12, lineHeight: 17, color: color.secondary }}>{item().hint}</Text>}
+                              </View>
+                              <SwitchArt checked={enabled()} disabled={disabled()} />
+                            </Switch>
+                          );
+                        }}
+                      </Each>
+                      {group().id === "filter" && showBlacklist() && (
+                        <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
+                          {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
+                            : <Text style={{ color: color.secondary, padding: 6, fontSize: 13 }}>指定主账号后可管理黑名单</Text>}
+                        </View>
+                      )}
+                      {group().id === "playback" && showSpeed() && (
+                        <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
+                          <Text style={{ color: color.text, fontSize: 15 }}>默认播放倍速</Text>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+                            <Each of={speeds}>
+                              {(speed) => {
+                                const selected = () => (status()?.preferences.speed ?? 1) === speed();
+                                return <View style={{ width: "25%" }}>
+                                  <Action compact label={`${speed()}×`} selected={selected()} primary={selected()}
+                                    disabled={busy()} run={() => void run({ speed: speed() })} />
+                                </View>;
+                              }}
+                            </Each>
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                )}
+              </Each>
+            </>
+          ) : busy() && <Text style={{ color: color.secondary }}>正在读取设置…</Text>}
+        </View>
+      </Scroll>
+    </View>
   );
 }
