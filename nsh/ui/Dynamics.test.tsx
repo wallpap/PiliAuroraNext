@@ -72,6 +72,30 @@ test("category tabs request distinct feeds from the first page", async () => {
   expect(reads).toEqual(["all", "video", "pgc", "article", "own", "all"].map(feed => [feed, null, 8]));
 });
 
+test("refresh failure keeps this feed visible until a successful empty retry", async () => {
+  let reads = 0;
+  const app = await open("./App.tsx", {
+    width: 360, height: 640,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        if ((data as { action: string }).action !== "dynamics") return { items: [], hasMore: false };
+        if (++reads === 2) throw new Error("刷新失败");
+        return { items: reads === 1 ? [{ id: "7", author: "甲", text: "上次内容", pictures: [] }] : [], offset: null };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.waitFor("text:上次内容");
+  await app.press("label:刷新");
+  await app.waitFor("text:刷新失败");
+  expect(app.count("text:上次内容")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("text:暂无动态");
+  expect(app.count("text:上次内容")).toBe(0);
+  expect(reads).toBe(3);
+});
+
 test("guest dynamics opens account setup and returns without requesting a private feed", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {
@@ -154,7 +178,6 @@ test("keeps the dynamic feed and detail when returning from a video", async () =
 
   await app.press("label:动态");
   await app.waitFor("text:动态摘要");
-  await app.press("label:加载更多");
   await app.waitFor("text:请重试动态分页");
   await app.press("label:重试");
   await app.waitFor("text:第二条动态");
@@ -240,7 +263,6 @@ test("checks the whole repost, retries its raw offset and stops at a cursor cycl
     } },
   });
   await app.press("label:动态");
-  await app.press("label:加载更多");
   await app.waitFor("text:作者补查中断");
   expect(app.count("text:可见动态")).toBe(1);
   expect(app.count("text:被屏蔽的转发")).toBe(0);

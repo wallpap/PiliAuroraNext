@@ -254,7 +254,7 @@ function DynamicTimeline(props: {
   select: (id: string) => void;
 }) {
   const { mode, revision, checks } = props;
-  const { items, loading, error, more, load, dispose } = createFilteredList<Post, string | null, Page>({
+  const { items, loading, error, more, load, dispose, prefetch } = createFilteredList<Post, string | null, Page>({
     first: null,
     key: (post) => post.id,
     next: (page) => page.offset,
@@ -275,12 +275,23 @@ function DynamicTimeline(props: {
   });
   // A retry can resume an empty first page's backfill. Keep the original draft
   // identity until this read succeeds, never treating a later draft as checked.
+  // The timeline is scoped to a single account, filter revision and category.
+  const previous = signal<Post[]>([]);
+  const refreshing = signal(false);
+  const visibleItems = () => items().length ? items() : previous();
   let verifying: DynamicDraft | null = null;
   const loadPage = async (refresh = false) => {
     if (loading()) return;
-    if (refresh) verifying = mode === "own" ? props.draft() : null;
+    if (refresh) {
+      verifying = mode === "own" ? props.draft() : null;
+      previous.set(visibleItems().filter(post => !post.checkAuthors?.length));
+      refreshing.set(!!previous().length);
+    }
     await load(refresh ? read : undefined);
-    if (!alive || error()) return;
+    if (!alive) return;
+    refreshing.set(false);
+    if (!error() || items().length) previous.set([]);
+    if (error()) return;
     if (verifying?.phase === "unknown" && props.draft() === verifying) props.verified(verifying);
     verifying = null;
   };
@@ -298,7 +309,8 @@ function DynamicTimeline(props: {
         <LibraryTool name="refresh" label="刷新" disabled={loading()} run={() => void loadPage(true)} />
         <Action primary compact label={props.draft() ? "继续草稿" : "写动态"} run={props.compose} />
       </View>
-      <List each={items()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
+      <List each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
+        refreshing={refreshing()} onRefresh={() => void loadPage(true)} onLoadMore={prefetch}
         contentStyle={{ gap: 10 }}>
         {(post) => <>{post().checkAuthors?.length
           ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
@@ -309,7 +321,7 @@ function DynamicTimeline(props: {
           <Text style={{ color: color.text }}>{error()}</Text>
           <Action label="重试" run={() => void loadPage()} />
         </View>
-      ) : loading() ? <Loading label="正在加载动态…" />
+      ) : loading() ? !refreshing() && <Loading label="正在加载动态…" />
         : more() ? <Action label="加载更多" run={() => void loadPage()} />
         : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
     </>
