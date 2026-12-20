@@ -1,6 +1,7 @@
 import { cleanup, Image, List, Picker, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 export type RepostTarget = { id: string; author: string; summary: string };
 export type UploadedPicture = { img_src: string; img_width: number; img_height: number; img_size?: number };
@@ -68,11 +69,8 @@ export function DynamicComposer(props: {
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, padding: 10,
         borderBottomWidth: 1, borderBottomColor: color.divider }}>
         {confirming() ? (
-          <>
-            <Text style={{ width: "100%", color: color.text }}>丢弃后无法恢复这份草稿。</Text>
-            <Action label="保留草稿" run={() => confirming.set(false)} />
-            <Action label="确认丢弃" run={props.discard} />
-          </>
+          <ConfirmDialog title="丢弃草稿？" message="丢弃后无法恢复这份草稿。"
+            cancelLabel="保留草稿" confirmLabel="确认丢弃" cancel={() => confirming.set(false)} confirm={props.discard} />
         ) : (
           <>
             <Action quiet label="丢弃草稿" disabled={draft().phase === "sending" || picking()}

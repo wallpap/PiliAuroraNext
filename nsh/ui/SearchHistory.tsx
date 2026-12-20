@@ -1,6 +1,7 @@
 import { Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type { SearchAssist } from "./SearchAssist";
 
 import { icon } from "./IconSource";
@@ -52,18 +53,15 @@ export function SearchHistory(props: Props) {
           <Action label="重新读取" disabled={busy()} run={load} />
         </View>
       )}
-      {confirming() ? (
-        <View style={{ gap: 8 }}>
-          <Text style={{ color: color.text }}>清空本机所有搜索历史？此操作无法撤销。</Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Action label="确认清空" disabled={busy()} run={() => { confirming.set(false); clear(); }} />
-            <Action label="取消" run={() => confirming.set(false)} />
-          </View>
-        </View>
-      ) : (!!history()?.length || !!error()) && (
+      {(!!history()?.length || !!error()) && (
         <View style={{ alignItems: "flex-start" }}>
-          <Action label="清空搜索历史" disabled={busy()} run={() => confirming.set(true)} />
+          <Action label="清空搜索历史" disabled={busy() || confirming()} run={() => confirming.set(true)} />
         </View>
+      )}
+      {confirming() && (
+        <ConfirmDialog title="清空搜索历史" message="清空本机所有搜索历史？此操作无法撤销。"
+          confirmLabel="确认清空" disabled={busy()} cancel={() => confirming.set(false)}
+          confirm={() => { confirming.set(false); clear(); }} />
       )}
       {busy() && <Text style={{ color: color.secondary }}>正在更新搜索历史…</Text>}
       {!busy() && !error() && history()?.length === 0 && (

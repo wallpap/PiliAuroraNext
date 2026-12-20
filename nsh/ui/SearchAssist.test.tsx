@@ -188,6 +188,15 @@ test("turning off local recording hides matches but still permits review, reuse,
   await app.press("label:搜索历史");
   await app.press("label:删除搜索：旧词");
   expect(app.count("text:旧词")).toBe(0);
+  await app.setViewport(360, 640);
+  const top = app.layout("text:更多")!.y;
+  await app.press("label:清空搜索历史");
+  expect(app.layout("text:更多")!.y).toBe(top);
+  expect(app.layout("id:confirm-dialog")?.clipped).toBe(false);
+  expect(app.layout("label:确认清空")?.clipped).toBe(false);
+  expect(app.layout("label:取消")!.y).toBe(app.layout("label:确认清空")!.y);
+  await app.press("id:dialog-backdrop", { position: { x: 12, y: 100 } });
+  expect(app.count("id:confirm-dialog")).toBe(0);
   await app.press("label:清空搜索历史");
   await app.press("label:取消");
   expect(app.count("text:更多")).toBe(1);

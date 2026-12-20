@@ -1,6 +1,7 @@
 import { cleanup, host, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color, dateLabel, Loading } from "./Controls";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { UserAvatar } from "./UserAvatar";
 
 type Author = { mid: string; name: string; face: string | null; addedAt?: number | null };
@@ -26,18 +27,12 @@ export function ConfirmBlock(props: {
   mid: string; name: string; blocked: boolean; confirm: () => void; cancel: () => void;
 }) {
   return (
-    <View style={{ gap: 8, padding: 12, borderRadius: 10, backgroundColor: color.surface }}>
-      <Text style={{ color: color.text, fontWeight: "600" }}>
-        {`${props.name || "未命名用户"} · UID ${props.mid}`}
-      </Text>
-      <Text style={{ color: color.secondary }}>{props.blocked
+    <ConfirmDialog title={`${props.name || "未命名用户"} · UID ${props.mid}`}
+      message={props.blocked
         ? "从主账号的黑名单移除？解除拉黑不会自动恢复关注。"
-        : "加入主账号的黑名单？这可能会取消你与对方的关注关系。"}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Action label="取消" run={props.cancel} />
-        <Action label={props.blocked ? "确认解除拉黑" : "确认拉黑"} primary run={props.confirm} />
-      </View>
-    </View>
+        : "加入主账号的黑名单？这可能会取消你与对方的关注关系。"}
+      confirmLabel={props.blocked ? "确认解除拉黑" : "确认拉黑"}
+      cancel={props.cancel} confirm={props.confirm} />
   );
 }
 

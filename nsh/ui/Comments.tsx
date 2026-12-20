@@ -2,6 +2,7 @@ import { cleanup, List, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { CommentSession } from "./CommentSession";
 import { Action, color, Tab, Loading } from "./Controls";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CommentBody, CommentRow } from "./CommentRow";
 import { listViewport } from "./FilteredList";
 
@@ -42,13 +43,11 @@ function Composer(props: { session: CommentSession }) {
   const replying = () => !!parent() && parent()!.id !== thread()?.root.id;
   return (
     <View style={{ gap: 6 }}>
-      {deleting() ? <>
-        <Text style={{ color: color.text, numberOfLines: 2 }}>{`删除自己的评论「${deleting()!.message}」？`}</Text>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <Action label="确认删除评论" disabled={session.busy()} run={() => void session.remove()} />
-          <Action label="取消删除" run={() => deleting.set(null)} />
-        </View>
-      </> : <>
+      {deleting() ? (
+        <ConfirmDialog title="删除评论？" message={`删除自己的评论「${deleting()!.message}」？`}
+          confirmLabel="确认删除评论" cancelLabel="取消删除" disabled={session.busy()}
+          confirm={() => void session.remove()} cancel={() => deleting.set(null)} />
+      ) : <>
         {replying() && <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text style={{ flex: 1, color: color.accent, numberOfLines: 1 }}>{`回复 ${parent()!.author}`}</Text>
           <Action label="取消回复" disabled={writing()} run={session.back} />
