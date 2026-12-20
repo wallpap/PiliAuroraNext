@@ -124,7 +124,9 @@ export function Profile(props: {
       }));
       if (!alive) return;
       pending.set(null);
-      message.set("备份已导入");
+      message.set(draft.kind === "accounts" && !status()?.roles[0]
+        ? "账号已导入，请在本机账号中选择主账号。"
+        : "备份已导入");
     });
   };
   const assign = (index: number, uid: string | null) => {
@@ -174,6 +176,11 @@ export function Profile(props: {
                   暂无本机账号。扫码登录或导入账号备份后，可在下方分配用途。
                 </Text>
               )}
+              {!!status()?.accounts.length && !status()?.roles[0] && (
+                <Text style={{ color: color.secondary, fontSize: 14, lineHeight: 21 }}>
+                  账号已保存，尚未设置主账号。设置后才能查看关注动态、消息和收藏。
+                </Text>
+              )}
               <Each of={status()?.accounts ?? []}>
                 {(uid) => (
                   <View style={{ gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: color.divider }}>
@@ -184,7 +191,11 @@ export function Profile(props: {
                           {roles.filter((_, i) => status()?.roles[i] === uid()).map((role) => role.label).join(" · ") || "未分配用途"}
                         </Text>
                       </View>
-                      <View style={{ flexDirection: "row", gap: 8 }}>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                        {!status()?.roles[0] && (
+                          <Action primary label="设为主账号" accessibilityLabel={`将 UID ${uid()} 设为主账号`}
+                            disabled={locked()} run={() => assign(0, uid())} />
+                        )}
                         <Action label="更新凭据" disabled={locked()} run={() => startLogin({ uid: uid() })} />
                         <Action label="移除" disabled={locked()} run={() => { roleIndex.set(null); remove.set(uid()); }} />
                       </View>

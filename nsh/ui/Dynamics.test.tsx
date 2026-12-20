@@ -39,6 +39,16 @@ test("importing a main account from guest dynamics requests exactly one first pa
   expect(reads).toEqual([1]);
 });
 
+test("import without roles waits for explicit main account selection before loading dynamics", async () => {
+  const { app, reads } = await importFromDynamics(false);
+  expect(reads).toEqual([]);
+  await app.press("label:将 UID 42 设为主账号");
+  await app.waitFor("text:主账号");
+  await app.press("id:vod-back");
+  await app.waitFor("text:主账号动态");
+  expect(reads).toEqual([1]);
+});
+
 const mainProfile = {
   revision: 1, accounts: ["1"], roles: ["1", null, null, null],
   roleRevisions: [8, 0, 0, 0], preferences: {},
