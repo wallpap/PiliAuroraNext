@@ -2,7 +2,7 @@ import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { LibraryEmpty } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, Loading } from "./Controls";
 import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createFilteredList } from "./FilteredList";
@@ -169,7 +169,7 @@ function DynamicDetail(props: {
             </View>
             {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
           </>
-        ) : loading() ? <Text style={{ color: color.secondary }}>正在读取动态…</Text> : !!error() && (
+        ) : loading() ? <Loading label="正在读取动态…" /> : !!error() && (
           <View style={{ alignItems: "flex-start", gap: 8 }}>
             <Text style={{ color: color.text }}>{error()}</Text>
             <Action label="重试" run={() => void load()} />
@@ -307,7 +307,7 @@ function DynamicTimeline(props: {
           <Text style={{ color: color.text }}>{error()}</Text>
           <Action label="重试" run={() => void loadPage()} />
         </View>
-      ) : loading() ? <Text style={{ color: color.secondary }}>正在加载动态…</Text>
+      ) : loading() ? <Loading label="正在加载动态…" />
         : more() ? <Action label="加载更多" run={() => void loadPage()} />
         : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
     </>

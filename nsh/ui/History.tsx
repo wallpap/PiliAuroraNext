@@ -1,5 +1,5 @@
 import { cleanup, List, Text, View } from "nsh";
-import { Action, color, dateLabel } from "./Controls";
+import { Action, color, dateLabel, Loading } from "./Controls";
 import { listViewport } from "./FilteredList";
 import type { HistorySession } from "./HistorySession";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
@@ -48,7 +48,7 @@ function HistoryTools(props: { session: HistorySession }) {
       {!keyword() && !selection().size && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           {statusError() ? <Action label="重试读取暂停状态" run={() => void readStatus()} />
-            : paused() === null ? <Text style={{ color: color.secondary }}>正在读取记录状态…</Text>
+            : paused() === null ? <Loading label="正在读取记录状态…" />
             : <Action label={paused() ? "恢复记录" : "暂停记录"} disabled={!ready()}
                 run={() => prepare({ kind: "pause", paused: !paused() })} />}
           <Action label="清空历史" disabled={!ready()} run={() => prepare({ kind: "clear" })} />

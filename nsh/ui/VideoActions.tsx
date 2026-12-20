@@ -2,7 +2,7 @@ import { Canvas, cleanup, host, Path2D, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { SwitchArt } from "./Paint";
 import { VideoSheet } from "./VideoSheet";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import type { Contact } from "./DirectSession";
 import { FavoriteEditor } from "./Favorites";
 import type { Inbox } from "./Messages";
@@ -137,8 +137,8 @@ export function VideoActions(props: Props) {
           disabled={blocked() || !limit || complete(snapshot()!)} run={() => toggle("triple")} />}
       </View>
       {!!later.message() && <Text style={{ color: color.text }}>{later.message()}</Text>}
-      {phase() === "loading" && <Text style={{ color: color.secondary }}>正在读取互动状态…</Text>}
-      {phase() === "writing" && <Text style={{ color: color.secondary }}>正在提交…</Text>}
+      {phase() === "loading" && <Loading label="正在读取互动状态…" />}
+      {phase() === "writing" && <Loading label="正在提交…" />}
       {checking() && <Text style={{ color: color.text }}>{phase() === "review"
         ? `回执不明确，请核对最新状态：${summary(snapshot()!)}`
         : phase() === "checking" ? "回执不明确，正在核对互动状态…" : "操作结果待确认，请先刷新核对。"}</Text>}

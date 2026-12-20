@@ -1,7 +1,7 @@
 import { cleanup, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { HomeIcon } from "./HomeIcon";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import type { Contact, Direct, VideoShare } from "./DirectSession";
 
 type Chat = ReturnType<Direct["chat"]>;
@@ -117,7 +117,7 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
             )}
           </List>
         )}
-        {list.loading() ? <Text style={{ color: color.secondary }}>正在读取联系人…</Text>
+        {list.loading() ? <Loading label="正在读取联系人…" />
           : list.failure() ? <Action label={`${list.failure()!.message}，重试`} run={() => void list.load(list.failure()!.first)} />
           : list.cursor() ? <Action label="更多联系人" run={() => void list.load(false)} />
           : !list.contacts().length && <Text style={{ color: color.secondary }}>暂无一对一私信联系人</Text>}

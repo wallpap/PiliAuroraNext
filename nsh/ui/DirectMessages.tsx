@@ -1,7 +1,7 @@
 import { cleanup, Image, List, signal, Text, View, type JSX } from "nsh";
 import { openTimeline, type Contact, type Direct } from "./DirectSession";
 import { Button, Input } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import { ContactSettings } from "./ContactSettings";
 import { ShareEditor } from "./VideoSharing";
 
@@ -80,7 +80,7 @@ function Conversation(props: DirectProps & { contact: Contact }) {
           </View>
         )}
       </List>
-      {loading() ? <Text style={{ color: color.secondary }}>正在读取聊天记录…</Text>
+      {loading() ? <Loading label="正在读取聊天记录…" />
         : failure() ? <Action label={`${failure()!.message}，重试`} run={() => void load(failure()!.first)} />
           : !items().length && <Text style={{ color: color.secondary }}>暂无聊天记录</Text>}
       {state.ackError() && <Action label="重试已读确认" run={() => void direct.acknowledge(peer, true)} />}
@@ -163,7 +163,7 @@ export function DirectMessages(props: DirectProps & { header: JSX.Element; refre
           )}
         </List>
         {!!direct.notice() && <Text style={{ color: color.secondary }}>{direct.notice()}</Text>}
-        {list.loading() ? <Text style={{ color: color.secondary }}>正在读取会话…</Text>
+        {list.loading() ? <Loading label="正在读取会话…" />
           : list.failure() ? <Action label={`${list.failure()!.message}，重试`}
               run={() => void list.load(list.failure()!.first)} />
             : list.cursor() ? <Action label="更多会话" run={() => void list.load(false)} />

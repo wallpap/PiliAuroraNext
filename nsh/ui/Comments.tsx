@@ -1,7 +1,7 @@
 import { cleanup, List, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { CommentSession } from "./CommentSession";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, Loading } from "./Controls";
 import { CommentBody, CommentRow } from "./CommentRow";
 import { listViewport } from "./FilteredList";
 
@@ -26,7 +26,7 @@ function CommentRows(props: Rows) {
           <Text style={{ color: color.text }}>{reader.error()}</Text>
           <Action label="重试" disabled={session.writing()} run={() => void (session.needsReview() || reader.previous()
             ? session.refresh() : reader.load())} />
-        </> : reader.loading() ? <Text style={{ color: color.secondary }}>正在加载评论…</Text>
+        </> : reader.loading() ? <Loading label="正在加载评论…" />
           : reader.more() ? <Action label="加载更多评论" disabled={session.writing() || session.uncertain()}
             run={() => void reader.load()} />
           : !reader.items().length && <Text style={{ color: color.secondary }}>{root ? "暂无回复" : "暂无评论"}</Text>}
@@ -90,7 +90,7 @@ export function Comments(props: { session: CommentSession }) {
         {`${active().count()} 条${thread() ? "回复" : "评论"}`}
       </Text>}
       <Each of={[active().position()]}>{() => <CommentRows session={session} reader={active()} />}</Each>
-      {writing() ? <Text style={{ color: color.secondary }}>正在提交…</Text>
+      {writing() ? <Loading label="正在提交…" />
         : needsReview() ? <Text style={{ color: color.text }}>操作结果待确认，请刷新并核对</Text>
         : !!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
       {session.signedIn && <Composer session={session} />}

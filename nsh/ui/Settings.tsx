@@ -1,7 +1,7 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { SwitchArt } from "./Paint";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
 type ToggleKey = Exclude<keyof Preferences, "speed">;
@@ -153,7 +153,7 @@ export function Settings(props: {
                 )}
               </Each>
             </>
-          ) : busy() && <Text style={{ color: color.secondary }}>正在读取设置…</Text>}
+          ) : busy() && <Loading label="正在读取设置…" />}
         </View>
       </Scroll>
     </View>

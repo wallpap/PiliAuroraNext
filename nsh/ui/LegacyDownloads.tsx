@@ -1,6 +1,6 @@
 import { List, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import type { DownloadSession } from "./DownloadSession";
 import { listViewport } from "./FilteredList";
 
@@ -15,7 +15,7 @@ export function LegacyDownloads(props: Props) {
       <View style={{ alignItems: "flex-start" }}>
         <Action label="选择旧版 download 目录" disabled={busy()} run={() => void load(true)} />
       </View>
-      {busy() && <Text style={{ color: color.secondary }}>正在读取目录…</Text>}
+      {busy() && <Loading label="正在读取目录…" />}
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {index() && (
         <>

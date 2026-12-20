@@ -1,6 +1,6 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { AccountLogin } from "./AccountLogin";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 
 export type Preferences = {
   isPureBlackTheme: boolean | null;
@@ -270,7 +270,7 @@ export function Profile(props: {
             </View>
           </>
         ) : !busy() && <Action label="重试" run={() => void refresh()} />}
-        {busy() && <Text style={{ color: color.secondary }}>正在处理…</Text>}
+        {busy() && <Loading label="正在处理…" />}
       </View>
     </Scroll>
   );

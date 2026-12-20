@@ -5,7 +5,7 @@ import { Article, type ArticleData } from "./Article";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
-import { Action, BackButton, color } from "./Controls";
+import { Action, BackButton, color, Loading } from "./Controls";
 import { pureBlack } from "./Paint";
 import { Discovery } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
@@ -884,7 +884,7 @@ export function Vod() {
           </View>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
-            <Text style={{ color: color.secondary }}>{detailError() || "正在加载详情…"}</Text>
+            {detailError() ? <Text style={{ color: color.secondary }}>{detailError()}</Text> : <Loading label="正在加载详情…" />}
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}

@@ -1,6 +1,6 @@
 import { cleanup, host, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import { PendingAuthors } from "./Discovery";
 import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
 import { Cover, description as videoDescription, VideoStats } from "./VideoRow";
@@ -48,7 +48,7 @@ export function RelatedVideos(props: { bvid: string; checks: AuthorChecks; open:
       </Each>
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {error() ? <Action label="重试" run={() => void load()} />
-        : loading() ? <Text style={{ color: color.secondary }}>正在加载相关推荐…</Text>
+        : loading() ? <Loading label="正在加载相关推荐…" />
         : !items().length ? <Text style={{ color: color.secondary }}>暂无相关推荐</Text>
         : visible() < items().length && <Action label="查看更多推荐" run={() => visible.set(visible() + 6)} />}
     </View>

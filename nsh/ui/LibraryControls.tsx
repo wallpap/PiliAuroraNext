@@ -1,7 +1,7 @@
 import { Canvas, Text, View } from "nsh";
 import { LibraryTool } from "./LibraryRow";
 import { Input } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 
 export function LibraryEmpty(props: { message: string }) {
   return (
@@ -64,7 +64,7 @@ export function LibraryFooter(props: {
           <Text style={{ color: color.text }}>{props.list.error()}</Text>
           <Action label="重试" run={load} />
         </>
-      ) : props.list.loading() ? <Text style={{ color: color.secondary }}>{props.loading ?? "正在加载…"}</Text>
+      ) : props.list.loading() ? <Loading label={props.loading ?? "正在加载…"} />
         : props.list.more() ? <Action label="加载更多" run={load} />
         : !props.list.items().length && (props.centerEmpty ? <LibraryEmpty message={props.empty} />
           : <Text style={{ color: color.secondary }}>{props.empty}</Text>)}

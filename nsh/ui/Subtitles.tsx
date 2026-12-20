@@ -1,5 +1,5 @@
 import { cleanup, host, signal, Text, View } from "nsh";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 
 export type SubtitleTarget = {
   bvid: string; cid: string; episode?: string; roleRevision?: number;
@@ -98,7 +98,7 @@ export function SubtitleMenu(props: { subtitles: ReturnType<typeof useSubtitles>
           <Text style={{ color: color.secondary }}>{current()?.error}</Text>
         </>}
       </View>
-      {current()?.busy && <Text style={{ color: color.secondary }}>正在加载字幕…</Text>}
+      {current()?.busy && <Loading label="正在加载字幕…" />}
       {current()?.loaded && !current()?.busy && !current()?.error && !current()?.tracks.length &&
         <Text style={{ color: color.secondary }}>当前视频暂无字幕</Text>}
     </View>

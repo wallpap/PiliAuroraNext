@@ -1,7 +1,7 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { icon } from "./IconSource";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
 import { badge, DirectMessages, messageTime } from "./DirectMessages";
 import { createDirectMessages } from "./DirectSession";
 
@@ -188,7 +188,7 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
           <Text style={{ color: color.text }}>{failure()!.message}</Text>
           <Action label="重试" run={() => void load(failure()!.first)} />
         </>
-      ) : loading() ? <Text style={{ color: color.secondary }}>正在加载消息…</Text>
+      ) : loading() ? <Loading label="正在加载消息…" />
         : cursor() ? <Action label="加载更多" run={() => void load(false)} />
         : !items().length && <Text style={{ color: color.secondary }}>暂无消息</Text>}
     </View>

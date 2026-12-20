@@ -1,6 +1,6 @@
 import { cleanup, host, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color, dateLabel } from "./Controls";
+import { Action, color, dateLabel, Loading } from "./Controls";
 import { UserAvatar } from "./UserAvatar";
 
 type Author = { mid: string; name: string; face: string | null; addedAt?: number | null };
@@ -144,7 +144,7 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
           <Text style={{ color: color.text }}>{error()}</Text>
           <Action label="重试" run={() => void load(nextPage, retryReset)} />
         </View>
-      ) : busy() ? <Text style={{ color: color.secondary }}>正在处理…</Text>
+      ) : busy() ? <Loading label="正在处理…" />
         : !entries().length ? <Text style={{ color: color.secondary }}>黑名单为空</Text>
         : more() && !selected() && !uncertain() && <Action label="加载更多" run={() => void load()} />}
     </View>

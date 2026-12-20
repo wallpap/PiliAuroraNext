@@ -1,6 +1,6 @@
 import { cleanup, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, Loading } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
@@ -101,7 +101,7 @@ function DiscoveryFooter(props: { session: Session; inset: number }) {
           <Action label="重试" run={loadMore} />
         </View>
       ) : loading() ? (
-        <Text style={{ padding: props.inset, color: color.secondary }}>{`正在加载${label()}…`}</Text>
+        <Loading inset={props.inset} label={`正在加载${label()}…`} />
       ) : more() ? (
         <View style={{ padding: 10, alignItems: "center", gap: 6 }}>
           {!!search() && empty() && (

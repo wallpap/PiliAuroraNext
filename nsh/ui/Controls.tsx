@@ -1,8 +1,32 @@
-import { Text } from "nsh";
+import { Canvas, reduceMotion, Text, View } from "nsh";
 import { Button } from "nsh/base";
 
 import { BackArrow, color, Surface, TabMark } from "./Paint";
 export { color };
+
+export function Loading(props: { label: string; inset?: number }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center",
+      padding: props.inset ?? 4, gap: 9, minHeight: 32 }}>
+      <Canvas accessible={false} style={{ width: 18, height: 18, pointerEvents: "none",
+        animationName: reduceMotion() ? "none" : "spin", animationDuration: 900,
+        animationTimingFunction: "linear", animationIterationCount: "infinite", animationFrameRate: 30 }}
+        draw={(cx) => {
+          cx.lineWidth = 2.5;
+          cx.lineCap = "round";
+          cx.beginPath();
+          cx.arc(9, 9, 7, 0, Math.PI * 2);
+          cx.strokeStyle = color.divider;
+          cx.stroke();
+          cx.beginPath();
+          cx.arc(9, 9, 7, -Math.PI / 2, Math.PI / 2);
+          cx.strokeStyle = color.accent;
+          cx.stroke();
+        }} />
+      <Text style={{ flexShrink: 1, fontSize: 14, color: color.secondary }}>{props.label}</Text>
+    </View>
+  );
+}
 
 export function Tab(props: { label: string; caption?: string; hint?: string; disabled?: boolean; selected: boolean; run: () => void }) {
   return (
@@ -50,11 +74,12 @@ export function Action(props: {
       testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} onPress={props.run}
       disabled={props.disabled} selected={props.selected}
       hoverStyle={{ backgroundColor: color.divider }}
-      activeStyle={{ opacity: 0.72 }}
+      activeStyle={{ opacity: 0.76, scale: reduceMotion() ? 1 : 0.97 }}
       focusVisibleStyle={{ borderColor: color.accent }}
       disabledStyle={{ opacity: 0.6 }}
       style={{
         minHeight: 44, justifyContent: "center", alignItems: "center",
+        transitionProperty: "opacity, scale", transitionTimingFunction: "ease-out", transitionDuration: reduceMotion() ? 0 : 110,
         minWidth: props.quiet ? 44 : undefined, paddingHorizontal: props.compact ? 4 : props.quiet ? 8 : 12, borderRadius: 18, borderWidth: 2, borderColor: "transparent",
       }}
     >

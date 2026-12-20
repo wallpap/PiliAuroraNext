@@ -2,7 +2,7 @@ import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { icon } from "./IconSource";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, Loading } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { SheetChoice } from "./VideoSheet";
@@ -22,7 +22,7 @@ function EditFolder(props: { editor: FolderEditor }) {
       </Text>
       {loading() || error() ? (
         <>
-          <Text style={{ color: color.secondary }}>{error() || "正在读取收藏夹…"}</Text>
+          {error() ? <Text style={{ color: color.secondary }}>{error()}</Text> : <Loading label="正在读取收藏夹…" />}
           {!!error() && <Action label="重试" run={() => void open(target()!)} />}
           <Action label="取消" run={cancel} />
         </>
@@ -188,7 +188,7 @@ export function FavoriteEditor(props: {
     <View style={{ width: "100%", gap: 8 }}>
       {!!message() && <Text style={{ color: color.text }}>{message()}</Text>}
       {refreshRequired() && <Action label="刷新收藏状态" disabled={busy()} run={() => void load()} />}
-      {busy() && <Text style={{ color: color.secondary }}>正在处理…</Text>}
+      {busy() && <Loading label="正在处理…" />}
       {!busy() && !refreshRequired() && !folders().length && <Text style={{ color: color.secondary }}>没有收藏夹</Text>}
       {!!folders().length && (
         <Each of={folders()} key={(item) => item.id}>
