@@ -15,6 +15,32 @@ function launch(command: (q: Command) => unknown, inspect = () => ({})) {
   });
 }
 
+test("account removal and backup inspection are exclusive and back only discards the preview", async () => {
+  const commands: Command[] = [];
+  let id = 0;
+  const app = await launch((q) => {
+    if (q.action !== "status") commands.push(q);
+    return { ...saved, roles: ["42", null, "42", null] };
+  }, () => ({ id: ++id, summary: { imported: 2, skipped: 1, recordSearchHistory: true } }));
+  await app.press("id:profile-open");
+  await app.waitFor("text:主账号 · 推荐");
+  await app.press("label:移除");
+  expect(app.enabled("id:profile-role-main")).toBe(false);
+  await app.press("id:vod-back");
+  expect(app.count("label:确认移除")).toBe(0);
+  await app.scroll("text:UID 42", 680);
+  expect(app.layout("id:profile-import-settings")?.clipped).toBe(false);
+  await app.press("id:profile-import-settings");
+  await app.waitFor("text:将开启本机搜索记录。");
+  expect(app.enabled("label:扫码登录")).toBe(false);
+  await app.press("id:vod-back");
+  expect(commands).toEqual([{ action: "discard", id: 1 }]);
+  await app.press("id:profile-import-settings");
+  await app.press("id:profile-confirm-import");
+  await app.waitFor("text:备份已导入");
+  expect(commands).toEqual([{ action: "discard", id: 1 }, { action: "commit", id: 2 }]);
+});
+
 test("login back cancels polling and a new scan requires explicit local save", async () => {
   let polls = 0;
   let saves = 0;

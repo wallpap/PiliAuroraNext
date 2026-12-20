@@ -89,18 +89,15 @@ export function Profile(props: {
     }
   };
   const refresh = () => run(async () => update(await profileStatus()));
+  const locked = () => busy() || !!pending() || !!remove();
+  const startLogin = (target: { uid?: string }) => {
+    roleIndex.set(null);
+    message.set("");
+    login.set(target);
+  };
   const pick = (kind: Kind) => run(async () => {
-    let result: Inspection | null;
-    try {
-      result = await host.call<Inspection | null>("profile.import", kind, { timeout: 0 });
-    } catch (error) {
-      if (alive) {
-        const draft = pending();
-        if (draft) discard(draft.inspection.id);
-        pending.set(null);
-      }
-      throw error;
-    }
+    roleIndex.set(null);
+    const result = await host.call<Inspection | null>("profile.import", kind, { timeout: 0 });
     if (!result) return;
     if (!alive) {
       if ("id" in result) discard(result.id);
@@ -166,17 +163,56 @@ export function Profile(props: {
           }} />
         ) : status() ? (
           <>
-            <View style={{ gap: 8 }}>
-              <Text style={{ color: color.text, fontSize: 18, fontWeight: "700" }}>账号用途</Text>
+            <View style={{ gap: 10, padding: 14, borderRadius: 20, backgroundColor: color.surface }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                <Text style={{ flexGrow: 1, color: color.text, fontSize: 17, fontWeight: "700" }}>本机账号</Text>
+                <Action label="扫码登录" primary disabled={locked()} run={() => startLogin({})} />
+              </View>
+              {!status()?.accounts.length && (
+                <Text style={{ color: color.secondary, fontSize: 14, lineHeight: 21 }}>
+                  暂无本机账号。扫码登录或导入账号备份后，可在下方分配用途。
+                </Text>
+              )}
+              <Each of={status()?.accounts ?? []}>
+                {(uid) => (
+                  <View style={{ gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: color.divider }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                      <View style={{ flexGrow: 1, gap: 4 }}>
+                        <Text style={{ color: color.text, fontWeight: "600" }}>{`UID ${uid()}`}</Text>
+                        <Text style={{ color: color.secondary, fontSize: 12 }}>
+                          {roles.filter((_, i) => status()?.roles[i] === uid()).map((role) => role.label).join(" · ") || "未分配用途"}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <Action label="更新凭据" disabled={locked()} run={() => startLogin({ uid: uid() })} />
+                        <Action label="移除" disabled={locked()} run={() => { roleIndex.set(null); remove.set(uid()); }} />
+                      </View>
+                    </View>
+                    {remove() === uid() && (
+                      <View style={{ gap: 8 }}>
+                        <Text style={{ color: color.text }}>从本机移除账号 {uid()}？关联用途将改为匿名。</Text>
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                          <Action label="确认移除" disabled={busy()} run={removeAccount} />
+                          <Action label="取消" disabled={busy()} run={() => remove.set(null)} />
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                )}
+              </Each>
+            </View>
+            <View style={{ gap: 10, padding: 14, borderRadius: 20, backgroundColor: color.surface }}>
+              <Text style={{ color: color.text, fontSize: 17, fontWeight: "700" }}>账号用途</Text>
+              <Text style={{ color: color.secondary, fontSize: 13 }}>可为不同用途选择同一账号，也可以单独设为匿名。</Text>
               <Each of={roles}>
                 {(role, index) => (
                   <View style={{ borderBottomWidth: 1, borderBottomColor: color.divider }}>
-                    <View style={{ minHeight: 56, flexDirection: "row", gap: 8, alignItems: "center" }}>
-                      <Text style={{ color: color.text, flex: 1, minWidth: 0 }}>{role().label}</Text>
+                    <View style={{ minHeight: 56, flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                      <Text style={{ color: color.text, flexGrow: 1 }}>{role().label}</Text>
                       <Action testID={`profile-role-${role().name}`}
                         label={status()?.roles[index()] ?? "匿名"}
                         accessibilityLabel={`${role().label}，${status()?.roles[index()] ?? "匿名"}`}
-                        primary={roleIndex() === index()} disabled={busy()}
+                        primary={roleIndex() === index()} disabled={locked()}
                         run={() => roleIndex.set(roleIndex() === index() ? null : index())} />
                     </View>
                     {roleIndex() === index() && (
@@ -193,47 +229,25 @@ export function Profile(props: {
                 )}
               </Each>
             </View>
-            <View style={{ gap: 8 }}>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                <Text style={{ color: color.text, fontSize: 18, fontWeight: "700" }}>本机账号</Text>
-                <Action label="扫码登录" primary disabled={busy()} run={() => login.set({})} />
-              </View>
-              <Each of={status()?.accounts ?? []}>
-                {(uid) => (
-                  <View style={{ gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: color.divider }}>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                      <Text style={{ color: color.text, flexGrow: 1 }}>{`UID ${uid()}`}</Text>
-                      <View style={{ flexDirection: "row", gap: 8 }}>
-                        <Action label="更新凭据" disabled={busy()} run={() => login.set({ uid: uid() })} />
-                        <Action label="移除" disabled={busy()} run={() => remove.set(uid())} />
-                      </View>
-                    </View>
-                    {remove() === uid() && (
-                      <View style={{ gap: 8 }}>
-                        <Text style={{ color: color.text }}>从本机移除账号 {uid()}？</Text>
-                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                          <Action label="确认移除" disabled={busy()} run={removeAccount} />
-                          <Action label="取消" disabled={busy()} run={() => remove.set(null)} />
-                        </View>
-                      </View>
-                    )}
+            <View style={{ gap: 10, padding: 14, borderRadius: 20, backgroundColor: color.surface }}>
+              <Text style={{ color: color.text, fontSize: 17, fontWeight: "700" }}>备份</Text>
+              <Text style={{ color: color.secondary, fontSize: 13, lineHeight: 19 }}>
+                账号备份包含登录凭据，请妥善保管，不要分享给他人。
+              </Text>
+              {!pending() && (["accounts", "settings"] as const).map((kind) => {
+                const label = kind === "accounts" ? "账号" : "设置";
+                return (
+                  <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                    <Action label={`导入${label}`} testID={`profile-import-${kind}`} disabled={locked()} run={() => void pick(kind)} />
+                    <Action label={`导出${label}`} testID={`profile-export-${kind}`} disabled={locked()} run={() => void save(kind)} />
                   </View>
-                )}
-              </Each>
-            </View>
-            <View style={{ gap: 10 }}>
-              <Text style={{ color: color.text, fontSize: 18, fontWeight: "700" }}>备份</Text>
-              <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                <Action label="导入账号" testID="profile-import-accounts" disabled={busy()} run={() => void pick("accounts")} />
-                <Action label="导出账号" testID="profile-export-accounts" disabled={busy()} run={() => void save("accounts")} />
-                <Action label="导入设置" testID="profile-import-settings" disabled={busy()} run={() => void pick("settings")} />
-                <Action label="导出设置" testID="profile-export-settings" disabled={busy()} run={() => void save("settings")} />
-              </View>
+                );
+              })}
               {pending() && (() => {
                 const draft = pending()!;
                 const summary = draft.inspection.summary;
                 return (
-                  <View style={{ padding: 12, gap: 8, backgroundColor: color.surface }}>
+                  <View style={{ padding: 12, gap: 8, borderRadius: 14, backgroundColor: color.background }}>
                     <Text style={{ color: color.text }}>
                       {draft.kind === "accounts"
                         ? `导入 ${summary.imported} 个账号，应用 ${summary.assigned} 项用途`
