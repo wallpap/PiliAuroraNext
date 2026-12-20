@@ -108,6 +108,10 @@ pub enum Query {
         blocked: bool,
         role_revision: u32,
     },
+    #[serde(rename_all = "camelCase")]
+    MainLogin {
+        role_revision: u32,
+    },
     Creator {
         mid: String,
     },
@@ -665,6 +669,16 @@ impl Catalog {
                 blocked,
                 role_revision,
             } => return self.set_author_blocked(&mid, blocked, role_revision),
+            Query::MainLogin { role_revision } => {
+                let (revision, account) = self.main_account()?;
+                if revision != role_revision {
+                    return Err("主账号已变更，请重新检查".into());
+                }
+                let response = self.get_bytes_for("/x/web-interface/nav", Some(&account));
+                self.check_role(Role::Main, Some(revision))?;
+                let body = serde_json::from_slice(&response?).map_err(|_| "无法读取登录状态")?;
+                return main_login(body, account.uid()).map(Value::Bool);
+            }
             Query::Creator { mid } => return self.creator(&mid),
             Query::CreatorVideos { mid, page, keyword } => {
                 serde_json::to_value(self.creator_videos(&mid, page, &keyword)?)
@@ -1264,6 +1278,24 @@ fn request_error(error: ureq::Error) -> String {
     }
 }
 
+fn main_login(response: Value, uid: &str) -> Result<bool> {
+    if response["code"].as_i64() == Some(-101) {
+        return Ok(false);
+    }
+    let data = checked_data(response)?;
+    match data["isLogin"].as_bool() {
+        Some(false) => Ok(false),
+        Some(true) => {
+            let mid = blacklist::uid(&data["mid"]).ok_or("登录状态缺少账号信息")?;
+            if mid.to_string() != uid {
+                return Err("登录身份与主账号不一致，请更新凭据".into());
+            }
+            Ok(true)
+        }
+        None => Err("服务响应缺少登录状态".into()),
+    }
+}
+
 fn checked_data(mut response: Value) -> Result<Value> {
     match response["code"].as_i64() {
         Some(0) if !response["data"].is_null() => Ok(response["data"].take()),
@@ -1608,6 +1640,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn login_check_distinguishes_expiry_from_identity_and_service_errors() {
+        let body = serde_json::json!({"code":0,"data":{"isLogin":true,"mid":"9007199254740999"}});
+        assert!(main_login(body.clone(), "9007199254740999").unwrap());
+        assert!(main_login(body, "1").is_err());
+        assert!(!main_login(serde_json::json!({"code":-101}), "1").unwrap());
+        assert!(main_login(serde_json::json!({"code":-352}), "1").is_err());
+    }
 
     #[test]
     fn shared_service_errors_keep_the_code_without_echoing_remote_messages() {

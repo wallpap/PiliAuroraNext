@@ -4,6 +4,24 @@ const guest = { revision: 1, accounts: [], roles: [null, null, null, null], role
 const saved = { ...guest, revision: 2, accounts: ["42"] };
 type Command = { action: string; id?: number };
 
+test("login check uses the main revision and distinguishes failure from expiry", async () => {
+  let calls = 0;
+  const app = await open("./App.tsx", { width: 385, height: 837, host: { handlers: {
+    "profile.command": { ...saved, roles: ["42", null, null, null], roleRevisions: [9, 0, 0, 0] },
+    "vod.query": (query: unknown) => {
+      if ((query as Command).action !== "mainLogin") return { items: [], hasMore: false };
+      expect(query).toEqual({ action: "mainLogin", roleRevision: 9 });
+      if (++calls === 1) throw new Error("请求超时");
+      return calls === 3;
+    },
+  } } });
+  await app.press("id:profile-open");
+  for (const text of ["请求超时", "主账号登录已失效，请在本机账号中更新凭据。", "主账号登录有效"]) {
+    await app.press("label:检查主账号登录状态");
+    await app.waitFor("text:" + text);
+  }
+});
+
 function launch(command: (q: Command) => unknown, inspect = () => ({})) {
   return open("./App.tsx", {
     width: 320, height: 680, clock: {},

@@ -41,6 +41,7 @@ export function Profile(props: {
   const status = signal<AccountStatus | null>(null);
   const busy = signal(false);
   const message = signal("");
+  const loginStatus = signal("");
   const roleIndex = signal<number | null>(null);
   const remove = signal<string | null>(null);
   const login = signal<{ uid?: string } | null>(null);
@@ -75,6 +76,7 @@ export function Profile(props: {
   const update = (next: AccountStatus) => {
     props.onChange(next);
     if (!alive) return;
+    if (status()?.roleRevisions[0] !== next.roleRevisions[0]) loginStatus.set("");
     status.set(next);
   };
   const run = async (task: () => Promise<void>) => {
@@ -89,6 +91,19 @@ export function Profile(props: {
       if (alive) busy.set(false);
     }
   };
+  const checkLogin = () => run(async () => {
+    const current = status();
+    if (!current?.roles[0]) return;
+    loginStatus.set("正在核对主账号…");
+    try {
+      const active = await host.call<boolean>("vod.query", {
+        action: "mainLogin", roleRevision: current.roleRevisions[0],
+      });
+      if (alive) loginStatus.set(active ? "主账号登录有效" : "主账号登录已失效，请在本机账号中更新凭据。");
+    } catch (error) {
+      if (alive) loginStatus.set(error instanceof Error ? error.message : "未能确认登录状态，请重试");
+    }
+  });
   const refresh = () => run(async () => update(await profileStatus()));
   const locked = () => busy() || !!pending() || !!remove();
   const startLogin = (target: { uid?: string }) => {
@@ -216,6 +231,12 @@ export function Profile(props: {
             <View style={{ gap: 10, padding: 14, borderRadius: 20, backgroundColor: color.surface }}>
               <Text style={{ color: color.text, fontSize: 17, fontWeight: "700" }}>账号用途</Text>
               <Text style={{ color: color.secondary, fontSize: 13 }}>可为不同用途选择同一账号，也可以单独设为匿名。</Text>
+              {!!status()?.roles[0] && (
+                <View style={{ gap: 6, alignItems: "flex-start" }}>
+                  <Action label="检查主账号登录状态" disabled={locked()} run={() => void checkLogin()} />
+                  {!!loginStatus() && <Text style={{ color: color.text }}>{loginStatus()}</Text>}
+                </View>
+              )}
               <Each of={roles}>
                 {(role, index) => (
                   <View style={{ borderBottomWidth: 1, borderBottomColor: color.divider }}>
