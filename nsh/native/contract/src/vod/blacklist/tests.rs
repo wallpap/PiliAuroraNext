@@ -287,23 +287,46 @@ fn filters_dynamic_sources_before_projection_and_preserves_the_own_feed() {
         let (path, _) = serve(&listener, &first.to_string(), || {});
         assert!(path.starts_with("GET /x/polymer/web-dynamic/v1/feed/space?"));
     });
-    let read = |offset: Option<&str>, own| {
+    let read = |offset: Option<&str>, feed: &str| {
         let query = serde_json::from_value(json!({
-            "action":"dynamics", "roleRevision":revision, "videosOnly":false, "own":own, "offset":offset,
+            "action":"dynamics", "roleRevision":revision, "feed":feed, "offset":offset,
         })).unwrap();
         catalog.query(query).unwrap()
     };
-    let first = read(None, false);
+    let first = read(None, "all");
     assert_eq!(first, json!({"items":[],"offset":"next_+/"}));
-    let second = read(first["offset"].as_str(), false);
+    let second = read(first["offset"].as_str(), "all");
     assert_eq!(
         second["items"][0]["checkAuthors"],
         json!(["BV1Kb411W75N", "BV1Kb411W75M"])
     );
     assert_eq!(second["items"][1]["id"], "5");
     assert!(second["items"][1].get("checkAuthors").is_none());
-    let own = read(None, true);
+    let own = read(None, "own");
     assert_eq!(own["items"].as_array().unwrap().len(), 3);
+    server.join().unwrap();
+}
+
+#[test]
+fn category_feeds_send_the_selected_type_with_the_main_account() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        let page = r#"{"code":0,"data":{"has_more":false,"items":[]}}"#;
+        for feed in ["pgc", "article", "video"] {
+            let (path, _) = serve(&listener, page, || {});
+            assert!(path.contains(&format!("type={feed}")));
+            if feed == "pgc" {
+                serve(&listener, r#"{"code":0,"data":{"list":[]}}"#, || {});
+            }
+        }
+    });
+    for feed in ["pgc", "article", "video"] {
+        let query = serde_json::from_value(json!({
+            "action":"dynamics", "roleRevision":revision, "feed":feed,
+        }))
+        .unwrap();
+        catalog.query(query).unwrap();
+    }
     server.join().unwrap();
 }
 
@@ -327,7 +350,7 @@ fn discards_dynamic_feed_when_settings_change_while_reading_the_blacklist() {
         });
     });
     let query = serde_json::from_value(json!({
-        "action":"dynamics", "roleRevision":revision, "videosOnly":true,
+        "action":"dynamics", "roleRevision":revision, "feed":"video",
     }))
     .unwrap();
     assert!(catalog.query(query).unwrap_err().contains("内容过滤设置"));

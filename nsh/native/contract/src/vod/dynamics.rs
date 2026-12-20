@@ -10,6 +10,16 @@ use super::{
     *,
 };
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Feed {
+    All,
+    Video,
+    Pgc,
+    Article,
+    Own,
+}
+
 const FEATURES: &str = "itemOpusStyle,listOnlyfans,onlyfansQaCard";
 const DYNAMICS_REFERER: &str = "https://t.bilibili.com/";
 const MAX_DYNAMIC_CHARACTERS: usize = 1000;
@@ -64,8 +74,7 @@ pub(super) enum PublishDynamicResult {
 impl Catalog {
     pub(super) fn dynamics(
         &self,
-        videos_only: bool,
-        own: bool,
+        feed: Feed,
         offset: Option<&str>,
         revision: u32,
     ) -> Result<DynamicPage> {
@@ -73,14 +82,15 @@ impl Catalog {
             return Err("动态分页位置无效".into());
         }
         let account = self.dynamics_account(revision)?;
-        if own {
-            return self.own_dynamics(offset, revision, &account);
-        }
+        let category = match feed {
+            Feed::All => "all",
+            Feed::Video => "video",
+            Feed::Pgc => "pgc",
+            Feed::Article => "article",
+            Feed::Own => return self.own_dynamics(offset, revision, &account),
+        };
         let scope = self.discovery_account();
-        let mut query = vec![
-            ("type", if videos_only { "video" } else { "all" }),
-            ("features", FEATURES),
-        ];
+        let mut query = vec![("type", category), ("features", FEATURES)];
         if let Some(offset) = offset {
             query.push(("offset", offset));
         }

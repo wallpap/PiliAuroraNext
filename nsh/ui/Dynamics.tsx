@@ -26,7 +26,7 @@ type Post = {
   checkAuthors?: string[];
 };
 type Page = { items: Post[]; offset: string | null };
-type Feed = "all" | "videos" | "own";
+type Feed = "all" | "video" | "pgc" | "article" | "own";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取动态失败";
 
@@ -271,7 +271,7 @@ function DynamicTimeline(props: {
   let alive = true;
   cleanup(() => { alive = false; dispose(); });
   const read = (offset: string | null) => host.call<Page>("vod.query", {
-    action: "dynamics", videosOnly: mode === "videos", own: mode === "own", offset, roleRevision: revision,
+    action: "dynamics", feed: mode, offset, roleRevision: revision,
   });
   // A retry can resume an empty first page's backfill. Keep the original draft
   // identity until this read succeeds, never treating a later draft as checked.
@@ -290,7 +290,9 @@ function DynamicTimeline(props: {
     <>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
         <Tab label="全部" selected={mode === "all"} run={() => props.setFilter("all")} />
-        <Tab label="视频投稿" selected={mode === "videos"} run={() => props.setFilter("videos")} />
+        <Tab label="投稿" selected={mode === "video"} run={() => props.setFilter("video")} />
+        <Tab label="番剧" selected={mode === "pgc"} run={() => props.setFilter("pgc")} />
+        <Tab label="专栏" selected={mode === "article"} run={() => props.setFilter("article")} />
         <Tab label="我的动态" selected={mode === "own"} run={() => props.setFilter("own")} />
         <View style={{ flex: 1 }} />
         <LibraryTool name="refresh" label="刷新" disabled={loading()} run={() => void loadPage(true)} />

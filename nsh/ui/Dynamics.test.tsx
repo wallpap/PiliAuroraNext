@@ -54,6 +54,24 @@ const mainProfile = {
   roleRevisions: [8, 0, 0, 0], preferences: {},
 };
 
+test("category tabs request distinct feeds from the first page", async () => {
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 360, height: 640,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        const q = data as Record<string, unknown>;
+        if (q.action === "dynamics") reads.push([q.feed, q.offset, q.roleRevision]);
+        return { items: [], offset: null, hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  for (const tab of ["投稿", "番剧", "专栏", "我的动态", "全部"]) await app.press("label:" + tab);
+  expect(reads).toEqual(["all", "video", "pgc", "article", "own", "all"].map(feed => [feed, null, 8]));
+});
+
 test("guest dynamics opens account setup and returns without requesting a private feed", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {
@@ -247,9 +265,9 @@ test("refreshes the discovery feed on filter changes without dropping an uncerta
         const q = data as Record<string, unknown>;
         if (q.action === "publishDynamic") { ++writes; return { state: "unknown" }; }
         if (q.action === "dynamics") {
-          reads.push([q.own, q.offset]);
-          if (q.own && !q.offset) return { items: [], offset: "a" };
-          if (q.own && reads.length === 4) throw new Error("核对中断");
+          reads.push([q.feed === "own", q.offset]);
+          if (q.feed === "own" && !q.offset) return { items: [], offset: "a" };
+          if (q.feed === "own" && reads.length === 4) throw new Error("核对中断");
           return { items: [{ id: "1", author: "甲", text: `第 ${revision} 版`, pictures: [] }], offset: null };
         }
         return { items: [], hasMore: false };
@@ -364,7 +382,7 @@ test("keeps a draft and waits for an own-feed read before resubmission", async (
         "vod.query": (data: unknown) => {
           const query = data as Record<string, unknown>;
           if (query.action === "dynamics") {
-            if (query.own && ++ownReads === 1) throw new Error("读取我的动态失败");
+            if (query.feed === "own" && ++ownReads === 1) throw new Error("读取我的动态失败");
             return { items: [], offset: null };
           }
           if (query.action === "publishDynamic") {

@@ -125,9 +125,7 @@ pub enum Query {
     },
     #[serde(rename_all = "camelCase")]
     Dynamics {
-        videos_only: bool,
-        #[serde(default)]
-        own: bool,
+        feed: dynamics::Feed,
         offset: Option<String>,
         role_revision: u32,
     },
@@ -679,16 +677,10 @@ impl Catalog {
                 return self.set_following(&mid, selected, role_revision);
             }
             Query::Dynamics {
-                videos_only,
-                own,
+                feed,
                 offset,
                 role_revision,
-            } => serde_json::to_value(self.dynamics(
-                videos_only,
-                own,
-                offset.as_deref(),
-                role_revision,
-            )?),
+            } => serde_json::to_value(self.dynamics(feed, offset.as_deref(), role_revision)?),
             Query::DynamicDetail { id, role_revision } => {
                 serde_json::to_value(self.dynamic_detail(&id, role_revision)?)
             }
