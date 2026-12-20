@@ -89,6 +89,8 @@ pub enum Query {
     },
     Following {
         page: u32,
+        #[serde(default)]
+        keyword: String,
     },
     #[serde(rename_all = "camelCase")]
     CheckAuthors {
@@ -651,7 +653,7 @@ impl Catalog {
             Query::Precious { page } => serde_json::to_value(self.precious(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
-            Query::Following { page } => return self.following(page),
+            Query::Following { page, keyword } => return self.following(page, &keyword),
             Query::CheckAuthors {
                 bvid,
                 role_revision,

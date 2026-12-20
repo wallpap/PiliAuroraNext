@@ -3,11 +3,11 @@ import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
 import { Action, color } from "./Controls";
 import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
-import { LibraryFooter } from "./LibraryControls";
+import { LibraryFooter, LibrarySearch } from "./LibraryControls";
 import { UserAvatar } from "./UserAvatar";
 import { compactCount, VideoRow, type Video } from "./VideoRow";
 
-type Followed = { mid: string; name: string; signature: string };
+type Followed = { mid: string; name: string; avatar?: string | null; signature: string };
 type CreatorCard = {
   name: string; avatar?: string | null; signature: string; fans: number | null; followingCount?: number | null; following: boolean | null; blocked: boolean | null;
 };
@@ -15,23 +15,35 @@ type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
 export function createFollowingSession() {
-  const feed = createRouteList<Followed>((item) => item.mid, (page) => host.call("vod.query", { action: "following", page }));
-  return { mode: "following" as const, ...feed };
+  const input = signal("");
+  const keyword = signal("");
+  const feed = createRouteList<Followed>((item) => item.mid, (page) =>
+    host.call("vod.query", { action: "following", page, keyword: keyword() }));
+  const submit = (text: string) => {
+    input.set(text.trim());
+    keyword.set(text.trim());
+    feed.reload();
+  };
+  return { mode: "following" as const, ...feed, input, keyword, submit };
 }
 
 type FollowingProps = { session: ReturnType<typeof createFollowingSession>; open: (mid: string) => void };
 
 export function Following(props: FollowingProps) {
-  const { list, reload, setVisible } = props.session;
+  const { list, reload, setVisible, input, keyword, submit } = props.session;
   setVisible(true);
   cleanup(() => setVisible(false));
   return (
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
-      <View style={{ alignItems: "flex-start" }}>
-        <Action label="刷新" disabled={list.loading()} run={reload} />
-      </View>
+    <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 }}>
+      <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />
+      {!!keyword() && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, color: color.secondary, numberOfLines: 1 }}>{`关注搜索 · ${keyword()}`}</Text>
+          <Action label="全部关注" run={() => submit("")} />
+        </View>
+      )}
       <Each of={[list.position()]}>{() => <FollowingRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter list={list} empty="暂无关注" />
+      <LibraryFooter list={list} empty={keyword() ? "没有找到匹配的关注用户" : "暂无关注"} />
     </View>
   );
 }
@@ -40,15 +52,22 @@ function FollowingRows(props: FollowingProps) {
   const { list } = props.session;
   const viewport = listViewport(list);
   return (
-    <List {...viewport} each={list.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
+    <List {...viewport} onRefresh={() => { if (!list.loading()) props.session.reload(); }}
+      refreshing={list.loading() && !list.items().length}
+      each={list.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
       {(item) => (
         <Button accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}
-          style={{
-            minHeight: 72, alignItems: "flex-start", justifyContent: "center", gap: 5,
-            borderBottomWidth: 1, borderBottomColor: color.divider,
-          }}>
-          <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>{item().name}</Text>
-          <Text style={{ color: color.secondary, numberOfLines: 1 }}>{item().signature}</Text>
+          hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ opacity: 0.7 }}
+          style={{ minHeight: 72, flexDirection: "row", alignItems: "center", gap: 12,
+            borderBottomWidth: 1, borderBottomColor: color.divider }}>
+          <UserAvatar src={item().avatar} size={48} />
+          <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+            <Text style={{ color: color.text, fontSize: 16, fontWeight: "600", numberOfLines: 1 }}>{item().name}</Text>
+            <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
+              {item().signature.trim() || `UID ${item().mid}`}
+            </Text>
+          </View>
+          <Text style={{ color: color.secondary, fontSize: 20 }}>›</Text>
         </Button>
       )}
     </List>

@@ -6,22 +6,44 @@ use super::{
 };
 
 impl Catalog {
-    pub(super) fn following(&self, page: u32) -> Result<Value> {
+    pub(super) fn following(&self, page: u32, keyword: &str) -> Result<Value> {
         let page = valid_page(page)?;
-        let (revision, account) = self.main_account()?;
-        let result = self.get_data_for(
-            "/x/relation/followings",
-            &[
-                ("vmid", account.uid()),
-                ("pn", &page.to_string()),
-                ("ps", &PAGE_SIZE.to_string()),
-                ("order", "desc"),
-                ("order_type", ""),
-            ],
-            Some(&account),
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        let data = result?;
+        let keyword = keyword.trim();
+        if keyword.chars().count() > 120 {
+            return Err("关注搜索词不能超过 120 个字符".into());
+        }
+        let session = self.role_account(Role::Main);
+        let account = session
+            .as_ref()
+            .and_then(|role| role.credentials.as_deref())
+            .ok_or("请先设置主账号")?;
+        let pn = page.to_string();
+        let ps = PAGE_SIZE.to_string();
+        let mut params = vec![
+            ("vmid", account.uid()),
+            ("pn", pn.as_str()),
+            ("ps", ps.as_str()),
+            ("order", "desc"),
+        ];
+        let data = if keyword.is_empty() {
+            params.push(("order_type", ""));
+            let result = self.get_data_for("/x/relation/followings", &params, Some(account));
+            self.check_role(Role::Main, role_revision(&session))?;
+            result?
+        } else {
+            params.extend([
+                ("order_type", "attention"),
+                ("gaia_source", "main_web"),
+                ("name", keyword),
+                ("web_location", "333.999"),
+            ]);
+            self.signed_role(
+                "/x/relation/followings/search",
+                &params,
+                Role::Main,
+                &session,
+            )?
+        };
         let list = match data.get("list") {
             Some(Value::Array(list)) => list.as_slice(),
             Some(Value::Null) => &[][..],
@@ -34,7 +56,8 @@ impl Catalog {
                 let name = entry["uname"].as_str()?;
                 Some(json!({
                     "mid": mid,
-                    "name": name,
+                    "name": strip_highlights(name),
+                    "avatar": entry["face"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
                     "signature": entry["sign"].as_str().unwrap_or_default(),
                 }))
             })
@@ -201,6 +224,38 @@ mod tests {
     use crate::profile::{Command, tests::sample_profile};
     use crate::vod::test_http::serve;
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn following_search_signs_the_name_and_projects_safe_avatars() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            profile: Some(sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{"list":[
+                {"mid":42,"uname":"<em class='keyword'>Alice</em>","face":"//i0.hdslb.com/a.jpg"},
+                {"mid":43,"uname":"Alice2","face":"https://example.org/b.jpg"}
+            ],"total":2}})
+            .to_string();
+            let (path, _) = serve(&listener, &response, || {});
+            assert!(path.contains("/x/relation/followings/search?"));
+            for param in ["name=Alice", "order_type=attention", "pn=1", "w_rid="] {
+                assert!(path.contains(param));
+            }
+        });
+        let result = catalog.following(1, " Alice ").unwrap();
+        server.join().unwrap();
+        assert_eq!(result["items"][0]["name"], "Alice");
+        assert_eq!(
+            result["items"][0]["avatar"],
+            "https://i0.hdslb.com/a.jpg@96w_96h_1c.webp"
+        );
+        assert!(result["items"][1]["avatar"].is_null());
+        assert_eq!(result["hasMore"], false);
+    }
 
     #[test]
     fn creator_card_separates_follow_count_from_relationship_and_limits_avatar_hosts() {

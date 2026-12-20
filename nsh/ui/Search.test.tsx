@@ -179,6 +179,38 @@ test("rechecks the signed-in creator relationship after playback without discard
   await app.waitFor("label:查看 作者甲 的投稿");
 });
 
+test("following searches the submitted name across pages and can restore the full list", async () => {
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 600,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action !== "following") return empty;
+        reads.push([q.keyword, q.page]);
+        return { items: [{ mid: String(q.page), name: q.keyword ? "星河" + q.page : "月亮", signature: "" }],
+          hasMore: !!q.keyword && q.page === 1 };
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:关注");
+  await app.waitFor("text:月亮");
+  await app.type("label:搜索关注的用户", " 星河 ");
+  await app.press("label:搜索");
+  await app.waitFor("text:关注搜索 · 星河");
+  await app.type("label:搜索关注的用户", "编辑中");
+  await app.press("label:加载更多");
+  await app.waitFor("text:星河2");
+  expect(app.layout("label:查看 星河2 的投稿")?.clipped).toBe(false);
+  expect(app.count("text:UID 2")).toBe(1);
+  await app.press("label:全部关注");
+  await app.waitFor("text:月亮");
+  expect(app.value("label:搜索关注的用户")).toBe("");
+  expect(reads).toEqual([["", 1], ["星河", 1], ["星河", 2], ["", 1]]);
+});
+
 test("following retains the viewport on a visit and re-reads page one only after a relationship write", async () => {
   const reads: number[] = [];
   const authors = Array.from({ length: 32 }, (_, i) => ({ mid: String(i + 1), name: `作者${i}`, signature: "签名" }));
