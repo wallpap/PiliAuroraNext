@@ -202,7 +202,7 @@ function Shortcuts(props: { inbox: Inbox }) {
       <View style={{ flexDirection: "row" }}>
         {(Object.keys(categories) as Category[]).map((category) => (
           <Button accessibilityLabel={categories[category]} accessibilityHint={badge(categories[category], inbox.counts()[category])}
-            onPress={() => inbox.selected.set(category)}
+            onPress={() => { inbox.direct.selected.set(null); inbox.selected.set(category); }}
             style={{ flex: 1, minWidth: 0, alignItems: "center", paddingVertical: 8, gap: 7, borderRadius: 12 }}
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
             <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.surface,
@@ -233,7 +233,7 @@ export function Messages(props: { inbox: Inbox; openVideo: (video: string) => vo
   const selected = inbox.selected;
   cleanup(() => selected.set(null));
   return (
-    <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, paddingHorizontal: 12, paddingBottom: 8 }}>
+    <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: inbox.direct.selected() ? 1160 : 752, paddingHorizontal: 12, paddingBottom: 8 }}>
       <View accessibilityElementsHidden={!!selected()} style={{ flex: 1, flexDirection: "column", display: selected() ? "none" : "flex" }}>
         <DirectMessages direct={inbox.direct} refresh={inbox.refreshAll} refreshing={inbox.pending()}
           header={<Shortcuts inbox={inbox} />}

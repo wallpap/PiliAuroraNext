@@ -123,6 +123,35 @@ const contact = { peer: "42", name: "收件人", sequence: "9007199254740994", u
 const message = { id: "30", sequence: contact.sequence, text: "聊天内容", outgoing: false, timestamp: 1705288500 };
 const page = { items: [message], cursor: null, recalls: [] };
 
+test("resizing preserves the chat, switching peers keeps separate drafts and back returns to sessions", async () => {
+  const reads: unknown[] = [];
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact, { ...contact, name: "乙", peer: "11" }], cursor: null };
+    reads.push(request.peer);
+    return { ...page, items: [message, { ...message, id: "29", sequence: "29", text: "发出的内容", outgoing: true }] };
+  });
+  await app.setViewport(320, 600);
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.waitFor("text:聊天内容");
+  expect(app.layout("id:bubble-30")!.x < app.layout("id:bubble-29")!.x).toBe(true);
+  expect(app.layout("label:发送")!.clipped).toBe(false);
+  await app.type("label:私信正文", "甲的草稿");
+  await app.setViewport(1080, 680);
+  await app.waitFor("label:与乙的私信");
+  expect(app.layout("id:sessions")!.x < app.layout("id:conversation")!.x).toBe(true);
+  await app.press("label:与乙的私信");
+  expect(app.value("label:私信正文")).toBe("");
+  await app.press("label:与收件人的私信");
+  expect(app.value("label:私信正文")).toBe("甲的草稿");
+  await app.setViewport(360, 600);
+  expect(reads).toEqual(["42", "11", "42"]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:与乙的私信");
+});
+
 test("acknowledges visible messages only, retries a failed watermark and preserves other badges", async () => {
   const writes: unknown[] = [];
   let unread = 3;
@@ -142,7 +171,7 @@ test("acknowledges visible messages only, retries a failed watermark and preserv
     return { ...page, cursor: "9007199254740994" };
   });
   await app.press("label:消息 · 3");
-  await app.waitFor("text:收件人 · 1");
+  await app.waitFor("id:unread-42");
   expect(writes.length).toBe(0);
   await app.press("label:与收件人的私信");
   await app.waitFor("text:聊天内容");
@@ -154,7 +183,7 @@ test("acknowledges visible messages only, retries a failed watermark and preserv
   expect(writes).toEqual([ack, ack]);
   await app.press("id:vod-back");
   await app.waitFor("text:收件人");
-  expect(app.count("text:另一位 · 2")).toBe(1);
+  expect(app.count("id:unread-11")).toBe(1);
   await app.press("id:vod-back");
   await app.waitFor("label:消息 · 2");
 });
@@ -256,7 +285,7 @@ test("manages notifications without marking a chat as read and checks an uncerta
     return { state: request.setting === "mute" ? "unknown" : "saved" };
   });
   await app.press("label:消息");
-  await app.press("label:管理收件人的私信");
+  await app.longPress("label:与收件人的私信");
   await app.waitFor("text:UID 42");
   await app.press("label:重试读取消息免打扰");
   await app.press("label:开启消息免打扰");
@@ -270,7 +299,7 @@ test("manages notifications without marking a chat as read and checks an uncerta
   await app.waitFor("label:开启内容推送");
   await app.press("id:vod-back");
   await app.waitFor("text:免打扰");
-  await app.waitFor("text:收件人 · 5");
+  await app.waitFor("id:unread-42");
   expect(writes).toEqual([
     [{ kind: "setContactSetting", peer: "42", setting: "mute", enabled: true }, 8],
     [{ kind: "setContactSetting", peer: "42", setting: "contentPush", enabled: false }, 8],
