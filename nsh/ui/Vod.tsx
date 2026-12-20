@@ -1,4 +1,4 @@
-import { cleanup, host, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Article, type ArticleData } from "./Article";
@@ -451,7 +451,8 @@ export function Vod() {
     shelf()?.dispose();
     ++routeRevision;
   });
-  const updateProfile = (status: AccountStatus) => {
+  // Publish the account and filter revisions together so a new feed only mounts once.
+  const updateProfile = (status: AccountStatus) => batch(() => {
     if (!alive) return;
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
@@ -493,7 +494,7 @@ export function Vod() {
     } else if (previous && status.roleRevisions[2] !== previous.roleRevisions[2]) {
       discovery.refresh();
     }
-  };
+  });
   const { startVideo, startCid, startPositionMs } = host.params;
   void profileStatus().then(updateProfile, () => {}).then(() => {
     if (!alive || routeRevision !== 0 || discovery.started()) return;

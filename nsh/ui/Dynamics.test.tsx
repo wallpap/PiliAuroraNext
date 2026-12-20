@@ -1,5 +1,44 @@
 import { expect, open, test } from "nsh/test";
 
+async function importFromDynamics(assignMain: boolean) {
+  const reads: number[] = [];
+  let revision = 1;
+  let main = false;
+  const app = await open("./App.tsx", {
+    width: 385, height: 837,
+    host: { handlers: {
+      "profile.import": () => ({ id: 1, summary: { imported: 1, assigned: assignMain ? 1 : 0, skipped: 0 } }),
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; role?: string; uid?: string };
+        if (q.action === "commit") { ++revision; main = assignMain; }
+        if (q.action === "assign") { ++revision; main = q.role === "main" && q.uid === "42"; }
+        return { revision, accounts: revision > 1 ? ["42"] : [], roles: [main ? "42" : null, null, null, null],
+          roleRevisions: [main ? 1 : 0, 0, 0, 0], preferences: {} };
+      },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; roleRevision: number };
+        if (q.action !== "dynamics") return { items: [], hasMore: false };
+        reads.push(q.roleRevision);
+        if (reads.length > 1) throw new Error("重复读取动态");
+        return { items: [{ id: "7", author: "甲", text: "主账号动态", pictures: [] }], offset: null };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.press("label:前往账号与备份");
+  await app.press("id:profile-import-accounts");
+  await app.press("id:profile-confirm-import");
+  await app.waitFor("text:UID 42");
+  return { app, reads };
+}
+
+test("importing a main account from guest dynamics requests exactly one first page", async () => {
+  const { app, reads } = await importFromDynamics(true);
+  await app.press("id:vod-back");
+  await app.waitFor("text:主账号动态");
+  expect(reads).toEqual([1]);
+});
+
 const mainProfile = {
   revision: 1, accounts: ["1"], roles: ["1", null, null, null],
   roleRevisions: [8, 0, 0, 0], preferences: {},
