@@ -1,15 +1,15 @@
-import { cleanup, host, Image, List, signal, Text, View } from "nsh";
+import { cleanup, host, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
 import { Action, color } from "./Controls";
 import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
-import { HomeIcon } from "./HomeIcon";
+import { UserAvatar } from "./UserAvatar";
 import { compactCount, VideoRow, type Video } from "./VideoRow";
 
 type Followed = { mid: string; name: string; signature: string };
 type CreatorCard = {
-  name: string; avatar?: string | null; signature: string; fans: number | null; following: boolean | null; blocked: boolean | null;
+  name: string; avatar?: string | null; signature: string; fans: number | null; followingCount?: number | null; following: boolean | null; blocked: boolean | null;
 };
 type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
@@ -148,10 +148,7 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
             onPress={props.owner.toggle} focusVisibleStyle={{ backgroundColor: color.divider }}
             activeStyle={{ opacity: 0.7 }} hoverStyle={{ backgroundColor: color.surface }}
             style={{ flex: 1, minWidth: 0, minHeight: 46, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 12 }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, overflow: "hidden", backgroundColor: color.surface,
-              justifyContent: "center", alignItems: "center" }}>
-              {face() ? <Image src={face()!} style={{ width: 40, height: 40 }} /> : <HomeIcon name="mine" />}
-            </View>
+            <UserAvatar src={face()} size={40} />
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={{ color: color.text, fontSize: 15, fontWeight: "600", numberOfLines: 1 }}>{name()}</Text>
               <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
@@ -164,11 +161,23 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
       )}
       {(!props.owner || props.owner.expanded) && <>
         {card() && (
-          <View style={{ gap: 6 }}>
-            {!props.owner && <Text style={{ color: color.text, fontSize: 19, fontWeight: "700" }}>{card()?.name}</Text>}
-            <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text>
-            {!props.owner && card()?.fans != null && <Text style={{ color: color.secondary }}>{`${card()?.fans} 粉丝`}</Text>}
-            {!!card()?.signature && <Text style={{ color: color.secondary }}>{card()?.signature}</Text>}
+          <View style={{ gap: 10 }}>
+            {props.owner ? <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text> : (
+              <View testID="creator-identity" style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+                <UserAvatar src={face()} size={64} />
+                <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+                  <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{name()}</Text>
+                  <Text style={{ color: color.secondary, fontSize: 12 }}>{`UID ${props.mid}`}</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+                    {card()?.fans != null && <Text style={{ color: color.text }}>{`${compactCount(card()!.fans!)} 粉丝`}</Text>}
+                    {card()?.followingCount != null && (
+                      <Text style={{ color: color.text }}>{`${compactCount(card()!.followingCount!)} 关注`}</Text>
+                    )}
+                  </View>
+                </View>
+              </View>
+            )}
+            {!!card()?.signature && <Text style={{ color: color.secondary, fontSize: 14 }}>{card()?.signature}</Text>}
           </View>
         )}
         <View style={{ alignItems: "flex-start", gap: 8 }}>
@@ -232,11 +241,14 @@ function CreatorVideos(props: CreatorProps & { name: string }) {
 
   return (
     <>
-      <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 6 }}>
+        <View style={{ width: 4, height: 16, borderRadius: 2, backgroundColor: color.accent }} />
+        <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
+      </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Input accessibilityLabel="作者投稿关键词" placeholder="搜索这位作者的投稿" returnKeyType="search"
           value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => search(text)}
-          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, borderRadius: 8,
+          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 16, borderRadius: 22,
             color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
         <Action label="搜投稿" run={() => search(input())} />
       </View>

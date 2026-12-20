@@ -95,7 +95,7 @@ test("numeric search and guest space navigation keep separate, retryable query s
         }
         if (q.action === "creator") {
           ++spaceReads;
-          return { name: "作者甲", signature: "", fans: 9, following: null, blocked: null };
+          return { name: "作者甲", signature: "独立创作者", fans: 9, followingCount: 0, following: null, blocked: null };
         }
         if (q.action === "creatorVideos") {
           reads.push([q.mid, q.keyword, q.page]);
@@ -115,6 +115,10 @@ test("numeric search and guest space navigation keep separate, retryable query s
   await app.waitFor("text:第一项");
   await app.press(`label:打开 UID ${mid} 的空间`);
   await app.waitFor("text:作者甲");
+  expect(app.layout("id:creator-identity")?.clipped).toBe(false);
+  expect(app.count("text:9 粉丝")).toBe(1);
+  expect(app.count("text:0 关注")).toBe(1);
+  expect(app.count("text:独立创作者")).toBe(1);
   expect(app.count("label:拉黑")).toBe(0);
   expect(app.count("label:关注")).toBe(0);
   await app.type("label:作者投稿关键词", "C++");
