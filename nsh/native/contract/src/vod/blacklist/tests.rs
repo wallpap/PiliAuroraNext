@@ -290,7 +290,8 @@ fn filters_dynamic_sources_before_projection_and_preserves_the_own_feed() {
     let read = |offset: Option<&str>, feed: &str| {
         let query = serde_json::from_value(json!({
             "action":"dynamics", "roleRevision":revision, "feed":feed, "offset":offset,
-        })).unwrap();
+        }))
+        .unwrap();
         catalog.query(query).unwrap()
     };
     let first = read(None, "all");
