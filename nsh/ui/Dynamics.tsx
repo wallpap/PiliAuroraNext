@@ -1,5 +1,6 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { LibraryEmpty } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
 import { Action, color, Tab, Loading } from "./Controls";
@@ -27,7 +28,7 @@ type Post = {
   checkAuthors?: string[];
 };
 type Page = { items: Post[]; offset: string | null };
-type Feed = "all" | "video" | "pgc" | "article" | "own";
+type Feed = "all" | "video" | "pgc" | "article" | "own" | DynamicAuthor;
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取动态失败";
 
@@ -262,6 +263,7 @@ function DynamicTimeline(props: CreatorLink & {
   revision: number;
   checks: AuthorChecks;
   setFilter: (mode: Feed) => void;
+  refreshAuthors: () => void;
   draft: () => DynamicDraft | null;
   verified: (draft: DynamicDraft) => void;
   compose: () => void;
@@ -285,7 +287,7 @@ function DynamicTimeline(props: CreatorLink & {
   let alive = true;
   cleanup(() => { alive = false; dispose(); });
   const read = (offset: string | null) => host.call<Page>("vod.query", {
-    action: "dynamics", feed: mode, offset, roleRevision: revision,
+    action: "dynamics", feed: typeof mode === "string" ? mode : { up: mode.mid }, offset, roleRevision: revision,
   });
   // A retry can resume an empty first page's backfill. Keep the original draft
   // identity until this read succeeds, never treating a later draft as checked.
@@ -310,6 +312,11 @@ function DynamicTimeline(props: CreatorLink & {
     verifying = null;
   };
   void loadPage(true);
+  const refresh = () => {
+    if (loading()) return;
+    props.refreshAuthors();
+    void loadPage(true);
+  };
 
   return (
     <>
@@ -320,11 +327,17 @@ function DynamicTimeline(props: CreatorLink & {
         <Tab label="专栏" selected={mode === "article"} run={() => props.setFilter("article")} />
         <Tab label="我的动态" selected={mode === "own"} run={() => props.setFilter("own")} />
         <View style={{ flex: 1 }} />
-        <LibraryTool name="refresh" label="刷新" disabled={loading()} run={() => void loadPage(true)} />
+        <LibraryTool name="refresh" label="刷新" disabled={loading()} run={refresh} />
         <Action primary compact label={props.draft() ? "继续草稿" : "写动态"} run={props.compose} />
       </View>
+      {typeof mode !== "string" && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, color: color.accent, numberOfLines: 1 }}>{mode.name}的动态</Text>
+          <Action compact label="取消筛选" run={() => props.setFilter("all")} />
+        </View>
+      )}
       <List each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
-        refreshing={refreshing()} onRefresh={() => void loadPage(true)} onLoadMore={prefetch}
+        refreshing={refreshing()} onRefresh={refresh} onLoadMore={prefetch}
         contentStyle={{ gap: 10 }}>
         {(post) => <>{post().checkAuthors?.length
           ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
@@ -362,6 +375,11 @@ export function Dynamics(props: CreatorLink & {
   open: (address: string) => void;
 }) {
   const feed = signal<Feed>("all");
+  const authors = createDynamicAuthors(props.revision);
+  const selectedMid = () => {
+    const current = feed();
+    return typeof current === "string" ? undefined : current.mid;
+  };
   const reload = signal(0);
   const draft = signal<DynamicDraft | null>(null);
   const publication = signal<{ id: string | null; message: string } | null>(null);
@@ -467,9 +485,11 @@ export function Dynamics(props: CreatorLink & {
         flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, padding: 10, gap: 8,
         display: props.selected || props.composing ? "none" : "flex",
       }}>
-        <Each of={[`${feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
+        <DynamicAuthors authors={authors} selected={selectedMid()}
+          select={author => feed.set(selectedMid() === author.mid ? "all" : author)} />
+        <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
           {() => <DynamicTimeline openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
-            draft={draft} verified={verified} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
+            draft={draft} verified={verified} refreshAuthors={authors.refresh} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
         </Each>
       </View>
       <Each of={props.selected ? [props.selected] : []}>

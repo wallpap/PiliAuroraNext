@@ -121,6 +121,34 @@ test("author links return to the retained timeline or the original repost detail
   expect(reads).toBe(1);
 });
 
+test("followed author selection scopes pagination and can be cleared", async () => {
+  const feeds: unknown[] = [];
+  const mid = "9007199254740999";
+  const app = await open("./App.tsx", { width: 360, height: 640, host: { handlers: {
+    "profile.command": mainProfile,
+    "vod.query": (data: unknown) => {
+      const q = data as Record<string, unknown>;
+      if (q.action === "dynamicAuthors") {
+        expect(q.roleRevision).toBe(8);
+        return { items: [{ mid, name: "星河", updated: true }], offset: null };
+      }
+      if (q.action === "dynamics") {
+        feeds.push([q.feed, q.offset]);
+        const next = typeof q.feed === "object" && !q.offset;
+        return { items: [{ id: q.offset ?? "1", author: "星河", text: q.offset ?? "动态首条", pictures: [] }],
+          offset: next ? "下一条" : null };
+      }
+      return { items: [], hasMore: false };
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:筛选星河的动态");
+  await app.waitFor("text:下一条");
+  await app.press("label:取消筛选");
+  await app.waitFor("text:动态首条");
+  expect(feeds).toEqual([["all", null], [{ up: mid }, null], [{ up: mid }, "下一条"], ["all", null]]);
+});
+
 test("guest dynamics opens account setup and returns without requesting a private feed", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {

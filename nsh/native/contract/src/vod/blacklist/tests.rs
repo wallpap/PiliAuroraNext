@@ -309,6 +309,47 @@ fn filters_dynamic_sources_before_projection_and_preserves_the_own_feed() {
 }
 
 #[test]
+fn author_portal_paginates_and_filters_feed_by_exact_uid() {
+    let (catalog, revision, listener) = setup();
+    let server = thread::spawn(move || {
+        let portal = json!({"code":0,"data":{"up_list":{"items":[
+            {"mid":MID,"uname":"甲","face":"https://example.test/a.jpg","has_update":true},
+            {"mid":0}
+        ],"offset":"a+/","has_more":true}}});
+        let (path, _) = serve(&listener, &portal.to_string(), || {});
+        assert!(path.contains("/portal?") && path.contains("up_list_more=1"));
+        let next = r#"{"code":0,"data":{"items":[],"has_more":false}}"#;
+        let (path, _) = serve(&listener, next, || {});
+        assert!(path.contains("/uplist?") && path.contains("offset=a%2B%2F"));
+        let (path, _) = serve(&listener, next, || {});
+        assert!(path.contains(&format!("host_mid={MID}")) && !path.contains("type="));
+        serve(&listener, r#"{"code":0,"data":{"list":[]}}"#, || {});
+    });
+    for offset in [None, Some("a+/")] {
+        let query = serde_json::from_value(json!({
+            "action":"dynamicAuthors","roleRevision":revision,"offset":offset
+        }))
+        .unwrap();
+        let result = catalog.query(query).unwrap();
+        if offset.is_none() {
+            assert_eq!(
+                result["items"],
+                json!([{"mid":MID,"name":"甲","avatar":null,"updated":true}])
+            );
+            assert_eq!(result["offset"], "a+/");
+        } else {
+            assert!(result["offset"].is_null());
+        }
+    }
+    let query = serde_json::from_value(json!({
+        "action":"dynamics","roleRevision":revision,"feed":{"up":MID}
+    }))
+    .unwrap();
+    catalog.query(query).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
 fn category_feeds_send_the_selected_type_with_the_main_account() {
     let (catalog, revision, listener) = setup();
     let server = thread::spawn(move || {

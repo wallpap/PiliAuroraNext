@@ -128,6 +128,11 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    DynamicAuthors {
+        offset: Option<String>,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     Dynamics {
         feed: dynamics::Feed,
         offset: Option<String>,
@@ -690,6 +695,10 @@ impl Catalog {
             } => {
                 return self.set_following(&mid, selected, role_revision);
             }
+            Query::DynamicAuthors {
+                offset,
+                role_revision,
+            } => return self.dynamic_authors(offset.as_deref(), role_revision),
             Query::Dynamics {
                 feed,
                 offset,

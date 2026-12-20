@@ -17,6 +17,7 @@ pub enum Feed {
     Video,
     Pgc,
     Article,
+    Up(String),
     Own,
 }
 
@@ -74,6 +75,54 @@ pub(super) enum PublishDynamicResult {
 }
 
 impl Catalog {
+    pub(super) fn dynamic_authors(&self, offset: Option<&str>, revision: u32) -> Result<Value> {
+        let account = self.dynamics_account(revision)?;
+        let mut query = vec![("web_location", "333.1365")];
+        let path = if let Some(cursor) = offset {
+            if !valid_offset(cursor) {
+                return Err("动态作者分页位置无效".into());
+            }
+            query.extend([("offset", cursor), ("platform", "web")]);
+            "/x/polymer/web-dynamic/v1/uplist"
+        } else {
+            query.push(("up_list_more", "1"));
+            "/x/polymer/web-dynamic/v1/portal"
+        };
+        let result = self.get_data_for(path, &query, Some(&account));
+        self.check_role(Role::Main, Some(revision))?;
+        let data = result?;
+        let list = if offset.is_none() {
+            &data["up_list"]
+        } else {
+            &data
+        };
+        let items: Vec<_> = list["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let mid = blacklist::uid(&item["mid"])?.to_string();
+                let avatar = item["face"]
+                    .as_str()
+                    .and_then(|url| thumbnail(url, "96w_96h_1c"));
+                Some(json!({
+                    "mid": mid, "name": nonempty_text(&item["uname"]).unwrap_or(&mid),
+                    "avatar": avatar, "updated": item["has_update"] == true,
+                }))
+            })
+            .collect();
+        let next = if list["has_more"] == true {
+            let cursor = list["offset"]
+                .as_str()
+                .filter(|value| valid_offset(value))
+                .ok_or("动态作者响应缺少分页位置")?;
+            (offset != Some(cursor)).then_some(cursor)
+        } else {
+            None
+        };
+        Ok(json!({"items":items,"offset":next}))
+    }
+
     pub(super) fn dynamics(
         &self,
         feed: Feed,
@@ -84,15 +133,17 @@ impl Catalog {
             return Err("动态分页位置无效".into());
         }
         let account = self.dynamics_account(revision)?;
-        let category = match feed {
-            Feed::All => "all",
-            Feed::Video => "video",
-            Feed::Pgc => "pgc",
-            Feed::Article => "article",
+        let category = match &feed {
+            Feed::All => ("type", "all"),
+            Feed::Video => ("type", "video"),
+            Feed::Pgc => ("type", "pgc"),
+            Feed::Article => ("type", "article"),
+            Feed::Up(mid) if crate::profile::valid_uid(mid) => ("host_mid", mid.as_str()),
+            Feed::Up(_) => return Err("动态作者 UID 无效".into()),
             Feed::Own => return self.own_dynamics(offset, revision, &account),
         };
         let scope = self.discovery_account();
-        let mut query = vec![("type", category), ("features", FEATURES)];
+        let mut query = vec![category, ("features", FEATURES)];
         if let Some(offset) = offset {
             query.push(("offset", offset));
         }
