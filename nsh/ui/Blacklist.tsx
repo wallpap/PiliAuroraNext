@@ -1,7 +1,9 @@
-import { cleanup, host, Image, List, signal, Text, View } from "nsh";
-import { Action, color } from "./Controls";
+import { cleanup, host, List, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { Action, color, dateLabel } from "./Controls";
+import { UserAvatar } from "./UserAvatar";
 
-type Author = { mid: string; name: string; face: string | null };
+type Author = { mid: string; name: string; face: string | null; addedAt?: number | null };
 type Page = { items: Author[]; total: number | null; hasMore: boolean };
 type Receipt = { state: "saved" | "unknown" } | { state: "rejected"; message: string };
 export type ChangeBlock = (mid: string, blocked: boolean, revision: number) => Promise<Receipt>;
@@ -39,11 +41,12 @@ export function ConfirmBlock(props: {
   );
 }
 
-export function Blacklist(props: { revision: number; changeBlock: ChangeBlock }) {
+export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; open: (mid: string) => void }) {
   const entries = signal<Author[]>([]);
   const total = signal<number | null>(null);
   const selected = signal<Author | null>(null);
   const busy = signal(false);
+  const refreshing = signal(false);
   const more = signal(false);
   const error = signal("");
   const notice = signal("");
@@ -54,9 +57,9 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock })
   cleanup(() => { alive = false; });
 
   const load = async (page = nextPage, reset = false) => {
-    if (busy() || !alive) return;
+    if (busy() || selected() || !alive) return;
+    refreshing.set(reset);
     busy.set(true);
-    selected.set(null);
     error.set("");
     try {
       const result = await host.call<Page>("vod.query", { action: "blockedAuthors", page, roleRevision: props.revision });
@@ -78,7 +81,10 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock })
       nextPage = page;
       retryReset = reset;
     } finally {
-      if (alive) busy.set(false);
+      if (alive) {
+        refreshing.set(false);
+        busy.set(false);
+      }
     }
   };
   const remove = async () => {
@@ -108,19 +114,25 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock })
     <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Text style={{ flex: 1, color: color.secondary }}>{total() === null ? "主账号" : `主账号 · ${total()} 人`}</Text>
-        <Action label="刷新黑名单" disabled={busy()} run={() => void load(1, true)} />
+        <Action label="刷新黑名单" disabled={busy() || !!selected()} run={() => void load(1, true)} />
       </View>
-      <List each={entries()} keyExtractor={(item) => item.mid} estimatedItemSize={76} style={{ flex: 1 }}>
+      <List refreshing={refreshing()} onRefresh={() => void load(1, true)} each={entries()} keyExtractor={(item) => item.mid} estimatedItemSize={76} style={{ flex: 1 }}>
         {(item) => (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 76,
             borderBottomWidth: 1, borderBottomColor: color.divider }}>
-            {item().face && <Image src={item().face!} style={{ width: 40, height: 40, borderRadius: 20 }} />}
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={{ color: color.text, fontSize: 16, numberOfLines: 1 }}>{item().name || "未命名用户"}</Text>
-              <Text style={{ color: color.secondary, fontSize: 13 }}>{`UID ${item().mid}`}</Text>
-            </View>
+            <Button accessibilityLabel={`打开 UID ${item().mid} 的空间`} disabled={busy() || !!selected()}
+              onPress={() => props.open(item().mid)} activeStyle={{ opacity: 0.7 }} hoverStyle={{ backgroundColor: color.surface }}
+              style={{ flex: 1, minWidth: 0, minHeight: 68, flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <UserAvatar src={item().face} size={46} />
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <Text style={{ color: color.text, fontSize: 16, numberOfLines: 1 }}>{item().name || "未命名用户"}</Text>
+                <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
+                  {item().addedAt ? `添加时间：${dateLabel(item().addedAt!)}` : `UID ${item().mid}`}
+                </Text>
+              </View>
+            </Button>
             <Action label="解除拉黑" accessibilityLabel={`解除拉黑 UID ${item().mid}`}
-              disabled={busy() || uncertain() || !!error()} run={() => { notice.set(""); selected.set(item()); }} />
+              disabled={busy() || !!selected() || uncertain() || !!error()} run={() => { notice.set(""); selected.set(item()); }} />
           </View>
         )}
       </List>

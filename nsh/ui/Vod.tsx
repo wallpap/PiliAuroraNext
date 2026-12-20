@@ -209,7 +209,8 @@ export function Vod() {
     filterRevision.set(filterRevision() + 1);
     discovery.refresh();
   };
-  const changeBlock = blockWriter((revision) => {
+  const blacklistVersion = signal(0);
+  const blocksChanged = (revision: number) => {
     if (!alive || mainRevision() !== revision) return;
     const owner = shelf();
     if (owner?.mode === "following") owner.reload();
@@ -219,6 +220,12 @@ export function Vod() {
       comments()?.invalidate();
       refreshDiscovery();
     }
+  };
+  // List writes reconcile their own offset boundary; writes from a space or video invalidate it.
+  const changeFromList = blockWriter(blocksChanged);
+  const changeBlock = blockWriter((revision) => {
+    blocksChanged(revision);
+    if (alive && revision === mainRevision()) blacklistVersion.set(blacklistVersion() + 1);
   });
 
   const movePlayer = (popout: boolean) => {
@@ -237,7 +244,7 @@ export function Vod() {
     const revision = ++routeRevision;
     route.set(address);
     profileOpen.set(false);
-    settingsOpen.set(false);
+    if (!keepLibrary) settingsOpen.set(false);
     discovery.editing.set(false);
     if (!keepLibrary) {
       selectLibrary(address.startsWith("offline:") ? "downloads" : null);
@@ -336,11 +343,12 @@ export function Vod() {
       host.post("vod.has-back", !!library() || !!discovery.search());
       return;
     }
-    if (settingsOpen() === "blacklist") {
-      settingsOpen.set("settings");
+    if (settingsOpen() === "blacklist" && !route()) {
+      if (creator()) creator.set(null);
+      else settingsOpen.set("settings");
       return;
     }
-    if (settingsOpen()) {
+    if (settingsOpen() && !route()) {
       settingsOpen.set(false);
       host.post("vod.has-back", !!library() || !!discovery.search());
       return;
@@ -399,7 +407,7 @@ export function Vod() {
     route.set(null);
     detached.set(false);
     content.set(null);
-    host.post("vod.has-back", !!library() || !!discovery.search());
+    host.post("vod.has-back", !!settingsOpen() || !!library() || !!discovery.search());
     if (!discovery.started()) discovery.refresh();
   };
   const submit = (value: string) => {
@@ -491,6 +499,7 @@ export function Vod() {
     }
   });
   const openLibrary = (mode: LibraryPage) => {
+    settingsOpen.set(false);
     creator.set(null);
     selectLibrary(mode);
     if (mode === "dynamics") dynamicsVisited.set(true);
@@ -542,7 +551,7 @@ export function Vod() {
   };
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
-    if (settingsOpen()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
+    if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
     if (route()) {
       if (article() && readingComments()) return "专栏评论";
       if (article() || /^cv[0-9]+$/i.test(route()!)) return "专栏详情";
@@ -683,6 +692,7 @@ export function Vod() {
             <Each of={[`${creator()}:${mainRevision()}`]}>
               {() => <Creator mid={creator()!} revision={mainRevision()} hidden={!!route()}
                 changeBlock={changeBlock} followingChanged={followingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
+                  settingsOpen.set(false);
                   discovery.searchCreator(keyword, mid);
                   creator.set(null);
                   selectLibrary(null);
@@ -691,12 +701,18 @@ export function Vod() {
           </Scroll>
         </View>
       )}
-      {profileOpen() ? <Profile onChange={updateProfile} />
-        : settingsOpen() === "blacklist" && mainRevision() !== undefined ? (
-          <Each of={[mainRevision()!]}>
-            {(revision) => <Blacklist revision={revision()} changeBlock={changeBlock} />}
+      {settingsOpen() === "blacklist" && mainRevision() !== undefined && (
+        <View accessibilityElementsHidden={!!creator() || !!route()} style={{
+          flex: 1, flexDirection: "column", display: creator() || route() ? "none" : "flex",
+        }}>
+          <Each of={[`${mainRevision()}:${blacklistVersion()}`]}>
+            {() => <Blacklist revision={mainRevision()!} changeBlock={changeFromList} open={creator.set} />}
           </Each>
-        ) : settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
+        </View>
+      )}
+      {profileOpen() ? <Profile onChange={updateProfile} />
+        : !route() && settingsOpen() === "blacklist" && mainRevision() !== undefined ? null
+        : !route() && settingsOpen() ? <Settings onChange={updateProfile} manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
           <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} />
         )

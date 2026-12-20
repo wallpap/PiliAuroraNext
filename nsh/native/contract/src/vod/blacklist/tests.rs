@@ -33,7 +33,7 @@ fn separates_management_pages_from_complete_filter_and_checks_staff() {
         for (page, body) in [
             (
                 1,
-                r#"{"code":0,"data":{"total":51,"list":[{"mid":9007199254740993,"uname":"甲"}]}}"#,
+                r#"{"code":0,"data":{"total":51,"list":[{"mid":9007199254740993,"uname":"甲","mtime":1705288500}]}}"#,
             ),
             (
                 1,
@@ -56,6 +56,7 @@ fn separates_management_pages_from_complete_filter_and_checks_staff() {
         )
         .unwrap();
     assert_eq!(page["items"][0]["mid"], MID);
+    assert_eq!(page["items"][0]["addedAt"], 1705288500);
     assert_eq!(page["hasMore"], true);
     assert!(catalog.blocked_authors.lock().unwrap().is_none());
     let entries = [

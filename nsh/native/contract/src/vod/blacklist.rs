@@ -76,6 +76,7 @@ impl Catalog {
                 json!({
                     "mid": mid.to_string(),
                     "name": row["uname"].as_str().unwrap_or_default(),
+                    "addedAt": row["mtime"].as_u64().filter(|time| *time > 0),
                     "face": row["face"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
                 })
             })

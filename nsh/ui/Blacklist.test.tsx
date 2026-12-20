@@ -86,6 +86,47 @@ test("guards both relationship buttons until an uncertain change is checked", as
   expect(writes).toBe(1);
 });
 
+test("blacklist opens spaces and videos, retaining the list until a relationship changes", async () => {
+  let reads = 0;
+  let blocked = true;
+  const app = await launch((request) => {
+    if (request.action === "blockedAuthors") {
+      reads++;
+      return { items: blocked ? [{ ...author, addedAt: 1705288500 }] : [], hasMore: false };
+    }
+    if (request.action === "creator") return { ...card, following: false, blocked };
+    if (request.action === "creatorVideos") return {
+      items: [{ bvid: "BV1Kb411W75N", title: "作者投稿", author: "甲", cover: null }], hasMore: false,
+    };
+    if (request.action === "detail") throw new Error("视频入口");
+    if (request.action === "setAuthorBlocked") {
+      blocked = false;
+      return { state: "saved" };
+    }
+  });
+  await app.press("label:设置");
+  await app.press("label:管理黑名单");
+  const space = `label:打开 UID ${mid} 的空间`;
+  await app.press(space);
+  await app.waitFor("id:creator-identity");
+  await app.press("id:vod-card-BV1Kb411W75N");
+  await app.waitFor("text:视频入口");
+  await app.press("id:vod-back");
+  await app.waitFor("id:creator-identity");
+  await app.press("id:vod-back");
+  await app.waitFor(space);
+  expect(reads).toBe(1);
+  await app.press(space);
+  await app.press("label:解除拉黑");
+  await app.press("label:确认解除拉黑");
+  await app.waitFor("label:拉黑");
+  await app.press("id:vod-back");
+  await app.waitFor("text:黑名单为空");
+  expect(reads).toBe(2);
+  await app.press("id:vod-back");
+  await app.waitFor("label:管理黑名单");
+});
+
 test("replays the offset boundary after removing an earlier author and retries the same page", async () => {
   const pages: unknown[] = [];
   const writes: Query[] = [];
