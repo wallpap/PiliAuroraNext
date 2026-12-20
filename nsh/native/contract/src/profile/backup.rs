@@ -140,6 +140,7 @@ impl Backup {
         }
         let mut preferences = Preferences::default();
         for (key, target) in [
+            ("isPureBlackTheme", &mut preferences.is_pure_black_theme),
             ("autoPlayEnable", &mut preferences.autoplay),
             ("continuePlayingPart", &mut preferences.resume_part),
             (
@@ -212,6 +213,7 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     let mut setting = Map::new();
     let mut video = Map::new();
     for (key, value) in [
+        ("isPureBlackTheme", preferences.is_pure_black_theme),
         ("autoPlayEnable", preferences.autoplay),
         ("continuePlayingPart", preferences.resume_part),
         ("recordSearchHistory", preferences.record_search_history),

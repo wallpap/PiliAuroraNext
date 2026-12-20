@@ -6,6 +6,7 @@ import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
 import { Action, BackButton, color } from "./Controls";
+import { pureBlack } from "./Paint";
 import { Discovery } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks } from "./DiscoveryList";
@@ -463,6 +464,7 @@ export function Vod() {
       selectedDynamic.set(null);
       composingDynamic.set(false);
     }
+    pureBlack.set(status.preferences.isPureBlackTheme === true);
     accountStatus.set(status);
     discovery.assist.configure(status);
     const owner = shelf();

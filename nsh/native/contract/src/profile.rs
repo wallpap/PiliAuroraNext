@@ -62,6 +62,7 @@ struct Roles([Option<String>; 4]);
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
+    pub is_pure_black_theme: Option<bool>,
     pub autoplay: Option<bool>,
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
@@ -74,6 +75,7 @@ pub struct Preferences {
 impl Preferences {
     fn count(&self) -> usize {
         [
+            self.is_pure_black_theme.is_some(),
             self.autoplay.is_some(),
             self.resume_part.is_some(),
             self.speed.is_some(),
@@ -88,6 +90,7 @@ impl Preferences {
     }
 
     fn merge(&mut self, imported: Self) {
+        self.is_pure_black_theme = imported.is_pure_black_theme.or(self.is_pure_black_theme);
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
         self.speed = imported.speed.or(self.speed);

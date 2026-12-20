@@ -5,10 +5,13 @@ import { Action, color } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
 type ToggleKey = Exclude<keyof Preferences, "speed">;
-const groups: { id: "playback" | "filter" | "search"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
+const groups: { id: "playback" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
   { id: "playback", title: "播放", items: [
     { name: "autoplay", label: "打开视频时自动播放" },
     { name: "resumePart", label: "恢复上次播放的分 P" },
+  ] },
+  { id: "appearance", title: "外观", items: [
+    { name: "isPureBlackTheme", label: "纯黑主题", hint: "将深色页面的背景改为纯黑，保留卡片层次。" },
   ] },
   { id: "filter", title: "内容过滤", items: [
     { name: "filterBlockedAuthors", label: "按主账号黑名单过滤作者" },
@@ -103,7 +106,7 @@ export function Settings(props: {
                     <View style={{ backgroundColor: color.surface, borderRadius: 20, paddingVertical: 4 }}>
                       <Each of={group().items}>
                         {(item) => {
-                          const enabled = () => status()?.preferences[item().name] ?? (item().name !== "searchSuggestion");
+                          const enabled = () => status()?.preferences[item().name] ?? (item().name !== "searchSuggestion" && item().name !== "isPureBlackTheme");
                           const disabled = () => busy() || (item().name === "checkCooperativeAuthors" &&
                             status()?.preferences.filterBlockedAuthors === false);
                           return (

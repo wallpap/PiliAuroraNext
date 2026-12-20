@@ -1,8 +1,10 @@
-import { Canvas, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, signal, type CanvasRenderingContext2D } from "nsh";
+
+export const pureBlack = signal(false);
 
 export const color = {
-  background: "#101116",
-  surface: "#1c1e26",
+  get background() { return pureBlack() ? "#000000" : "#101116"; },
+  get surface() { return pureBlack() ? "#141419" : "#1c1e26"; },
   divider: "#343642",
   text: "#f5f4fa",
   secondary: "#b3b4c3",

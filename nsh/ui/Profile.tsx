@@ -3,6 +3,7 @@ import { AccountLogin } from "./AccountLogin";
 import { Action, color } from "./Controls";
 
 export type Preferences = {
+  isPureBlackTheme: boolean | null;
   autoplay: boolean | null;
   resumePart: boolean | null;
   speed: number | null;

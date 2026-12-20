@@ -48,6 +48,11 @@ test("painted controls expose confirmed switch and speed states at phone width",
   expect(app.enabled("label:检查合作视频作者")).toBe(false);
   expect(app.layout("label:1.25×")?.clipped).toBe(false);
   expect(app.layout("text:1.25×")?.height).toBe(app.layout("text:1×")?.height);
+  const theme = "label:纯黑主题";
+  expect(app.accessibility(theme)?.checked).toBe("false");
+  await app.press(theme);
+  expect(app.accessibility(theme)?.checked).toBe("true");
+  expect(preferences).toEqual({ filterBlockedAuthors: false, isPureBlackTheme: true });
   await app.press("label:1.25×");
   expect(app.accessibility("label:1.25×")?.selected).toBe(true);
   expect(app.accessibility("label:1×")?.selected).toBe(false);

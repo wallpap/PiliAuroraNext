@@ -171,6 +171,23 @@ fn disabled_recording_only_allows_management_and_failed_edits_do_not_change_the_
 }
 
 #[test]
+fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys() {
+    let profile = Profile::new(Memory::default());
+    for key in ["isPureBlackTheme", "autoPlayEnable"] {
+        let settings = json!({"setting": {key: true}, "video": {}});
+        let preview = profile
+            .inspect(Kind::Settings, settings.to_string().as_bytes())
+            .unwrap();
+        assert_eq!(preview["summary"]["imported"], 1);
+        let id = preview["id"].as_u64().unwrap().try_into().unwrap();
+        profile.command(Command::Commit { id }).unwrap();
+    }
+    let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(exported["setting"]["isPureBlackTheme"], true);
+    assert_eq!(exported["setting"]["autoPlayEnable"], true);
+}
+
+#[test]
 fn export_and_reimport_preserve_ids_roles_and_credentials() {
     let profile = Profile::new(Memory::default());
     let id = inspect(&profile, Kind::Accounts, LEGACY);
