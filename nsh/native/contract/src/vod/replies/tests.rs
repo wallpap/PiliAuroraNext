@@ -35,6 +35,46 @@ fn write(revision: u32, request: Value) -> Query {
 }
 
 #[test]
+fn post_and_drawing_discussions_bind_distinct_namespaces_for_reads_and_writes() {
+    let (catalog, listener, revision) = setup();
+    let server = thread::spawn(move || {
+        for kind in [11, 17] {
+            let (path, _) = serve(
+                &listener,
+                r#"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#,
+                || {},
+            );
+            assert!(path.contains(&format!("oid={AID}&type={kind}&")));
+            if kind == 11 {
+                serve(
+                    &listener,
+                    r#"{"code":0,"data":{"list":[],"total":0}}"#,
+                    || {},
+                );
+            }
+            let (_, form) = serve(&listener, r#"{"code":0}"#, || {});
+            assert!(form.starts_with(&format!("oid={AID}&type={kind}&")));
+        }
+    });
+    for subject in [json!({"draw":AID}), json!({"dynamic":AID})] {
+        let read = json!({"action":"comments","subject":subject,"roleRevision":revision,
+            "root":null,"page":1,"offset":"","hot":true});
+        catalog
+            .query(serde_json::from_value(read).unwrap())
+            .unwrap();
+        let write = json!({"action":"commentWrite","subject":subject,"roleRevision":revision,
+            "request":{"kind":"publish","message":"正文"}});
+        assert_eq!(
+            catalog
+                .query(serde_json::from_value(write).unwrap())
+                .unwrap()["state"],
+            "confirmed"
+        );
+    }
+    server.join().unwrap();
+}
+
+#[test]
 fn article_reads_and_writes_are_isolated_from_video_ids_and_echoes() {
     let (catalog, listener, revision) = setup();
     catalog

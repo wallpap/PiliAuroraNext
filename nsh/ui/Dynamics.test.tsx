@@ -202,6 +202,50 @@ test("a repost keeps both galleries and aligns an incomplete final row", async (
   expect(app.accessibility("label:全部")?.selected).toBe(true);
 });
 
+test("dynamic comments use the explicit subject, preserve drafts and consume thread back before detail", async () => {
+  const subject = { dynamic: "9007199254740999" };
+  const post = { id: "42", author: "甲", text: "说说", pictures: [], commentSubject: subject };
+  const reads: unknown[] = [];
+  let details = 0;
+  const app = await open("./App.tsx", {
+    width: 360, height: 760,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; subject: unknown; root?: string; roleRevision?: number };
+        if (q.action === "dynamics") return { items: [post], offset: null };
+        if (q.action === "dynamicDetail") { details++; return post; }
+        if (q.action === "comments") {
+          reads.push([q.subject, q.root, q.roleRevision]);
+          return { items: [{ id: q.root ? "2" : "1", author: "乙", message: q.root ? "楼中楼" : "主楼",
+            likes: 0, replies: q.root ? 0 : 1, vote: "none", ownUid: null }], hasMore: false, count: 1, offset: null };
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.press("label:甲的动态，说说");
+  await app.waitFor("label:评论");
+  expect(reads.length).toBe(0);
+  await app.press("label:评论");
+  await app.waitFor("text:动态评论");
+  await app.type("label:评论内容", "主楼草稿");
+  await app.press("label:1 条回复");
+  await app.waitFor("text:楼中楼");
+  await app.press("id:vod-back");
+  await app.waitFor("text:主楼");
+  await app.press("id:vod-back");
+  await app.waitFor("text:动态详情");
+  await app.press("label:评论");
+  expect(app.value("label:评论内容")).toBe("主楼草稿");
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.waitFor("label:甲的动态，说说");
+  expect(reads).toEqual([[subject, null, mainProfile.roleRevisions[0]], [subject, "1", mainProfile.roleRevisions[0]]]);
+  expect(details).toBe(1);
+});
+
 test("keeps the dynamic feed and detail when returning from a video", async () => {
   const post = {
     id: "903455619683459751", author: "动态作者", avatar: null, published: "",

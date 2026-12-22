@@ -151,6 +151,7 @@ export function Vod() {
   const selectedDynamic = signal<string | null>(null);
   const dynamicsVisited = signal(false);
   const composingDynamic = signal(false);
+  const discussionBack = signal<(() => void) | null>(null);
   const creatorOpen = signal(false);
   const videoPanel = signal<VideoPanel>(null);
   const relatedOpen = signal(false);
@@ -385,6 +386,7 @@ export function Vod() {
         return;
       }
       if (library() === "dynamics" && selectedDynamic()) {
+        if (discussionBack()) return discussionBack()!();
         selectedDynamic.set(null);
         return;
       }
@@ -585,7 +587,7 @@ export function Vod() {
     }
     if (creator()) return "作者空间";
     if (composingDynamic()) return "动态编辑";
-    if (selectedDynamic()) return "动态详情";
+    if (selectedDynamic()) return discussionBack() ? "动态评论" : "动态详情";
     const page = library();
     if (page === "messages") return inbox()?.title() ?? "消息";
     if (page) return libraryTitles[page];
@@ -700,7 +702,7 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
+            {(revision) => <Dynamics registerDiscussion={discussionBack.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
               select={selectedDynamic.set} composing={composingDynamic()}
               setComposing={composingDynamic.set} open={openFromLibrary} openCreator={creator.set} />}
           </Each>

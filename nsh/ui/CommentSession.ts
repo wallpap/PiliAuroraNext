@@ -13,7 +13,7 @@ type Change =
   | { kind: Vote; id: string; enabled: boolean }
   | { kind: "delete"; id: string; author: string };
 type Receipt = { state: "confirmed"; item: Comment | null } | { state: "rejected"; message: string } | { state: "unknown" };
-type Subject = { video: string } | { article: string };
+export type Subject = { video: string } | { article: string } | { draw: string } | { dynamic: string };
 type Target = { subject: Subject; roleRevision: number | null };
 type Read = Target & { action: "comments"; root: string | null; page: number; offset: string; hot: boolean };
 type Write = Target & { action: "commentWrite"; request: Change };

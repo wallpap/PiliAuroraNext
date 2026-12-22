@@ -2,6 +2,8 @@ import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { PictureGrid, type Preview } from "./Gallery";
+import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
+import { Comments } from "./Comments";
 import { LibraryEmpty } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
 import { Action, color, Tab, Loading } from "./Controls";
@@ -24,6 +26,7 @@ type Post = {
   pictures: string[];
   video: Video | null;
   articleId?: string;
+  commentSubject?: Subject;
   like: Like | null;
   original: Post | null;
   checkAuthors?: string[];
@@ -95,7 +98,9 @@ function PostBody(props: CreatorLink & { post: Post; open: (address: string) => 
   );
 }
 
-function DynamicDetail(props: CreatorLink & {
+type Discussion = { registerDiscussion: (back: (() => void) | null) => void };
+
+function DynamicDetail(props: CreatorLink & Discussion & {
   id: string;
   revision: number;
   open: (address: string) => void;
@@ -107,8 +112,26 @@ function DynamicDetail(props: CreatorLink & {
   const loading = signal(false);
   const savingLike = signal(false);
   const likeNeedsRefresh = signal(false);
+  const discussion = signal<CommentSession | null>(null);
+  const reading = signal(false);
   let alive = true;
-  cleanup(() => { alive = false; });
+  const closeDiscussion = () => {
+    if (discussion()?.back()) return;
+    reading.set(false);
+    props.registerDiscussion(null);
+  };
+  const openDiscussion = () => {
+    const subject = post()?.commentSubject;
+    if (!subject || loading()) return;
+    if (!discussion()) discussion.set(createCommentSession(subject, props.revision));
+    reading.set(true);
+    props.registerDiscussion(closeDiscussion);
+  };
+  cleanup(() => {
+    alive = false;
+    discussion()?.dispose();
+    if (reading()) props.registerDiscussion(null);
+  });
   const load = async () => {
     if (loading() || savingLike()) return;
     loading.set(true);
@@ -118,6 +141,10 @@ function DynamicDetail(props: CreatorLink & {
         action: "dynamicDetail", id: props.id, roleRevision: props.revision,
       });
       if (alive) {
+        if (JSON.stringify(result.commentSubject) !== JSON.stringify(post()?.commentSubject)) {
+          discussion()?.dispose();
+          discussion.set(null);
+        }
         post.set(result);
         likeNeedsRefresh.set(false);
       }
@@ -158,7 +185,8 @@ function DynamicDetail(props: CreatorLink & {
   void load();
 
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
+    <>
+    <Scroll accessibilityElementsHidden={reading()} style={{ flex: 1, display: reading() ? "none" : "flex" }} contentStyle={{ alignItems: "center", padding: 16 }}>
       <View style={{ width: "100%", maxWidth: 720, gap: 14 }}>
         {post() ? (
           <>
@@ -169,6 +197,7 @@ function DynamicDetail(props: CreatorLink & {
               </View>
             )}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+              {post()?.commentSubject && <Action label="评论" disabled={loading()} run={openDiscussion} />}
               {post()?.like && (
                 <>
                   <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked} selected={post()!.like!.liked}
@@ -194,6 +223,12 @@ function DynamicDetail(props: CreatorLink & {
         )}
       </View>
     </Scroll>
+    {reading() && discussion() && (
+      <View style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 760 }}>
+        <Comments session={discussion()!} preview={props.preview} />
+      </View>
+    )}
+    </>
   );
 }
 
@@ -346,7 +381,7 @@ export function GuestDynamics(props: { profile: () => void }) {
   );
 }
 
-export function Dynamics(props: CreatorLink & {
+export function Dynamics(props: CreatorLink & Discussion & {
   checks: AuthorChecks;
   filterRevision: number;
   revision: number;
@@ -477,7 +512,7 @@ export function Dynamics(props: CreatorLink & {
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
           <View accessibilityElementsHidden={props.composing} style={{ flex: 1, flexDirection: "column", display: props.composing ? "none" : "flex" }}>
-            <DynamicDetail preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
+            <DynamicDetail registerDiscussion={props.registerDiscussion} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
               hasDraft={!!draft()} repost={beginDraft} />
           </View>
         )}

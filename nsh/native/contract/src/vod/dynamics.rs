@@ -47,6 +47,8 @@ pub(super) struct DynamicPost {
     video: Option<VideoCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     article_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comment_subject: Option<replies::Subject>,
     like: Option<DynamicLike>,
     original: Option<Box<DynamicPost>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -462,6 +464,18 @@ fn article_id(basic: &Value, article: &Value) -> Option<String> {
     Some(id.to_string())
 }
 
+fn comment_subject(basic: &Value) -> Option<replies::Subject> {
+    // The post ID and its discussion can live in different namespaces.
+    let id = blacklist::uid(&basic["comment_id_str"])?.to_string();
+    Some(match blacklist::uid(&basic["comment_type"])? {
+        1 => replies::Subject::Video(id),
+        11 => replies::Subject::Draw(id),
+        12 => replies::Subject::Article(id),
+        17 => replies::Subject::Dynamic(id),
+        _ => return None,
+    })
+}
+
 fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
     let id = item["id_str"]
         .as_str()
@@ -510,6 +524,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
             .or_else(|| nonempty_text(&article["title"]))
             .map(str::to_owned),
         article_id: article_id(&item["basic"], article),
+        comment_subject: comment_subject(&item["basic"]),
         text: text.to_owned(),
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
@@ -628,6 +643,11 @@ mod tests {
         });
         let post = serde_json::to_value(dynamic_post(&item, true).unwrap()).unwrap();
         assert!(post.get("articleId").is_none());
+        assert_eq!(post["commentSubject"], json!({"draw":"42"}));
+        assert_eq!(
+            post["original"]["commentSubject"],
+            json!({"article":"9007199254740993"})
+        );
         assert_eq!(post["original"]["articleId"], "9007199254740993");
         item["orig"]["basic"]["comment_id_str"] = json!("0");
         assert!(
@@ -636,6 +656,17 @@ mod tests {
                 .article_id
                 .is_none()
         );
+    }
+
+    #[test]
+    fn comments_require_a_known_subject_and_never_fall_back_to_the_post_id() {
+        for (kind, name) in [(1, "video"), (17, "dynamic")] {
+            let basic = json!({"comment_type":kind,"comment_id_str":"9007199254740993"});
+            let subject = serde_json::to_value(comment_subject(&basic)).unwrap();
+            assert_eq!(subject[name], "9007199254740993");
+        }
+        assert!(comment_subject(&json!({"comment_type":999,"comment_id_str":"77"})).is_none());
+        assert!(comment_subject(&json!({"comment_type":17,"id_str":"77"})).is_none());
     }
 
     #[test]

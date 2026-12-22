@@ -16,11 +16,13 @@ pub struct Read {
     root: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, Eq, Hash, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Subject {
     Video(String),
     Article(String),
+    Draw(String),
+    Dynamic(String),
 }
 
 impl Subject {
@@ -28,6 +30,8 @@ impl Subject {
         let (oid, kind) = match self {
             Self::Video(id) => (id, "1"),
             Self::Article(id) => (id, "12"),
+            Self::Draw(id) => (id, "11"),
+            Self::Dynamic(id) => (id, "17"),
         };
         // Require a canonical ID so aliases cannot bypass the pending write.
         if !crate::profile::valid_uid(oid) {
