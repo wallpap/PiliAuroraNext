@@ -1,5 +1,7 @@
 import { cleanup, computed, effect, host, nativeComponent, Scroll, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { Button } from "nsh/base";
+import { TimeSeek } from "./TimeSeek";
 import { Action, color, playbackTime } from "./Controls";
 import { danmakuControl, type DanmakuSettings } from "./Danmaku";
 import { DanmakuMenu } from "./DanmakuMenu";
@@ -49,7 +51,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "time";
 export function Player(props: {
   width: number;
   fixture?: boolean;
@@ -111,6 +113,9 @@ export function Player(props: {
   const collapse = () => { extras.set(false); panel.set(null); };
   const togglePanel = (next: Panel) =>
     panel.set(panel() === next ? null : next);
+  const seek = (generation: number, positionMs: number) => {
+    if (seekGeneration() === generation && !props.live) surface?.command("seek", { generation, positionMs });
+  };
   const setVolume = (value: number) => {
     if (!ready()) return;
     if (value > 0) lastVolume = value;
@@ -224,9 +229,7 @@ export function Player(props: {
                 const generation = item();
                 return <MediaSlider label={props.fixture ? "样片进度" : "视频进度"}
                   value={player().positionMs} max={player().durationMs} buffered={player().bufferedMs}
-                  commit={(positionMs) => {
-                    if (seekGeneration() === generation) surface?.command("seek", { generation, positionMs });
-                  }} />;
+                  commit={(positionMs) => seek(generation, positionMs)} />;
               }}
             </Each>
           </View>}
@@ -235,8 +238,14 @@ export function Player(props: {
               label={props.fixture ? (playing() ? "暂停样片" : "播放样片")
                 : props.live ? (playing() ? "暂停直播" : "播放直播") : (playing() ? "暂停视频" : "播放视频")} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              {!props.live && ready() && <Text style={{ color: color.text, fontSize: 12, numberOfLines: 1,
-                fontVariant: ["tabular-nums"] }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>}
+              {!props.live && ready() && <Button accessibilityLabel="跳转到时间" tooltip="跳转到时间"
+                disabled={seekGeneration() === undefined} selected={panel() === "time"}
+                onPress={() => { extras.set(false); togglePanel("time"); }}
+                style={{ minHeight: 44, justifyContent: "center", borderRadius: 10 }}
+                hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+                <Text style={{ color: panel() === "time" ? color.accent : color.text, fontSize: 12, numberOfLines: 1,
+                  fontVariant: ["tabular-nums"] }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>
+              </Button>}
             </View>
             {hasAlternate && <PlayerButton label="切换样片" text="切换样片"
               disabled={!ready()} run={() => command("switch-source")} />}
@@ -266,6 +275,17 @@ export function Player(props: {
               backgroundColor: color.surface, borderRadius: 16,
               ...(props.fullScreen ? { position: "absolute" as const, bottom: props.live ? 56 : 92, left: 12, right: 12 } : {}) }}
               contentStyle={{ padding: 8, gap: 4 }}>
+              {panel() === "time" && <Each of={seekGenerations()} key={(generation) => generation}>
+                {(item) => {
+                  const generation = item();
+                  return <TimeSeek durationMs={player().durationMs} positionMs={player().positionMs}
+                    close={collapse} seek={(ms) => {
+                      if (generation !== seekGeneration()) return;
+                      seek(generation, ms);
+                      collapse();
+                    }} />;
+                }}
+              </Each>}
               {panel() === "danmaku" && supportsDanmaku() && <DanmakuMenu value={props.danmaku!.value()}
                 change={props.danmaku!.change} close={collapse} />}
               {narrow() && extras() && panel() !== "danmaku" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
