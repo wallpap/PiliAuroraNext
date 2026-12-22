@@ -292,7 +292,15 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    SubscriptionSeason {
+        id: String,
+        page: u32,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     FolderDirectory {
+        #[serde(default)]
+        collected: bool,
         page: u32,
         role_revision: u32,
     },
@@ -811,11 +819,17 @@ impl Catalog {
             Query::Folders { aid, role_revision } => {
                 return self.folders(aid.as_deref(), role_revision);
             }
+            Query::SubscriptionSeason {
+                id,
+                page,
+                role_revision,
+            } => return self.subscription_season(&id, page, role_revision),
             Query::FolderDirectory {
                 page,
                 role_revision,
+                collected,
             } => {
-                return self.folder_directory(page, role_revision);
+                return self.folder_directory(page, role_revision, collected);
             }
             Query::Folder {
                 id,

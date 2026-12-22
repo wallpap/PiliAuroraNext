@@ -440,6 +440,44 @@ fn folder_creation_shares_membership_lock_and_requires_a_matching_receipt() {
 }
 
 #[test]
+fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let server = thread::spawn(move || {
+        let directory = json!({"code":0,"data":{"has_more":true,"list":[
+            {"id":77,"type":11,"title":"folder","state":1},
+            {"id":77,"type":21,"title":"season","upper":{"name":"artist"}}
+        ]}});
+        let first = serve(&listener, &directory.to_string(), || {}).0;
+        let season = json!({"code":0,"data":{"info":{"id":77,"media_count":41},"medias":[
+            {"bvid":"BV1Kb411W75N","title":"song","duration":80}
+        ]}});
+        let second = serve(&listener, &season.to_string(), || {}).0;
+        (first, second)
+    });
+    let directory = query(
+        &catalog,
+        json!({"action":"folderDirectory","collected":true,"page":1,"roleRevision":revision}),
+    )
+    .unwrap();
+    let videos = query(
+        &catalog,
+        json!({"action":"subscriptionSeason","id":"77","page":2,"roleRevision":revision}),
+    )
+    .unwrap();
+    let (first, second) = server.join().unwrap();
+    assert!(first.contains("/folder/collected/list?pn=1&ps=20&up_mid="));
+    assert!(first.contains("&platform=web"));
+    assert!(second.contains("/space/fav/season/list?season_id=77&pn=2&ps=20"));
+    assert_eq!(directory["items"][0]["invalid"], true);
+    assert_eq!(directory["items"][0]["kind"], "folder");
+    assert_eq!(directory["items"][1]["kind"], "season");
+    assert_eq!(directory["items"][1]["author"], "artist");
+    assert_eq!(videos["items"][0]["duration"], 80);
+    assert_eq!(videos["hasMore"], true);
+}
+
+#[test]
 fn folder_directory_pages_with_main_and_only_projects_trusted_covers() {
     let (catalog, listener) = setup();
     let revision = catalog.main_account().unwrap().0;
