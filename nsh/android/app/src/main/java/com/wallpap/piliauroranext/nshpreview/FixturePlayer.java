@@ -534,7 +534,7 @@ final class FixturePlayer implements NshComponent {
             int high = entries.length();
             while (low < high) {
                 int middle = (low + high) / 2;
-                if (entries.optJSONObject(middle).optLong("position_ms") < position - 50_000) {
+                if (entries.optJSONObject(middle).optLong("latest_end_ms") <= position) {
                     low = middle + 1;
                 } else {
                     high = middle;

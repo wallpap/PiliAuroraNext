@@ -5,7 +5,6 @@ use std::collections::HashMap;
 const SEGMENT_MS: u32 = 360_000;
 // Allow an entire six-minute segment even at the player's minimum speed (0.5×).
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
-pub const DANMAKU_WINDOW_MS: u64 = 50_000;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 
@@ -39,6 +38,9 @@ pub struct PlacedDanmaku {
     pub font_size: u32,
     pub argb: u32,
     pub duration_ms: u32,
+    // Prefix maximum, shared with the Android canvas: a long fixed-speed
+    // comment can outlive several shorter ones that started after it.
+    pub latest_end_ms: u32,
     pub width: u32,
     pub content: String,
 }
@@ -169,7 +171,8 @@ fn place<'a>(
 ) -> Vec<PlacedDanmaku> {
     let font_size = (32.0 * options.danmaku_font_scale.unwrap_or(1.0)).round() as u32;
     let area = (f64::from(HEIGHT) * options.danmaku_show_area.unwrap_or(0.5)) as u32;
-    let spacing = font_size + font_size / 4;
+    let spacing =
+        (f64::from(font_size) * options.danmaku_line_height.unwrap_or(1.6)).round() as u32;
     let count = (area.saturating_sub(12) / spacing).max(1) as usize;
     let mut lanes = vec![Lane::default(); count];
     let alpha = (255.0 * options.danmaku_opacity.unwrap_or(1.0)).round() as u32;
@@ -207,6 +210,7 @@ fn place<'a>(
         lines.push((entry, 1));
     }
     let mut result = Vec::new();
+    let mut latest_end_ms = 0;
     for (entry, occurrences) in lines {
         let content = if occurrences > 1 {
             format!("{} ×{occurrences}", entry.content)
@@ -214,29 +218,44 @@ fn place<'a>(
             entry.content.clone()
         };
         let width = content.chars().count() as u32 * font_size + 16;
-        let mode = if entry.mode <= 3 { 1 } else { entry.mode };
-        let rolling = mode == 1;
         let start = entry.position_ms;
-        let duration_ms = if rolling { rolling_ms } else { static_ms };
-        let traverse = duration_ms * WIDTH / (WIDTH + width);
-        let available = |slot: &Lane| {
-            start >= slot.end
-                || (rolling
-                    && slot.rolling
-                    && start >= slot.entered
-                    && start + traverse >= slot.end)
+        let mut mode = if entry.mode <= 3 { 1 } else { entry.mode };
+        let empty = |slot: &Lane| start >= slot.end;
+        let mut index = match mode {
+            4 => lanes.iter().rposition(empty),
+            5 => lanes.iter().position(empty),
+            _ => None,
         };
-        let index = if mode == 4 {
-            lanes.iter().rposition(available)
+        if mode != 1
+            && options.danmaku_static2_scroll == Some(true)
+            && (width > WIDTH || index.is_none())
+        {
+            if blocked.contains(&2) {
+                continue;
+            }
+            mode = 1;
+        }
+        let (duration_ms, traverse) = if mode == 1 {
+            let (duration, traverse) = if options.danmaku_fixed_v == Some(true) {
+                ((rolling_ms * (WIDTH + width)).div_ceil(WIDTH), rolling_ms)
+            } else {
+                (rolling_ms, rolling_ms * WIDTH / (WIDTH + width))
+            };
+            index = lanes.iter().position(|slot| {
+                empty(slot)
+                    || (slot.rolling && start >= slot.entered && start + traverse >= slot.end)
+            });
+            (duration, traverse)
         } else {
-            lanes.iter().position(available)
+            (static_ms, 0)
         };
         let Some(index) = index else { continue };
         lanes[index] = Lane {
             entered: start + duration_ms - traverse,
             end: start + duration_ms,
-            rolling,
+            rolling: mode == 1,
         };
+        latest_end_ms = latest_end_ms.max(start + duration_ms);
         result.push(PlacedDanmaku {
             position_ms: start,
             mode,
@@ -244,6 +263,7 @@ fn place<'a>(
             font_size,
             argb: (alpha << 24) | (entry.color.unwrap_or(0xffffff) & 0xffffff),
             duration_ms,
+            latest_end_ms,
             width,
             content,
         });
@@ -265,9 +285,9 @@ impl DanmakuTrack {
     }
 
     pub fn frame(&self, position_ms: u64) -> impl Iterator<Item = &PlacedDanmaku> {
-        let start = self.0.partition_point(|entry| {
-            u64::from(entry.position_ms) < position_ms.saturating_sub(DANMAKU_WINDOW_MS)
-        });
+        let start = self
+            .0
+            .partition_point(|entry| u64::from(entry.latest_end_ms) <= position_ms);
         let end = self
             .0
             .partition_point(|entry| u64::from(entry.position_ms) <= position_ms);
@@ -348,6 +368,34 @@ mod tests {
         assert_eq!(track.frame(7100).count(), 1);
         assert_eq!(track.frame(8000).count(), 0);
         assert_eq!(track.frame(500).count(), 1);
+    }
+
+    #[test]
+    fn fixed_speed_and_overflow_keep_long_comments_visible_across_shorter_ones() {
+        let lines = [
+            line(0, 4, &"长".repeat(45)),
+            line(100, 1, "短"),
+            line(200, 5, "顶"),
+        ];
+        let mut prefs = DanmakuPreferences {
+            danmaku_duration: Some(50.0),
+            danmaku_fixed_v: Some(true),
+            danmaku_static2_scroll: Some(true),
+            danmaku_line_height: Some(2.0),
+            ..Default::default()
+        };
+        let track = DanmakuTrack(place(lines.iter(), &prefs));
+        assert_eq!(track.0[0].mode, 1);
+        assert!(track.0[0].duration_ms > track.0[1].duration_ms);
+        assert_eq!(track.0[1].y - track.0[0].y, 64);
+        assert_eq!(track.0[0].rolling_x(25000), track.0[1].rolling_x(25000));
+        assert_eq!(track.frame(60_000).count(), 1);
+        assert_eq!(track.frame(500).count(), 3);
+        assert_eq!(track.frame(110_000).count(), 0);
+        prefs.danmaku_block_type = Some(vec![2]);
+        let filtered = place(lines.iter(), &prefs);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].mode, 5);
     }
 
     #[test]

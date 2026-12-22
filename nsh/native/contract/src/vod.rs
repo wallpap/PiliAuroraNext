@@ -1845,7 +1845,7 @@ mod tests {
             .frame(360_200)
             .map(|entry| (&*entry.content, entry.y))
             .collect();
-        assert_eq!(frame, [("新分段", 8), ("同一秒", 48)]);
+        assert_eq!(frame, [("新分段", 8), ("同一秒", 59)]);
         assert_eq!(track.frame(359_999).count(), 0);
         assert_eq!(track.frame(374_000).count(), 0);
         server.join().unwrap();

@@ -13,6 +13,14 @@ pub struct DanmakuPreferences {
     pub danmaku_opacity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub danmaku_font_scale: Option<f64>,
+    #[serde(rename = "danmakuFontScaleFS", skip_serializing_if = "Option::is_none")]
+    pub danmaku_font_scale_fs: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_line_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_fixed_v: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_static2_scroll: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub danmaku_duration: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -33,6 +41,8 @@ impl DanmakuPreferences {
             (self.danmaku_show_area, 0.1, 1.0),
             (self.danmaku_opacity, 0.0, 1.0),
             (self.danmaku_font_scale, 0.5, 2.5),
+            (self.danmaku_font_scale_fs, 0.5, 2.5),
+            (self.danmaku_line_height, 1.0, 3.0),
             (self.danmaku_duration, 1.0, 50.0),
             (self.danmaku_static_duration, 1.0, 50.0),
         ] {
@@ -62,6 +72,10 @@ impl DanmakuPreferences {
         self.danmaku_show_area = next.danmaku_show_area.or(self.danmaku_show_area);
         self.danmaku_opacity = next.danmaku_opacity.or(self.danmaku_opacity);
         self.danmaku_font_scale = next.danmaku_font_scale.or(self.danmaku_font_scale);
+        self.danmaku_font_scale_fs = next.danmaku_font_scale_fs.or(self.danmaku_font_scale_fs);
+        self.danmaku_line_height = next.danmaku_line_height.or(self.danmaku_line_height);
+        self.danmaku_fixed_v = next.danmaku_fixed_v.or(self.danmaku_fixed_v);
+        self.danmaku_static2_scroll = next.danmaku_static2_scroll.or(self.danmaku_static2_scroll);
         self.danmaku_duration = next.danmaku_duration.or(self.danmaku_duration);
         self.danmaku_static_duration = next
             .danmaku_static_duration
