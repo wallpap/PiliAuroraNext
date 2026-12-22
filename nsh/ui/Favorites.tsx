@@ -63,13 +63,29 @@ type Props = {
   open: (address: string) => void;
 };
 
+function ConfirmUnsubscribe(props: { session: FavoritesSession }) {
+  const { removing, removal, cancelRemoval, confirmRemoval } = props.session;
+  const row = removing()!;
+  return (
+    <View style={{ gap: 12 }}>
+      <Text style={{ color: color.text, fontSize: 17, fontWeight: "600", numberOfLines: 3 }}>
+        {`取消订阅${row.kind === "season" ? "合集" : "收藏夹"}「${row.title}」？`}
+      </Text>
+      <Text style={{ color: color.secondary }}>仅从主账号的订阅列表中移除，不会删除原内容。</Text>
+      <WriteActions saving={removal.saving()} review={removal.review()} failure={removal.failure()}
+        label="确认取消订阅" cancel={cancelRemoval} confirm={confirmRemoval} refresh={cancelRemoval} />
+    </View>
+  );
+}
+
 export function Favorites(props: Props) {
   const { editor, setVisible } = props.session;
   setVisible(true);
   cleanup(() => setVisible(false));
   return (
     <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
-      {editor.target() ? <EditFolder editor={editor} /> : <BrowseFavorites session={props.session} open={props.open} />}
+      {props.session.removing() ? <ConfirmUnsubscribe session={props.session} />
+        : editor.target() ? <EditFolder editor={editor} /> : <BrowseFavorites session={props.session} open={props.open} />}
     </View>
   );
 }
@@ -142,7 +158,9 @@ function LibraryRows(props: Props) {
               </Text>}
             </View>
           </Button>
-          {props.session.mode === "favorites" && <LibraryTool name="edit" label={`编辑 ${row().title}`} run={() => void editor.open(row())} />}
+          {props.session.mode === "subscriptions"
+            ? <LibraryTool name="unsubscribe" label={`取消订阅 ${row().title}`} run={() => props.session.prepareRemoval(row())} />
+            : <LibraryTool name="edit" label={`编辑 ${row().title}`} run={() => void editor.open(row())} />}
         </View>
       )}
     </List>

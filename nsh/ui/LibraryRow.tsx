@@ -6,6 +6,7 @@ import { Cover, description, type Video } from "./VideoRow";
 
 const tools = {
   edit: icon("M4 16L16 4 20 8 8 20H4Z M13 7L17 11", color.secondary),
+  unsubscribe: icon("M5 3H19V21L12 16L5 21Z M9 9H15", color.secondary),
   remove: icon("M4 6H20 M9 3H15 M6 6L7 21H17L18 6 M10 10V17 M14 10V17", color.secondary),
   select: icon("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0", color.secondary),
   checked: icon("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M8 12L11 15 16 9", color.accent),

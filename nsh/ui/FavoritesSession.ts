@@ -17,6 +17,7 @@ type Change =
   | { kind: "delete"; original: Info };
 type Query =
   | { action: "folderDirectory"; page: number; collected?: boolean }
+  | { action: "unsubscribe"; kind: "season" | "folder"; id: string }
   | { action: "subscriptionSeason"; id: string; page: number }
   | { action: "folder"; id: string; keyword: string; order: Order; page: number }
   | { action: "folderInfo"; id: string }
@@ -130,6 +131,24 @@ export function createFavoritesSession(revision: number, request: Request = (que
       void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page, collected: mode === "subscriptions" }));
     }
   };
+  const removing = signal<Folder | null>(null);
+  const closeRemoval = (refresh: boolean) => {
+    if (removal.saving()) return;
+    removing.set(null);
+    removal.reset();
+    if (refresh) reload();
+  };
+  const removal = createLibraryWrite<Extract<Query, { action: "unsubscribe" }>>(
+    (change) => read<Receipt>(change), () => closeRemoval(true),
+  );
+  const cancelRemoval = () => closeRemoval(removal.review());
+  const prepareRemoval = (row: Folder) => {
+    if (alive && mode === "subscriptions" && directory() && row.kind && !removing()) removing.set(row);
+  };
+  const confirmRemoval = () => {
+    const row = removing();
+    if (row?.kind) return removal.submit({ action: "unsubscribe", kind: row.kind, id: row.id });
+  };
   const submit = (value: string) => {
     input.set(value);
     keyword.set(value.trim());
@@ -152,9 +171,11 @@ export function createFavoritesSession(revision: number, request: Request = (que
   return {
     mode, folders: folders.items, folder, directory, input, keyword, order, browse, submit,
     reload, active, setVisible, editor, items: videos.items,
+    removing, removal, prepareRemoval, cancelRemoval, confirmRemoval,
     sort: (value: Order) => { if (value !== order()) { order.set(value); reload(); } },
     back() {
-      if (editor.target()) editor.cancel();
+      if (removing()) cancelRemoval();
+      else if (editor.target()) editor.cancel();
       else if (keyword()) submit("");
       else if (folder()) browse(null);
       else return false;
@@ -169,6 +190,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
     },
     dispose() {
       alive = false;
+      removal.dispose();
       editor.dispose();
       folders.dispose();
       videos.dispose();

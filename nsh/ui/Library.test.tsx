@@ -56,6 +56,64 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
   await app.waitFor("label:搜索当前收藏夹");
 });
 
+test("unsubscribe requires confirmation and only refreshes after an uncertain receipt", async () => {
+  const writes: Request[] = [];
+  let reads = 0;
+  const app = await launch((q) => {
+    if (q.action === "folderDirectory") {
+      reads++;
+      return reads === 1 ? page({ ...folder, kind: "season", invalid: true }) : page();
+    }
+    if (q.action === "unsubscribe") {
+      writes.push(q);
+      if (writes.length === 1) throw new Error("取消订阅被拒绝");
+      return { state: "unknown" };
+    }
+  });
+  await app.press("label:我的");
+  await app.press("label:我的订阅");
+  await app.press("label:取消订阅 音乐夹");
+  await app.press("label:取消");
+  expect(writes.length).toBe(0);
+  await app.press("label:取消订阅 音乐夹");
+  await app.press("label:确认取消订阅");
+  await app.waitFor("text:取消订阅被拒绝");
+  expect(reads).toBe(1);
+  await app.press("label:确认取消订阅");
+  await app.waitFor("label:刷新核对");
+  expect(app.count("label:确认取消订阅")).toBe(0);
+  await app.press("label:刷新核对");
+  await app.waitFor("text:暂无订阅");
+  const expected = { action: "unsubscribe", kind: "season", id: folder.id, roleRevision: 1 };
+  expect(writes).toEqual([expected, expected]);
+  expect(reads).toBe(2);
+});
+
+test("saved unsubscribe reloads the directory once and cannot be submitted twice while pending", async () => {
+  let finish!: (value: unknown) => void;
+  let reads = 0;
+  let writes = 0;
+  const shelf = createFavoritesSession(3, async <T,>(q: { action: string }) => {
+    if (q.action === "folderDirectory") {
+      reads++;
+      return page() as T;
+    }
+    writes++;
+    return new Promise<T>((resolve) => { finish = (value) => resolve(value as T); });
+  }, "subscriptions");
+  shelf.prepareRemoval({ ...folder, kind: "folder" });
+  const pending = shelf.confirmRemoval();
+  shelf.back();
+  shelf.confirmRemoval();
+  expect(writes).toBe(1);
+  expect(shelf.removing()?.id).toBe(folder.id);
+  finish({ state: "saved" });
+  await pending;
+  expect(shelf.removing()).toBe(null);
+  expect(reads).toBe(2);
+  shelf.dispose();
+});
+
 test("history groups adjacent dates across pages and preserves rows with missing timestamps", async () => {
   const first = 1700000000;
   const app = await launch((q) => {
