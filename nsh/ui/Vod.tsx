@@ -1,6 +1,7 @@
 import { batch, cleanup, effect, host, lifecycle, Scroll, signal, Text, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { createGallery, Gallery } from "./Gallery";
 import { Article, type ArticleData } from "./Article";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
@@ -146,6 +147,7 @@ export function Vod() {
     cleanup(() => clearTimeout(timer));
   });
   const creator = signal<string | null>(null);
+  const gallery = createGallery();
   const selectedDynamic = signal<string | null>(null);
   const dynamicsVisited = signal(false);
   const composingDynamic = signal(false);
@@ -247,6 +249,7 @@ export function Vod() {
 
   let retryDetail: (() => void) | undefined;
   const open = async (address: string, restoredCid?: string, restoredPosition?: number, keepLibrary = false) => {
+    gallery.close();
     retryDetail = undefined;
     playback.close();
     // Cover the library before replacing it so the destination list never
@@ -348,6 +351,7 @@ export function Vod() {
   };
 
   const back = () => {
+    if (gallery.selection()) return gallery.close();
     if (profileOpen()) {
       if (profileBack?.()) return;
       profileOpen.set(false);
@@ -464,6 +468,7 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      gallery.close();
       resetComments();
       videoPanel.set(null);
       inbox()?.dispose();
@@ -695,7 +700,7 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
+            {(revision) => <Dynamics preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
               select={selectedDynamic.set} composing={composingDynamic()}
               setComposing={composingDynamic.set} open={openFromLibrary} openCreator={creator.set} />}
           </Each>
@@ -773,7 +778,7 @@ export function Vod() {
         )
         : article() ? (
           <View style={{ flex: 1, flexDirection: "row", justifyContent: "center" }}>
-            <Article data={article()!} hidden={readingComments() && !splitArticle()} />
+            <Article preview={gallery.preview} data={article()!} hidden={readingComments() && !splitArticle()} />
             {readingComments() && (
               <View style={{
                 backgroundColor: color.background,
@@ -897,6 +902,7 @@ export function Vod() {
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}
+      <Gallery gallery={gallery} />
     </View>
   );
 }

@@ -190,6 +190,15 @@ test("a repost keeps both galleries and aligns an incomplete final row", async (
   expect(picture(1, 2).y > picture(1, 1).y).toBe(true);
   expect(picture(2, 0).y).toBe(picture(2, 2).y);
   expect(picture(2, 1).x).toBe(picture(2, 4).x);
+  await app.press("label:乙的动态第 4 张图片");
+  await app.waitFor("text:图片 4 / 5");
+  expect(app.layout("id:gallery-image")!.width > 280).toBe(true);
+  await app.press("label:下一张");
+  await app.waitFor("text:图片 5 / 5");
+  expect(app.enabled("label:下一张")).toBe(false);
+  await app.press("label:上一张");
+  await app.press("label:关闭图片");
+  await app.waitFor("text:转发 乙：照片");
   expect(app.accessibility("label:全部")?.selected).toBe(true);
 });
 
@@ -268,7 +277,8 @@ test("reads a reposted article by cv ID and returns through the retained dynamic
         if (q.action === "detail") {
           reads.push(q.input);
           return { article: { id: articleId, author: "作者", title: "原文标题",
-            blocks: [{ kind: "text", text: "完整正文" }], truncated: false } };
+            blocks: [{ kind: "text", text: "完整正文" }, { kind: "image", ratio: 1.5,
+              url: "https://i0.hdslb.com/article.jpg@1280w.webp" }], truncated: false } };
         }
         return { items: [], hasMore: false };
       },
@@ -279,6 +289,14 @@ test("reads a reposted article by cv ID and returns through the retained dynamic
   await app.press("label:甲的动态，推荐阅读");
   await app.press("label:阅读专栏全文");
   await app.waitFor("text:完整正文");
+  await app.failImages("https://i0.hdslb.com/article.jpg@1600w.webp");
+  await app.press("label:查看专栏图片");
+  await app.waitFor("text:图片 1 / 1");
+  await app.waitFor("text:图片加载失败");
+  await app.press("label:重新加载图片");
+  await app.waitFor("id:gallery-image");
+  expect(app.count("label:下一张")).toBe(0);
+  await app.press("label:关闭图片");
   await app.press("id:vod-back");
   await app.waitFor("label:阅读专栏全文");
   await app.press("id:vod-back");
