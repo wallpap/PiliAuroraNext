@@ -256,6 +256,43 @@ fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys
 }
 
 #[test]
+fn playback_order_is_a_checked_flutter_video_index() {
+    let profile = Profile::new(Memory::default());
+    for mode in [json!(-1), json!(5), json!("1"), json!(1.5)] {
+        let data = json!({"setting":{}, "video":{"playRepeat":mode}});
+        assert!(
+            profile
+                .inspect(Kind::Settings, data.to_string().as_bytes())
+                .is_err()
+        );
+    }
+    for mode in 0..=4 {
+        let profile = Profile::new(Memory::default());
+        let data = json!({"setting":{}, "video":{"playRepeat":mode}});
+        let id = inspect(&profile, Kind::Settings, data.to_string().as_bytes());
+        let status = profile.command(Command::Commit { id }).unwrap();
+        assert_eq!(status["preferences"]["playRepeat"], mode);
+        let exported: Value =
+            serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+        assert_eq!(exported, data);
+        let edit = |value| {
+            profile.command(
+                serde_json::from_value(json!({
+                    "action":"setPreferences", "revision":status["revision"], "preferences":value
+                }))
+                .unwrap(),
+            )
+        };
+        assert!(edit(json!({"playRepeat":5})).is_err());
+        assert_eq!(
+            edit(json!({"autoplay":false})).unwrap()["preferences"]["playRepeat"],
+            mode
+        );
+        assert!(edit(json!({"playRepeat":0})).is_err());
+    }
+}
+
+#[test]
 fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_fields() {
     let profile = Profile::new(Memory::default());
     let setting = json!({"enableShowDanmaku":false, "danmakuOpacity":0.65, "danmakuBlockType":[4,6],

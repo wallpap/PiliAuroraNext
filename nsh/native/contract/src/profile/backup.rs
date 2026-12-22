@@ -174,6 +174,14 @@ impl Backup {
                 );
             }
         }
+        if let Some(value) = video.get("playRepeat") {
+            preferences.play_repeat = Some(
+                value
+                    .as_u64()
+                    .filter(|mode| *mode <= 4)
+                    .ok_or("播放顺序无效")? as u8,
+            );
+        }
         if let Some(value) = video.get("playSpeedDefault") {
             preferences.speed = Some(
                 value
@@ -240,6 +248,9 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         if let Some(value) = value {
             setting.insert(key.into(), json!(value));
         }
+    }
+    if let Some(mode) = preferences.play_repeat {
+        video.insert("playRepeat".into(), json!(mode));
     }
     if let Some(speed) = preferences.speed {
         video.insert("playSpeedDefault".into(), json!(speed));

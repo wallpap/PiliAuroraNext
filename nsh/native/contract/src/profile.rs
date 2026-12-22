@@ -72,6 +72,8 @@ pub struct Preferences {
     pub autoplay: Option<bool>,
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
+    // Flutter persists PlayRepeat.index in the video partition.
+    pub play_repeat: Option<u8>,
     pub filter_blocked_authors: Option<bool>,
     pub hide_invalid_subscription_videos: Option<bool>,
     pub check_cooperative_authors: Option<bool>,
@@ -86,6 +88,7 @@ impl Preferences {
             self.autoplay.is_some(),
             self.resume_part.is_some(),
             self.speed.is_some(),
+            self.play_repeat.is_some(),
             self.filter_blocked_authors.is_some(),
             self.hide_invalid_subscription_videos.is_some(),
             self.check_cooperative_authors.is_some(),
@@ -104,6 +107,7 @@ impl Preferences {
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
         self.speed = imported.speed.or(self.speed);
+        self.play_repeat = imported.play_repeat.or(self.play_repeat);
         self.record_search_history = imported
             .record_search_history
             .or(self.record_search_history);
@@ -405,6 +409,9 @@ impl Profile {
                     return Err("设置已更新，请刷新后重试".into());
                 }
                 preferences.danmaku.validate()?;
+                if preferences.play_repeat.is_some_and(|mode| mode > 4) {
+                    return Err("播放顺序无效".into());
+                }
                 if preferences
                     .speed
                     .is_some_and(|speed| !(0.25..=4.0).contains(&speed))
