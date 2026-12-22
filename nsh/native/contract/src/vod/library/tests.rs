@@ -440,6 +440,45 @@ fn folder_creation_shares_membership_lock_and_requires_a_matching_receipt() {
 }
 
 #[test]
+fn unsubscribe_binds_kind_and_revision_and_reports_uncertain_receipts() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let cancel = |kind, id, revision| {
+        query(
+            &catalog,
+            json!({"action":"unsubscribe","kind":kind,"id":id,"roleRevision":revision}),
+        )
+    };
+    assert!(cancel("folder", "0", revision).is_err());
+    assert!(cancel("season", "77", revision + 1).is_err());
+    let lock = catalog.favorite_write.lock().unwrap();
+    assert!(
+        cancel("folder", "77", revision)
+            .unwrap_err()
+            .contains("正在保存")
+    );
+    drop(lock);
+    let server = thread::spawn(move || {
+        let (path, form) = serve(&listener, r#"{"code":0}"#, || {});
+        assert!(path.starts_with("POST /x/v3/fav/folder/unfav "));
+        assert_eq!(form, "media_id=77&csrf=sample-a");
+        let (path, form) = serve(&listener, "{}", || {});
+        assert!(path.starts_with("POST /x/v3/fav/season/unfav "));
+        assert_eq!(form, "platform=web&season_id=77&csrf=sample-a");
+        serve(&listener, r#"{"code":-400,"message":"订阅不存在"}"#, || {});
+    });
+    assert_eq!(cancel("folder", "77", revision).unwrap()["state"], "saved");
+    assert_eq!(
+        cancel("season", "77", revision).unwrap()["state"],
+        "unknown"
+    );
+    let rejected = cancel("season", "77", revision).unwrap_err();
+    assert!(rejected.contains("-400"));
+    assert!(!rejected.contains("订阅不存在"));
+    server.join().unwrap();
+}
+
+#[test]
 fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
     let (catalog, listener) = setup();
     let revision = catalog.main_account().unwrap().0;

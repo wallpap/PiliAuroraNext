@@ -320,6 +320,12 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    Unsubscribe {
+        kind: library::SubscriptionKind,
+        id: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     ManageFolder {
         change: library::FolderChange,
         role_revision: u32,
@@ -841,6 +847,11 @@ impl Catalog {
             Query::FolderInfo { id, role_revision } => {
                 serde_json::to_value(self.folder_info(&id, role_revision)?)
             }
+            Query::Unsubscribe {
+                kind,
+                id,
+                role_revision,
+            } => serde_json::to_value(self.unsubscribe(kind, &id, role_revision)?),
             Query::ManageFolder {
                 change,
                 role_revision,

@@ -27,6 +27,13 @@ pub enum FolderChange {
     Delete { original: FolderInfo },
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SubscriptionKind {
+    Folder,
+    Season,
+}
+
 impl Draft {
     fn validate(&self) -> Result<()> {
         let title = self.title.trim();
@@ -242,8 +249,8 @@ impl Catalog {
                 });
                 if collected {
                     row["kind"] = match folder["type"].as_u64() {
-                        Some(11) => json!("folder"),
-                        Some(21) => json!("season"),
+                        Some(11) => json!(SubscriptionKind::Folder),
+                        Some(21) => json!(SubscriptionKind::Season),
                         _ => return None,
                     };
                     row["invalid"] = json!(folder["state"].as_u64() == Some(1));
@@ -252,6 +259,37 @@ impl Catalog {
                 Some(row)
             })
             .collect())
+    }
+
+    pub(in crate::vod) fn unsubscribe(
+        &self,
+        kind: SubscriptionKind,
+        id: &str,
+        revision: u32,
+    ) -> Result<Receipt> {
+        if !positive_id(id) {
+            return Err("订阅标识无效".into());
+        }
+        let _write = self
+            .favorite_write
+            .try_lock()
+            .map_err(|_| "正在保存收藏，请稍后再试")?;
+        let (_, account) = self.favorites_account(Some(revision))?;
+        let csrf = account.csrf().ok_or("主账号缺少收藏凭据")?;
+        let result = match kind {
+            SubscriptionKind::Folder => self.post_for(
+                "/x/v3/fav/folder/unfav",
+                &[("media_id", id), ("csrf", csrf)],
+                &account,
+            ),
+            SubscriptionKind::Season => self.post_for(
+                "/x/v3/fav/season/unfav",
+                &[("platform", "web"), ("season_id", id), ("csrf", csrf)],
+                &account,
+            ),
+        };
+        self.check_role(Role::Main, Some(revision))?;
+        receipt(result)
     }
 
     pub(in crate::vod) fn subscription_season(
