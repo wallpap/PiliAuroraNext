@@ -1,0 +1,76 @@
+use super::*;
+
+// Keep omissions distinct from defaults, so partial Flutter imports only
+// replace settings actually present in the selected document.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DanmakuPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_show_danmaku: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_show_area: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_font_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_static_duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_block_type: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_weight: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_danmaku: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pip_no_danmaku: Option<bool>,
+}
+
+impl DanmakuPreferences {
+    pub fn validate(&self) -> Result<()> {
+        for (value, min, max) in [
+            (self.danmaku_show_area, 0.1, 1.0),
+            (self.danmaku_opacity, 0.0, 1.0),
+            (self.danmaku_font_scale, 0.5, 2.5),
+            (self.danmaku_duration, 1.0, 50.0),
+            (self.danmaku_static_duration, 1.0, 50.0),
+        ] {
+            if value.is_some_and(|v| !(min..=max).contains(&v)) {
+                return Err("弹幕显示设置超出范围".into());
+            }
+        }
+        if self.danmaku_weight.is_some_and(|n| n > 11)
+            || self.danmaku_block_type.as_ref().is_some_and(|types| {
+                types.len() > 5 || types.iter().any(|mode| !matches!(mode, 2 | 4..=7))
+            })
+        {
+            return Err("弹幕过滤条件无效".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn values(&self) -> serde_json::Map<String, Value> {
+        match json!(self) {
+            Value::Object(map) => map,
+            _ => unreachable!("preferences serialize as an object"),
+        }
+    }
+
+    pub(super) fn merge(&mut self, next: Self) {
+        self.enable_show_danmaku = next.enable_show_danmaku.or(self.enable_show_danmaku);
+        self.danmaku_show_area = next.danmaku_show_area.or(self.danmaku_show_area);
+        self.danmaku_opacity = next.danmaku_opacity.or(self.danmaku_opacity);
+        self.danmaku_font_scale = next.danmaku_font_scale.or(self.danmaku_font_scale);
+        self.danmaku_duration = next.danmaku_duration.or(self.danmaku_duration);
+        self.danmaku_static_duration = next
+            .danmaku_static_duration
+            .or(self.danmaku_static_duration);
+        if next.danmaku_block_type.is_some() {
+            self.danmaku_block_type = next.danmaku_block_type;
+        }
+        self.danmaku_weight = next.danmaku_weight.or(self.danmaku_weight);
+        self.merge_danmaku = next.merge_danmaku.or(self.merge_danmaku);
+        self.pip_no_danmaku = next.pip_no_danmaku.or(self.pip_no_danmaku);
+    }
+}

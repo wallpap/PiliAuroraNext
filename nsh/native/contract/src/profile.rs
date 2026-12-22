@@ -1,5 +1,7 @@
 mod auth;
 mod backup;
+mod danmaku;
+pub use danmaku::DanmakuPreferences;
 mod search_history;
 mod subscription_media;
 
@@ -64,6 +66,8 @@ struct Roles([Option<String>; 4]);
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
+    #[serde(flatten)]
+    pub danmaku: DanmakuPreferences,
     pub is_pure_black_theme: Option<bool>,
     pub autoplay: Option<bool>,
     pub resume_part: Option<bool>,
@@ -91,9 +95,11 @@ impl Preferences {
         .into_iter()
         .filter(|defined| *defined)
         .count()
+            + self.danmaku.values().len()
     }
 
     fn merge(&mut self, imported: Self) {
+        self.danmaku.merge(imported.danmaku);
         self.is_pure_black_theme = imported.is_pure_black_theme.or(self.is_pure_black_theme);
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
@@ -398,6 +404,7 @@ impl Profile {
                 if snapshot.revision != revision {
                     return Err("设置已更新，请刷新后重试".into());
                 }
+                preferences.danmaku.validate()?;
                 if preferences
                     .speed
                     .is_some_and(|speed| !(0.25..=4.0).contains(&speed))

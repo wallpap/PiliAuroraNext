@@ -256,6 +256,35 @@ fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys
 }
 
 #[test]
+fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_fields() {
+    let profile = Profile::new(Memory::default());
+    let setting = json!({"enableShowDanmaku":false, "danmakuOpacity":0.65, "danmakuBlockType":[4,6],
+        "danmakuShowArea":0.5, "danmakuDuration":9.0, "danmakuWeight":4, "mergeDanmaku":true, "pipNoDanmaku":true});
+    let backup = json!({"setting":setting, "video":{}});
+    let id = inspect(&profile, Kind::Settings, backup.to_string().as_bytes());
+    let status = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(status["preferences"]["danmakuBlockType"], json!([4, 6]));
+    let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(exported, backup);
+    let change = |value| {
+        profile.command(
+            serde_json::from_value(json!({"action":"setPreferences",
+        "revision":status["revision"],"preferences":value}))
+            .unwrap(),
+        )
+    };
+    assert!(change(json!({"danmakuFontScale":4.0})).is_err());
+    assert!(change(json!({"danmakuBlockType":[3]})).is_err());
+    assert!(change(json!({"danmakuWeight":12})).is_err());
+    assert!(change(json!({"danmakuDuration":0.0})).is_err());
+    let updated = change(json!({"enableShowDanmaku":true})).unwrap();
+    assert_eq!(updated["preferences"]["danmakuOpacity"], 0.65);
+    assert_eq!(updated["preferences"]["enableShowDanmaku"], true);
+    let bad = br#"{"setting":{"danmakuOpacity":1.1},"video":{}}"#;
+    assert!(profile.inspect(Kind::Settings, bad).is_err());
+}
+
+#[test]
 fn export_and_reimport_preserve_ids_roles_and_credentials() {
     let profile = Profile::new(Memory::default());
     let id = inspect(&profile, Kind::Accounts, LEGACY);

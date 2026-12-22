@@ -138,7 +138,12 @@ impl Backup {
             let decoded = Zeroizing::new(decrypt(password.as_str().ok_or("WebDAV 密码格式无效")?)?);
             drop(decoded);
         }
-        let mut preferences = Preferences::default();
+        let mut preferences = Preferences {
+            danmaku: super::DanmakuPreferences::deserialize(&document["setting"])
+                .map_err(|_| "弹幕设置格式无效")?,
+            ..Default::default()
+        };
+        preferences.danmaku.validate()?;
         for (key, target) in [
             ("isPureBlackTheme", &mut preferences.is_pure_black_theme),
             ("autoPlayEnable", &mut preferences.autoplay),
@@ -214,7 +219,7 @@ pub(super) fn export_accounts(
 }
 
 pub(super) fn export_settings(preferences: &Preferences) -> Value {
-    let mut setting = Map::new();
+    let mut setting = preferences.danmaku.values();
     let mut video = Map::new();
     for (key, value) in [
         ("isPureBlackTheme", preferences.is_pure_black_theme),
