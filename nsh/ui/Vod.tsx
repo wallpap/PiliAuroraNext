@@ -691,7 +691,7 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: route() ? "none" : "flex",
         }}>
           <Each of={inbox() ? [inbox()!] : []}>
-            {(owner) => <Messages inbox={owner()} openVideo={openFromLibrary} visible={() => !route()} />}
+            {(owner) => <Messages inbox={owner()} preview={gallery.preview} openVideo={openFromLibrary} visible={() => !route() && !gallery.selection()} />}
           </Each>
         </View>
       )}

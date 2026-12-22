@@ -146,6 +146,28 @@ const contact = { peer: "42", name: "收件人", sequence: "9007199254740994", u
 const message = { id: "30", sequence: contact.sequence, text: "聊天内容", outgoing: false, timestamp: 1705288500 };
 const page = { items: [message], cursor: null, recalls: [] };
 
+test("private images open above the retained draft and recalled images cannot be reopened", async () => {
+  let recalled = false;
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
+    return { ...page, items: [{ ...message, image: "https://i0.hdslb.com/a.jpg@640w.webp" }],
+      recalls: recalled ? [message.id] : [] };
+  });
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.type("label:私信正文", "草稿");
+  await app.press("label:查看私信图片");
+  await app.waitFor("text:图片 1 / 1");
+  await app.press("label:关闭图片");
+  expect(app.value("label:私信正文")).toBe("草稿");
+  recalled = true;
+  await app.press("label:刷新记录");
+  await app.waitFor("text:消息已撤回");
+  expect(app.count("label:查看私信图片")).toBe(0);
+});
+
 test("resizing preserves the chat, switching peers keeps separate drafts and back returns to sessions", async () => {
   const reads: unknown[] = [];
   const app = await launch((request) => {

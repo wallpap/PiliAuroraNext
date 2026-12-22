@@ -18,7 +18,7 @@ export function badge(label: string, count?: number | null) {
 
 const name = (contact: Contact) => contact.name || `UID ${contact.peer}`;
 
-type DirectProps = { direct: Direct; openVideo: (address: string) => void; visible: () => boolean };
+type DirectProps = { preview: import("./Gallery").Preview; direct: Direct; openVideo: (address: string) => void; visible: () => boolean };
 const mediaLabel = (address: string) => address.startsWith("live") ? "进入直播间"
   : address.startsWith("ep") ? "查看剧集" : "查看视频";
 
@@ -73,7 +73,14 @@ function Conversation(props: DirectProps & { contact: Contact }) {
                       {mediaLabel(message().media!)}
                     </Text>
                   </Button>
-                ) : message().image ? <Image src={message().image!} style={{ width: 172, height: 144, objectFit: "contain" }} />
+                ) : message().image ? (
+                  <Button accessibilityLabel="查看私信图片" onPress={() => {
+                    const image = message().image;
+                    if (image && !state.recalled.has(message().id)) props.preview([image], 0);
+                  }} style={{ maxWidth: "100%", borderRadius: 8, overflow: "hidden" }}>
+                    <Image src={message().image!} style={{ width: 172, maxWidth: "100%", height: 144, objectFit: "contain" }} />
+                  </Button>
+                )
                   : <Text style={{ color: message().outgoing ? color.background : color.text, fontSize: 16, lineHeight: 23 }}>{message().text}</Text>}
               </View>
             </View>}
@@ -171,7 +178,7 @@ export function DirectMessages(props: DirectProps & { header: JSX.Element; refre
       </View>
       {direct.management.contact() && <ContactSettings panel={direct.management} />}
       <Each of={direct.selected() ? [direct.selected()!] : []}>
-        {(contact) => <Conversation direct={direct} contact={contact()} openVideo={props.openVideo} visible={props.visible} />}
+        {(contact) => <Conversation preview={props.preview} direct={direct} contact={contact()} openVideo={props.openVideo} visible={props.visible} />}
       </Each>
     </View>
   );

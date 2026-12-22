@@ -231,14 +231,14 @@ function Shortcuts(props: { inbox: Inbox }) {
   );
 }
 
-export function Messages(props: { inbox: Inbox; openVideo: (video: string) => void; visible: () => boolean }) {
+export function Messages(props: { preview: import("./Gallery").Preview; inbox: Inbox; openVideo: (video: string) => void; visible: () => boolean }) {
   const { inbox } = props;
   const selected = inbox.selected;
   cleanup(() => selected.set(null));
   return (
     <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: inbox.direct.selected() ? 1160 : 752, paddingHorizontal: 12, paddingBottom: 8 }}>
       <View accessibilityElementsHidden={!!selected()} style={{ flex: 1, flexDirection: "column", display: selected() ? "none" : "flex" }}>
-        <DirectMessages direct={inbox.direct} refresh={inbox.refreshAll} refreshing={inbox.pending()}
+        <DirectMessages preview={props.preview} direct={inbox.direct} refresh={inbox.refreshAll} refreshing={inbox.pending()}
           header={<Shortcuts inbox={inbox} />}
           openVideo={props.openVideo} visible={() => !selected() && props.visible()} />
       </View>
