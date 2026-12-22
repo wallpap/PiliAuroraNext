@@ -1,6 +1,8 @@
 import { cleanup, computed, effect, host, nativeComponent, Scroll, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Action, color, playbackTime } from "./Controls";
+import { danmakuControl, type DanmakuSettings } from "./Danmaku";
+import { DanmakuMenu } from "./DanmakuMenu";
 import { ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
 
@@ -47,6 +49,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku";
 export function Player(props: {
   width: number;
   fixture?: boolean;
@@ -63,6 +66,7 @@ export function Player(props: {
   onSpeed?: (speed: number) => void;
   onQuality?: (quality: number) => void;
   subtitles?: SubtitleTarget;
+  danmaku?: DanmakuSettings;
   compact?: boolean;
   enterPip?: () => void;
   detach?: () => void;
@@ -71,8 +75,9 @@ export function Player(props: {
   onState?: (state: PlayerState) => boolean;
 }) {
   const window = currentWindow();
-  const danmaku = signal(false);
-  const panel = signal<"quality" | "speed" | "volume" | "subtitles" | null>(null);
+  const supportsDanmaku = () => !!props.danmaku && !props.fixture && !props.offline && !props.live;
+  const enabled = () => !!props.danmaku?.value().enableShowDanmaku;
+  const panel = signal<Panel | null>(null);
   const volume = signal(props.initialVolume ?? 100);
   let lastVolume = volume() || 100;
   const player = signal<PlayerState>({
@@ -102,11 +107,9 @@ export function Player(props: {
     const state = player();
     if (ready()) surface?.command(name, { generation: state.generation });
   };
-  const setDanmaku = (enabled: boolean) =>
-    surface?.command("danmaku", { generation: player().generation, enabled });
   const extras = signal(false);
   const collapse = () => { extras.set(false); panel.set(null); };
-  const togglePanel = (next: "quality" | "speed" | "volume" | "subtitles") =>
+  const togglePanel = (next: Panel) =>
     panel.set(panel() === next ? null : next);
   const setVolume = (value: number) => {
     if (!ready()) return;
@@ -118,14 +121,12 @@ export function Player(props: {
   cleanup(host.on("preview.player-state", (data) => {
     if (!isPlayerState(data)) return;
     if (props.fixture ? data.generation < player().generation : !props.onState?.(data)) return;
-    const becameReady = data.ready && (!player().ready || data.generation !== player().generation);
     if (data.generation !== player().generation) collapse();
     player.set(data);
-    if (becameReady && !props.live && !props.offline && danmaku()) setDanmaku(true);
   }));
   const immersive = () => !!props.immersiveHeight;
   const barWidth = signal(props.width);
-  const narrow = () => barWidth() < (props.live || props.offline ? 420 : 560);
+  const narrow = () => barWidth() < (props.live || props.offline ? 420 : 612);
   const showSpeed = () => barWidth() >= (immersive() ? 380 : 356);
   const fullscreen = () => props.fullScreen || window.state()?.mode === "fullScreen";
   // System Back and PiP can change presentation without pressing a toolbar button.
@@ -135,8 +136,20 @@ export function Player(props: {
     collapse();
   });
 
+  // Don't resend the overlay configuration on every media clock tick.
+  const overlayGeneration = computed(() => supportsDanmaku() && ready() ? player().generation : undefined);
+  effect(() => {
+    const generation = overlayGeneration();
+    if (generation === undefined || !props.danmaku) return;
+    surface?.command("danmaku", { generation,
+      ...danmakuControl(props.danmaku.value(), fullscreen(), !!props.compact) });
+  });
+
   function SecondaryControls() {
     return <>
+      {supportsDanmaku() && <PlayerButton label="弹幕设置" icon={narrow() ? undefined : "tune"}
+        text="弹幕设置" disabled={!ready()} selected={panel() === "danmaku"}
+        run={() => togglePanel("danmaku")} />}
       {props.plan?.quality !== undefined &&
         <PlayerButton label="选择画质" text={qualityLabel(props.plan.quality)} disabled={!ready()}
           selected={panel() === "quality"} run={() => togglePanel("quality")} />}
@@ -227,12 +240,10 @@ export function Player(props: {
             </View>
             {hasAlternate && <PlayerButton label="切换样片" text="切换样片"
               disabled={!ready()} run={() => command("switch-source")} />}
-            {!props.fixture && !props.live && !props.offline &&
-              <PlayerButton label={danmaku() ? "关闭弹幕" : "开启弹幕"} icon="danmaku"
-                disabled={!ready()} selected={danmaku()} run={() => {
-                  if (!ready()) return;
-                  danmaku.set(!danmaku());
-                  setDanmaku(danmaku());
+            {supportsDanmaku() &&
+              <PlayerButton label={enabled() ? "关闭弹幕" : "开启弹幕"} icon="danmaku"
+                disabled={!ready()} selected={enabled()} run={() => {
+                  if (ready()) props.danmaku?.change({ enableShowDanmaku: !enabled() });
                 }} />}
             {!props.fixture && !props.live && showSpeed() &&
               <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} disabled={!ready()}
@@ -248,12 +259,16 @@ export function Player(props: {
                   else window.setMode(fullscreen() ? "normal" : "fullScreen");
                 }} />}
           </View>
+          {supportsDanmaku() && !!props.danmaku?.error() &&
+            <Text style={{ color: color.secondary }}>{props.danmaku!.error()}</Text>}
           {ready() && (panel() !== null || (narrow() && extras())) &&
             <Scroll style={{ maxHeight: immersive() ? Math.max(88, props.immersiveHeight! - 150) : 216,
               backgroundColor: color.surface, borderRadius: 16,
               ...(props.fullScreen ? { position: "absolute" as const, bottom: props.live ? 56 : 92, left: 12, right: 12 } : {}) }}
               contentStyle={{ padding: 8, gap: 4 }}>
-              {narrow() && extras() && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {panel() === "danmaku" && supportsDanmaku() && <DanmakuMenu value={props.danmaku!.value()}
+                change={props.danmaku!.change} close={collapse} />}
+              {narrow() && extras() && panel() !== "danmaku" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}
@@ -290,7 +305,7 @@ export function Player(props: {
                   <Action label={volume() === 0 ? "解除静音" : "静音"}
                     run={() => setVolume(volume() === 0 ? lastVolume : 0)} />
                   <View style={{ flex: 1 }}>
-                    <MediaSlider label="音量" volume value={volume()} max={100} commit={setVolume} />
+                    <MediaSlider label="音量" format={(n) => `${n}%`} value={volume()} max={100} commit={setVolume} />
                   </View>
                   <Text style={{ color: color.secondary }}>{`${Math.round(volume())}%`}</Text>
                 </View>

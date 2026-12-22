@@ -26,6 +26,7 @@ import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
+import { createDanmakuSettings } from "./Danmaku";
 import { Player } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { RelatedVideos } from "./RelatedVideos";
@@ -625,7 +626,10 @@ export function Vod() {
     if (fullScreen()) return Math.max(1, Math.min(available, (height - 136) * 16 / 9));
     return Math.max(1, Math.min(available, Math.max(148, height - 208) * 16 / 9));
   };
+  const danmaku = createDanmakuSettings(accountStatus, updateProfile);
+  cleanup(danmaku.dispose);
   const playbackProps = {
+    danmaku,
     get plan() { return plan(); },
     get live() { return !!detail()?.live; },
     get offline() { return !!detail()?.offline; },

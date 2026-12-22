@@ -1,10 +1,12 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
+import { danmakuValues, type DanmakuOptions } from "./Danmaku";
+import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
 import { Action, color, Loading } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
-type ToggleKey = Exclude<keyof Preferences, "speed">;
+type ToggleKey = Exclude<keyof Preferences, "speed" | keyof DanmakuOptions>;
 const groups: { id: "playback" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
   { id: "playback", title: "播放", items: [
     { name: "autoplay", label: "打开视频时自动播放" },
@@ -32,6 +34,7 @@ export function Settings(props: {
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
   const showProfile = () => matches("账号与备份 扫码登录 用途 导入 导出");
   const showSpeed = () => matches("播放 默认播放倍速 速度");
+  const showDanmaku = () => matches(danmakuSearch);
   const showBlacklist = () => matches("内容过滤 管理黑名单");
   const results = () => groups.map((group) => ({
     ...group,
@@ -95,7 +98,7 @@ export function Settings(props: {
                   <Action label="管理" accessibilityLabel="管理账号与备份" disabled={busy()} run={props.profile} />
                 </View>
               )}
-              {!showProfile() && !results().length && (
+              {!showProfile() && !showDanmaku() && !results().length && (
                 <Text style={{ color: color.secondary, textAlign: "center", padding: 24 }}>没有匹配的设置</Text>
               )}
               <Each of={results()}>
@@ -153,6 +156,13 @@ export function Settings(props: {
                   </View>
                 )}
               </Each>
+              {showDanmaku() && <View style={{ gap: 8 }}>
+                <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600", paddingHorizontal: 12 }}>弹幕设置</Text>
+                <View style={{ backgroundColor: color.surface, borderRadius: 20, padding: 8 }}>
+                  <DanmakuMenu value={danmakuValues(status()?.preferences)} query={props.query()} disabled={busy()}
+                    change={(patch) => void run(patch)} />
+                </View>
+              </View>}
             </>
           ) : busy() && <Loading label="正在读取设置…" />}
         </View>

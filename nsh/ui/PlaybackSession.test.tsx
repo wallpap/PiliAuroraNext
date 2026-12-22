@@ -162,11 +162,16 @@ test("live recovery runs once per room and stops on back", async () => {
 
 test("mobile fullscreen overlays controls without resizing or replacing the playing surface", async () => {
   let plans = 0;
+  let status = { revision: 1, accounts: [], roles: [null, null, null, null],
+    roleRevisions: [0, 0, 0, 0], preferences: { enableShowDanmaku: false } };
   const app = await open("./App.tsx", {
     width: 854, height: 480,
     host: { params: { startVideo: bvid }, handlers: {
-      "profile.command": { revision: 1, accounts: [], roles: [null, null, null, null],
-        roleRevisions: [0, 0, 0, 0], preferences: {} },
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; preferences: typeof status.preferences };
+        if (q.action === "setPreferences") status = { ...status, revision: status.revision + 1, preferences: q.preferences };
+        return status;
+      },
       "vod.query": (data: unknown) => {
         switch ((data as { action: string }).action) {
           case "detail": return { video: { bvid, title: "画面测试", author: "" }, parts, selected: "11" };

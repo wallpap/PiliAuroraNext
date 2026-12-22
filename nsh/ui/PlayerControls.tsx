@@ -15,6 +15,7 @@ const paths = {
   pip: "M21 10 V5 H3 V19 H9 M12 12 H21 V19 H12 Z",
   detach: "M11 5 H4 V20 H19 V13 M12 12 L21 3 M14 3 H21 V10",
   more: "M5 12 H5.1 M12 12 H12.1 M19 12 H19.1",
+  tune: "M3 6 H8 M12 6 H21 M3 12 H14 M18 12 H21 M3 18 H6 M10 18 H21 M10 4 V8 M16 10 V14 M8 16 V20",
 };
 
 export function PlayerButton(props: {
@@ -58,7 +59,8 @@ export function ControlShade() {
 }
 
 export function MediaSlider(props: {
-  label: string; value: number; max: number; buffered?: number; volume?: boolean; commit: (value: number) => void;
+  label: string; value: number; min?: number; max: number; buffered?: number; disabled?: boolean;
+  format?: (value: number) => string; commit: (value: number) => void;
 }) {
   // Preview belongs to this gesture, never to the media clock or persisted volume.
   const preview = signal<number | null>(null);
@@ -66,12 +68,13 @@ export function MediaSlider(props: {
   return <View style={{ position: "relative", height: 36, justifyContent: "center" }}>
     <Canvas accessible={false} style={{ position: "absolute", left: 7, right: 7, top: 0, bottom: 0,
       pointerEvents: "none" }} draw={(cx, { width, height }) => {
-      if (width <= 0 || props.max <= 0) return;
+      const min = props.min ?? 0;
+      if (width <= 0 || props.max <= min) return;
       const rail = (end: number, ink: string) => {
-        if (!(end > 0)) return;
+        if (!(end > min)) return;
         cx.beginPath();
         cx.moveTo(0, height / 2);
-        cx.lineTo(Math.min(1, end / props.max) * width, height / 2);
+        cx.lineTo(Math.min(1, (end - min) / (props.max - min)) * width, height / 2);
         cx.lineCap = "round";
         cx.lineWidth = 3.5;
         cx.strokeStyle = ink;
@@ -81,7 +84,7 @@ export function MediaSlider(props: {
       rail(props.buffered ?? 0, "#ff99b866");
       rail(value(), color.accent);
     }} />
-    <Slider accessibilityLabel={props.label} value={value()} min={0} max={props.max}
+    <Slider accessibilityLabel={props.label} value={value()} min={props.min ?? 0} max={props.max} disabled={props.disabled}
       style={{ width: "100%" }} trackStyle={{ height: 36, paddingHorizontal: 7, justifyContent: "center" }}
       indicatorStyle={{ height: 4 }} thumbStyle={{ width: 28, height: 28, borderRadius: 14 }}
       thumbClass="focus-visible:bg-white/30 hover:bg-white/20 data-dragging:bg-white/20"
@@ -99,7 +102,7 @@ export function MediaSlider(props: {
     {preview() !== null && <Text style={{ position: "absolute", bottom: 32, alignSelf: "center",
       backgroundColor: "#121218ea", color: color.text, fontSize: 14, fontVariant: ["tabular-nums"],
       paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, pointerEvents: "none" }}>
-      {props.volume ? `${preview()}%` : playbackTime(preview()!)}
+      {(props.format ?? playbackTime)(preview()!)}
     </Text>}
   </View>;
 }

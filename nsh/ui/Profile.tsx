@@ -1,8 +1,9 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { AccountLogin } from "./AccountLogin";
 import { Action, color, Loading } from "./Controls";
+import type { DanmakuOptions } from "./Danmaku";
 
-export type Preferences = {
+export type Preferences = Partial<DanmakuOptions> & {
   isPureBlackTheme: boolean | null;
   autoplay: boolean | null;
   resumePart: boolean | null;
