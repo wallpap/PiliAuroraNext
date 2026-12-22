@@ -104,17 +104,27 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_FixturePlayer_
     _class: JClass<'_>,
     cid: JString<'_>,
     segment: i32,
+    options: JString<'_>,
 ) -> jstring {
+    let preferences = env
+        .get_string(&options)
+        .ok()
+        .and_then(|text| {
+            let json: String = text.into();
+            serde_json::from_str::<preview_contract::profile::DanmakuPreferences>(&json).ok()
+        })
+        .unwrap_or_default();
     let entries = env
         .get_string(&cid)
         .ok()
         .and_then(|text| {
             let text: String = text.into();
-            catalog().danmaku(&text, u32::try_from(segment).ok()?).ok()
+            catalog()
+                .danmaku(&text, u32::try_from(segment).ok()?, &preferences)
+                .ok()
         })
         .unwrap_or_default();
-    let data = serde_json::to_string(&preview_contract::vod::place_danmaku(entries))
-        .unwrap_or_else(|_| "[]".into());
+    let data = serde_json::to_string(&entries).unwrap_or_else(|_| "[]".into());
     env.new_string(data)
         .map_or(std::ptr::null_mut(), JString::into_raw)
 }

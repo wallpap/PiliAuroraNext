@@ -1,0 +1,397 @@
+use super::*;
+use crate::profile::DanmakuPreferences;
+use std::collections::HashMap;
+
+const SEGMENT_MS: u32 = 360_000;
+// Allow an entire six-minute segment even at the player's minimum speed (0.5×).
+const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+pub const DANMAKU_WINDOW_MS: u64 = 50_000;
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 720;
+
+// Read-only projection of DmSegMobileReply and DanmakuElem in the existing
+// bilibili.community.service.dm.v1 contract.
+#[derive(Message)]
+pub(super) struct DanmakuSegment {
+    #[prost(message, repeated, tag = "1")]
+    pub(super) entries: Vec<Danmaku>,
+}
+
+#[derive(Message)]
+pub(super) struct Danmaku {
+    #[prost(uint32, tag = "2")]
+    pub position_ms: u32,
+    #[prost(uint32, tag = "3")]
+    pub(super) mode: u32,
+    #[prost(uint32, optional, tag = "5")]
+    pub(super) color: Option<u32>,
+    #[prost(string, tag = "7")]
+    pub content: String,
+    #[prost(int32, tag = "9")]
+    pub(super) weight: i32,
+}
+
+#[derive(Serialize)]
+pub struct PlacedDanmaku {
+    pub position_ms: u32,
+    pub mode: u32,
+    pub y: u32,
+    pub font_size: u32,
+    pub argb: u32,
+    pub duration_ms: u32,
+    pub width: u32,
+    pub content: String,
+}
+
+impl PlacedDanmaku {
+    pub fn rolling_x(&self, elapsed: u64) -> i32 {
+        WIDTH as i32
+            - (elapsed * u64::from(WIDTH + self.width) / u64::from(self.duration_ms)) as i32
+    }
+}
+
+struct Segment {
+    cid: String,
+    number: u32,
+    loaded: Instant,
+    entries: Arc<Vec<Danmaku>>,
+}
+
+#[derive(Default)]
+pub(super) struct SegmentCache(Mutex<VecDeque<Segment>>);
+
+impl SegmentCache {
+    fn get(&self, cid: &str, number: u32) -> Option<Arc<Vec<Danmaku>>> {
+        self.0
+            .lock()
+            .ok()?
+            .iter()
+            .rev()
+            .find(|segment| {
+                segment.cid == cid
+                    && segment.number == number
+                    && segment.loaded.elapsed() < CACHE_TTL
+            })
+            .map(|segment| segment.entries.clone())
+    }
+
+    fn put(&self, cid: &str, number: u32, entries: Arc<Vec<Danmaku>>) {
+        if let Ok(mut cache) = self.0.lock() {
+            cache.retain(|entry| entry.cid != cid || entry.number != number);
+            cache.push_back(Segment {
+                cid: cid.into(),
+                number,
+                entries,
+                loaded: Instant::now(),
+            });
+            while cache.len() > 2 {
+                cache.pop_front();
+            }
+        }
+    }
+}
+
+impl Catalog {
+    pub fn danmaku(
+        &self,
+        cid: &str,
+        segment: u32,
+        options: &DanmakuPreferences,
+    ) -> Result<Vec<PlacedDanmaku>> {
+        options.validate()?;
+        if !positive_id(cid) || !(1..=1000).contains(&segment) {
+            return Err("弹幕分段无效".into());
+        }
+        if options.danmaku_opacity == Some(0.0) {
+            return Ok(Vec::new());
+        }
+        let current = match self.danmaku_cache.get(cid, segment) {
+            Some(data) => data,
+            None => {
+                let data = Arc::new(self.read_danmaku(cid, segment)?);
+                self.danmaku_cache.put(cid, segment, data.clone());
+                data
+            }
+        };
+        // Include the previous tail when available. Starting placement from
+        // the same rows also reserves occupied lanes across a segment edge.
+        let previous = self.danmaku_cache.get(cid, segment - 1);
+        let start = (segment - 1) * SEGMENT_MS;
+        let entries = previous
+            .iter()
+            .flat_map(|data| data.iter())
+            .chain(current.iter());
+        let mut result = place(entries, options);
+        result.retain(|entry| entry.position_ms + entry.duration_ms > start);
+        Ok(result)
+    }
+
+    fn read_danmaku(&self, cid: &str, segment: u32) -> Result<Vec<Danmaku>> {
+        let bytes = self.get_bytes(&format!(
+            "/x/v2/dm/web/seg.so?type=1&oid={cid}&segment_index={segment}"
+        ))?;
+        let mut entries = DanmakuSegment::decode(bytes.as_slice())
+            .map_err(|_| "无法读取弹幕分段")?
+            .entries;
+        let start = (segment - 1) * SEGMENT_MS;
+        entries.retain(|entry| {
+            (start..start + SEGMENT_MS).contains(&entry.position_ms)
+                && matches!(entry.mode, 1..=5)
+                && !entry.content.trim().is_empty()
+        });
+        entries.sort_by_key(|entry| entry.position_ms);
+        entries.truncate(20_000);
+        entries.retain_mut(|entry| {
+            entry.content = entry
+                .content
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(45)
+                .collect();
+            !entry.content.is_empty()
+        });
+        Ok(entries)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Lane {
+    entered: u32,
+    end: u32,
+    rolling: bool,
+}
+
+// Fixed messages reserve the whole lane. For rolling text both the entry
+// and exit edges must be clear: a longer, faster line must not catch up.
+fn place<'a>(
+    entries: impl Iterator<Item = &'a Danmaku>,
+    options: &DanmakuPreferences,
+) -> Vec<PlacedDanmaku> {
+    let font_size = (32.0 * options.danmaku_font_scale.unwrap_or(1.0)).round() as u32;
+    let area = (f64::from(HEIGHT) * options.danmaku_show_area.unwrap_or(0.5)) as u32;
+    let spacing = font_size + font_size / 4;
+    let count = (area.saturating_sub(12) / spacing).max(1) as usize;
+    let mut lanes = vec![Lane::default(); count];
+    let alpha = (255.0 * options.danmaku_opacity.unwrap_or(1.0)).round() as u32;
+    let blocked = options.danmaku_block_type.as_deref().unwrap_or_default();
+    let rolling_ms = (1000.0 * options.danmaku_duration.unwrap_or(7.0)) as u32;
+    let static_ms = (1000.0 * options.danmaku_static_duration.unwrap_or(4.0)) as u32;
+    let mut seen = HashSet::new();
+    let mut merged = HashMap::<(&str, u8), usize>::new();
+    let mut lines: Vec<(&Danmaku, u32)> = Vec::new();
+    for entry in entries {
+        let kind = match entry.mode {
+            4 => 4,
+            5 => 5,
+            _ => 2,
+        };
+        let color = entry.color.unwrap_or(0xffffff) & 0xffffff;
+        if blocked.contains(&kind)
+            || (color != 0xffffff && blocked.contains(&6))
+            || entry.weight < i32::from(options.danmaku_weight.unwrap_or(0))
+            || !seen.insert((entry.position_ms, entry.mode, entry.content.as_str()))
+        {
+            continue;
+        }
+        if options.merge_danmaku == Some(true) {
+            let window = if kind == 2 { rolling_ms } else { static_ms };
+            let key = (entry.content.as_str(), kind);
+            if let Some(&index) = merged.get(&key)
+                && entry.position_ms - lines[index].0.position_ms < window.min(5000)
+            {
+                lines[index].1 += 1;
+                continue;
+            }
+            merged.insert(key, lines.len());
+        }
+        lines.push((entry, 1));
+    }
+    let mut result = Vec::new();
+    for (entry, occurrences) in lines {
+        let content = if occurrences > 1 {
+            format!("{} ×{occurrences}", entry.content)
+        } else {
+            entry.content.clone()
+        };
+        let width = content.chars().count() as u32 * font_size + 16;
+        let mode = if entry.mode <= 3 { 1 } else { entry.mode };
+        let rolling = mode == 1;
+        let start = entry.position_ms;
+        let duration_ms = if rolling { rolling_ms } else { static_ms };
+        let traverse = duration_ms * WIDTH / (WIDTH + width);
+        let available = |slot: &Lane| {
+            start >= slot.end
+                || (rolling
+                    && slot.rolling
+                    && start >= slot.entered
+                    && start + traverse >= slot.end)
+        };
+        let index = if mode == 4 {
+            lanes.iter().rposition(available)
+        } else {
+            lanes.iter().position(available)
+        };
+        let Some(index) = index else { continue };
+        lanes[index] = Lane {
+            entered: start + duration_ms - traverse,
+            end: start + duration_ms,
+            rolling,
+        };
+        result.push(PlacedDanmaku {
+            position_ms: start,
+            mode,
+            y: 8 + index as u32 * spacing,
+            font_size,
+            argb: (alpha << 24) | (entry.color.unwrap_or(0xffffff) & 0xffffff),
+            duration_ms,
+            width,
+            content,
+        });
+    }
+    result
+}
+
+#[derive(Default)]
+pub struct DanmakuTrack(Vec<PlacedDanmaku>);
+
+impl DanmakuTrack {
+    pub fn segment_for(position_ms: u64) -> Option<u32> {
+        let index = position_ms / u64::from(SEGMENT_MS);
+        (index < 1000).then(|| index as u32 + 1)
+    }
+
+    pub fn replace(&mut self, entries: Vec<PlacedDanmaku>) {
+        self.0 = entries;
+    }
+
+    pub fn frame(&self, position_ms: u64) -> impl Iterator<Item = &PlacedDanmaku> {
+        let start = self.0.partition_point(|entry| {
+            u64::from(entry.position_ms) < position_ms.saturating_sub(DANMAKU_WINDOW_MS)
+        });
+        let end = self
+            .0
+            .partition_point(|entry| u64::from(entry.position_ms) <= position_ms);
+        self.0[start..end].iter().filter(move |entry| {
+            position_ms - u64::from(entry.position_ms) < u64::from(entry.duration_ms)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(ms: u32, mode: u32, text: &str) -> Danmaku {
+        Danmaku {
+            position_ms: ms,
+            mode,
+            content: text.into(),
+            weight: 5,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn layout_applies_color_opacity_weight_and_merges_before_occupying_lanes() {
+        let lines = [
+            line(0, 5, "顶部"),
+            line(100, 4, "底部"),
+            line(200, 1, "滚动"),
+            line(300, 1, "滚动"),
+            Danmaku {
+                weight: 1,
+                ..line(400, 1, "弱")
+            },
+            Danmaku {
+                color: Some(0xff0000),
+                ..line(500, 1, "红")
+            },
+        ];
+        let mut prefs = DanmakuPreferences {
+            danmaku_opacity: Some(0.5),
+            danmaku_weight: Some(3),
+            merge_danmaku: Some(true),
+            danmaku_font_scale: Some(1.25),
+            ..Default::default()
+        };
+        let placed = place(lines.iter(), &prefs);
+        assert_eq!(placed.len(), 4);
+        assert_eq!(placed[2].content, "滚动 ×2");
+        assert_eq!(placed[2].font_size, 40);
+        assert_eq!(placed[3].argb, 0x80ff0000);
+        assert!(placed[0].y < placed[2].y && placed[2].y < placed[1].y && placed[1].y + 40 <= 360);
+        prefs.danmaku_block_type = Some(vec![5, 4, 6]);
+        let filtered = place(lines.iter(), &prefs);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].y, 8);
+    }
+
+    #[test]
+    fn single_lane_prevents_overtakes_and_clears_expired_frames_during_seeks() {
+        let lines = [
+            line(100, 1, "短"),
+            line(900, 1, &"长".repeat(40)),
+            line(1000, 1, "短"),
+            line(1400, 4, "静止"),
+        ];
+        let prefs = DanmakuPreferences {
+            danmaku_show_area: Some(0.1),
+            ..Default::default()
+        };
+        let placed = place(lines.iter(), &prefs);
+        assert_eq!(placed.len(), 2);
+        assert_eq!(placed[1].position_ms, 1000);
+        assert_eq!(placed[1].rolling_x(0), 1280);
+        let track = DanmakuTrack(placed);
+        assert_eq!(track.frame(99).count(), 0);
+        assert_eq!(track.frame(1000).count(), 2);
+        assert_eq!(track.frame(7100).count(), 1);
+        assert_eq!(track.frame(8000).count(), 0);
+        assert_eq!(track.frame(500).count(), 1);
+    }
+
+    #[test]
+    fn hidden_duplicates_do_not_suppress_visible_messages_or_merge_after_expiration() {
+        let lines = [
+            Danmaku {
+                weight: 1,
+                ..line(0, 5, "同文")
+            },
+            line(0, 5, "同文"),
+            line(0, 5, "同文"),
+            line(1000, 5, "同文"),
+        ];
+        let prefs = DanmakuPreferences {
+            danmaku_weight: Some(3),
+            danmaku_static_duration: Some(1.0),
+            merge_danmaku: Some(true),
+            ..Default::default()
+        };
+        let placed = place(lines.iter(), &prefs);
+        assert_eq!(placed.len(), 2);
+        assert_eq!(placed[0].content, "同文");
+        assert_eq!(placed[0].y, placed[1].y);
+    }
+
+    #[test]
+    fn editing_filters_reuses_raw_segments_and_reflows_the_previous_tail() {
+        let catalog = Catalog::default();
+        catalog
+            .danmaku_cache
+            .put("7", 1, Arc::new(vec![line(359_990, 5, "旧段")]));
+        catalog
+            .danmaku_cache
+            .put("7", 2, Arc::new(vec![line(360_000, 1, "新段")]));
+        catalog.danmaku_cache.0.lock().unwrap()[0].loaded -= Duration::from_secs(720);
+        let first = catalog.danmaku("7", 2, &Default::default()).unwrap();
+        assert_eq!(first.len(), 2);
+        assert_ne!(first[0].y, first[1].y);
+        let prefs = DanmakuPreferences {
+            danmaku_block_type: Some(vec![5]),
+            ..Default::default()
+        };
+        let second = catalog.danmaku("7", 2, &prefs).unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].y, 8);
+    }
+}

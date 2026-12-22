@@ -145,12 +145,12 @@ final class FixturePlayer implements NshComponent {
     private String error;
     private boolean released;
     private boolean danmakuEnabled;
+    private String danmakuOptions = "{}";
     private int danmakuSegment;
     private boolean danmakuPending;
     private JSONArray comments;
-    private JSONArray previousComments;
 
-    private static native String danmaku(String cid, int segment);
+    private static native String danmaku(String cid, int segment, String options);
 
     FixturePlayer(
             Context androidContext, Bookmark bookmark, boolean hasAlternate, boolean muted,
@@ -327,8 +327,8 @@ final class FixturePlayer implements NshComponent {
         bothTracks = false;
         ready = false;
         comments = null;
-        previousComments = null;
         danmakuSegment = 0;
+        danmakuEnabled = false;
         comment.setVisibility(View.GONE);
         mainHandler.removeCallbacks(loadTimeout);
         mainHandler.removeCallbacks(progress);
@@ -476,13 +476,13 @@ final class FixturePlayer implements NshComponent {
     private void fetchDanmaku(int segment) {
         int owner = generation;
         String cid = vodCid;
-        previousComments = danmakuSegment + 1 == segment ? comments : null;
+        String options = danmakuOptions;
+        if (danmakuSegment + 1 != segment) comments = null;
         danmakuSegment = segment;
         danmakuPending = true;
-        comments = null;
         try {
             queries.execute(() -> {
-                String result = danmaku(cid, segment);
+                String result = danmaku(cid, segment, options);
                 JSONArray received;
                 try {
                     received = new JSONArray(result == null ? "[]" : result);
@@ -495,7 +495,7 @@ final class FixturePlayer implements NshComponent {
                         return;
                     }
                     danmakuPending = false;
-                    if (owner == generation && segment == danmakuSegment) {
+                    if (owner == generation && segment == danmakuSegment && options.equals(danmakuOptions)) {
                         comments = entries;
                     }
                     updateDanmaku();
@@ -523,7 +523,6 @@ final class FixturePlayer implements NshComponent {
             long position = player.getCurrentPosition();
             canvas.save();
             canvas.scale(getWidth() / 1280f, getHeight() / 720f);
-            drawEntries(canvas, previousComments, position);
             drawEntries(canvas, comments, position);
             canvas.restore();
             if (player.isPlaying()) postInvalidateOnAnimation();
@@ -535,7 +534,7 @@ final class FixturePlayer implements NshComponent {
             int high = entries.length();
             while (low < high) {
                 int middle = (low + high) / 2;
-                if (entries.optJSONObject(middle).optLong("position_ms") < position - 13_000) {
+                if (entries.optJSONObject(middle).optLong("position_ms") < position - 50_000) {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -545,17 +544,16 @@ final class FixturePlayer implements NshComponent {
                 JSONObject entry = entries.optJSONObject(index);
                 long elapsed = position - entry.optLong("position_ms");
                 if (elapsed < 0) break;
-                int mode = entry.optInt("mode");
-                int lane = entry.optInt("lane");
+                int duration = entry.optInt("duration_ms");
+                if (elapsed >= duration) continue;
                 String text = entry.optString("content");
-                float width = paint.measureText(text);
-                if (mode == 1) {
-                    float x = 1280 - elapsed * 0.22f;
-                    if (x + width > 0) canvas.drawText(text, x, 148 + lane * 42, paint);
-                } else if (elapsed < 3000) {
-                    int y = mode == 4 ? 650 - lane * 42 : 48 + lane * 42;
-                    canvas.drawText(text, (1280 - width) / 2, y, paint);
-                }
+                int font = entry.optInt("font_size");
+                paint.setTextSize(font);
+                paint.setColor((int) entry.optLong("argb"));
+                float x = entry.optInt("mode") == 1
+                        ? 1280 - (1280 + entry.optInt("width")) * (float) elapsed / duration
+                        : (1280 - paint.measureText(text)) / 2;
+                canvas.drawText(text, x, entry.optInt("y") + font, paint);
             }
         }
     }
@@ -635,6 +633,11 @@ final class FixturePlayer implements NshComponent {
                 }
             }
             case "danmaku" -> {
+                if (control.get("options") instanceof String options && !options.equals(danmakuOptions)) {
+                    danmakuOptions = options;
+                    danmakuSegment = 0;
+                    comments = null;
+                }
                 danmakuEnabled = Boolean.TRUE.equals(control.get("enabled"));
                 updateDanmaku();
             }

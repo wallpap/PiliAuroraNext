@@ -35,7 +35,10 @@ use nsh_platform_windows::{
         core::{Interface, Result as WinResult},
     },
 };
-use preview_contract::vod::{Catalog, Danmaku, DanmakuTrack, MediaKind, MediaPlan, USER_AGENT};
+use preview_contract::profile::DanmakuPreferences;
+use preview_contract::vod::{
+    Catalog, DanmakuTrack, MediaKind, MediaPlan, PlacedDanmaku, USER_AGENT,
+};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -256,6 +259,11 @@ impl NativeComponent for FixtureSurface {
             player.send(Command::Danmaku {
                 generation,
                 enabled: args["enabled"].as_bool().unwrap_or_default(),
+                options: args["options"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<DanmakuPreferences>(s).ok())
+                    .filter(|value| value.validate().is_ok())
+                    .unwrap_or_default(),
             });
             return;
         }
@@ -343,8 +351,15 @@ fn create_output(size: OutputSize) -> WinResult<(ID3D11Device, IDXGISwapChain1)>
 }
 
 enum Command {
-    Control { generation: u64, action: Action },
-    Danmaku { generation: u64, enabled: bool },
+    Control {
+        generation: u64,
+        action: Action,
+    },
+    Danmaku {
+        generation: u64,
+        enabled: bool,
+        options: DanmakuPreferences,
+    },
     Open(Load),
     Expired(u32),
     Clear,
@@ -504,7 +519,8 @@ fn publish_expired(ticket: u32, publish: &PublishState) {
 struct DanmakuOverlay {
     generation: u64,
     requested_segment: Option<u32>,
-    pending: Option<Receiver<Vec<Danmaku>>>,
+    pending: Option<Receiver<Vec<PlacedDanmaku>>>,
+    options: DanmakuPreferences,
     track: DanmakuTrack,
     visible: String,
     drawing: Option<(u64, bool)>,
@@ -516,10 +532,8 @@ impl DanmakuOverlay {
     fn collect(&mut self, generation: u64) -> bool {
         match self.pending.as_ref().map(Receiver::try_recv) {
             Some(Ok(entries)) => {
-                if self.generation == generation
-                    && let Some(segment) = self.requested_segment
-                {
-                    self.track.replace(segment, entries);
+                if self.generation == generation && self.requested_segment.is_some() {
+                    self.track.replace(entries);
                 }
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {}
@@ -548,11 +562,13 @@ impl DanmakuOverlay {
                 let (send, receive) = mpsc::channel();
                 let catalog = catalog.clone();
                 let cid = media.cid.clone();
+                let options = self.options.clone();
                 let owner = thread::current();
                 thread::Builder::new()
                     .name("vod-danmaku".into())
                     .spawn(move || {
-                        let _ = send.send(catalog.danmaku(&cid, segment).unwrap_or_default());
+                        let _ =
+                            send.send(catalog.danmaku(&cid, segment, &options).unwrap_or_default());
                         owner.unpark();
                     })
                     .ok()?;
@@ -570,19 +586,19 @@ impl DanmakuOverlay {
         if self.enabled {
             for entry in self.track.frame(position_ms) {
                 let elapsed = position_ms - u64::from(entry.position_ms);
-                let (anchor, x, y) = match entry.mode {
-                    1 => {
-                        let x = 1280 - (elapsed * 22 / 100) as i32;
-                        if x + (entry.content.chars().count() * 32) as i32 <= 0 {
-                            continue;
-                        }
-                        (7, x, 116 + entry.lane * 42)
-                    }
-                    4 if elapsed < 3000 => (8, 640, 618 - entry.lane * 42),
-                    5 if elapsed < 3000 => (8, 640, 16 + entry.lane * 42),
-                    _ => continue,
+                let (anchor, x) = if entry.mode == 1 {
+                    (7, entry.rolling_x(elapsed))
+                } else {
+                    (8, 640)
                 };
-                let _ = write!(frame, "{{\\an{anchor}\\pos({x},{y})\\fs32\\bord2}}");
+                let [alpha, red, green, blue] = entry.argb.to_be_bytes();
+                let _ = write!(
+                    frame,
+                    "{{\\an{anchor}\\pos({x},{})\\fs{}\\bord2\\1c&H{blue:02X}{green:02X}{red:02X}&\\alpha&H{:02X}&}}",
+                    entry.y,
+                    entry.font_size,
+                    255 - alpha
+                );
                 frame.extend(entry.content.chars().map(|ch| match ch {
                     '{' => '｛',
                     '}' => '｝',
@@ -896,8 +912,14 @@ fn playback(
                 Command::Danmaku {
                     generation,
                     enabled,
+                    options,
                 } => {
                     if generation == load.generation && load.ready() {
+                        if danmaku.options != options {
+                            danmaku.options = options;
+                            danmaku.requested_segment = None;
+                            danmaku.track = DanmakuTrack::default();
+                        }
                         danmaku.enabled = enabled;
                         next_danmaku = Instant::now();
                     }
@@ -953,6 +975,7 @@ fn playback(
                     load.open(&mpv, publish)?;
                 }
                 Action::Open(next) => {
+                    danmaku.enabled = false;
                     danmaku.show(&mpv, u64::MAX);
                     *load = next;
                     playing = false;
@@ -962,6 +985,7 @@ fn playback(
                     // Keep the render context and swap chain for the next part.
                     load.phase = LoadPhase::Idle;
                     playing = false;
+                    danmaku.enabled = false;
                     danmaku.show(&mpv, u64::MAX);
                     mpv.command(generation, &["stop"])?;
                 }

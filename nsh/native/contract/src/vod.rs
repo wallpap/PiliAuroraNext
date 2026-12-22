@@ -1,6 +1,7 @@
 mod article;
 mod blacklist;
 mod curated;
+mod danmaku;
 mod discovery;
 mod dynamics;
 mod filtering;
@@ -28,6 +29,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+use danmaku::{Danmaku, DanmakuSegment};
+pub use danmaku::{DanmakuTrack, PlacedDanmaku};
 use md5::{Digest, Md5};
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -44,7 +48,6 @@ const RESPONSE_LIMIT: u64 = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const PAGE_SIZE: usize = 20;
 const PLAN_TTL: Duration = Duration::from_secs(30);
-const SEGMENT_MS: u32 = 360_000;
 const WBI_KEY_TTL: Duration = Duration::from_secs(3600);
 const WBI_ORDER: [usize; 32] = [
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
@@ -500,106 +503,6 @@ struct MediaTicket {
     line: Option<usize>,
 }
 
-// Read-only projection of DmSegMobileReply and DanmakuElem in the existing
-// bilibili.community.service.dm.v1 contract.
-#[derive(Message)]
-struct DanmakuSegment {
-    #[prost(message, repeated, tag = "1")]
-    entries: Vec<Danmaku>,
-}
-
-#[derive(Message)]
-pub struct Danmaku {
-    #[prost(uint32, tag = "2")]
-    pub position_ms: u32,
-    #[prost(uint32, tag = "3")]
-    mode: u32,
-    #[prost(string, tag = "7")]
-    pub content: String,
-}
-
-#[derive(Default)]
-pub struct DanmakuTrack {
-    segment: u32,
-    previous: Vec<PlacedDanmaku>,
-    current: Vec<PlacedDanmaku>,
-}
-
-#[derive(Serialize)]
-pub struct PlacedDanmaku {
-    pub position_ms: u32,
-    pub mode: u32,
-    pub lane: usize,
-    pub content: String,
-}
-
-pub const DANMAKU_WINDOW_MS: u64 = 13_000;
-
-pub fn place_danmaku(entries: Vec<Danmaku>) -> Vec<PlacedDanmaku> {
-    let mut rolling = [0; 6];
-    let mut top = [0; 2];
-    let mut bottom = [0; 2];
-    entries
-        .into_iter()
-        .filter_map(|entry| {
-            let mode = match entry.mode {
-                4 | 5 => entry.mode,
-                _ => 1,
-            };
-            let lanes: &mut [u32] = match mode {
-                4 => &mut bottom,
-                5 => &mut top,
-                _ => &mut rolling,
-            };
-            let lane = lanes.iter().position(|until| *until <= entry.position_ms)?;
-            let width = (entry.content.chars().count() * 32) as u32;
-            lanes[lane] = entry.position_ms
-                + if mode == 1 {
-                    (width + 32) * 1000 / 220
-                } else {
-                    3000
-                };
-            Some(PlacedDanmaku {
-                position_ms: entry.position_ms,
-                mode,
-                lane,
-                content: entry.content,
-            })
-        })
-        .collect()
-}
-
-pub fn danmaku_frame(entries: &[PlacedDanmaku], position_ms: u64) -> &[PlacedDanmaku] {
-    let start = entries.partition_point(|entry| {
-        u64::from(entry.position_ms) < position_ms.saturating_sub(DANMAKU_WINDOW_MS)
-    });
-    let end = entries.partition_point(|entry| u64::from(entry.position_ms) <= position_ms);
-    &entries[start..end]
-}
-
-impl DanmakuTrack {
-    pub fn segment_for(position_ms: u64) -> Option<u32> {
-        let index = position_ms / u64::from(SEGMENT_MS);
-        (index < 1000).then(|| index as u32 + 1)
-    }
-
-    pub fn replace(&mut self, segment: u32, entries: Vec<Danmaku>) {
-        self.previous = if self.segment + 1 == segment {
-            std::mem::take(&mut self.current)
-        } else {
-            Vec::new()
-        };
-        self.segment = segment;
-        self.current = place_danmaku(entries);
-    }
-
-    pub fn frame(&self, position_ms: u64) -> impl Iterator<Item = &PlacedDanmaku> {
-        danmaku_frame(&self.previous, position_ms)
-            .iter()
-            .chain(danmaku_frame(&self.current, position_ms))
-    }
-}
-
 pub struct Catalog {
     agent: ureq::Agent,
     origin: String,
@@ -608,6 +511,7 @@ pub struct Catalog {
     signing_key: Mutex<Option<(Instant, String)>>,
     next_ticket: AtomicU32,
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
+    danmaku_cache: danmaku::SegmentCache,
     profile: Option<Arc<Profile>>,
     downloads: Arc<downloads::Library>,
     managed_downloads: Option<Arc<downloads::managed::Managed>>,
@@ -640,6 +544,7 @@ impl Default for Catalog {
             signing_key: Mutex::new(None),
             next_ticket: AtomicU32::new(1),
             plans: Mutex::new(VecDeque::new()),
+            danmaku_cache: danmaku::SegmentCache::default(),
             profile: None,
             downloads: Arc::default(),
             managed_downloads: None,
@@ -1154,37 +1059,6 @@ impl Catalog {
             role,
             session,
         )
-    }
-
-    pub fn danmaku(&self, cid: &str, segment: u32) -> Result<Vec<Danmaku>> {
-        if !positive_id(cid) || !(1..=1000).contains(&segment) {
-            return Err("弹幕分段无效".into());
-        }
-        let bytes = self.get_bytes(&format!(
-            "/x/v2/dm/web/seg.so?type=1&oid={cid}&segment_index={segment}"
-        ))?;
-        let mut entries = DanmakuSegment::decode(bytes.as_slice())
-            .map_err(|_| "无法读取弹幕分段")?
-            .entries;
-        let start = (segment - 1) * SEGMENT_MS;
-        entries.retain(|entry| {
-            (start..start + SEGMENT_MS).contains(&entry.position_ms)
-                && matches!(entry.mode, 1..=5)
-                && !entry.content.trim().is_empty()
-        });
-        entries.sort_by_key(|entry| entry.position_ms);
-        let mut seen = HashSet::new();
-        entries.retain_mut(|entry| {
-            entry.content = entry
-                .content
-                .chars()
-                .filter(|ch| !ch.is_control())
-                .take(45)
-                .collect();
-            !entry.content.is_empty()
-                && seen.insert((entry.position_ms, entry.mode, entry.content.clone()))
-        });
-        Ok(entries)
     }
 
     fn signed<const N: usize>(&self, path: &str, parameters: [(&str, &str); N]) -> Result<Value> {
@@ -1868,21 +1742,25 @@ mod tests {
                                     position_ms: 360_100,
                                     mode: 1,
                                     content: "新分段".into(),
+                                    ..Default::default()
                                 },
                                 Danmaku {
                                     position_ms: 360_200,
                                     mode: 1,
                                     content: "同一秒".into(),
+                                    ..Default::default()
                                 },
                                 Danmaku {
                                     position_ms: 361_000,
                                     mode: 7,
                                     content: "特殊弹幕".into(),
+                                    ..Default::default()
                                 },
                                 Danmaku {
                                     position_ms: 354_000,
                                     mode: 1,
                                     content: "上一分段".into(),
+                                    ..Default::default()
                                 },
                             ],
                         }
@@ -1959,15 +1837,15 @@ mod tests {
             Some("https://media.example/audio.m4s")
         );
         assert!(catalog.take_plan(ticket).is_none());
-        let entries = catalog.danmaku(cid, 2).unwrap();
+        let entries = catalog.danmaku(cid, 2, &Default::default()).unwrap();
         assert_eq!(entries.len(), 2);
         let mut track = DanmakuTrack::default();
-        track.replace(2, entries);
+        track.replace(entries);
         let frame: Vec<_> = track
             .frame(360_200)
-            .map(|entry| (&*entry.content, entry.lane))
+            .map(|entry| (&*entry.content, entry.y))
             .collect();
-        assert_eq!(frame, [("新分段", 0), ("同一秒", 1)]);
+        assert_eq!(frame, [("新分段", 8), ("同一秒", 48)]);
         assert_eq!(track.frame(359_999).count(), 0);
         assert_eq!(track.frame(374_000).count(), 0);
         server.join().unwrap();
