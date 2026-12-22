@@ -129,7 +129,8 @@ export function Vod() {
     if (page === "later" || page === "favorites" || page === "subscriptions" || page === "following") {
       if (!status?.roles[0]) return null;
       if (page === "following") return createFollowingSession();
-      return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0], undefined, page);
+      return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0], undefined, page,
+        status.preferences.hideInvalidSubscriptionVideos === true);
     }
     return page;
   };

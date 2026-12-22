@@ -436,7 +436,11 @@ impl Catalog {
                 Ok(json!({"id": id, "valid": valid}))
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(json!({"items":items, "total":total, "hasMore":more}))
+        let has_hidden = page == 1
+            && !self
+                .hidden_subscription_media(kind, id, revision)?
+                .is_empty();
+        Ok(json!({"items":items, "total":total, "hasMore":more, "hasHidden":has_hidden}))
     }
 
     pub(in crate::vod) fn subscription_availability(

@@ -1,6 +1,7 @@
 import { host, signal } from "nsh";
 import { createNumberedList } from "./FilteredList";
 import { createLibraryWrite, type Receipt } from "./LibraryWrite";
+import { createSubscriptionCleanup, type SubscriptionQuery } from "./SubscriptionCleanup";
 import type { Video } from "./VideoRow";
 
 export type Folder = { id: string; title: string; count: number; cover?: string | null; selected: boolean;
@@ -15,9 +16,8 @@ type Change =
   | { kind: "create"; draft: Draft }
   | { kind: "edit"; original: Info; draft: Draft }
   | { kind: "delete"; original: Info };
-type Query =
+type Query = SubscriptionQuery
   | { action: "folderDirectory"; page: number; collected?: boolean }
-  | { action: "unsubscribe"; kind: "season" | "folder"; id: string }
   | { action: "subscriptionSeason"; id: string; page: number }
   | { action: "folder"; collected?: boolean; id: string; keyword: string; order: Order; page: number }
   | { action: "folderInfo"; id: string }
@@ -97,7 +97,7 @@ function createFolderEditor(read: <T>(query: Query) => Promise<T>, close: (refre
 export type FolderEditor = ReturnType<typeof createFolderEditor>;
 
 export function createFavoritesSession(revision: number, request: Request = (query) => host.call("vod.query", query),
-  mode: "favorites" | "subscriptions" = "favorites") {
+  mode: "favorites" | "subscriptions" = "favorites", hideInvalid = false) {
   const read = <T>(query: Query) => request<T>({ ...query, roleRevision: revision });
   const folders = createNumberedList<Folder>(folderKey);
   const folder = signal<Folder | null>(null);
@@ -131,6 +131,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
       void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page, collected: mode === "subscriptions" }));
     }
   };
+  const cleanup = createSubscriptionCleanup(read, hideInvalid, reload);
   const removing = signal<Folder | null>(null);
   const closeRemoval = (refresh: boolean) => {
     if (removal.saving()) return;
@@ -143,7 +144,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
   );
   const cancelRemoval = () => closeRemoval(removal.review());
   const prepareRemoval = (row: Folder) => {
-    if (alive && mode === "subscriptions" && directory() && row.kind && !removing()) removing.set(row);
+    if (alive && mode === "subscriptions" && cleanup.phase() === "closed" && directory() && row.kind && !removing()) removing.set(row);
   };
   const confirmRemoval = () => {
     const row = removing();
@@ -171,10 +172,11 @@ export function createFavoritesSession(revision: number, request: Request = (que
   return {
     mode, folders: folders.items, folder, directory, input, keyword, order, browse, submit,
     reload, active, setVisible, editor, items: videos.items,
-    removing, removal, prepareRemoval, cancelRemoval, confirmRemoval,
+    cleanup, removing, removal, prepareRemoval, cancelRemoval, confirmRemoval,
     sort: (value: Order) => { if (value !== order()) { order.set(value); reload(); } },
     back() {
-      if (removing()) cancelRemoval();
+      if (cleanup.phase() !== "closed") cleanup.close();
+      else if (removing()) cancelRemoval();
       else if (editor.target()) editor.cancel();
       else if (keyword()) submit("");
       else if (folder()) browse(null);
@@ -190,6 +192,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
     },
     dispose() {
       alive = false;
+      cleanup.dispose();
       removal.dispose();
       editor.dispose();
       folders.dispose();

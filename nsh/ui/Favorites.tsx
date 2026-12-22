@@ -4,6 +4,7 @@ import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { icon } from "./IconSource";
 import { Action, color, Tab, Loading } from "./Controls";
 import { listViewport } from "./FilteredList";
+import { SubscriptionReview } from "./SubscriptionReview";
 import { folderKey, orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { SheetChoice } from "./VideoSheet";
 import { LibraryTool, LibraryVideo } from "./LibraryRow";
@@ -84,7 +85,8 @@ export function Favorites(props: Props) {
   cleanup(() => setVisible(false));
   return (
     <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
-      {props.session.removing() ? <ConfirmUnsubscribe session={props.session} />
+      {props.session.cleanup.phase() !== "closed" ? <SubscriptionReview cleanup={props.session.cleanup} />
+        : props.session.removing() ? <ConfirmUnsubscribe session={props.session} />
         : editor.target() ? <EditFolder editor={editor} /> : <BrowseFavorites session={props.session} open={props.open} />}
     </View>
   );
@@ -99,6 +101,7 @@ function BrowseFavorites(props: Props) {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {folder() && <Action label="订阅列表" run={() => browse(null)} />}
           <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.text, fontWeight: "600" }}>{folder()?.title ?? "收藏夹与合集"}</Text>
+          {directory() && <Action label="清理失效" disabled={active().loading()} run={() => void props.session.cleanup.scan()} />}
           <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
         </View>
       ) : directory() ? (
