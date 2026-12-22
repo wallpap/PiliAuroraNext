@@ -11,7 +11,9 @@ param(
     [string]$LibmpvDirectory,
     [switch]$WriteDependencyLocks,
     [switch]$Smoke,
-    [string]$Serial
+    [string]$Serial,
+    [ValidateSet('arm64-v8a', 'x86_64')]
+    [string]$AndroidAbi = 'arm64-v8a'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,8 +32,8 @@ if ($Smoke -and $Platform -eq 'android' -and [string]::IsNullOrWhiteSpace($Seria
     throw 'Specify -Serial for Android smoke testing.'
 }
 
-if ($Platform -eq 'windows' -and ($PlaybackFixture -or $WriteDependencyLocks)) {
-    throw '-PlaybackFixture and -WriteDependencyLocks require -Platform android.'
+if ($Platform -eq 'windows' -and ($PlaybackFixture -or $WriteDependencyLocks -or $PSBoundParameters.ContainsKey('AndroidAbi'))) {
+    throw '-PlaybackFixture, -AndroidAbi and -WriteDependencyLocks require -Platform android.'
 }
 if ($Platform -ne 'windows' -and $LibmpvDirectory) {
     throw '-LibmpvDirectory requires -Platform windows.'
@@ -57,6 +59,12 @@ if ($PlaybackFixture) {
     }
     $output = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
 }
+
+$AndroidAbi = $AndroidAbi.ToLowerInvariant()
+if ($AndroidAbi -eq 'x86_64') { $output = Join-Path $output $AndroidAbi }
+$rustTarget = if ($AndroidAbi -eq 'x86_64') { 'x86_64-linux-android' } else { 'aarch64-linux-android' }
+$ccTarget = $rustTarget.Replace('-', '_')
+$cargoTarget = $ccTarget.ToUpperInvariant()
 
 function Get-Gradle {
     $version = '9.6.0'
@@ -114,8 +122,8 @@ function Get-NshAar {
 $environment = @(
     'PATH', 'LIBCLANG_PATH', 'ANDROID_HOME', 'CARGO_TARGET_DIR',
     'PILIAURORA_NSH_BUNDLE', 'PILIAURORA_NSH_CAPABILITIES', 'PILIAURORA_NSH_APP_CONFIG',
-    'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', 'CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS',
-    'CC_aarch64_linux_android', 'AR_aarch64_linux_android', 'CFLAGS_aarch64_linux_android'
+    "CARGO_TARGET_${cargoTarget}_LINKER", "CARGO_TARGET_${cargoTarget}_RUSTFLAGS",
+    "CC_$ccTarget", "AR_$ccTarget", "CFLAGS_$ccTarget"
 )
 $previous = @{}
 foreach ($name in $environment) {
@@ -167,31 +175,35 @@ try {
             Copy-Item -LiteralPath (Join-Path $package $file) -Destination $licenseOutput
         }
     } else {
-        $env:CARGO_TARGET_DIR = Join-Path $output 'cargo'
+        # Fixtures only change packaged assets. Cargo already separates native outputs by triple.
+        $env:CARGO_TARGET_DIR = Join-Path $repo 'build/nsh/preview/android/cargo'
         if (!$AndroidSdk) { throw 'Set ANDROID_HOME or supply -AndroidSdk.' }
         $env:ANDROID_HOME = (Resolve-Path -LiteralPath $AndroidSdk).Path
         $ndk = 'ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
-        $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = (Resolve-Path (Join-Path $env:ANDROID_HOME $ndk)).Path
-        $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=--target=aarch64-linux-android33 -C link-arg=-Wl,-z,max-page-size=16384'
-        $env:CC_aarch64_linux_android = $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
-        $env:AR_aarch64_linux_android = Join-Path (Split-Path $env:CC_aarch64_linux_android) 'llvm-ar.exe'
-        $env:CFLAGS_aarch64_linux_android = '--target=aarch64-linux-android33'
-        rustup target add aarch64-linux-android --toolchain 1.98.0
-        cargo build --locked --release --target aarch64-linux-android -p preview-android
+        $clang = (Resolve-Path (Join-Path $env:ANDROID_HOME $ndk)).Path
+        $targetFlag = "--target=${rustTarget}33"
+        [Environment]::SetEnvironmentVariable("CARGO_TARGET_${cargoTarget}_LINKER", $clang)
+        [Environment]::SetEnvironmentVariable("CARGO_TARGET_${cargoTarget}_RUSTFLAGS", "-C link-arg=$targetFlag -C link-arg=-Wl,-z,max-page-size=16384")
+        [Environment]::SetEnvironmentVariable("CC_$ccTarget", $clang)
+        [Environment]::SetEnvironmentVariable("AR_$ccTarget", (Join-Path (Split-Path $clang) 'llvm-ar.exe'))
+        [Environment]::SetEnvironmentVariable("CFLAGS_$ccTarget", $targetFlag)
+        rustup target add $rustTarget --toolchain 1.98.0
+        if ($LASTEXITCODE -ne 0) { throw "Cannot install Rust target $rustTarget." }
+        cargo build --locked --release --target $rustTarget -p preview-android
         if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed.' }
 
         $assets = (New-Item -ItemType Directory -Force (Join-Path $output 'assets/nsh')).FullName
         foreach ($file in @('app.json', 'capabilities.json', 'bundle.nshc')) {
             Copy-Item -LiteralPath (Join-Path $bundle $file) -Destination $assets
         }
-        $jni = (New-Item -ItemType Directory -Force (Join-Path $output 'jni/arm64-v8a')).FullName
-        Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'aarch64-linux-android/release/libpreview_android.so') -Destination $jni
+        $jni = (New-Item -ItemType Directory -Force (Join-Path $output "jni/$AndroidAbi")).FullName
+        Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR "$rustTarget/release/libpreview_android.so") -Destination $jni
         $gradleExe = if ($Gradle) { (Resolve-Path -LiteralPath $Gradle).Path } else { Get-Gradle }
         $aar = Get-NshAar
         $project = Join-Path $repo 'nsh/android'
         $gradleArguments = @(
             '-p', $project, ':app:assembleRelease',
-            "-PpreviewAssets=$(Split-Path $assets)", "-PpreviewJni=$(Split-Path $jni)", "-PnshAar=$aar"
+            "-PpreviewAbi=$AndroidAbi", "-PpreviewAssets=$(Split-Path $assets)", "-PpreviewJni=$(Split-Path $jni)", "-PnshAar=$aar"
         )
         if ($PlaybackFixture) { $gradleArguments += "-PplaybackFixture=$PlaybackFixture" }
         if ($WriteDependencyLocks) { $gradleArguments += '--write-locks' }
@@ -209,5 +221,5 @@ try {
 }
 
 if ($Smoke) {
-    & (Join-Path $PSScriptRoot 'smoke.ps1') -Platform $Platform -Serial $Serial -AndroidSdk $AndroidSdk
+    & (Join-Path $PSScriptRoot 'smoke.ps1') -Platform $Platform -Serial $Serial -AndroidSdk $AndroidSdk -AndroidAbi $AndroidAbi
 }

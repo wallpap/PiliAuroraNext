@@ -22,6 +22,8 @@ pwsh -File tool/nsh/build.ps1 -Platform windows -Smoke
 pwsh -File tool/nsh/build.ps1 -Platform android -Smoke -Serial <adb-serial>
 ```
 
+Android 默认构建 `arm64-v8a`。在 x86_64 模拟器上，构建、独立冒烟和样片测试命令均可加 `-AndroidAbi x86_64`，使用模拟器原生库。产物和报告写入各自输出目录的 `x86_64/` 子目录，不覆盖 ARM64 产物。
+
 ## 检查与测试
 
 [检查脚本](../tool/nsh/check.ps1)默认检查 UI 和 Rust 合同，任一步失败即停止。UI 与构建共用[锁定的工具链](../tool/nsh/toolchain.ps1)，首次使用会下载并校验 CLI，无需全局安装。仅检查 Rust 时不会下载 NSH。

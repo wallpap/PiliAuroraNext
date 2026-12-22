@@ -11,13 +11,19 @@ param(
     [ValidateSet('720p', '1440p', '2160p')]
     [string]$FixtureOutput,
     [ValidateRange(0, 100)]
-    [int]$SourceSwitches = 0
+    [int]$SourceSwitches = 0,
+    [ValidateSet('arm64-v8a', 'x86_64')]
+    [string]$AndroidAbi = 'arm64-v8a'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $output = Join-Path $repo "build/nsh/preview/$Platform"
+if ($AndroidAbi -eq 'x86_64') {
+    if ($Platform -ne 'android') { throw '-AndroidAbi requires -Platform android.' }
+    $output = Join-Path $output 'x86_64'
+}
 if ($PlaybackFixture -and $Platform -ne 'windows') {
     throw '-PlaybackFixture requires -Platform windows.'
 }
@@ -307,6 +313,7 @@ public static class NshPreviewWindow {
     $report.artifactSha256 = (Get-FileHash -LiteralPath $artifact).Hash
     $adb = Join-Path $AndroidSdk 'platform-tools/adb.exe'
     $target = @('-s', $Serial)
+    $report.artifactAbi = $AndroidAbi
     $report.deviceAbi = (& $adb @target shell getprop ro.product.cpu.abi).Trim()
     $report.deviceSdk = (& $adb @target shell getprop ro.build.version.sdk).Trim()
     & $adb @target install -r $artifact | Out-Host

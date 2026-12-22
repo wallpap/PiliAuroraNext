@@ -12,7 +12,9 @@ param(
     [switch]$ExerciseRotation,
     [ValidateRange(0, 100)]
     [int]$SourceSwitches = 0,
-    [string]$ReportDirectory
+    [string]$ReportDirectory,
+    [ValidateSet('arm64-v8a', 'x86_64')]
+    [string]$AndroidAbi = 'arm64-v8a'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +23,7 @@ if (!$AndroidSdk) { throw 'Set ANDROID_HOME or specify -AndroidSdk.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $fixtureName = if ($SourceSwitches) { "$FixtureProfile-source-switch" } else { $FixtureProfile }
 $artifactDirectory = Join-Path $repo "build/nsh/preview/android-playback/$fixtureName"
+if ($AndroidAbi -eq 'x86_64') { $artifactDirectory = Join-Path $artifactDirectory 'x86_64' }
 $artifact = (Resolve-Path (Join-Path $artifactDirectory 'piliaurora-nsh-preview.apk')).Path
 $out = $artifactDirectory
 if ($ReportDirectory) {
@@ -67,6 +70,22 @@ function Get-Layout {
     # The launcher can own the active accessibility window during gesture navigation.
     & $adb @target shell uiautomator dump --windows $remoteLayout | Out-Null
     [xml]((& $adb @target shell cat $remoteLayout) -join '')
+}
+
+function Wait-PlaybackLayout {
+    # Media3 has presented a frame, but the JS state event and accessibility
+    # tree can still be one turn behind. Never tap a disabled loading control.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $layout = Get-Layout
+        $ready = "//node[@package='$app' and @enabled='true']"
+        if ($layout.SelectSingleNode("$ready[@content-desc='播放样片']") -and
+            $layout.SelectSingleNode("$ready[@content-desc='样片进度']")) {
+            return $layout
+        }
+        Start-Sleep -Milliseconds 175
+    } while ($timer.ElapsedMilliseconds -lt 12000)
+    throw 'The playback and seek controls did not become ready after the first frame.'
 }
 
 function Get-NodeRect {
@@ -116,7 +135,7 @@ try {
         $rotationSource = 'primary'
         $releaseCount = 1
         if ($round -eq 1) {
-            $layout = Get-Layout
+            $layout = Wait-PlaybackLayout
             $play = Get-NodeRect $layout '播放样片'
             $seek = Get-NodeRect $layout '样片进度'
             $layout.Save((Join-Path $out 'layout.xml'))
@@ -264,6 +283,7 @@ try {
         $records.Add([ordered]@{
             round = $round
             artifactSha256 = $digest
+            artifactAbi = $AndroidAbi
             deviceAbi = $abi
             deviceSdk = $api
             pausedFramePresented = $true
