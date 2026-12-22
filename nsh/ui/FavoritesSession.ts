@@ -3,7 +3,9 @@ import { createNumberedList } from "./FilteredList";
 import { createLibraryWrite, type Receipt } from "./LibraryWrite";
 import type { Video } from "./VideoRow";
 
-export type Folder = { id: string; title: string; count: number; cover?: string | null; selected: boolean };
+export type Folder = { id: string; title: string; count: number; cover?: string | null; selected: boolean;
+  kind?: "folder" | "season"; invalid?: boolean; author?: string };
+export const folderKey = (folder: Folder) => `${folder.kind ?? "folder"}:${folder.id}`;
 export const orders = [["mtime", "最近收藏"], ["view", "最多播放"], ["pubtime", "最近投稿"]] as const;
 type Order = (typeof orders)[number][0];
 type Page<T> = { items: T[]; hasMore: boolean };
@@ -14,7 +16,8 @@ type Change =
   | { kind: "edit"; original: Info; draft: Draft }
   | { kind: "delete"; original: Info };
 type Query =
-  | { action: "folderDirectory"; page: number }
+  | { action: "folderDirectory"; page: number; collected?: boolean }
+  | { action: "subscriptionSeason"; id: string; page: number }
   | { action: "folder"; id: string; keyword: string; order: Order; page: number }
   | { action: "folderInfo"; id: string }
   | { action: "manageFolder"; change: Change };
@@ -92,9 +95,10 @@ function createFolderEditor(read: <T>(query: Query) => Promise<T>, close: (refre
 }
 export type FolderEditor = ReturnType<typeof createFolderEditor>;
 
-export function createFavoritesSession(revision: number, request: Request = (query) => host.call("vod.query", query)) {
+export function createFavoritesSession(revision: number, request: Request = (query) => host.call("vod.query", query),
+  mode: "favorites" | "subscriptions" = "favorites") {
   const read = <T>(query: Query) => request<T>({ ...query, roleRevision: revision });
-  const folders = createNumberedList<Folder>((folder) => folder.id);
+  const folders = createNumberedList<Folder>(folderKey);
   const folder = signal<Folder | null>(null);
   const directory = () => !folder();
   const input = signal("");
@@ -118,10 +122,12 @@ export function createFavoritesSession(revision: number, request: Request = (que
     const term = keyword();
     const sort = order();
     if (selected) {
-      void videos.load((page) => read<Page<Video>>({ action: "folder", id: selected.id, keyword: term, order: sort, page }));
+      void videos.load((page) => read<Page<Video>>(selected.kind === "season"
+        ? { action: "subscriptionSeason", id: selected.id, page }
+        : { action: "folder", id: selected.id, keyword: term, order: sort, page }));
     } else {
       directoryDirty = false;
-      void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page }));
+      void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page, collected: mode === "subscriptions" }));
     }
   };
   const submit = (value: string) => {
@@ -130,7 +136,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
     reload();
   };
   const browse = (selected: Folder | null) => {
-    if (!alive || editor.target()) return;
+    if (!alive || selected?.invalid || editor.target()) return;
     videos.dispose();
     folder.set(selected);
     input.set("");
@@ -144,7 +150,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
   });
   reload();
   return {
-    mode: "favorites" as const, folders: folders.items, folder, directory, input, keyword, order, browse, submit,
+    mode, folders: folders.items, folder, directory, input, keyword, order, browse, submit,
     reload, active, setVisible, editor, items: videos.items,
     sort: (value: Order) => { if (value !== order()) { order.set(value); reload(); } },
     back() {

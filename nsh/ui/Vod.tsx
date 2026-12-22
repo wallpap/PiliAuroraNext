@@ -46,7 +46,7 @@ type StaticPage = "personal" | "searchHistory" | "creator" | "dynamics" | "messa
 type LibraryPage = Shelf["mode"] | StaticPage;
 
 const libraryTitles: Record<LibraryPage, string> = {
-  personal: "我的", searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", downloads: "下载", later: "稍后再看",
+  personal: "我的", searchHistory: "搜索历史", history: "观看历史", favorites: "收藏", subscriptions: "我的订阅", downloads: "下载", later: "稍后再看",
   following: "关注", creator: "作者空间", seasons: "番剧与影视", live: "直播", dynamics: "动态", messages: "消息",
 };
 type Detail = PlaybackDetail & {
@@ -126,10 +126,10 @@ export function Vod() {
       if (!status || (!status.roles[1] && !status.roles[0])) return null;
       return createHistorySession([status.roleRevisions[1], status.roles[1] ? null : status.roleRevisions[0]]);
     }
-    if (page === "later" || page === "favorites" || page === "following") {
+    if (page === "later" || page === "favorites" || page === "subscriptions" || page === "following") {
       if (!status?.roles[0]) return null;
       if (page === "following") return createFollowingSession();
-      return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0]);
+      return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0], undefined, page);
     }
     return page;
   };
@@ -562,7 +562,7 @@ export function Vod() {
     const roles = accountStatus()?.roles;
     return [
       ...(roles?.[1] || roles?.[0] ? [link("history", "历史")] : []),
-      ...(roles?.[0] ? [link("favorites"), link("later"), link("following")] : []),
+      ...(roles?.[0] ? [link("favorites"), link("subscriptions"), link("later"), link("following")] : []),
       link("downloads"), link("searchHistory"),
     ];
   };
@@ -748,6 +748,7 @@ export function Vod() {
               case "seasons": return <Seasons session={owner} signedIn={mainRevision() !== undefined} open={openFromLibrary} />;
               case "later": return <WatchLater session={owner} open={openFromLibrary} />;
               case "history": return <History session={owner} open={openFromLibrary} />;
+              case "subscriptions":
               case "favorites": return <Favorites session={owner} open={openFromLibrary} />;
             }
           }}</Each>

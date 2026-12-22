@@ -62,5 +62,6 @@ test("personal hides the previous card after clearing the main role and keeps th
   expect(app.count("text:旧账号")).toBe(0);
   expect(app.count("label:历史")).toBe(1);
   expect(app.count("label:收藏")).toBe(0);
+  expect(app.count("label:我的订阅")).toBe(0);
   expect(reads).toEqual(["11"]);
 });

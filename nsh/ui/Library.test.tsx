@@ -13,7 +13,7 @@ const detail = {
   aid: "33", authorId: "42", video, selected: "66", description: "视频介绍", coinLimit: 1,
   parts: [{ cid: "66", number: 1, title: "开头" }, { cid: "77", number: 2, title: "结尾" }],
 };
-type Request = { action: string; max: string; viewed: string; keyword: string; page: number;
+type Request = { action: string; collected?: boolean; roleRevision?: number; max: string; viewed: string; keyword: string; page: number;
   id: string; order: string; aid?: string; cid: string; input: string; cinema: boolean };
 const page = (...items: unknown[]) => ({ items, hasMore: false });
 const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
@@ -23,6 +23,37 @@ const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
       roleRevisions: [1, 2, 0, 0], preferences: {} },
     "vod.query": (data: unknown) => query(data as Request) ?? page(),
   } },
+});
+
+test("subscriptions keep same-id folders and seasons distinct and never offer directory writes", async () => {
+  const app = await launch((q) => {
+    if (q.action === "detail" && q.input === next.bvid) throw new Error("进入合集视频");
+    if (q.roleRevision !== 1) return;
+    if (q.action === "folderDirectory" && q.collected) return page(
+      { ...folder, kind: "folder" }, { ...folder, kind: "season", title: "音乐合集" },
+      { ...folder, id: "9", kind: "season", invalid: true, title: "旧合集" });
+    if (q.action === "subscriptionSeason" && q.id === folder.id) {
+      return q.page === 1 ? { items: [video], hasMore: true } : page(next);
+    }
+    if (q.action === "folder" && q.id === folder.id) return page(next);
+  });
+  await app.press("label:我的");
+  await app.press("label:我的订阅");
+  await app.waitFor("label:旧合集，2 项，已失效");
+  expect(app.count("label:新建收藏夹")).toBe(0);
+  expect(app.count("label:编辑 音乐夹")).toBe(0);
+  await app.press("label:音乐合集，2 项");
+  await app.waitFor("id:library-" + video.bvid);
+  expect(app.count("label:搜索当前收藏夹")).toBe(0);
+  await app.press("label:加载更多");
+  await app.press("id:library-" + next.bvid);
+  await app.waitFor("text:进入合集视频");
+  await app.press("id:vod-back");
+  await app.waitFor("id:library-" + next.bvid);
+  await app.press("label:订阅列表");
+  await app.press("label:音乐夹，2 项");
+  await app.waitFor("id:library-" + next.bvid);
+  await app.waitFor("label:搜索当前收藏夹");
 });
 
 test("history groups adjacent dates across pages and preserves rows with missing timestamps", async () => {

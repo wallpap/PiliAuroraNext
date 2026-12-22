@@ -4,7 +4,7 @@ import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { icon } from "./IconSource";
 import { Action, color, Tab, Loading } from "./Controls";
 import { listViewport } from "./FilteredList";
-import { orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
+import { folderKey, orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { SheetChoice } from "./VideoSheet";
 import { LibraryTool, LibraryVideo } from "./LibraryRow";
 
@@ -75,20 +75,27 @@ export function Favorites(props: Props) {
 }
 
 function BrowseFavorites(props: Props) {
+  const subscribed = props.session.mode === "subscriptions";
   const { directory, folder, browse, input, keyword, submit, order, sort, reload, active, editor } = props.session;
   return (
     <>
-      {directory() ? (
+      {subscribed && (directory() || folder()?.kind === "season") ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {folder() && <Action label="订阅列表" run={() => browse(null)} />}
+          <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.text, fontWeight: "600" }}>{folder()?.title ?? "收藏夹与合集"}</Text>
+          <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
+        </View>
+      ) : directory() ? (
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
           <Text style={{ flex: 1, color: color.text, fontWeight: "600" }}>我的收藏夹</Text>
           <Action label="新建收藏夹" primary disabled={active().loading() || !!active().error()} run={() => void editor.open("new")} />
           <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
         </View>
       ) : <LibrarySearch label="搜索当前收藏夹" input={input} submit={submit} loading={active().loading()} reload={reload} />}
-      {folder() && (
+      {folder() && folder()?.kind !== "season" && (
         <>
           <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
-            <Action label="收藏夹列表" run={() => browse(null)} />
+            <Action label={subscribed ? "订阅列表" : "收藏夹列表"} run={() => browse(null)} />
             <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.text, fontWeight: "600" }}>{folder()?.title}</Text>
           </View>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -103,7 +110,7 @@ function BrowseFavorites(props: Props) {
         </View>
       )}
       <Each of={active().items().length ? [active().position()] : []}>{() => <LibraryRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter centerEmpty list={active()} empty={keyword() ? "没有找到可播放的条目" : "暂无条目"} />
+      <LibraryFooter centerEmpty list={active()} empty={keyword() ? "没有找到可播放的条目" : subscribed && directory() ? "暂无订阅" : "暂无条目"} />
     </>
   );
 }
@@ -114,11 +121,11 @@ function LibraryRows(props: Props) {
   const { active, directory, folders, browse, items, editor } = props.session;
   const viewport = listViewport(active());
   if (directory()) return (
-    <List {...viewport} each={folders()} estimatedItemSize={88} keyExtractor={(row) => row.id}
+    <List {...viewport} each={folders()} estimatedItemSize={88} keyExtractor={folderKey}
       style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
       {(row) => (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Button accessibilityLabel={`${row().title}，${row().count} 项`} onPress={() => browse(row())}
+          <Button disabled={!!row().invalid} accessibilityLabel={`${row().title}，${row().count} 项${row().invalid ? "，已失效" : ""}`} onPress={() => browse(row())}
             style={{ flex: 1, minWidth: 0, minHeight: 80, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 10 }}
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
             <View style={{ width: 108, height: 66, borderRadius: 9, overflow: "hidden", backgroundColor: "#382737",
@@ -128,9 +135,14 @@ function LibraryRows(props: Props) {
               <Text style={{ position: "absolute", bottom: 4, right: 4, paddingHorizontal: 5, borderRadius: 4,
                 backgroundColor: "#000000aa", color: color.text, fontSize: 12 }}>{`${row().count} 项`}</Text>
             </View>
-            <Text style={{ flex: 1, minWidth: 0, color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text style={{ color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
+              {!!row().kind && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
+                { [row().invalid ? "已失效" : "", row().kind === "season" ? "合集" : "收藏夹", row().author].filter(Boolean).join(" · ") }
+              </Text>}
+            </View>
           </Button>
-          <LibraryTool name="edit" label={`编辑 ${row().title}`} run={() => void editor.open(row())} />
+          {props.session.mode === "favorites" && <LibraryTool name="edit" label={`编辑 ${row().title}`} run={() => void editor.open(row())} />}
         </View>
       )}
     </List>

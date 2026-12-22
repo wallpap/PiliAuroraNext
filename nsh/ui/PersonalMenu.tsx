@@ -7,7 +7,7 @@ import type { HomeActions } from "./HomeNavigation";
 import { icon } from "./IconSource";
 import type { AccountStatus } from "./Profile";
 
-type Page = "downloads" | "history" | "following" | "later" | "favorites" | "searchHistory";
+type Page = "downloads" | "history" | "following" | "later" | "favorites" | "subscriptions" | "searchHistory";
 type Props = { status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void };
 type Card = { name: string; avatar: string | null; signature: string; fans: number | null; followingCount: number | null };
 
@@ -15,6 +15,7 @@ const icons = {
   downloads: icon("M3 19H21V14 M3 19V14 M12 3V15 M7 10L12 15 17 10", color.accent),
   history: icon("M3 10a9 9 0 1 1 1 7 M3 4V10H9 M12 7V12L16 15", color.accent),
   later: icon("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 6V12L16 15", color.accent),
+  subscriptions: icon("M5 3H19V21L12 16L5 21Z M9 8H15 M12 5V11", color.accent),
   favorites: icon("M12 3L15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z", color.accent),
   following: icon("M3 8H21V21H3Z M6 4H18 M10 12L15 15 10 18Z", color.accent),
 };
@@ -66,7 +67,7 @@ function Identity(props: { uid: string; profile: () => void }) {
 
 export function PersonalMenu(props: Props) {
   const main = () => props.status?.roles[0];
-  const shortcut = (page: Exclude<keyof typeof icons, "favorites">, label: string, title = label) => (
+  const shortcut = (page: Exclude<keyof typeof icons, "favorites" | "subscriptions">, label: string, title = label) => (
     <Button accessibilityLabel={label} onPress={() => props.open(page)} hoverStyle={hover} focusVisibleStyle={hover}
       style={{ flex: 1, minWidth: 0, minHeight: 90, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 7 }}>
       <View style={{ padding: 8, borderRadius: 15, backgroundColor: "#ff99b818" }}>
@@ -108,13 +109,14 @@ export function PersonalMenu(props: Props) {
           {!!main() && shortcut("later", "稍后再看")}
         </View>
         <View style={{ backgroundColor: color.surface, borderRadius: 16, padding: 6 }}>
-          {!!main() && <Button accessibilityLabel="收藏" onPress={() => props.open("favorites")}
+          {!!main() && (["favorites", "subscriptions"] as const).map((page) => (
+            <Button accessibilityLabel={page === "favorites" ? "收藏" : "我的订阅"} onPress={() => props.open(page)}
             hoverStyle={hover} focusVisibleStyle={hover}
             style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 12 }}>
-            <Image src={icons.favorites} style={{ width: 24, height: 24 }} />
-            <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>我的收藏</Text>
+            <Image src={icons[page]} style={{ width: 24, height: 24 }} />
+            <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>{page === "favorites" ? "我的收藏" : "我的订阅"}</Text>
             <Text style={{ color: color.secondary, fontSize: 18 }}>›</Text>
-          </Button>}
+          </Button>))}
           {row("搜索历史", "search", () => props.open("searchHistory"))}
           {row("账号与备份", "mine", props.tools.profile)}
           {row("设置", "settings", props.tools.settings)}
