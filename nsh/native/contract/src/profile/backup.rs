@@ -174,13 +174,23 @@ impl Backup {
                 );
             }
         }
-        if let Some(value) = video.get("playRepeat") {
-            preferences.play_repeat = Some(
-                value
-                    .as_u64()
-                    .filter(|mode| *mode <= 4)
-                    .ok_or("播放顺序无效")? as u8,
-            );
+        for (key, target, max, message) in [
+            (
+                "playRepeat",
+                &mut preferences.play_repeat,
+                4,
+                "播放顺序无效",
+            ),
+            (
+                "cacheVideoFit",
+                &mut preferences.cache_video_fit,
+                8,
+                "画面比例无效",
+            ),
+        ] {
+            if let Some(value) = video.get(key) {
+                *target = Some(value.as_u64().filter(|mode| *mode <= max).ok_or(message)? as u8);
+            }
         }
         if let Some(value) = video.get("playSpeedDefault") {
             preferences.speed = Some(
@@ -248,6 +258,9 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         if let Some(value) = value {
             setting.insert(key.into(), json!(value));
         }
+    }
+    if let Some(mode) = preferences.cache_video_fit {
+        video.insert("cacheVideoFit".into(), json!(mode));
     }
     if let Some(mode) = preferences.play_repeat {
         video.insert("playRepeat".into(), json!(mode));

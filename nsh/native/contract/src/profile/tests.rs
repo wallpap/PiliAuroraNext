@@ -256,6 +256,38 @@ fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys
 }
 
 #[test]
+fn video_fit_imports_only_the_flutter_modes_and_keeps_the_playback_order() {
+    let profile = Profile::new(Memory::default());
+    let initial = br#"{"setting":{},"video":{"playRepeat":2}}"#;
+    let id = inspect(&profile, Kind::Settings, initial);
+    profile.command(Command::Commit { id }).unwrap();
+    for mode in 0..=8 {
+        let data = json!({"setting":{}, "video":{"cacheVideoFit":mode}});
+        let id = inspect(&profile, Kind::Settings, data.to_string().as_bytes());
+        let status = profile.command(Command::Commit { id }).unwrap();
+        assert_eq!(status["preferences"]["cacheVideoFit"], mode);
+        let saved: Value =
+            serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+        assert_eq!(
+            saved["video"],
+            json!({"playRepeat":2, "cacheVideoFit":mode})
+        );
+    }
+    assert!(
+        profile
+            .inspect(
+                Kind::Settings,
+                br#"{"setting":{},"video":{"cacheVideoFit":9}}"#
+            )
+            .is_err()
+    );
+    let status = profile.command(Command::Status).unwrap();
+    assert!(profile.command(serde_json::from_value(json!({
+        "action":"setPreferences", "revision":status["revision"], "preferences":{"cacheVideoFit":9}
+    })).unwrap()).is_err());
+}
+
+#[test]
 fn playback_order_is_a_checked_flutter_video_index() {
     let profile = Profile::new(Memory::default());
     for mode in [json!(-1), json!(5), json!("1"), json!(1.5)] {
