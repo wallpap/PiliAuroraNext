@@ -226,7 +226,12 @@ impl Catalog {
         let more = data["has_more"]
             .as_bool()
             .unwrap_or_else(|| has_next_page(page, len, data["count"].as_u64()));
-        Ok(json!({"items": items, "hasMore": more}))
+        let mut result = json!({"items": items, "hasMore": more});
+        if collected {
+            result["complete"] = json!(len == items.len() && data["has_more"].is_boolean());
+            result["total"] = json!(data["count"].as_u64());
+        }
+        Ok(result)
     }
 
     fn folder_rows(data: &Value, collected: bool) -> Result<Vec<Value>> {
@@ -298,6 +303,19 @@ impl Catalog {
         page: u32,
         revision: u32,
     ) -> Result<Value> {
+        let data = self.read_subscription_season(id, page, revision)?;
+        let rows = subscription_rows(&data)?;
+        let items: Vec<_> = rows
+            .iter()
+            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
+            .collect();
+        let more = data["has_more"].as_bool().unwrap_or_else(|| {
+            has_next_page(page, rows.len(), data["info"]["media_count"].as_u64())
+        });
+        Ok(json!({"items":items, "hasMore":more}))
+    }
+
+    fn read_subscription_season(&self, id: &str, page: u32, revision: u32) -> Result<Value> {
         if !positive_id(id) {
             return Err("合集标识无效".into());
         }
@@ -317,19 +335,73 @@ impl Catalog {
         if number_string(&data["info"]["id"]).is_some_and(|actual| actual != id) {
             return Err("合集信息不匹配，请刷新".into());
         }
-        let rows = match data.get("medias") {
-            Some(Value::Array(rows)) => rows.as_slice(),
-            Some(Value::Null) => &[],
-            _ => return Err("合集响应缺少条目".into()),
+        Ok(data)
+    }
+
+    // Inspect the unfiltered service rows. A missing BV id or thumbnail is
+    // not evidence that a subscription or one of its videos has expired.
+    pub(in crate::vod) fn subscription_contents(
+        &self,
+        kind: SubscriptionKind,
+        id: &str,
+        page: u32,
+        revision: u32,
+    ) -> Result<Value> {
+        let data = match kind {
+            SubscriptionKind::Folder => self.read_folder(id, page, "", "mtime", Some(revision))?,
+            SubscriptionKind::Season => self.read_subscription_season(id, page, revision)?,
         };
-        let items: Vec<_> = rows
+        let rows = subscription_rows(&data)?;
+        let total = data["info"]["media_count"].as_u64();
+        let more = match kind {
+            SubscriptionKind::Folder => data["has_more"].as_bool().ok_or("收藏夹分页信息不完整")?,
+            SubscriptionKind::Season => data["has_more"]
+                .as_bool()
+                .unwrap_or_else(|| has_next_page(page, rows.len(), total)),
+        };
+        let items = rows
             .iter()
-            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
-            .collect();
-        let more = data["has_more"].as_bool().unwrap_or_else(|| {
-            has_next_page(page, rows.len(), data["info"]["media_count"].as_u64())
-        });
-        Ok(json!({"items":items, "hasMore":more}))
+            .map(|media| {
+                let id = number_string(&media["id"]).ok_or("订阅内容缺少标识")?;
+                let valid = match kind {
+                    SubscriptionKind::Season => None,
+                    SubscriptionKind::Folder => {
+                        match (media["type"].as_u64(), media["attr"].as_u64()) {
+                            (Some(2) | None, Some(1 | 9)) => Some(false),
+                            (Some(2) | None, None) => None,
+                            _ => Some(true),
+                        }
+                    }
+                };
+                Ok(json!({"id": id, "valid": valid}))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({"items":items, "total":total, "hasMore":more}))
+    }
+
+    pub(in crate::vod) fn subscription_availability(
+        &self,
+        aid: &str,
+        revision: u32,
+    ) -> Result<Value> {
+        if !positive_id(aid) {
+            return Err("视频标识无效".into());
+        }
+        let (_, account) = self.favorites_account(Some(revision))?;
+        let path = self.signed_path("/x/web-interface/wbi/view", [("aid", aid)])?;
+        self.check_role(Role::Main, Some(revision))?;
+        let response = self.get_bytes_for(&path, Some(&account));
+        self.check_role(Role::Main, Some(revision))?;
+        let response: Value =
+            serde_json::from_slice(&response?).map_err(|_| "视频状态响应不完整")?;
+        if response["code"].as_i64() == Some(-404) {
+            return Ok(Value::Bool(false));
+        }
+        let data = checked_data(response)?;
+        if number_string(&data["aid"]).as_deref() != Some(aid) {
+            return Err("视频状态信息不匹配".into());
+        }
+        Ok(Value::Bool(true))
     }
 
     pub(in crate::vod) fn favorite(
@@ -404,6 +476,27 @@ impl Catalog {
         order: &str,
         expected: Option<u32>,
     ) -> Result<Value> {
+        let data = self.read_folder(id, page, input, order, expected)?;
+        let rows = subscription_rows(&data)?;
+        let items: Vec<_> = rows
+            .iter()
+            .filter(|entry| entry["type"].as_u64() == Some(2))
+            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
+            .collect();
+        let more = data["has_more"]
+            .as_bool()
+            .unwrap_or(rows.len() >= PAGE_SIZE);
+        Ok(json!({"items":items, "hasMore":more}))
+    }
+
+    fn read_folder(
+        &self,
+        id: &str,
+        page: u32,
+        input: &str,
+        order: &str,
+        expected: Option<u32>,
+    ) -> Result<Value> {
         if !positive_id(id) {
             return Err("收藏夹标识无效".into());
         }
@@ -434,19 +527,14 @@ impl Catalog {
         if number_string(&data["info"]["id"]).as_deref() != Some(id) {
             return Err("收藏夹信息不匹配，请刷新".into());
         }
-        let rows = match data.get("medias") {
-            Some(Value::Array(rows)) => rows.as_slice(),
-            Some(Value::Null) => &[],
-            _ => return Err("收藏响应缺少条目".into()),
-        };
-        let items: Vec<_> = rows
-            .iter()
-            .filter(|entry| entry["type"].as_u64() == Some(2))
-            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
-            .collect();
-        let more = data["has_more"]
-            .as_bool()
-            .unwrap_or(rows.len() >= PAGE_SIZE);
-        Ok(json!({"items":items, "hasMore":more}))
+        Ok(data)
+    }
+}
+
+fn subscription_rows(data: &Value) -> Result<&[Value]> {
+    match data.get("medias") {
+        Some(Value::Array(rows)) => Ok(rows),
+        Some(Value::Null) => Ok(&[]),
+        _ => Err("收藏响应缺少条目".into()),
     }
 }

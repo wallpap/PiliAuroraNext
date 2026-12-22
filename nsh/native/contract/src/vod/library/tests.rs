@@ -440,6 +440,51 @@ fn folder_creation_shares_membership_lock_and_requires_a_matching_receipt() {
 }
 
 #[test]
+fn cleanup_inspects_unfiltered_rows_and_only_treats_explicit_not_found_as_unavailable() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+    let server = thread::spawn(move || {
+        let raw = json!({"code":0,"data":{"info":{"id":7,"media_count":4},"medias":[
+            {"id":5,"attr":1},{"id":6,"type":2,"attr":9},{"id":7},{"id":8,"type":12}
+        ],"has_more":false}});
+        serve(&listener, &raw.to_string(), || {});
+        serve(&listener, &raw.to_string(), || {});
+        for body in [
+            r#"{"code":-404}"#,
+            r#"{"code":-403}"#,
+            r#"{"code":0,"data":{"aid":8}}"#,
+            r#"{"code":0,"data":{"aid":7}}"#,
+        ] {
+            let path = serve(&listener, body, || {}).0;
+            assert!(path.starts_with("GET /x/web-interface/wbi/view?aid=7&"));
+        }
+    });
+    let contents = |kind| {
+        query(&catalog, json!({"action":"subscriptionContents","kind":kind,"id":"7","page":1,"roleRevision":revision})).unwrap()
+    };
+    let page = contents("folder");
+    assert_eq!(page["total"], 4);
+    assert_eq!(
+        page["items"],
+        json!([{"id":"5","valid":false},{"id":"6","valid":false},{"id":"7","valid":null},{"id":"8","valid":true}])
+    );
+    assert_eq!(contents("season")["items"][0]["valid"], Value::Null);
+    let check = |revision| {
+        query(
+            &catalog,
+            json!({"action":"subscriptionAvailability","aid":"7","roleRevision":revision}),
+        )
+    };
+    assert!(check(revision + 1).is_err());
+    assert_eq!(check(revision).unwrap(), false);
+    assert!(check(revision).is_err());
+    assert!(check(revision).is_err());
+    assert_eq!(check(revision).unwrap(), true);
+    server.join().unwrap();
+}
+
+#[test]
 fn unsubscribe_binds_kind_and_revision_and_reports_uncertain_receipts() {
     let (catalog, listener) = setup();
     let revision = catalog.main_account().unwrap().0;

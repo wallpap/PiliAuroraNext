@@ -292,6 +292,18 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    SubscriptionContents {
+        kind: library::SubscriptionKind,
+        id: String,
+        page: u32,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    SubscriptionAvailability {
+        aid: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     SubscriptionSeason {
         id: String,
         page: u32,
@@ -824,6 +836,15 @@ impl Catalog {
             } => return self.report(&bvid, &cid, seconds, role_revision, season.as_ref()),
             Query::Folders { aid, role_revision } => {
                 return self.folders(aid.as_deref(), role_revision);
+            }
+            Query::SubscriptionContents {
+                kind,
+                id,
+                page,
+                role_revision,
+            } => return self.subscription_contents(kind, &id, page, role_revision),
+            Query::SubscriptionAvailability { aid, role_revision } => {
+                return self.subscription_availability(&aid, role_revision);
             }
             Query::SubscriptionSeason {
                 id,
