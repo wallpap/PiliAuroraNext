@@ -149,6 +149,10 @@ impl Backup {
             ),
             ("searchSuggestion", &mut preferences.search_suggestion),
             (
+                "hideInvalidSubscriptionVideos",
+                &mut preferences.hide_invalid_subscription_videos,
+            ),
+            (
                 "filterBlockedAuthors",
                 &mut preferences.filter_blocked_authors,
             ),
@@ -218,6 +222,10 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         ("continuePlayingPart", preferences.resume_part),
         ("recordSearchHistory", preferences.record_search_history),
         ("searchSuggestion", preferences.search_suggestion),
+        (
+            "hideInvalidSubscriptionVideos",
+            preferences.hide_invalid_subscription_videos,
+        ),
         ("filterBlockedAuthors", preferences.filter_blocked_authors),
         (
             "checkCooperativeAuthors",

@@ -15,6 +15,7 @@ const groups: { id: "playback" | "filter" | "search" | "appearance"; title: stri
   ] },
   { id: "filter", title: "内容过滤", items: [
     { name: "filterBlockedAuthors", label: "按主账号黑名单过滤作者" },
+    { name: "hideInvalidSubscriptionVideos", label: "隐藏订阅中的失效视频", hint: "清理订阅时在本机隐藏失效视频，关闭并刷新后恢复显示。" },
     { name: "checkCooperativeAuthors", label: "检查合作视频作者", hint: "缺少作者名单时额外查询详情。关闭后只检查主投稿者。" },
   ] },
   { id: "search", title: "搜索", items: [
@@ -106,7 +107,7 @@ export function Settings(props: {
                     <View style={{ backgroundColor: color.surface, borderRadius: 20, paddingVertical: 4 }}>
                       <Each of={group().items}>
                         {(item) => {
-                          const enabled = () => status()?.preferences[item().name] ?? (item().name !== "searchSuggestion" && item().name !== "isPureBlackTheme");
+                          const enabled = () => status()?.preferences[item().name] ?? !["searchSuggestion", "isPureBlackTheme", "hideInvalidSubscriptionVideos"].includes(item().name);
                           const disabled = () => busy() || (item().name === "checkCooperativeAuthors" &&
                             status()?.preferences.filterBlockedAuthors === false);
                           return (

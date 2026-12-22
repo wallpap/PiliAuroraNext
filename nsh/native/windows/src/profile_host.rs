@@ -73,6 +73,7 @@ impl ProfileFile {
         self.folder.join(match document {
             Document::Profile => "profile.dat",
             Document::SearchHistory => "search.dat",
+            Document::SubscriptionMedia => "subscriptions.dat",
         })
     }
 }

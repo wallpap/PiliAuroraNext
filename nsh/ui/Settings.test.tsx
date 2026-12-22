@@ -53,6 +53,10 @@ test("painted controls expose confirmed switch and speed states at phone width",
   await app.press(theme);
   expect(app.accessibility(theme)?.checked).toBe("true");
   expect(preferences).toEqual({ filterBlockedAuthors: false, isPureBlackTheme: true });
+  const hide = "label:隐藏订阅中的失效视频";
+  expect(app.accessibility(hide)?.checked).toBe("false");
+  await app.press(hide);
+  expect(app.accessibility(hide)?.checked).toBe("true");
   await app.press("label:1.25×");
   expect(app.accessibility("label:1.25×")?.selected).toBe(true);
   expect(app.accessibility("label:1×")?.selected).toBe(false);

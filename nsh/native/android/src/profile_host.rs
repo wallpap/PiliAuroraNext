@@ -20,6 +20,7 @@ struct Vault {
     vm: JavaVM,
     profile: GlobalRef,
     searches: GlobalRef,
+    subscriptions: GlobalRef,
 }
 
 impl Vault {
@@ -27,6 +28,7 @@ impl Vault {
         match document {
             Document::Profile => self.profile.as_obj(),
             Document::SearchHistory => self.searches.as_obj(),
+            Document::SubscriptionMedia => self.subscriptions.as_obj(),
         }
     }
 }
@@ -105,18 +107,21 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_ProfileHost_in
     _class: JClass<'_>,
     profile: JObject<'_>,
     searches: JObject<'_>,
+    subscriptions: JObject<'_>,
 ) {
     if PROFILE.get().is_none()
-        && let (Ok(vm), Ok(profile), Ok(searches)) = (
+        && let (Ok(vm), Ok(profile), Ok(searches), Ok(subscriptions)) = (
             env.get_java_vm(),
             env.new_global_ref(&profile),
             env.new_global_ref(&searches),
+            env.new_global_ref(&subscriptions),
         )
     {
         let _ = PROFILE.set(Arc::new(Profile::new(Vault {
             vm,
             profile,
             searches,
+            subscriptions,
         })));
     }
 }

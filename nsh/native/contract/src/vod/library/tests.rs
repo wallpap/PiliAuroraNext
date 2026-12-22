@@ -440,6 +440,48 @@ fn folder_creation_shares_membership_lock_and_requires_a_matching_receipt() {
 }
 
 #[test]
+fn filtering_only_applies_to_the_selected_subscription_and_preserves_remote_pages() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let profile = catalog.profile.as_ref().unwrap();
+    let status = profile.command(Command::Status).unwrap();
+    profile
+        .command(Command::SetPreferences {
+            revision: status["revision"].as_u64().unwrap() as u32,
+            preferences: crate::profile::Preferences {
+                hide_invalid_subscription_videos: Some(true),
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let hide = json!({"action":"hideSubscriptionMedia","kind":"folder","id":"7","aids":["5"],"roleRevision":revision});
+    assert_eq!(query(&catalog, hide.clone()).unwrap(), 1);
+    assert_eq!(query(&catalog, hide).unwrap(), 0);
+    let server = thread::spawn(move || {
+        let raw = json!({"code":0,"data":{"info":{"id":7,"media_count":21},"medias":[
+            {"id":5,"type":2,"title":"video","bvid":"BV1Kb411W75N"}
+        ],"has_more":true}});
+        for _ in 0..3 {
+            serve(&listener, &raw.to_string(), || {});
+        }
+    });
+    let folder = |collected| {
+        catalog
+            .folder("7", 1, "", "mtime", Some(revision), collected)
+            .unwrap()
+    };
+    let filtered = folder(true);
+    assert_eq!(filtered["items"], json!([]));
+    assert_eq!(filtered["hasMore"], true);
+    assert_eq!(folder(false)["items"][0]["title"], "video");
+    assert_eq!(
+        catalog.subscription_season("7", 1, revision).unwrap()["items"][0]["title"],
+        "video"
+    );
+    server.join().unwrap();
+}
+
+#[test]
 fn cleanup_inspects_unfiltered_rows_and_only_treats_explicit_not_found_as_unavailable() {
     let (catalog, listener) = setup();
     let revision = catalog.main_account().unwrap().0;
@@ -622,13 +664,13 @@ fn folder_search_is_scoped_to_main_and_checks_metadata_before_showing_empty_resu
     assert_eq!(result, json!({"items":[],"hasMore":true}));
     assert!(
         catalog
-            .folder("81", 1, "", "mtime", None)
+            .folder("81", 1, "", "mtime", None, false)
             .unwrap_err()
             .contains("不匹配")
     );
     assert!(
         catalog
-            .folder("81", 1, "", "view", None)
+            .folder("81", 1, "", "view", None, false)
             .unwrap_err()
             .contains("缺少条目")
     );
@@ -658,13 +700,13 @@ fn invalid_library_inputs_fail_before_io() {
     );
     assert!(
         catalog
-            .folder("1", 1, &"字".repeat(121), "view", None)
+            .folder("1", 1, &"字".repeat(121), "view", None, false)
             .unwrap_err()
             .contains("120")
     );
     assert!(
         catalog
-            .folder("1", 1, "", "bad", None)
+            .folder("1", 1, "", "bad", None, false)
             .unwrap_err()
             .contains("排序")
     );

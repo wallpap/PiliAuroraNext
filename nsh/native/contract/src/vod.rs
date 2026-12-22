@@ -292,6 +292,13 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    HideSubscriptionMedia {
+        kind: library::SubscriptionKind,
+        id: String,
+        aids: Vec<String>,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     SubscriptionContents {
         kind: library::SubscriptionKind,
         id: String,
@@ -318,6 +325,8 @@ pub enum Query {
     },
     #[serde(rename_all = "camelCase")]
     Folder {
+        #[serde(default)]
+        collected: bool,
         id: String,
         page: u32,
         #[serde(default)]
@@ -837,6 +846,12 @@ impl Catalog {
             Query::Folders { aid, role_revision } => {
                 return self.folders(aid.as_deref(), role_revision);
             }
+            Query::HideSubscriptionMedia {
+                kind,
+                id,
+                aids,
+                role_revision,
+            } => return self.hide_subscription_media(kind, &id, aids, role_revision),
             Query::SubscriptionContents {
                 kind,
                 id,
@@ -859,12 +874,13 @@ impl Catalog {
                 return self.folder_directory(page, role_revision, collected);
             }
             Query::Folder {
+                collected,
                 id,
                 page,
                 keyword,
                 order,
                 role_revision,
-            } => return self.folder(&id, page, &keyword, &order, role_revision),
+            } => return self.folder(&id, page, &keyword, &order, role_revision, collected),
             Query::FolderInfo { id, role_revision } => {
                 serde_json::to_value(self.folder_info(&id, role_revision)?)
             }

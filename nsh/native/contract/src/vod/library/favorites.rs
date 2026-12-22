@@ -34,6 +34,15 @@ pub enum SubscriptionKind {
     Season,
 }
 
+impl SubscriptionKind {
+    fn key(&self, id: &str) -> String {
+        match self {
+            Self::Folder => format!("folder:{id}"),
+            Self::Season => format!("season:{id}"),
+        }
+    }
+}
+
 impl Draft {
     fn validate(&self) -> Result<()> {
         let title = self.title.trim();
@@ -294,7 +303,56 @@ impl Catalog {
             ),
         };
         self.check_role(Role::Main, Some(revision))?;
-        receipt(result)
+        let receipt = receipt(result)?;
+        if matches!(receipt, Receipt::Saved)
+            && let Some(profile) = &self.profile
+        {
+            // A local storage failure must not turn a completed remote write into a retry.
+            let _ = profile.store_hidden(revision, &kind.key(id), &[]);
+        }
+        Ok(receipt)
+    }
+
+    pub(in crate::vod) fn hide_subscription_media(
+        &self,
+        kind: SubscriptionKind,
+        id: &str,
+        aids: Vec<String>,
+        revision: u32,
+    ) -> Result<Value> {
+        if !positive_id(id)
+            || aids.len() > PAGE_SIZE * 100
+            || !aids.iter().all(|aid| positive_id(aid))
+        {
+            return Err("订阅隐藏条目无效".into());
+        }
+        let _write = self
+            .favorite_write
+            .try_lock()
+            .map_err(|_| "正在保存收藏，请稍后再试")?;
+        let ids = aids
+            .iter()
+            .map(|aid| aid.parse::<u64>().expect("validated id"))
+            .collect::<Vec<_>>();
+        let count = self
+            .profile
+            .as_ref()
+            .ok_or("请先设置主账号")?
+            .store_hidden(revision, &kind.key(id), &ids)?;
+        self.check_role(Role::Main, Some(revision))?;
+        Ok(json!(count))
+    }
+
+    fn hidden_subscription_media(
+        &self,
+        kind: SubscriptionKind,
+        id: &str,
+        revision: u32,
+    ) -> Result<std::collections::BTreeSet<u64>> {
+        self.profile
+            .as_ref()
+            .ok_or("请先设置主账号")?
+            .hidden_media(revision, &kind.key(id))
     }
 
     pub(in crate::vod) fn subscription_season(
@@ -305,8 +363,10 @@ impl Catalog {
     ) -> Result<Value> {
         let data = self.read_subscription_season(id, page, revision)?;
         let rows = subscription_rows(&data)?;
+        let hidden = self.hidden_subscription_media(SubscriptionKind::Season, id, revision)?;
         let items: Vec<_> = rows
             .iter()
+            .filter(|entry| !entry["id"].as_u64().is_some_and(|id| hidden.contains(&id)))
             .filter_map(|entry| Some(library_video(entry, card(entry)?)))
             .collect();
         let more = data["has_more"].as_bool().unwrap_or_else(|| {
@@ -475,12 +535,23 @@ impl Catalog {
         input: &str,
         order: &str,
         expected: Option<u32>,
+        collected: bool,
     ) -> Result<Value> {
         let data = self.read_folder(id, page, input, order, expected)?;
+        let hidden = if collected {
+            self.hidden_subscription_media(
+                SubscriptionKind::Folder,
+                id,
+                expected.ok_or("请刷新主账号")?,
+            )?
+        } else {
+            Default::default()
+        };
         let rows = subscription_rows(&data)?;
         let items: Vec<_> = rows
             .iter()
             .filter(|entry| entry["type"].as_u64() == Some(2))
+            .filter(|entry| !entry["id"].as_u64().is_some_and(|id| hidden.contains(&id)))
             .filter_map(|entry| Some(library_video(entry, card(entry)?)))
             .collect();
         let more = data["has_more"]

@@ -1,6 +1,7 @@
 mod auth;
 mod backup;
 mod search_history;
+mod subscription_media;
 
 pub use search_history::HistoryEdit;
 
@@ -28,6 +29,7 @@ pub type Result<T> = std::result::Result<T, String>;
 pub enum Document {
     Profile,
     SearchHistory,
+    SubscriptionMedia,
 }
 
 pub trait Storage: Send + Sync {
@@ -67,6 +69,7 @@ pub struct Preferences {
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
     pub filter_blocked_authors: Option<bool>,
+    pub hide_invalid_subscription_videos: Option<bool>,
     pub check_cooperative_authors: Option<bool>,
     pub record_search_history: Option<bool>,
     pub search_suggestion: Option<bool>,
@@ -80,6 +83,7 @@ impl Preferences {
             self.resume_part.is_some(),
             self.speed.is_some(),
             self.filter_blocked_authors.is_some(),
+            self.hide_invalid_subscription_videos.is_some(),
             self.check_cooperative_authors.is_some(),
             self.record_search_history.is_some(),
             self.search_suggestion.is_some(),
@@ -98,6 +102,9 @@ impl Preferences {
             .record_search_history
             .or(self.record_search_history);
         self.search_suggestion = imported.search_suggestion.or(self.search_suggestion);
+        self.hide_invalid_subscription_videos = imported
+            .hide_invalid_subscription_videos
+            .or(self.hide_invalid_subscription_videos);
         self.filter_blocked_authors = imported
             .filter_blocked_authors
             .or(self.filter_blocked_authors);
@@ -322,6 +329,7 @@ pub struct Profile {
     storage: Box<dyn Storage>,
     runtime: Mutex<Runtime>,
     searches: Mutex<Option<Vec<String>>>,
+    subscription_media: Mutex<Option<subscription_media::Hidden>>,
     passport: auth::Passport,
 }
 
@@ -356,6 +364,7 @@ impl Profile {
             storage: Box::new(storage),
             runtime: Mutex::new(Runtime::default()),
             searches: Mutex::default(),
+            subscription_media: Mutex::default(),
             passport: auth::Passport::default(),
         }
     }

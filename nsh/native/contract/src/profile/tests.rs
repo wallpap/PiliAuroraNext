@@ -6,6 +6,7 @@ use super::*;
 struct Disk {
     bytes: Option<Vec<u8>>,
     searches: Option<Vec<u8>>,
+    hidden: Option<Vec<u8>>,
     fail: bool,
 }
 
@@ -18,6 +19,7 @@ impl Storage for Memory {
         let bytes = match document {
             Document::Profile => &disk.bytes,
             Document::SearchHistory => &disk.searches,
+            Document::SubscriptionMedia => &disk.hidden,
         };
         Ok(bytes.clone().map(Zeroizing::new))
     }
@@ -30,6 +32,7 @@ impl Storage for Memory {
         let bytes = match document {
             Document::Profile => &mut disk.bytes,
             Document::SearchHistory => &mut disk.searches,
+            Document::SubscriptionMedia => &mut disk.hidden,
         };
         *bytes = Some(plaintext.to_vec());
         Ok(())
@@ -45,6 +48,71 @@ fn inspect(profile: &Profile, kind: Kind, bytes: &[u8]) -> u32 {
     let inspected = profile.inspect(kind, bytes).unwrap();
     assert!(inspected["summary"]["imported"].as_u64().unwrap() > 0);
     inspected["id"].as_u64().unwrap().try_into().unwrap()
+}
+
+#[test]
+fn hidden_subscription_media_is_local_durable_and_scoped_by_owner_and_kind() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    let status = profile.command(Command::Commit { id }).unwrap();
+    let revision = status["roleRevisions"][0].as_u64().unwrap() as u32;
+    let set = |revision, enabled| {
+        profile
+            .command(Command::SetPreferences {
+                revision,
+                preferences: Preferences {
+                    hide_invalid_subscription_videos: Some(enabled),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+    };
+    assert!(
+        profile
+            .store_hidden(revision, "folder:7", &[10, 11])
+            .is_err()
+    );
+    let enabled = set(status["revision"].as_u64().unwrap() as u32, true);
+    assert_eq!(
+        profile
+            .store_hidden(revision, "folder:7", &[10, 11, 11])
+            .unwrap(),
+        2
+    );
+    assert!(
+        profile
+            .hidden_media(revision, "season:7")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(profile.hidden_media(revision + 1, "folder:7").is_err());
+    disk.0.lock().unwrap().fail = true;
+    assert!(profile.store_hidden(revision, "folder:7", &[12]).is_err());
+    disk.0.lock().unwrap().fail = false;
+    let reopened = Profile::new(disk);
+    assert_eq!(
+        reopened.hidden_media(revision, "folder:7").unwrap(),
+        BTreeSet::from([10, 11])
+    );
+    let disabled = set(enabled["revision"].as_u64().unwrap() as u32, false);
+    assert!(
+        profile
+            .hidden_media(revision, "folder:7")
+            .unwrap()
+            .is_empty()
+    );
+    let on = set(disabled["revision"].as_u64().unwrap() as u32, true);
+    let switched = profile
+        .command(Command::Assign {
+            revision: on["revision"].as_u64().unwrap() as u32,
+            role: Role::Main,
+            uid: Some("9007199254740999".into()),
+        })
+        .unwrap();
+    let other = switched["roleRevisions"][0].as_u64().unwrap() as u32;
+    assert!(profile.hidden_media(other, "folder:7").unwrap().is_empty());
+    assert!(profile.store_hidden(revision, "folder:7", &[12]).is_err());
 }
 
 pub(crate) fn sample_profile() -> Arc<Profile> {

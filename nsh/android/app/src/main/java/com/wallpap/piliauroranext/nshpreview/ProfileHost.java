@@ -49,7 +49,8 @@ final class ProfileHost {
         this.activity = activity;
         initialize(
                 new Vault(new File(activity.getFilesDir(), "profile.dat"), KEY_ALIAS),
-                new Vault(new File(activity.getFilesDir(), "search.dat"), KEY_ALIAS + ".search"));
+                new Vault(new File(activity.getFilesDir(), "search.dat"), KEY_ALIAS + ".search"),
+                new Vault(new File(activity.getFilesDir(), "subscriptions.dat"), KEY_ALIAS + ".subscriptions"));
         nsh.handle("profile.command", (data, reply) -> {
             if (!(data instanceof Map<?, ?> arguments)) {
                 reply.reject("账号操作格式无效");
@@ -241,7 +242,7 @@ final class ProfileHost {
         }
     }
 
-    private static native void initialize(Vault profile, Vault searches);
+    private static native void initialize(Vault profile, Vault searches, Vault subscriptions);
     private static native String request(String command);
     private static native String inspect(String kind, byte[] contents);
     private static native byte[] export(String kind);

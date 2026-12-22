@@ -19,7 +19,7 @@ type Query =
   | { action: "folderDirectory"; page: number; collected?: boolean }
   | { action: "unsubscribe"; kind: "season" | "folder"; id: string }
   | { action: "subscriptionSeason"; id: string; page: number }
-  | { action: "folder"; id: string; keyword: string; order: Order; page: number }
+  | { action: "folder"; collected?: boolean; id: string; keyword: string; order: Order; page: number }
   | { action: "folderInfo"; id: string }
   | { action: "manageFolder"; change: Change };
 type Request = <T>(query: Query & { roleRevision: number }) => Promise<T>;
@@ -125,7 +125,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
     if (selected) {
       void videos.load((page) => read<Page<Video>>(selected.kind === "season"
         ? { action: "subscriptionSeason", id: selected.id, page }
-        : { action: "folder", id: selected.id, keyword: term, order: sort, page }));
+        : { action: "folder", ...(selected.kind === "folder" ? { collected: true } : {}), id: selected.id, keyword: term, order: sort, page }));
     } else {
       directoryDirty = false;
       void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page, collected: mode === "subscriptions" }));

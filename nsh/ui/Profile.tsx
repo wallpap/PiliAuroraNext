@@ -8,6 +8,7 @@ export type Preferences = {
   resumePart: boolean | null;
   speed: number | null;
   filterBlockedAuthors: boolean | null;
+  hideInvalidSubscriptionVideos: boolean | null;
   checkCooperativeAuthors: boolean | null;
   recordSearchHistory: boolean | null;
   searchSuggestion: boolean | null;
