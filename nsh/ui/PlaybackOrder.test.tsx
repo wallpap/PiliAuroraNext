@@ -1,0 +1,179 @@
+import { expect, open, test } from "nsh/test";
+import { createAuthorChecks } from "./DiscoveryList";
+import { createPlaybackOrder, playbackTarget } from "./PlaybackOrder";
+import { createPlaybackSession } from "./PlaybackSession";
+import type { PlayerState } from "./Player";
+
+const bvid = "BV1Kb411W75N";
+const next = "BV1xx411c7mD";
+const parts = [
+  { cid: "11", number: 1, title: "上" },
+  { cid: "22", number: 2, title: "下" },
+];
+const media = { video: { bvid, title: "第一集", author: "" }, parts, isSeason: false, selected: "11" };
+const frame = (generation = 1, cid = "11", ended = false): PlayerState => ({
+  generation, source: `${bvid}:${cid}`, ready: true, playing: !ended, ended, failed: false,
+  positionMs: ended ? 60000 : 1000, durationMs: 60000, message: "",
+});
+
+test("Flutter order prefers parts before collection sections and only cycles at real boundaries", () => {
+  const section = (id: string) => ({ title: id, entries: [{ address: id, bvid: id, cid: "11", title: id }] });
+  const grouped = { ...media, collection: { title: "合集", sections: [section(bvid), section(next)] } };
+  expect(playbackTarget(grouped, parts[0], 0)).toBe(undefined);
+  expect(playbackTarget(grouped, parts[0], 2)).toBe("replay");
+  expect(playbackTarget(grouped, parts[0], 4)).toEqual({ part: parts[1] });
+  expect(playbackTarget(grouped, parts[1], 4)).toEqual({ address: next });
+  expect(playbackTarget(grouped, parts[0], 3, -1)).toEqual({ address: next });
+  expect(playbackTarget(media, parts[1], 1)).toBe(undefined);
+  expect(playbackTarget(media, parts[1], 3)).toEqual({ part: parts[0] });
+  expect(playbackTarget(media, parts[1], 4)).toBe("related");
+  expect(playbackTarget({ ...media, isSeason: true }, parts[1], 4)).toBe(undefined);
+  expect(playbackTarget({ ...media, offline: "item" }, parts[1], 4)).toBe(undefined);
+  expect(playbackTarget({ ...media, live: { id: "1", status: 1 } }, parts[0], 2)).toBe(undefined);
+  expect(playbackTarget({ ...media, parts: [parts[0]] }, parts[0], 3)).toBe("replay");
+});
+
+test("only a played ticket can complete once, replay in place or start the adjacent part unpaused", async () => {
+  let mode = 2, tickets = 0, replays = 0;
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: ++tickets }));
+  const order = createPlaybackOrder({
+    playback, repeat: () => mode, media: () => media, checks: createAuthorChecks(), recommendations: async () => [],
+    filterKey: () => "", canLeave: () => true, open: () => { throw new Error("unexpected navigation"); },
+  });
+  const send = (sample: PlayerState) => {
+    if (playback.observe(sample)) order.observe(sample, () => ++replays);
+  };
+  await playback.select(media, parts[0], 0, false);
+  send(frame(1, "11", true));
+  expect(replays).toBe(0);
+  send(frame());
+  send(frame(2, "11", true));
+  send(frame(1, "22", true));
+  send(frame(1, "11", true));
+  send(frame(1, "11", true));
+  expect(replays).toBe(1);
+  expect(tickets).toBe(1);
+  mode = 1;
+  send(frame());
+  send(frame(1, "11", true));
+  send(frame(1, "11", true));
+  await Promise.resolve();
+  expect(playback.plan()).toMatchObject({ ticket: 2, autoplay: true, positionMs: 0 });
+  expect(playback.selected()).toEqual(parts[1]);
+  send(frame(2, "22"));
+  send(frame(2, "22", true));
+  expect(tickets).toBe(2);
+  playback.close();
+});
+
+test("phone order controls persist one index and manual steps, automatic steps and stale frames share the active part", async () => {
+  let revision = 2, playRepeat = 0;
+  const edits: unknown[] = [], reads: string[] = [];
+  const app = await open("./App.tsx", { width: 320, height: 900, host: {
+    params: { startVideo: bvid }, handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; revision: number; preferences: { playRepeat: number } };
+        if (q.action === "setPreferences") {
+          edits.push([q.revision, q.preferences]);
+          playRepeat = q.preferences.playRepeat;
+          ++revision;
+        }
+        return { revision, accounts: [], roles: [], roleRevisions: [], preferences: { playRepeat, autoplay: false } };
+      },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; cid: string };
+        if (q.action === "detail") return media;
+        if (q.action === "media") return { ticket: reads.push(q.cid) };
+        return { items: [], hasMore: false };
+      },
+    },
+  } });
+  const send = (sample: PlayerState) => app.host.send("preview.player-state", sample);
+  const menu = async () => {
+    await app.press("label:更多播放选项");
+    await app.press("label:播放顺序");
+  };
+  await app.waitFor("text:正在缓冲…");
+  await send(frame());
+  await menu();
+  expect(app.accessibility("label:播完暂停")?.selected).toBe(true);
+  expect(app.enabled("label:上一集")).toBe(false);
+  expect(app.layout("label:列表循环")?.clipped).toBe(false);
+  await app.press("label:列表循环");
+  expect(edits).toEqual([[2, { playRepeat: 3 }]]);
+  await send(frame(1, "11", true));
+  await send(frame(1, "11", true));
+  await send(frame(2, "22"));
+  await send(frame(2, "22", true));
+  await send(frame(3, "11"));
+  await menu();
+  expect(app.accessibility("label:列表循环")?.selected).toBe(true);
+  await app.press("label:上一集");
+  expect(reads).toEqual(["11", "22", "11", "22"]);
+});
+
+test("pending recommendations cannot take over a replay, a changed filter or a new media ticket", async () => {
+  let filter = "0", tickets = 0;
+  let release!: () => void;
+  const opened: string[] = [];
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: ++tickets }));
+  const order = createPlaybackOrder({
+    playback, repeat: () => 4, media: () => media, checks: createAuthorChecks(),
+    filterKey: () => filter, canLeave: () => true, open: (address) => opened.push(address),
+    recommendations: () => new Promise((resolve) => {
+      release = () => resolve([{ bvid: next, title: "", author: "", cover: null }]);
+    }),
+  });
+  const send = (sample: PlayerState) => {
+    if (playback.observe(sample)) order.observe(sample, () => {});
+  };
+  await playback.select(media, parts[1]);
+  for (const reason of ["cancel", "replay", "filter", "ticket"]) {
+    send(frame(1, "22"));
+    send(frame(1, "22", true));
+    expect(order.pending()).toBe(true);
+    if (reason === "cancel") order.cancel();
+    if (reason === "replay") send(frame(1, "22"));
+    if (reason === "filter") filter = "1";
+    if (reason === "ticket") await playback.select(media, parts[0]);
+    release();
+    await Promise.resolve();
+    expect(order.pending()).toBe(false);
+  }
+  expect(opened).toEqual([]);
+  playback.close();
+});
+
+test("recommended autoplay checks coauthors and keeps fullscreen across videos", async () => {
+  const details: string[] = [], checked: string[] = [];
+  let plans = 0;
+  const app = await open("./App.tsx", { width: 854, height: 480, clock: {}, host: {
+    params: { startVideo: bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [1, 0, 0, 0], preferences: { playRepeat: 4 } },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; input: string; bvid: string; roleRevision: number };
+        if (q.action === "detail") {
+          details.push(q.input);
+          return { ...media, video: { ...media.video, bvid: q.input }, parts: [parts[0]] };
+        }
+        if (q.action === "media") return { ticket: ++plans };
+        if (q.action === "related") return [{ bvid }, { bvid: "blocked", checkAuthors: 1 }, { bvid: next, checkAuthors: 1 }];
+        if (q.action === "checkAuthors") {
+          checked.push(`${q.bvid}:${q.roleRevision}`);
+          return q.bvid === "blocked";
+        }
+        return { items: [], hasMore: false };
+      },
+    },
+  } });
+  const send = (sample: PlayerState) => app.host.send("preview.player-state", sample);
+  await app.waitFor("text:正在缓冲…");
+  await send(frame());
+  await app.press("label:全屏播放");
+  await send(frame(1, "11", true));
+  await app.clock!.runFor(50);
+  expect(checked).toEqual(["blocked:1", `${next}:1`]);
+  expect(details).toEqual([bvid, next]);
+  expect(plans).toBe(2);
+  expect(app.count("id:fullscreen-surface")).toBe(1);
+});

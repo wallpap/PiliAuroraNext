@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
-import { createDanmakuSettings, danmakuControl, danmakuValues, type DanmakuOptions } from "./Danmaku";
+import { danmakuControl, danmakuValues, type DanmakuOptions } from "./Danmaku";
+import { createPlayerSettings } from "./PlayerSettings";
 import type { AccountStatus } from "./Profile";
 
 const bvid = "BV1Kb411W75N";
@@ -25,12 +26,12 @@ test("only effective danmaku settings reach the renderer; PiP hiding is temporar
 
 test("overlapping edits coalesce against confirmed revisions and stop on disposal", async () => {
   let current: AccountStatus = { ...status, preferences: {
-    autoplay: null, speed: null, resumePart: null, isPureBlackTheme: null, filterBlockedAuthors: null,
+    autoplay: null, speed: null, playRepeat: null, resumePart: null, isPureBlackTheme: null, filterBlockedAuthors: null,
     hideInvalidSubscriptionVideos: null, checkCooperativeAuthors: null, recordSearchHistory: null, searchSuggestion: null,
   } };
   let release!: () => void;
   const writes: unknown[] = [];
-  const session = createDanmakuSettings(() => current, (next) => { current = next; }, async (revision, patch) => {
+  const session = createPlayerSettings(() => current, (next) => { current = next; }, async (revision, patch) => {
     writes.push([revision, patch]);
     if (revision !== 4) await new Promise<void>((resolve) => { release = resolve; });
     return { ...current, revision: revision + 1, preferences: { ...current.preferences, ...patch } };
@@ -38,11 +39,13 @@ test("overlapping edits coalesce against confirmed revisions and stop on disposa
   const first = session.change({ danmakuWeight: 3 });
   session.change({ danmakuWeight: 5 });
   session.change({ danmakuOpacity: 0.3 });
+  session.change({ playRepeat: 2 });
+  expect(session.repeat()).toBe(2);
   expect(writes.length).toBe(1);
-  expect(session.value().danmakuWeight).toBe(5);
+  expect(session.danmaku().danmakuWeight).toBe(5);
   release();
   await first;
-  expect(writes).toEqual([[3, { danmakuWeight: 3 }], [4, { danmakuWeight: 5, danmakuOpacity: 0.3 }]]);
+  expect(writes).toEqual([[3, { danmakuWeight: 3 }], [4, { danmakuWeight: 5, danmakuOpacity: 0.3, playRepeat: 2 }]]);
   const last = session.change({ mergeDanmaku: true });
   session.change({ pipNoDanmaku: true });
   session.dispose();

@@ -26,6 +26,32 @@ test("settings search narrows individual controls and survives a round trip to a
   await app.waitFor("label:打开视频时自动播放");
 });
 
+test("order search exposes the imported Flutter index and writes just the selected mode", async () => {
+  let playRepeat = 4;
+  const edits: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 600, host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; preferences: { playRepeat: number } };
+        if (q.action === "setPreferences") {
+          edits.push(q.preferences);
+          playRepeat = q.preferences.playRepeat;
+        }
+        return { revision: 3 + edits.length, accounts: [], roles: [], roleRevisions: [], preferences: { playRepeat } };
+      },
+      "vod.query": () => ({ items: [], hasMore: false }),
+    } },
+  });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "循环");
+  expect(app.accessibility("label:自动连播")?.selected).toBe(true);
+  expect(app.count("label:打开视频时自动播放")).toBe(0);
+  expect(app.count("label:1.25×")).toBe(0);
+  await app.press("label:单个循环");
+  expect(app.accessibility("label:单个循环")?.selected).toBe(true);
+  expect(edits).toEqual([{ playRepeat: 2 }]);
+});
+
 test("painted controls expose confirmed switch and speed states at phone width", async () => {
   let preferences = {};
   const app = await open("./App.tsx", {

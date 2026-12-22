@@ -26,10 +26,11 @@ import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
-import { createDanmakuSettings } from "./Danmaku";
+import { createPlayerSettings } from "./PlayerSettings";
+import { createPlaybackOrder } from "./PlaybackOrder";
 import { Player } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
-import { RelatedVideos } from "./RelatedVideos";
+import { relatedVideos, RelatedVideos } from "./RelatedVideos";
 import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
 import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { SearchHistory } from "./SearchHistory";
@@ -181,7 +182,10 @@ export function Vod() {
   const interactiveVideo = () => !!detail()?.aid && !detail()?.offline;
   const selectPart = (part: Part) => {
     const video = detail();
-    if (video && partKey(part) !== selectedPart()) void playback.select(video, part);
+    if (video && partKey(part) !== selectedPart()) {
+      order.cancel();
+      void playback.select(video, part);
+    }
     allParts.set(false);
   };
   let routeRevision = 0;
@@ -244,13 +248,17 @@ export function Vod() {
 
   const movePlayer = (popout: boolean) => {
     if (!detail() || popout === detached()) return;
+    order.cancel();
     void playback.handoff();
     setFullScreen(false);
     detached.set(popout);
   };
 
   let retryDetail: (() => void) | undefined;
-  const open = async (address: string, restoredCid?: string, restoredPosition?: number, keepLibrary = false) => {
+  const open = async (address: string, restoredCid?: string, restoredPosition?: number, origin?: "library" | "advance") => {
+    const keepLibrary = !!origin;
+    const continuing = origin === "advance";
+    order.cancel();
     gallery.close();
     retryDetail = undefined;
     playback.close();
@@ -274,9 +282,11 @@ export function Vod() {
     collectionOpen.set(false);
     resetComments();
     chatOpen.set(false);
-    setFullScreen(false);
-    detached.set(false);
-    speed.set(accountStatus()?.preferences.speed ?? 1);
+    if (!continuing) {
+      setFullScreen(false);
+      detached.set(false);
+      speed.set(accountStatus()?.preferences.speed ?? 1);
+    }
     pipError.set("");
     content.set(null);
     detailError.set("");
@@ -305,7 +315,9 @@ export function Vod() {
       const unambiguous = !restoredCid && (result.explicitPart || result.parts.length === 1);
       let position = !result.live && (restored || (history && unambiguous)) ? restoredPosition ?? 0 : undefined;
       const status = accountStatus();
-      if (result.season && !restore && status?.roles[0] &&
+      if (continuing) {
+        position = 0;
+      } else if (result.season && !restore && status?.roles[0] &&
           status.roleRevisions[0] === result.season.roleRevision) {
         const recent = !result.explicitPart && (status.preferences.resumePart ?? true)
           ? result.parts.find((part) => part.episodeId === result.season!.lastEpisode)
@@ -344,10 +356,14 @@ export function Vod() {
       if (initialPartIndex < 0) throw new Error("所选分集暂不可用");
       content.set(result);
       void playback.select(result, result.parts[initialPartIndex], position,
-        restore ? false : !!result.live || (accountStatus()?.preferences.autoplay ?? true));
+        restore ? false : continuing || !!result.live || (accountStatus()?.preferences.autoplay ?? true));
     } catch (error) {
       if (revision !== routeRevision) return;
-      retryDetail = () => void open(address, restoredCid, restoredPosition, keepLibrary);
+      if (continuing) {
+        setFullScreen(false);
+        detached.set(false);
+      }
+      retryDetail = () => void open(address, restoredCid, restoredPosition, origin);
       detailError.set(errorText(error));
     }
   };
@@ -419,6 +435,7 @@ export function Vod() {
       videoPanel.set(null);
       return;
     }
+    order.cancel();
     playback.close();
     relatedOpen.set(false);
     collectionOpen.set(false);
@@ -539,7 +556,7 @@ export function Vod() {
     owner.direct.selected.set(contact);
   };
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
-    void open(address, cid, positionMs, true);
+    void open(address, cid, positionMs, "library");
   };
   const rail = () => viewport().width >= 760;
   const showTools = () => !route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing();
@@ -626,10 +643,18 @@ export function Vod() {
     if (fullScreen()) return Math.max(1, Math.min(available, (height - 136) * 16 / 9));
     return Math.max(1, Math.min(available, Math.max(148, height - 208) * 16 / 9));
   };
-  const danmaku = createDanmakuSettings(accountStatus, updateProfile);
-  cleanup(danmaku.dispose);
+  const settings = createPlayerSettings(accountStatus, updateProfile);
+  const order = createPlaybackOrder({
+    playback, media: detail, repeat: settings.repeat, checks, recommendations: relatedVideos,
+    open: (address) => void open(address, undefined, undefined, "advance"),
+    // Do not discard an active discussion, gallery or draft just because the video ended.
+    canLeave: () => alive && !commentsOpen() && !gallery.selection() && !videoPanel() && !allParts(),
+    filterKey: () => `${filterRevision()}:${accountStatus()?.roleRevisions.join(":")}`,
+  });
+  cleanup(settings.dispose);
+  cleanup(order.cancel);
   const playbackProps = {
-    danmaku,
+    settings, order,
     get plan() { return plan(); },
     get live() { return !!detail()?.live; },
     get offline() { return !!detail()?.offline; },

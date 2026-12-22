@@ -30,12 +30,15 @@ function RelatedCard(props: { video: DiscoveryVideo; open: () => void }) {
   );
 }
 
+export const relatedVideos = (bvid: string) =>
+  host.call<DiscoveryVideo[]>("vod.query", { action: "related", bvid });
+
 export function RelatedVideos(props: { bvid: string; checks: AuthorChecks; open: (bvid: string) => void }) {
   const { items, error, loading, load, dispose } = createDiscoveryList(props.checks);
   const visible = signal(6);
   cleanup(dispose);
   void load(async () => ({
-    items: await host.call<DiscoveryVideo[]>("vod.query", { action: "related", bvid: props.bvid }),
+    items: await relatedVideos(props.bvid),
     hasMore: false,
   }));
 
