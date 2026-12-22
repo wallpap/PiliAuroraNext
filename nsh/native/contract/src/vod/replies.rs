@@ -293,7 +293,19 @@ fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
     let author_id =
         blacklist::uid(&reply["mid"]).or_else(|| blacklist::uid(&reply["member"]["mid"]));
     let mine = owner.filter(|uid| uid.parse::<u64>().ok() == author_id);
-    json!({
+    let pictures: Vec<_> = reply["content"]["pictures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|picture| {
+            picture["img_src"]
+                .as_str()
+                .filter(|url| url.len() <= 2048)
+                .and_then(|url| thumbnail(url, "320w"))
+        })
+        .take(9)
+        .collect();
+    let mut result = json!({
         "id": id.to_string(),
         "author": reply["member"]["uname"].as_str().unwrap_or("用户"),
         "avatar": reply["member"]["avatar"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
@@ -304,7 +316,11 @@ fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
         "pinned": pinned,
         "ownUid": mine,
         "vote": match reply["action"].as_u64() { Some(1) => "like", Some(2) => "dislike", _ => "none" },
-    })
+    });
+    if !pictures.is_empty() {
+        result["pictures"] = json!(pictures);
+    }
+    result
 }
 
 // A successful POST stays successful when the optional echo cannot be trusted.

@@ -1,5 +1,6 @@
 import { cleanup, List, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import type { Preview } from "./Gallery";
 import type { CommentSession } from "./CommentSession";
 import { Action, color, Tab, Loading } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -7,7 +8,7 @@ import { CommentBody, CommentRow } from "./CommentRow";
 import { listViewport } from "./FilteredList";
 
 type Reader = ReturnType<CommentSession["active"]>;
-type Rows = { session: CommentSession; reader: Reader };
+type Rows = { preview: Preview; session: CommentSession; reader: Reader };
 
 function CommentRows(props: Rows) {
   const { reader, session } = props;
@@ -19,7 +20,7 @@ function CommentRows(props: Rows) {
     <List {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined} testID="comment-list" each={reader.items()} keyExtractor={(item) => item.id}
       style={{ flex: 1 }} estimatedItemSize={130}
       header={root && <View style={{ padding: 12, borderRadius: 12, gap: 8, backgroundColor: color.surface }}>
-        <CommentBody item={root} original />
+        <CommentBody preview={props.preview} item={root} original />
         <Text style={{ color: color.secondary, fontSize: 12 }}>全部回复</Text>
       </View>}
       footer={() => <View style={{ paddingVertical: 10, gap: 8 }}>
@@ -32,7 +33,7 @@ function CommentRows(props: Rows) {
             run={() => void reader.load()} />
           : !reader.items().length && <Text style={{ color: color.secondary }}>{root ? "暂无回复" : "暂无评论"}</Text>}
       </View>}>
-      {(item) => <CommentRow session={session} reader={reader} item={item()} />}
+      {(item) => <CommentRow preview={props.preview} session={session} reader={reader} item={item()} />}
     </List>
   );
 }
@@ -69,7 +70,7 @@ function Composer(props: { session: CommentSession }) {
   );
 }
 
-export function Comments(props: { session: CommentSession }) {
+export function Comments(props: { session: CommentSession; preview: Preview }) {
   const { session } = props;
   const { active, hot, thread, writing, notice, needsReview } = session;
   session.setVisible(true);
@@ -88,7 +89,7 @@ export function Comments(props: { session: CommentSession }) {
       {active().count() !== null && <Text style={{ color: color.secondary }}>
         {`${active().count()} 条${thread() ? "回复" : "评论"}`}
       </Text>}
-      <Each of={[active().position()]}>{() => <CommentRows session={session} reader={active()} />}</Each>
+      <Each of={[active().position()]}>{() => <CommentRows preview={props.preview} session={session} reader={active()} />}</Each>
       {writing() ? <Loading label="正在提交…" />
         : needsReview() ? <Text style={{ color: color.text }}>操作结果待确认，请刷新并核对</Text>
         : !!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}

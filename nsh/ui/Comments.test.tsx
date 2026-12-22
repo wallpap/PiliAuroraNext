@@ -41,6 +41,22 @@ async function launch(handler: (q: Query) => unknown, signedIn = true, width = 3
   return app;
 }
 
+test("picture comments open at the tapped index and preserve the original in a reply thread", async () => {
+  const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const app = await launch((q) => q.action === "comments" && q.root ? page([reply])
+    : page([{ ...top, pictures: [picture, picture] }]), true, 360, 900);
+  await app.press("label:评论");
+  await app.press("label:楼主的评论第 2 张图片");
+  await app.waitFor("text:图片 2 / 2");
+  await app.press("label:关闭图片");
+  await app.press("label:1 条回复");
+  await app.waitFor("text:楼中楼回复");
+  await app.press("label:楼主的评论第 1 张图片");
+  await app.waitFor("text:图片 1 / 2");
+  await app.press("label:关闭图片");
+  await app.waitFor("label:返回评论列表");
+});
+
 test("narrow comments keep long authors and compact counts clear of vote and delete targets", async () => {
   const mine = row(root, "主评论", { author: "长昵称".repeat(20), ownUid: "1", pinned: true,
     created: 1700049600, likes: 123456, replies: 234567 });

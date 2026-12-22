@@ -786,7 +786,7 @@ export function Vod() {
                   ? { width: Math.min(460, Math.round(viewport().width * 0.4)), borderLeftWidth: 1, borderLeftColor: color.divider }
                   : { position: "absolute" as const, top: 0, bottom: 0, left: 0, right: 0 }),
               }}>
-                <Comments session={comments()!} />
+                <Comments preview={gallery.preview} session={comments()!} />
               </View>
             )}
           </View>
@@ -893,7 +893,7 @@ export function Vod() {
               </Scroll>
               {allParts() && <VideoParts parts={detail()!.parts} current={playback.selected()} all
                 select={selectPart} toggle={() => allParts.set(false)} />}
-              {readingComments() && <Comments session={comments()!} />}
+              {readingComments() && <Comments preview={gallery.preview} session={comments()!} />}
             </View>}
           </View>
         ) : (

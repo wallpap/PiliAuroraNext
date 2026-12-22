@@ -1,5 +1,6 @@
 import { Canvas, Image, Path2D, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { PictureGrid, type Preview } from "./Gallery";
 import type { Comment, CommentSession } from "./CommentSession";
 import { color, dateLabel } from "./Controls";
 import { HomeIcon } from "./HomeIcon";
@@ -45,7 +46,7 @@ function Tool(props: {
   ) : <View accessible accessibilityLabel={props.label} style={style}>{content()}</View>;
 }
 
-export function CommentBody(props: { item: Comment; original?: boolean; nested?: boolean }) {
+export function CommentBody(props: { preview: Preview; item: Comment; original?: boolean; nested?: boolean }) {
   const size = props.nested ? 30 : 36;
   return (
     <View style={{ flexDirection: "row", gap: 10 }}>
@@ -63,20 +64,22 @@ export function CommentBody(props: { item: Comment; original?: boolean; nested?:
           </Text>}
         </View>
         {!!props.item.created && <Text style={{ color: color.secondary, fontSize: 11 }}>{dateLabel(props.item.created)}</Text>}
-        <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{props.item.message}</Text>
+        {!!props.item.message && <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{props.item.message}</Text>}
+        {!!props.item.pictures?.length && <PictureGrid pictures={props.item.pictures!} id={`reply-${props.item.id}`}
+          label={`${props.item.author}的评论`} preview={props.preview} />}
       </View>
     </View>
   );
 }
 
-export function CommentRow(props: { session: CommentSession; reader: ReturnType<CommentSession["active"]>; item: Comment }) {
+export function CommentRow(props: { preview: Preview; session: CommentSession; reader: ReturnType<CommentSession["active"]>; item: Comment }) {
   const { session, reader } = props;
   const item = () => reader.current(props.item);
   const disabled = () => !session.canWrite();
   const nested = !!reader.root;
   return (
     <View style={{ paddingTop: 12, paddingLeft: nested ? 6 : 0, borderBottomWidth: 1, borderBottomColor: color.divider }}>
-      <CommentBody item={item()} nested={nested} />
+      <CommentBody preview={props.preview} item={item()} nested={nested} />
       <View style={{ paddingLeft: nested ? 34 : 40, flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
         {session.signedIn ? <>
           <Tool icon="like" label={`${item().vote === "like" ? "已赞" : "赞"}${item().likes ? ` ${item().likes}` : ""}`}

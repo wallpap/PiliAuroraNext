@@ -135,6 +135,20 @@ fn signed_pages_share_author_filters_and_use_raw_bounds_for_hidden_rows() {
 }
 
 #[test]
+fn reply_pictures_retain_order_and_only_use_bounded_cdn_thumbnails() {
+    let mut pictures = vec![
+        json!({"img_src":"//i0.hdslb.com/a.jpg?token=private"}),
+        json!({"img_src":"https://i0.hdslb.com.example.org/b.jpg"}),
+        json!({"img_src":null}),
+    ];
+    pictures.extend((0..10).map(|id| json!({"img_src":format!("//i2.hdslb.com/{id}.png")})));
+    let item = comment(&json!({"content":{"pictures":pictures}}), 1, false, None);
+    assert_eq!(item["pictures"].as_array().unwrap().len(), 9);
+    assert_eq!(item["pictures"][0], "https://i0.hdslb.com/a.jpg@320w.webp");
+    assert_eq!(item["pictures"][1], "https://i2.hdslb.com/0.png@320w.webp");
+}
+
+#[test]
 fn untrusted_comment_metadata_is_omitted() {
     let item = comment(
         &json!({"member":{"avatar":"https://i0.hdslb.com.example.org/a.jpg"}, "ctime":-1}),
