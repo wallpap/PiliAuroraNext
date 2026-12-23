@@ -2,7 +2,9 @@ mod article;
 mod blacklist;
 mod curated;
 mod danmaku;
+mod danmaku_actions;
 mod danmaku_rules;
+pub use danmaku_actions::DanmakuAction;
 mod discovery;
 mod dynamics;
 mod filtering;
@@ -100,6 +102,12 @@ pub enum Query {
     CheckAuthors {
         bvid: String,
         role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    DanmakuAction {
+        cid: String,
+        role_revision: u32,
+        operation: DanmakuAction,
     },
     #[serde(rename_all = "camelCase")]
     DanmakuPage {
@@ -543,6 +551,7 @@ pub struct Catalog {
     favorite_write: Mutex<()>,
     watch_later_write: Mutex<()>,
     comment_writes: Mutex<HashSet<(u32, replies::Subject)>>,
+    danmaku_write: Mutex<()>,
     relation_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     dynamic_publish_write: Mutex<()>,
@@ -577,6 +586,7 @@ impl Default for Catalog {
             favorite_write: Mutex::new(()),
             watch_later_write: Mutex::new(()),
             comment_writes: Mutex::default(),
+            danmaku_write: Mutex::new(()),
             relation_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             dynamic_publish_write: Mutex::new(()),
@@ -630,6 +640,11 @@ impl Catalog {
                 bvid,
                 role_revision,
             } => serde_json::to_value(self.check_authors(&bvid, role_revision)?),
+            Query::DanmakuAction {
+                cid,
+                role_revision,
+                operation,
+            } => return self.danmaku_action(&cid, role_revision, operation),
             Query::DanmakuPage {
                 cid,
                 segment,

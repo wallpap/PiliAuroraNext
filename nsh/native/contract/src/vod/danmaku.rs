@@ -67,6 +67,12 @@ struct Segment {
 pub(super) struct SegmentCache(Mutex<VecDeque<Segment>>);
 
 impl SegmentCache {
+    pub(super) fn invalidate(&self, cid: &str) {
+        if let Ok(mut cache) = self.0.lock() {
+            cache.retain(|segment| segment.cid != cid);
+        }
+    }
+
     fn get(&self, cid: &str, number: u32) -> Option<Arc<Vec<Danmaku>>> {
         self.0
             .lock()
