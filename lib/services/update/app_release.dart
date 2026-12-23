@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class AppRelease {
   AppRelease._(this.tag, this.notes, this.assets, this._version);
 
@@ -7,6 +9,13 @@ class AppRelease {
   final _ReleaseVersion _version;
 
   static AppRelease? latestStable(Object? response) {
+    if (response is String) {
+      try {
+        response = jsonDecode(response);
+      } on FormatException {
+        throw const FormatException('发布列表格式错误');
+      }
+    }
     if (response is! List) throw const FormatException('发布列表格式错误');
     AppRelease? latest;
     for (final item in response) {
@@ -17,6 +26,7 @@ class AppRelease {
       if (tag is! String) continue;
       final version = _ReleaseVersion.parse(tag);
       if (version == null || version.prerelease.isNotEmpty) continue;
+      if (latest != null && version.compareTo(latest._version) <= 0) continue;
       final assets = <({String name, String url})>[];
       if (item['assets'] case final List entries) {
         for (final entry in entries) {
@@ -34,15 +44,12 @@ class AppRelease {
           assets.add((name: name, url: url));
         }
       }
-      final release = AppRelease._(
+      latest = AppRelease._(
         tag,
         item['body'] is String ? item['body'] as String : '',
         List.unmodifiable(assets),
         version,
       );
-      if (latest == null || version.compareTo(latest._version) > 0) {
-        latest = release;
-      }
     }
     return latest;
   }
@@ -60,7 +67,8 @@ class AppRelease {
   }) {
     final candidates = assets.where((asset) {
       final name = asset.name.toLowerCase();
-      return name.startsWith('piliauroranext_') && name.contains('_${platform}_');
+      return name.startsWith('piliauroranext_') &&
+          name.contains('_${platform}_');
     });
     if (platform == 'windows') {
       for (final asset in candidates) {

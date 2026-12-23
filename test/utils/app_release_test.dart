@@ -17,6 +17,14 @@ Map<String, Object?> release(String tag, {List<String> assets = const []}) => {
 };
 
 void main() {
+  test('发布列表以 JSON 文本返回时仍可检查更新，拒绝错误页', () {
+    expect(AppRelease.latestStable('[{"tag_name":"1.4.5"}]')?.tag, '1.4.5');
+    expect(
+      () => AppRelease.latestStable('<html>error</html>'),
+      throwsFormatException,
+    );
+  });
+
   test('按数字版本选择正式发布，忽略接口顺序、草稿和预发布', () {
     final latest = AppRelease.latestStable([
       {...release('v9.0.0'), 'draft': true},

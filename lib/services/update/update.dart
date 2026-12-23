@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'dart:io' show HttpException, Platform;
 
 import 'package:pili_aurora_next/build_config.dart';
 import 'package:pili_aurora_next/services/logger.dart';
@@ -35,6 +35,12 @@ abstract final class Update {
           extra: {'account': const NoAccount()},
         ),
       );
+      final status = res.statusCode;
+      if (status == null || status < 200 || status >= 300) {
+        throw HttpException(
+          status == null || status < 0 ? '无法连接发布服务' : '发布服务返回 HTTP $status',
+        );
+      }
       final release = AppRelease.latestStable(res.data);
       if (release == null) {
         if (!isAuto) SmartDialog.showToast('暂无已发布的正式版本');
