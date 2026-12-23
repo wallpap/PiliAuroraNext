@@ -329,7 +329,8 @@ fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_
     let profile = Profile::new(Memory::default());
     let setting = json!({"enableShowDanmaku":false, "danmakuOpacity":0.65, "danmakuBlockType":[4,6],
         "danmakuShowArea":0.5, "danmakuFontScaleFS":1.7, "danmakuLineHeight":1.6,
-        "danmakuStatic2Scroll":true, "danmakuFixedV":true, "danmakuDuration":9.0, "danmakuWeight":4, "mergeDanmaku":true, "pipNoDanmaku":true});
+        "danmakuStatic2Scroll":true, "danmakuFixedV":true, "danmakuDuration":9.0, "danmakuWeight":4, "mergeDanmaku":true,
+        "mergeDanmakuScale":false, "mergeDanmakuThreshold":12, "mergeDanmakuLogBase":3.5, "pipNoDanmaku":true});
     let backup = json!({"setting":setting, "video":{}});
     let id = inspect(&profile, Kind::Settings, backup.to_string().as_bytes());
     let status = profile.command(Command::Commit { id }).unwrap();
@@ -345,6 +346,8 @@ fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_
     };
     assert!(change(json!({"danmakuFontScale":4.0})).is_err());
     assert!(change(json!({"danmakuBlockType":[3]})).is_err());
+    assert!(change(json!({"mergeDanmakuThreshold":51})).is_err());
+    assert!(change(json!({"mergeDanmakuLogBase":1.0})).is_err());
     assert!(change(json!({"danmakuWeight":12})).is_err());
     assert!(change(json!({"danmakuFontScaleFS":0.25})).is_err());
     assert!(change(json!({"danmakuLineHeight":3.1})).is_err());

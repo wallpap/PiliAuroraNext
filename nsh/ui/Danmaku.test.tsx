@@ -108,6 +108,9 @@ test("narrow player edits keep imported filters and roll back failed saves witho
   expect(app.count("label:开启弹幕")).toBe(1);
   expect(current.preferences.danmakuBlockType).toEqual([]);
   expect(current.preferences.danmakuOpacity).toBe(1);
+  expect(current.preferences.mergeDanmakuScale).toBe(true);
+  expect(current.preferences.mergeDanmakuThreshold).toBe(7);
+  expect(current.preferences.mergeDanmakuLogBase).toBe(7);
   expect(plans).toBe(1);
 });
 

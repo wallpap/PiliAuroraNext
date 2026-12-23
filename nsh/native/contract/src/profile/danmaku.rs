@@ -32,12 +32,19 @@ pub struct DanmakuPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_danmaku: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_danmaku_scale: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_danmaku_threshold: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_danmaku_log_base: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pip_no_danmaku: Option<bool>,
 }
 
 impl DanmakuPreferences {
     pub fn validate(&self) -> Result<()> {
         for (value, min, max) in [
+            (self.merge_danmaku_log_base, 2.0, 20.0),
             (self.danmaku_show_area, 0.1, 1.0),
             (self.danmaku_opacity, 0.0, 1.0),
             (self.danmaku_font_scale, 0.5, 2.5),
@@ -50,7 +57,10 @@ impl DanmakuPreferences {
                 return Err("弹幕显示设置超出范围".into());
             }
         }
-        if self.danmaku_weight.is_some_and(|n| n > 11)
+        if self
+            .merge_danmaku_threshold
+            .is_some_and(|n| !(2..=50).contains(&n))
+            || self.danmaku_weight.is_some_and(|n| n > 11)
             || self.danmaku_block_type.as_ref().is_some_and(|types| {
                 types.len() > 5 || types.iter().any(|mode| !matches!(mode, 2 | 4..=7))
             })
@@ -85,6 +95,11 @@ impl DanmakuPreferences {
         }
         self.danmaku_weight = next.danmaku_weight.or(self.danmaku_weight);
         self.merge_danmaku = next.merge_danmaku.or(self.merge_danmaku);
+        self.merge_danmaku_scale = next.merge_danmaku_scale.or(self.merge_danmaku_scale);
+        self.merge_danmaku_threshold = next
+            .merge_danmaku_threshold
+            .or(self.merge_danmaku_threshold);
+        self.merge_danmaku_log_base = next.merge_danmaku_log_base.or(self.merge_danmaku_log_base);
         self.pip_no_danmaku = next.pip_no_danmaku.or(self.pip_no_danmaku);
     }
 }

@@ -17,10 +17,13 @@ const ranges: Range[] = [
   { key: "danmakuLineHeight", label: "轨道间距", min: 10, max: 30, scale: 10, unit: " 倍" },
 ];
 const weight: Range = { key: "danmakuWeight", label: "智能云屏蔽", min: 0, max: 11, scale: 1, unit: " 级" };
+const threshold: Range = { key: "mergeDanmakuThreshold", label: "放大阈值", min: 2, max: 50, scale: 1, unit: " 条" };
+const logBase: Range = { key: "mergeDanmakuLogBase", label: "放大速度", min: 20, max: 200, scale: 10, unit: "" };
+const mergeScale = "合并弹幕字号放大";
 const modes = [{ id: 2, label: "滚动" }, { id: 5, label: "顶部" }, { id: 4, label: "底部" }, { id: 6, label: "彩色" }];
 const blockSearch = "弹幕设置 过滤 屏蔽类型 " + modes.map(({ label }) => `屏蔽${label}弹幕`).join(" ");
 export const danmakuSearch = [blockSearch, "显示弹幕", "画中画隐藏弹幕", ...ranges.map((item) => item.label),
-  "滚动弹幕固定速度", "固定转滚动", weight.label, "合并弹幕"].join(" ");
+  "滚动弹幕固定速度", "固定转滚动", weight.label, mergeScale, "合并弹幕" + threshold.label, "合并弹幕" + logBase.label].join(" ");
 
 export function DanmakuMenu(props: {
   value: DanmakuOptions; disabled?: boolean;
@@ -94,6 +97,12 @@ export function DanmakuMenu(props: {
       </>}
       {matches("弹幕设置 过滤 智能云屏蔽") && <Scale item={weight} />}
       {matches("弹幕设置 过滤 合并弹幕") && <Toggle label="合并弹幕" name="mergeDanmaku" />}
+      {matches("弹幕设置 过滤 " + mergeScale) && <Toggle label={mergeScale} name="mergeDanmakuScale" />}
+      {matches("弹幕设置 过滤 合并弹幕" + threshold.label) && <Scale item={threshold} />}
+      {matches("弹幕设置 过滤 合并弹幕" + logBase.label) && <>
+        <Scale item={logBase} />
+        <Text style={{ color: color.secondary, fontSize: 13, paddingHorizontal: 6 }}>重复数量超过阈值后放大，速度值越小放大越快</Text>
+      </>}
     </>}
   </View>;
 }

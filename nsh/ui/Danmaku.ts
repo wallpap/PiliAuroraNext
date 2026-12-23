@@ -15,6 +15,9 @@ export const danmakuDefaults = {
   danmakuBlockType: [] as number[],
   danmakuWeight: 0,
   mergeDanmaku: false,
+  mergeDanmakuScale: true,
+  mergeDanmakuThreshold: 7,
+  mergeDanmakuLogBase: 7,
 };
 
 export type DanmakuOptions = typeof danmakuDefaults;

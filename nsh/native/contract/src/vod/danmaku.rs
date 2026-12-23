@@ -169,10 +169,10 @@ fn place<'a>(
     entries: impl Iterator<Item = &'a Danmaku>,
     options: &DanmakuPreferences,
 ) -> Vec<PlacedDanmaku> {
-    let font_size = (32.0 * options.danmaku_font_scale.unwrap_or(1.0)).round() as u32;
+    let base_size = (32.0 * options.danmaku_font_scale.unwrap_or(1.0)).round() as u32;
     let area = (f64::from(HEIGHT) * options.danmaku_show_area.unwrap_or(0.5)) as u32;
     let spacing =
-        (f64::from(font_size) * options.danmaku_line_height.unwrap_or(1.6)).round() as u32;
+        (f64::from(base_size) * options.danmaku_line_height.unwrap_or(1.6)).round() as u32;
     let count = (area.saturating_sub(12) / spacing).max(1) as usize;
     let mut lanes = vec![Lane::default(); count];
     let alpha = (255.0 * options.danmaku_opacity.unwrap_or(1.0)).round() as u32;
@@ -217,13 +217,29 @@ fn place<'a>(
         } else {
             entry.content.clone()
         };
+        let font_size = if options.merge_danmaku_scale.unwrap_or(true)
+            && occurrences > u32::from(options.merge_danmaku_threshold.unwrap_or(7))
+        {
+            let scale = f64::from(occurrences)
+                .log(options.merge_danmaku_log_base.unwrap_or(7.0))
+                .clamp(1.0, 2.0);
+            (f64::from(base_size) * scale).round() as u32
+        } else {
+            base_size
+        };
+        // Reserve adjacent lanes only when the enlarged text exceeds normal spacing.
+        let span = (font_size.div_ceil(spacing) as usize).min(count);
         let width = content.chars().count() as u32 * font_size + 16;
         let start = entry.position_ms;
         let mut mode = if entry.mode <= 3 { 1 } else { entry.mode };
         let empty = |slot: &Lane| start >= slot.end;
         let mut index = match mode {
-            4 => lanes.iter().rposition(empty),
-            5 => lanes.iter().position(empty),
+            4 => lanes
+                .windows(span)
+                .rposition(|slots| slots.iter().all(empty)),
+            5 => lanes
+                .windows(span)
+                .position(|slots| slots.iter().all(empty)),
             _ => None,
         };
         if mode != 1
@@ -241,20 +257,22 @@ fn place<'a>(
             } else {
                 (rolling_ms, rolling_ms * WIDTH / (WIDTH + width))
             };
-            index = lanes.iter().position(|slot| {
-                empty(slot)
-                    || (slot.rolling && start >= slot.entered && start + traverse >= slot.end)
+            index = lanes.windows(span).position(|slots| {
+                slots.iter().all(|slot| {
+                    empty(slot)
+                        || (slot.rolling && start >= slot.entered && start + traverse >= slot.end)
+                })
             });
             (duration, traverse)
         } else {
             (static_ms, 0)
         };
         let Some(index) = index else { continue };
-        lanes[index] = Lane {
+        lanes[index..index + span].fill(Lane {
             entered: start + duration_ms - traverse,
             end: start + duration_ms,
             rolling: mode == 1,
-        };
+        });
         latest_end_ms = latest_end_ms.max(start + duration_ms);
         result.push(PlacedDanmaku {
             position_ms: start,
@@ -309,6 +327,28 @@ mod tests {
             weight: 5,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn merged_size_respects_threshold_log_base_and_neighboring_lanes() {
+        let mut lines: Vec<_> = (0..8).map(|ms| line(ms, 1, "赞")).collect();
+        let mut prefs = DanmakuPreferences {
+            merge_danmaku: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(place(lines[..7].iter(), &prefs)[0].font_size, 32);
+        assert_eq!(place(lines.iter(), &prefs)[0].font_size, 34);
+        prefs.merge_danmaku_threshold = Some(8);
+        assert_eq!(place(lines.iter(), &prefs)[0].font_size, 32);
+        prefs.merge_danmaku_threshold = Some(2);
+        prefs.merge_danmaku_log_base = Some(2.0);
+        lines.push(line(10, 5, "顶部"));
+        let placed = place(lines.iter(), &prefs);
+        assert_eq!(placed[0].font_size, 64);
+        assert_eq!(placed[0].width, 4 * 64 + 16);
+        assert!(placed[1].y >= placed[0].y + 64);
+        prefs.merge_danmaku_scale = Some(false);
+        assert_eq!(place(lines.iter(), &prefs)[0].font_size, 32);
     }
 
     #[test]
