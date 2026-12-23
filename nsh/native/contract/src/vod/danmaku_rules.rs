@@ -120,10 +120,19 @@ impl Catalog {
         let value = match kind {
             0 => filter.to_owned(),
             1 => {
-                compile_pattern(filter).map_err(|_| "正则表达式无效或暂不支持")?;
+                if compile_pattern(filter).is_err() {
+                    return Ok(
+                        serde_json::json!({"state":"rejected","message":"正则表达式无效或暂不支持"}),
+                    );
+                }
                 filter.to_owned()
             }
-            2 => sender_filter(filter)?,
+            2 => match sender_filter(filter) {
+                Ok(value) => value,
+                Err(message) => {
+                    return Ok(serde_json::json!({"state":"rejected","message":message}));
+                }
+            },
             _ => return Err("屏蔽类型无效".into()),
         };
         self.write_rule(revision, Some(kind), &value)
@@ -244,8 +253,12 @@ mod tests {
     fn manages_rules_without_rounding_ids_or_replaying_lost_receipts() {
         let (catalog, listener) = setup();
         let rev = catalog.main_account().unwrap().0;
-        assert!(catalog.add_danmaku_rule(rev, 1, "[").is_err());
-        assert!(catalog.add_danmaku_rule(rev, 2, "bad").is_err());
+        for (kind, filter) in [(1, "["), (2, "bad")] {
+            assert_eq!(
+                catalog.add_danmaku_rule(rev, kind, filter).unwrap()["state"],
+                "rejected"
+            );
+        }
         assert!(catalog.delete_danmaku_rule(rev + 1, "1").is_err());
         let server = thread::spawn(move || {
             let (path, form) = serve(
