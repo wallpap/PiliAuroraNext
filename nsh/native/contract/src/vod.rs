@@ -65,6 +65,10 @@ pub enum Query {
     Recommendations {
         page: u32,
     },
+    SearchBoard {
+        board: search::Board,
+        revision: u32,
+    },
     SearchSuggestions {
         keyword: String,
         revision: u32,
@@ -537,6 +541,7 @@ struct MediaTicket {
 pub struct Catalog {
     agent: ureq::Agent,
     origin: String,
+    app_origin: String,
     live_origin: String,
     im_origin: String,
     signing_key: Mutex<Option<(Instant, String)>>,
@@ -572,6 +577,7 @@ impl Default for Catalog {
                 .build()
                 .into(),
             origin: API.into(),
+            app_origin: "https://app.bilibili.com".into(),
             live_origin: "https://api.live.bilibili.com".into(),
             im_origin: "https://api.vc.bilibili.com".into(),
             signing_key: Mutex::new(None),
@@ -618,6 +624,9 @@ impl Catalog {
     pub fn query(&self, query: Query) -> Result<Value> {
         let response = match query {
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
+            Query::SearchBoard { board, revision } => {
+                serde_json::to_value(self.search_board(board, revision)?)
+            }
             Query::SearchSuggestions { keyword, revision } => {
                 serde_json::to_value(self.search_suggestions(&keyword, revision)?)
             }

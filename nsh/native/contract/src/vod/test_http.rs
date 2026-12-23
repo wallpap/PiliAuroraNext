@@ -33,7 +33,8 @@ pub(super) fn serve_from(
     let mut path = String::new();
     reader.read_line(&mut path).unwrap();
     let mut length = 0;
-    let mut account_matches = false;
+    // Empty sample denotes a public endpoint that must receive no cookies.
+    let mut account_matches = sample.is_empty();
     let mut origin = String::new();
     let mut referer = String::new();
     for header in reader.by_ref().lines() {
@@ -45,6 +46,7 @@ pub(super) fn serve_from(
             length = size.parse().unwrap();
         }
         if header.starts_with("cookie: ") {
+            assert!(!sample.is_empty(), "unexpected cookie on a public request");
             account_matches = header.contains(&format!("bili_jct={sample}"));
         }
         if let Some(value) = header.strip_prefix("origin: ") {

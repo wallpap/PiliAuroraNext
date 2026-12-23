@@ -175,6 +175,99 @@ fn set_consent(profile: &Profile, revision: u32, enabled: bool) {
         .unwrap();
 }
 
+fn board_request(board: &str, revision: u32) -> Query {
+    serde_json::from_value(json!({"action":"searchBoard", "board":board, "revision":revision}))
+        .unwrap()
+}
+
+#[test]
+fn search_boards_project_only_safe_words_and_keep_pinned_rows_out_of_the_preview() {
+    for board in ["trending", "ranking", "discover"] {
+        let (mut catalog, listener) = setup();
+        catalog.app_origin.clone_from(&catalog.origin);
+        let server = thread::spawn(move || {
+            let mut list = vec![
+                json!({"keyword":"tOp", "show_name":"首条"}),
+                json!({"keyword":"词条", "show_name":"<em>词</em>", "icon":"https://other.test/icon", "show_live_icon":true, "recommend_reason":"近期·新作", "uri":"private"}),
+                json!({"keyword":" 词条 "}),
+                json!({"keyword":"https://b23.tv/x"}),
+                json!({"keyword":"cv12"}),
+                json!({"keyword":123}),
+                json!({"keyword":"<em>"}),
+            ];
+            list.extend((0..35).map(|i| json!({"keyword":format!("词{i}")})));
+            let data = json!({"code":0,"data":{"top_list":[{"keyword":" TOP ","show_name":"置顶", "icon":"//i0.hdslb.com/up.png?private"}],"list":list}});
+            serve_for(
+                &listener,
+                if board == "discover" { "" } else { "sample-b" },
+                &data.to_string(),
+                || {},
+            )
+            .0
+        });
+        let result = catalog.query(board_request(board, 2)).unwrap();
+        let path = server.join().unwrap();
+        let ranking = board == "ranking";
+        if board == "discover" {
+            assert!(path.starts_with("GET /x/v2/search/recommend?build="));
+            assert!(!path.contains("access_key"));
+        } else {
+            let limit = if ranking { 30 } else { 10 };
+            assert!(path.starts_with(&format!("GET /x/v2/search/trending/ranking?limit={limit} ")));
+        }
+        assert_eq!(
+            result.as_array().unwrap().len(),
+            if ranking { 31 } else { 10 }
+        );
+        assert_eq!(result[0]["pinned"], ranking);
+        assert_eq!(result[0]["title"], if ranking { "置顶" } else { "首条" });
+        if ranking {
+            assert_eq!(result[0]["icon"], "https://i0.hdslb.com/up.png");
+        }
+        assert_eq!(
+            result[1],
+            json!({"keyword":"词条","title":"词条","pinned":false,"icon":null,"live":true,"reason":"近期 新作"})
+        );
+        assert_eq!(result[2]["keyword"], "词0");
+    }
+}
+
+#[test]
+fn search_boards_reject_stale_replies_and_disabled_reads() {
+    let (catalog, listener) = setup();
+    let profile = catalog.profile.clone().unwrap();
+    let server = thread::spawn(move || {
+        serve_for(
+            &listener,
+            "sample-b",
+            r#"{"code":0,"data":{"list":[{"keyword":"旧词"}]}}"#,
+            || {
+                profile
+                    .command(Command::SetPreferences {
+                        revision: 2,
+                        preferences: Preferences {
+                            enable_hot_key: Some(false),
+                            enable_search_rcmd: Some(false),
+                            ..Default::default()
+                        },
+                    })
+                    .unwrap();
+            },
+        );
+        listener
+    });
+    assert!(catalog.query(board_request("trending", 2)).is_err());
+    let listener = server.join().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    for board in ["trending", "ranking", "discover"] {
+        assert!(catalog.query(board_request(board, 3)).is_err());
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
 #[test]
 fn only_ordinary_text_with_current_consent_can_start_a_suggestion_request() {
     let (catalog, listener) = setup();

@@ -1,11 +1,13 @@
 use super::*;
 
+mod boards;
 mod categories;
 mod relevance;
 mod suggestions;
 #[cfg(test)]
 mod tests;
 
+pub use boards::Board;
 pub use categories::Target;
 
 #[derive(Serialize)]

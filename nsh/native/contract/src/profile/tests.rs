@@ -239,6 +239,27 @@ fn disabled_recording_only_allows_management_and_failed_edits_do_not_change_the_
 }
 
 #[test]
+fn search_boards_round_trip_independently_and_reject_non_boolean_settings() {
+    let profile = Profile::new(Memory::default());
+    for (key, value) in [("enableHotKey", false), ("enableSearchRcmd", true)] {
+        let settings = json!({"setting": {key: value}, "video": {}});
+        let id = inspect(&profile, Kind::Settings, settings.to_string().as_bytes());
+        profile.command(Command::Commit { id }).unwrap();
+        let invalid = json!({"setting": {key: 1}, "video": {}});
+        assert!(
+            profile
+                .inspect(Kind::Settings, invalid.to_string().as_bytes())
+                .is_err()
+        );
+    }
+    let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(
+        exported["setting"],
+        json!({"enableHotKey":false, "enableSearchRcmd":true})
+    );
+}
+
+#[test]
 fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys() {
     let profile = Profile::new(Memory::default());
     for key in ["isPureBlackTheme", "autoPlayEnable"] {

@@ -80,6 +80,8 @@ pub struct Preferences {
     pub check_cooperative_authors: Option<bool>,
     pub record_search_history: Option<bool>,
     pub search_suggestion: Option<bool>,
+    pub enable_hot_key: Option<bool>,
+    pub enable_search_rcmd: Option<bool>,
 }
 
 impl Preferences {
@@ -96,6 +98,8 @@ impl Preferences {
             self.check_cooperative_authors.is_some(),
             self.record_search_history.is_some(),
             self.search_suggestion.is_some(),
+            self.enable_hot_key.is_some(),
+            self.enable_search_rcmd.is_some(),
         ]
         .into_iter()
         .filter(|defined| *defined)
@@ -115,6 +119,8 @@ impl Preferences {
             .record_search_history
             .or(self.record_search_history);
         self.search_suggestion = imported.search_suggestion.or(self.search_suggestion);
+        self.enable_hot_key = imported.enable_hot_key.or(self.enable_hot_key);
+        self.enable_search_rcmd = imported.enable_search_rcmd.or(self.enable_search_rcmd);
         self.hide_invalid_subscription_videos = imported
             .hide_invalid_subscription_videos
             .or(self.hide_invalid_subscription_videos);
@@ -544,6 +550,24 @@ impl Profile {
             revision: snapshot.role_revisions[role as usize],
             credentials: snapshot.account(role),
         })
+    }
+
+    pub(crate) fn search_board_account(
+        &self,
+        revision: u32,
+        trending: bool,
+    ) -> Result<Option<Arc<Credentials>>> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        let enabled = if trending {
+            snapshot.preferences.enable_hot_key
+        } else {
+            snapshot.preferences.enable_search_rcmd
+        };
+        if snapshot.revision != revision || enabled == Some(false) {
+            return Err("搜索设置已更新，请重新打开搜索".into());
+        }
+        Ok(snapshot.account(Role::Recommend))
     }
 
     // Unsubmitted text needs explicit consent. A role revision alone cannot
