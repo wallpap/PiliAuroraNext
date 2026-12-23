@@ -167,10 +167,10 @@ fn set_consent(profile: &Profile, revision: u32, enabled: bool) {
     profile
         .command(Command::SetPreferences {
             revision,
-            preferences: Preferences {
+            preferences: Box::new(Preferences {
                 search_suggestion: Some(enabled),
                 ..Default::default()
-            },
+            }),
         })
         .unwrap();
 }
@@ -245,11 +245,11 @@ fn search_boards_reject_stale_replies_and_disabled_reads() {
                 profile
                     .command(Command::SetPreferences {
                         revision: 2,
-                        preferences: Preferences {
+                        preferences: Box::new(Preferences {
                             enable_hot_key: Some(false),
                             enable_search_rcmd: Some(false),
                             ..Default::default()
-                        },
+                        }),
                     })
                     .unwrap();
             },

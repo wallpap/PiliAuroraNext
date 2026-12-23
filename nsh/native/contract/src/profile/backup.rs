@@ -139,11 +139,14 @@ impl Backup {
             drop(decoded);
         }
         let mut preferences = Preferences {
+            controls: super::ControlPreferences::deserialize(&document["setting"])
+                .map_err(|_| "播放器控件设置格式无效")?,
             danmaku: super::DanmakuPreferences::deserialize(&document["setting"])
                 .map_err(|_| "弹幕设置格式无效")?,
             ..Default::default()
         };
         preferences.danmaku.validate()?;
+        preferences.controls.validate()?;
         for (key, target) in [
             ("isPureBlackTheme", &mut preferences.is_pure_black_theme),
             ("autoPlayEnable", &mut preferences.autoplay),
@@ -194,14 +197,18 @@ impl Backup {
                 *target = Some(value.as_u64().filter(|mode| *mode <= max).ok_or(message)? as u8);
             }
         }
-        if let Some(value) = video.get("playSpeedDefault") {
-            preferences.speed = Some(
-                value
-                    .as_f64()
-                    .filter(|speed| (0.25..=4.0).contains(speed))
-                    .ok_or("默认播放倍速超出 0.25–4 的范围")?,
-            );
+        for (key, target) in [
+            ("playSpeedDefault", &mut preferences.speed),
+            (
+                "longPressSpeedDefault",
+                &mut preferences.long_press_speed_default,
+            ),
+        ] {
+            if let Some(value) = video.get(key) {
+                *target = Some(value.as_f64().ok_or("播放倍速格式无效")?);
+            }
         }
+        preferences.validate_speeds()?;
         let skipped = setting.len() + video.len() - preferences.count();
         Ok(Self::Settings {
             preferences,
@@ -240,6 +247,7 @@ pub(super) fn export_accounts(
 
 pub(super) fn export_settings(preferences: &Preferences) -> Value {
     let mut setting = preferences.danmaku.values();
+    setting.extend(preferences.controls.values());
     let mut video = Map::new();
     for (key, value) in [
         ("isPureBlackTheme", preferences.is_pure_black_theme),
@@ -271,6 +279,9 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     }
     if let Some(speed) = preferences.speed {
         video.insert("playSpeedDefault".into(), json!(speed));
+    }
+    if let Some(speed) = preferences.long_press_speed_default {
+        video.insert("longPressSpeedDefault".into(), json!(speed));
     }
     json!({ "setting": setting, "video": video })
 }

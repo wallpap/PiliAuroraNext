@@ -448,10 +448,10 @@ fn filtering_only_applies_to_the_selected_subscription_and_preserves_remote_page
     profile
         .command(Command::SetPreferences {
             revision: status["revision"].as_u64().unwrap() as u32,
-            preferences: crate::profile::Preferences {
+            preferences: Box::new(crate::profile::Preferences {
                 hide_invalid_subscription_videos: Some(true),
                 ..Default::default()
-            },
+            }),
         })
         .unwrap();
     let hide = json!({"action":"hideSubscriptionMedia","kind":"folder","id":"7","aids":["5"],"roleRevision":revision});

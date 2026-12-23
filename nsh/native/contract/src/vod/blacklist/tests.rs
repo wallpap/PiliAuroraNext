@@ -233,10 +233,10 @@ fn disabling_coauthor_checks_keeps_uploader_filter_and_invalidates_old_work() {
         .unwrap()
         .command(Command::SetPreferences {
             revision: 1,
-            preferences: Preferences {
+            preferences: Box::new(Preferences {
                 check_cooperative_authors: Some(false),
                 ..Default::default()
-            },
+            }),
         })
         .unwrap();
     let entries = [
@@ -383,10 +383,10 @@ fn discards_dynamic_feed_when_settings_change_while_reading_the_blacklist() {
             profile
                 .command(Command::SetPreferences {
                     revision: 1,
-                    preferences: Preferences {
+                    preferences: Box::new(Preferences {
                         filter_blocked_authors: Some(false),
                         ..Default::default()
-                    },
+                    }),
                 })
                 .unwrap();
         });

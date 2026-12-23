@@ -61,10 +61,10 @@ fn hidden_subscription_media_is_local_durable_and_scoped_by_owner_and_kind() {
         profile
             .command(Command::SetPreferences {
                 revision,
-                preferences: Preferences {
+                preferences: Box::new(Preferences {
                     hide_invalid_subscription_videos: Some(enabled),
                     ..Default::default()
-                },
+                }),
             })
             .unwrap()
     };
@@ -274,6 +274,65 @@ fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys
     let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
     assert_eq!(exported["setting"]["isPureBlackTheme"], true);
     assert_eq!(exported["setting"]["autoPlayEnable"], true);
+}
+
+#[test]
+fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
+    let profile = Profile::new(Memory::default());
+    let setting = json!({
+        "enableQuickDouble":false, "enableSlideVolumeBrightness":false, "enableSlideFS":true,
+        "fullScreenGestureReverse":true, "useRelativeSlide":true, "keyboardControl":true,
+        "enableAutoLongPressSpeed":true, "enableLongShowControl":true, "showFsLockBtn":false,
+        "enableVerticalExpand":true, "enableAutoEnter":true, "enableAutoExit":false,
+        "fastForBackwardDuration":7, "sliderOffset":85, "btmProgressBehavior":3,
+        "enableShowDanmaku":true, "autoPlayEnable":true,
+    });
+    let mut data =
+        json!({"setting":setting,"video":{"longPressSpeedDefault":2.75, "playSpeedDefault":1.25}});
+    let summary = profile
+        .inspect(Kind::Settings, data.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(summary["summary"]["imported"], 19);
+    assert_eq!(summary["summary"]["skipped"], 0);
+    let id = summary["id"].as_u64().unwrap().try_into().unwrap();
+    let status = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(status["preferences"]["enableSlideFS"], true);
+    let backup =
+        || serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(backup(), data);
+    let update =
+        |preferences: Value| {
+            profile.command(serde_json::from_value(json!({
+        "action":"setPreferences", "revision":status["revision"], "preferences":preferences
+    })).unwrap())
+        };
+    assert!(update(json!({"longPressSpeedDefault":4.1})).is_err());
+    assert!(update(json!({"btmProgressBehavior":4})).is_err());
+    update(json!({"enableSlideFS":false,"sliderOffset":0})).unwrap();
+    assert!(update(json!({"sliderOffset":200})).is_err());
+    let id = inspect(
+        &profile,
+        Kind::Settings,
+        br#"{"setting":{"keyboardControl":false},"video":{}}"#,
+    );
+    profile.command(Command::Commit { id }).unwrap();
+    data["setting"]["enableSlideFS"] = json!(false);
+    data["setting"]["sliderOffset"] = json!(0);
+    data["setting"]["keyboardControl"] = json!(false);
+    for invalid in [
+        json!({"setting":{"enableQuickDouble":1},"video":{}}),
+        json!({"setting":{"sliderOffset":-1},"video":{}}),
+        json!({"setting":{"fastForBackwardDuration":1.5},"video":{}}),
+        json!({"setting":{"btmProgressBehavior":4},"video":{}}),
+        json!({"setting":{},"video":{"longPressSpeedDefault":0}}),
+    ] {
+        assert!(
+            profile
+                .inspect(Kind::Settings, invalid.to_string().as_bytes())
+                .is_err()
+        );
+    }
+    assert_eq!(backup(), data);
 }
 
 #[test]
