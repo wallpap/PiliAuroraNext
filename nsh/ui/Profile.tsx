@@ -2,30 +2,15 @@ import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { AccountLogin } from "./AccountLogin";
 import { Action, color, Loading } from "./Controls";
 import type { DanmakuOptions } from "./Danmaku";
+import type { ControlPreferences } from "./PlayerSettings";
 
-export type Preferences = Partial<DanmakuOptions> & {
+export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
   isPureBlackTheme: boolean | null;
   autoplay: boolean | null;
   resumePart: boolean | null;
   speed: number | null;
-  longPressSpeedDefault: number | null;
   playRepeat: number | null;
   cacheVideoFit: number | null;
-  enableQuickDouble: boolean | null;
-  enableSlideVolumeBrightness: boolean | null;
-  enableSlideFS: boolean | null;
-  fullScreenGestureReverse: boolean | null;
-  useRelativeSlide: boolean | null;
-  keyboardControl: boolean | null;
-  enableAutoLongPressSpeed: boolean | null;
-  enableLongShowControl: boolean | null;
-  showFsLockBtn: boolean | null;
-  enableVerticalExpand: boolean | null;
-  enableAutoEnter: boolean | null;
-  enableAutoExit: boolean | null;
-  fastForBackwardDuration: number | null;
-  sliderOffset: number | null;
-  btmProgressBehavior: number | null;
   filterBlockedAuthors: boolean | null;
   hideInvalidSubscriptionVideos: boolean | null;
   checkCooperativeAuthors: boolean | null;

@@ -2,14 +2,33 @@ import { batch, computed, host, signal } from "nsh";
 import { danmakuValues, type DanmakuOptions } from "./Danmaku";
 import type { AccountStatus } from "./Profile";
 
-type Patch = Partial<DanmakuOptions> & {
-  playRepeat?: number; cacheVideoFit?: number; speed?: number; longPressSpeedDefault?: number;
-  enableQuickDouble?: boolean; enableSlideVolumeBrightness?: boolean; enableSlideFS?: boolean;
-  fullScreenGestureReverse?: boolean; useRelativeSlide?: boolean; keyboardControl?: boolean;
-  enableAutoLongPressSpeed?: boolean; enableLongShowControl?: boolean; showFsLockBtn?: boolean;
-  enableVerticalExpand?: boolean; enableAutoEnter?: boolean; enableAutoExit?: boolean;
-  fastForBackwardDuration?: number; sliderOffset?: number; btmProgressBehavior?: number;
+export const controlDefaults = {
+  longPressSpeedDefault: 3,
+  enableQuickDouble: true,
+  enableSlideVolumeBrightness: true,
+  enableSlideFS: true,
+  fullScreenGestureReverse: false,
+  useRelativeSlide: false,
+  keyboardControl: true,
+  enableAutoLongPressSpeed: false,
+  enableLongShowControl: false,
+  showFsLockBtn: true,
+  enableVerticalExpand: false,
+  enableAutoEnter: false,
+  enableAutoExit: true,
+  fastForBackwardDuration: 10,
+  sliderOffset: 90,
+  btmProgressBehavior: 0,
 };
+type Controls = typeof controlDefaults;
+export type ControlPreferences = { [K in keyof Controls]?: Controls[K] | null };
+
+export function controlValues(source?: ControlPreferences): Controls {
+  return Object.fromEntries(Object.entries(controlDefaults).map(([key, fallback]) =>
+    [key, source?.[key as keyof Controls] ?? fallback])) as Controls;
+}
+
+type Patch = Partial<DanmakuOptions> & { playRepeat?: number; cacheVideoFit?: number };
 
 // Both player windows share the same revision and the same optimistic changes.
 // A drag only saves on release; edits during a save use its returned revision.
@@ -23,12 +42,7 @@ export function createPlayerSettings(
   const danmaku = computed(() => danmakuValues({ ...status()?.preferences, ...draft() }));
   const repeat = computed(() => draft().playRepeat ?? status()?.preferences.playRepeat ?? 0);
   const fit = computed(() => draft().cacheVideoFit ?? status()?.preferences.cacheVideoFit ?? 1);
-  const speed = computed(() => draft().speed ?? status()?.preferences.speed ?? 1);
-  const longPressSpeed = computed(() => draft().longPressSpeedDefault ?? status()?.preferences.longPressSpeedDefault ?? 3);
-  const quickDouble = computed(() => draft().enableQuickDouble ?? status()?.preferences.enableQuickDouble ?? true);
-  const autoLongPressSpeed = computed(() => draft().enableAutoLongPressSpeed ?? status()?.preferences.enableAutoLongPressSpeed ?? false);
-  const fastSeek = computed(() => draft().fastForBackwardDuration ?? status()?.preferences.fastForBackwardDuration ?? 10);
-  const keyboard = computed(() => draft().keyboardControl ?? status()?.preferences.keyboardControl ?? true);
+  const controls = computed(() => controlValues(status()?.preferences));
   const error = signal("");
   let waiting: Patch | undefined;
   let saving = false;
@@ -67,7 +81,7 @@ export function createPlayerSettings(
     waiting = { ...waiting, ...patch };
     if (!saving) return flush();
   };
-  return { danmaku, repeat, fit, speed, longPressSpeed, quickDouble, autoLongPressSpeed, fastSeek, keyboard, error, change, dispose };
+  return { danmaku, repeat, fit, controls, error, change, dispose };
 }
 
 export type PlayerSettings = ReturnType<typeof createPlayerSettings>;

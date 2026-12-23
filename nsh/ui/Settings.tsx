@@ -1,16 +1,20 @@
-import { cleanup, host, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, host, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
-import { danmakuValues, type DanmakuOptions } from "./Danmaku";
+import { danmakuValues } from "./Danmaku";
 import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
 import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
+import { controlDefaults, controlValues } from "./PlayerSettings";
 import { fitLabels, VideoFitMenu } from "./VideoFit";
 import { Action, color, Loading } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
-type ToggleKey = Exclude<keyof Preferences, "speed" | "playRepeat" | "cacheVideoFit" | keyof DanmakuOptions>;
-const groups: { id: "playback" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
+type ToggleKey = { [K in keyof Preferences]-?: NonNullable<Preferences[K]> extends boolean ? K : never }[keyof Preferences];
+const defaults: Partial<Preferences> = {
+  ...controlDefaults, searchSuggestion: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
+};
+const groups: { id: "playback" | "controls" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
   { id: "playback", title: "播放", items: [
     { name: "autoplay", label: "打开视频时自动播放" },
     { name: "resumePart", label: "恢复上次播放的分 P" },
@@ -29,8 +33,36 @@ const groups: { id: "playback" | "filter" | "search" | "appearance"; title: stri
     { name: "enableHotKey", label: "大家都在搜", hint: "在搜索页展示热搜词和完整榜单。" },
     { name: "enableSearchRcmd", label: "搜索发现", hint: "在搜索页展示推荐搜索词。" },
   ] },
+  { id: "controls", title: "手势与键盘", items: [
+    { name: "enableQuickDouble", label: "双击快退/快进", hint: "双击画面左侧快退、右侧快进，中间暂停或播放。关闭后双击任意位置均可暂停或播放。" },
+    { name: "enableAutoLongPressSpeed", label: "动态长按倍速", hint: "按住画面时以当前倍速的两倍播放，最高 4×。" },
+    { name: "keyboardControl", label: "启用键盘控制", hint: "空格播放或暂停，左右键快退或快进，上下键调节音量，M 静音，F 切换全屏。" },
+  ] },
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+function Presets(props: {
+  title: string; values: number[]; value: number; suffix: string; disabled: boolean; shortLabel?: boolean;
+  change: (value: number) => void;
+}) {
+  // Custom values from a Flutter backup stay visible until another preset is selected.
+  const values = computed(() => props.values.includes(props.value) ? props.values :
+    [...props.values, props.value].sort((a, b) => a - b));
+  return <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
+    <Text style={{ color: color.text, fontSize: 15 }}>{props.title}</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+      <Each of={values()}>{(item) => {
+        const selected = () => props.value === item();
+        const label = () => `${item()}${props.suffix}`;
+        return <View style={{ width: "25%" }}>
+          <Action compact label={label()} selected={selected()} primary={selected()}
+            accessibilityLabel={props.shortLabel ? label() : `${props.title} ${label()}`}
+            disabled={props.disabled} run={() => props.change(item())} />
+        </View>;
+      }}</Each>
+    </View>
+  </View>;
+}
 
 export function Settings(props: {
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
@@ -39,6 +71,8 @@ export function Settings(props: {
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
   const showProfile = () => matches("账号与备份 扫码登录 用途 导入 导出");
   const showSpeed = () => matches("播放 默认播放倍速 速度");
+  const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速");
+  const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
@@ -46,10 +80,13 @@ export function Settings(props: {
   const showBlacklist = () => matches("内容过滤 管理黑名单");
   const results = () => groups.map((group) => ({
     ...group,
-    items: group.items.filter((item) => matches([group.title, item.label, item.hint].join(" "))),
+    items: group.items.filter((item) => matches([group.title, item.label, item.hint].join(" ")) ||
+      (item.name === "enableAutoLongPressSpeed" && showHoldSpeed())),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
+    (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
+  const controls = computed(() => controlValues(status()?.preferences));
   const busy = signal(false);
   const error = signal("");
   let alive = true;
@@ -118,7 +155,7 @@ export function Settings(props: {
                     <View style={{ backgroundColor: color.surface, borderRadius: 20, paddingVertical: 4 }}>
                       <Each of={group().items}>
                         {(item) => {
-                          const enabled = () => status()?.preferences[item().name] ?? !["searchSuggestion", "isPureBlackTheme", "hideInvalidSubscriptionVideos"].includes(item().name);
+                          const enabled = () => status()?.preferences[item().name] ?? defaults[item().name] ?? true;
                           const disabled = () => busy() || (item().name === "checkCooperativeAuthors" &&
                             status()?.preferences.filterBlockedAuthors === false);
                           return (
@@ -157,20 +194,16 @@ export function Settings(props: {
                         </View>
                       )}
                       {group().id === "playback" && showSpeed() && (
-                        <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
-                          <Text style={{ color: color.text, fontSize: 15 }}>默认播放倍速</Text>
-                          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                            <Each of={speeds}>
-                              {(speed) => {
-                                const selected = () => (status()?.preferences.speed ?? 1) === speed();
-                                return <View style={{ width: "25%" }}>
-                                  <Action compact label={`${speed()}×`} selected={selected()} primary={selected()}
-                                    disabled={busy()} run={() => void run({ speed: speed() })} />
-                                </View>;
-                              }}
-                            </Each>
-                          </View>
-                        </View>
+                        <Presets shortLabel title="默认播放倍速" values={speeds} suffix="×" value={status()?.preferences.speed ?? 1}
+                          disabled={busy()} change={(speed) => void run({ speed })} />
+                      )}
+                      {group().id === "controls" && showFastSeek() && (
+                        <Presets title="双击快进/快退时长" values={[5, 10, 15]} suffix=" 秒" value={controls().fastForBackwardDuration}
+                          disabled={busy()} change={(fastForBackwardDuration) => void run({ fastForBackwardDuration })} />
+                      )}
+                      {group().id === "controls" && showHoldSpeed() && !controls().enableAutoLongPressSpeed && (
+                        <Presets title="默认长按倍速" values={speeds} suffix="×" value={controls().longPressSpeedDefault}
+                          disabled={busy()} change={(longPressSpeedDefault) => void run({ longPressSpeedDefault })} />
                       )}
                     </View>
                   </View>

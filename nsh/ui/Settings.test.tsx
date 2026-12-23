@@ -73,7 +73,7 @@ test("painted controls expose confirmed switch and speed states at phone width",
   expect(app.accessibility(filter)?.checked).toBe("false");
   expect(app.enabled("label:检查合作视频作者")).toBe(false);
   expect(app.layout("label:1.25×")?.clipped).toBe(false);
-  expect(app.layout("text:1.25×")?.height).toBe(app.layout("text:1×")?.height);
+  expect(app.layout("label:1.25×")?.height).toBe(app.layout("label:1×")?.height);
   const theme = "label:纯黑主题";
   expect(app.accessibility(theme)?.checked).toBe("false");
   await app.press(theme);
@@ -88,4 +88,36 @@ test("painted controls expose confirmed switch and speed states at phone width",
   expect(app.accessibility("label:1×")?.selected).toBe(false);
   await app.press("label:返回");
   await app.waitFor("id:home-bar");
+});
+
+test("gesture settings preserve imported custom values and only replace confirmed fields", async () => {
+  let preferences = { longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false };
+  const edits: unknown[] = [];
+  const app = await open("./App.tsx", { width: 320, height: 800, host: { handlers: {
+    "profile.command": (data: unknown) => {
+      const q = data as { action: string; revision: number; preferences: object };
+      if (q.action === "setPreferences") {
+        edits.push([q.revision, q.preferences]);
+        preferences = { ...preferences, ...q.preferences };
+      }
+      return { revision: 12 + edits.length, accounts: [], roles: [], roleRevisions: [], preferences };
+    },
+    "vod.query": () => ({ items: [], hasMore: false }),
+  } } });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "手势");
+  expect(app.accessibility("label:双击快退/快进")?.checked).toBe("false");
+  expect(app.accessibility("label:启用键盘控制")?.checked).toBe("true");
+  expect(app.accessibility("label:双击快进/快退时长 7 秒")?.selected).toBe(true);
+  expect(app.accessibility("label:默认长按倍速 2.75×")?.selected).toBe(true);
+  expect(app.layout("label:默认长按倍速 2.75×")?.clipped).toBe(false);
+  await app.press("label:双击快进/快退时长 15 秒");
+  await app.press("label:动态长按倍速");
+  expect(app.count("label:默认长按倍速 2.75×")).toBe(0);
+  await app.press("label:动态长按倍速");
+  expect(app.accessibility("label:默认长按倍速 2.75×")?.selected).toBe(true);
+  await app.press("label:默认长按倍速 4×");
+  await app.press("label:启用键盘控制");
+  expect(edits).toEqual([[12, { fastForBackwardDuration: 15 }], [13, { enableAutoLongPressSpeed: true }],
+    [14, { enableAutoLongPressSpeed: false }], [15, { longPressSpeedDefault: 4 }], [16, { keyboardControl: false }]]);
 });
