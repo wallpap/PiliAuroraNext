@@ -26,6 +26,8 @@ const groups: { id: "playback" | "filter" | "search" | "appearance"; title: stri
   { id: "search", title: "搜索", items: [
     { name: "recordSearchHistory", label: "记录本机搜索历史", hint: "本机账号共用。关闭不会删除旧记录，可在「搜索历史」清空。" },
     { name: "searchSuggestion", label: "在线搜索联想", hint: "开启后，输入关键词时会使用推荐账号向哔哩哔哩查询。" },
+    { name: "enableHotKey", label: "大家都在搜", hint: "在搜索页展示热搜词和完整榜单。" },
+    { name: "enableSearchRcmd", label: "搜索发现", hint: "在搜索页展示推荐搜索词。" },
   ] },
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];

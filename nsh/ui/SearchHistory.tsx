@@ -37,10 +37,36 @@ export function SearchHints(props: Props) {
   );
 }
 
+export function HistoryChips(props: Props & { preview?: boolean; disabled?: boolean }) {
+  const { history, busy, remove } = props.assist;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <Each of={props.preview ? history()?.slice(0, 8) ?? [] : history() ?? []}>
+        {(word) => (
+          <View style={{ flexDirection: "row", maxWidth: "100%", alignItems: "center" }}>
+            <Surface kind="field" />
+            <View role="button" accessibilityLabel={`重新搜索：${word()}`} accessibilityHint="长按删除"
+              onPress={() => props.submit(word())}
+              onLongPress={() => remove(word())}
+              disabled={props.disabled || busy()}
+              style={{ flexShrink: 1, minWidth: 44, height: 44, justifyContent: "center",
+                paddingLeft: 14, paddingRight: props.preview ? 14 : 4, borderRadius: 22 }}
+              hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+              <Text style={{ color: color.text, numberOfLines: 1 }}>{word()}</Text>
+            </View>
+            {!props.preview && <Action quiet label="×" accessibilityLabel={`删除搜索：${word()}`} disabled={props.disabled || busy()}
+              run={() => remove(word())} />}
+          </View>
+        )}
+      </Each>
+    </View>
+  );
+}
+
 export function SearchHistory(props: Props & {
   setRecording: (value: boolean) => void; recordingDisabled: boolean; recordingError: string;
 }) {
-  const { history, busy, error, recording, clear, remove, load } = props.assist;
+  const { history, busy, error, recording, clear, load } = props.assist;
   const confirming = signal(false);
   const disabled = () => props.recordingDisabled || confirming();
   load();
@@ -78,26 +104,7 @@ export function SearchHistory(props: Props & {
       {!busy() && !error() && history()?.length === 0 && (
         <Text style={{ color: color.secondary }}>暂无搜索历史</Text>
       )}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-        <Each of={history() ?? []}>
-          {(word) => (
-            <View style={{ flexDirection: "row", maxWidth: "100%", alignItems: "center" }}>
-              <Surface kind="field" />
-              <View role="button" accessibilityLabel={`重新搜索：${word()}`} accessibilityHint="长按删除"
-                onPress={() => props.submit(word())}
-                onLongPress={() => remove(word())}
-                disabled={confirming() || busy()}
-                style={{ flexShrink: 1, minWidth: 44, height: 44, justifyContent: "center",
-                  paddingLeft: 14, paddingRight: 4, borderRadius: 22 }}
-                hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-                <Text style={{ color: color.text, numberOfLines: 1 }}>{word()}</Text>
-              </View>
-              <Action quiet label="×" accessibilityLabel={`删除搜索：${word()}`} disabled={confirming() || busy()}
-                run={() => remove(word())} />
-            </View>
-          )}
-        </Each>
-      </View>
+      <HistoryChips assist={props.assist} submit={props.submit} disabled={confirming()} />
     </Scroll>
   );
 }

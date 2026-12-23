@@ -2,6 +2,8 @@ import { host, signal } from "nsh";
 import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
 import { createNumberedList } from "./FilteredList";
 import { createSearchAssist } from "./SearchAssist";
+import { createSearchBoards, type SearchBoards } from "./SearchBoards";
+import type { AccountStatus } from "./Profile";
 import { defaults, searchParameters, userDefaults, type UserFilters, type VideoFilters } from "./SearchFilters";
 
 export const feeds = [
@@ -154,7 +156,23 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     directory.set(null);
     issue.set(null);
   };
-  const dispose = () => { assist.dispose(); reset(); };
+  const boards = signal<SearchBoards | null>(null);
+  const landing = () => search() ? null : boards();
+  const hasSearchBack = () => !!search() || !!boards();
+  const createBoards = (status: AccountStatus | null) => createSearchBoards(status, (query) => read(query));
+  const configure = (status: AccountStatus) => {
+    assist.configure(status);
+    if (boards()) {
+      boards()!.dispose();
+      boards.set(createBoards(status));
+    }
+  };
+  const browse = (status: AccountStatus | null) => {
+    if (hasSearchBack() || input().trim()) return false;
+    boards.set(createBoards(status));
+    return true;
+  };
+  const dispose = () => { boards()?.dispose(); assist.dispose(); reset(); };
   // Account and author-filter changes revoke every reader, including hidden feeds.
   const refresh = () => { reset(); activate(active().key); };
   const searchFor = (keyword: string, filters: VideoFilters, id: Tab) => {
@@ -182,11 +200,23 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   return {
     input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
+    browse, configure, hasSearchBack, landing,
+    back() {
+      const owner = boards();
+      if (editing()) editing.set(false);
+      else if (search()) selectFeed(feed());
+      else if (owner?.full()) owner.full.set(false);
+      else if (owner) {
+        assist.cancel();
+        input.set("");
+        owner.dispose();
+        boards.set(null);
+      }
+    },
     active, issue, weeklyInfo, issues: () => directory()?.issues ?? [],
     setVisible(value: boolean) {
       visible = value;
       if (visible) wake(active());
-      else assist.cancel();
     },
     selectTab: (id: Tab) => { if (search()) activate(id); },
     selectIssue: (number: number) => {

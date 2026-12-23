@@ -15,6 +15,8 @@ export type Preferences = Partial<DanmakuOptions> & {
   checkCooperativeAuthors: boolean | null;
   recordSearchHistory: boolean | null;
   searchSuggestion: boolean | null;
+  enableHotKey?: boolean | null;
+  enableSearchRcmd?: boolean | null;
 };
 export type AccountStatus = {
   revision: number;

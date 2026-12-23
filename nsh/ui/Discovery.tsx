@@ -1,6 +1,6 @@
-import { cleanup, List, signal, Text, View } from "nsh";
+import { cleanup, effect, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Action, color, Tab, Loading } from "./Controls";
+import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport } from "./FilteredList";
@@ -11,6 +11,7 @@ import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
 import { HomeTools, type HomeActions } from "./HomeNavigation";
 import { SearchHints } from "./SearchHistory";
+import { SearchHome } from "./SearchHome";
 import { SearchRow } from "./SearchRow";
 import { cardDetailsHeight, VideoCard, VideoRow } from "./VideoRow";
 import { WeeklyPicker } from "./WeeklyPicker";
@@ -120,6 +121,9 @@ function DiscoveryFooter(props: { session: Session; inset: number }) {
 
 export function Discovery(props: {
   tools?: HomeActions;
+  browse: () => void;
+  history: () => void;
+  back: () => void;
   live: () => void;
   seasons: () => void;
   session: Session;
@@ -129,14 +133,30 @@ export function Discovery(props: {
 }) {
   const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading,
     reload, editing, tab, selectTab } = props.session;
-  const { setVisible } = props.session;
-  setVisible(true);
-  cleanup(() => setVisible(false));
+  const { setVisible, landing } = props.session;
+  effect(() => setVisible(!landing()));
+  cleanup(() => {
+    setVisible(false);
+    assist.cancel();
+  });
   const canFilter = () => tab() === "video" || tab() === "user";
   const width = signal(0);
   const wide = () => width() >= 760;
   const inset = () => wide() ? 24 : 12;
+  // Keyboard users can start typing straight away. Don't fetch two boards
+  // or move the field under their pointer for a focus followed by a keystroke.
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const cancelBrowse = () => {
+    if (pending !== undefined) clearTimeout(pending);
+    pending = undefined;
+  };
+  const focus = () => {
+    cancelBrowse();
+    if (!search() && !landing() && !input().trim()) pending = setTimeout(props.browse, 150);
+  };
+  cleanup(cancelBrowse);
   const changeInput = (value: string) => {
+    cancelBrowse();
     input.set(value);
     assist.change(value);
   };
@@ -150,6 +170,7 @@ export function Discovery(props: {
     }}>
       <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {landing() && <BackButton run={props.back} />}
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
             borderRadius: 22 }}>
             <Surface kind="field" />
@@ -161,7 +182,7 @@ export function Discovery(props: {
             <Input
               testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
               placeholder={width() < 440 ? "搜索" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
-              value={input()} onChange={({ value }) => changeInput(value)}
+              value={input()} onFocus={focus} onBlur={cancelBrowse} onChange={({ value }) => changeInput(value)}
               onSubmit={({ text }) => props.submit(text)}
               style={{
                 flex: 1, minWidth: 0, minHeight: 44, paddingRight: 8, borderRadius: 22,
@@ -170,8 +191,15 @@ export function Discovery(props: {
             />
             {!!input() && <Action quiet label="×" accessibilityLabel="清除搜索输入" run={() => changeInput("")} />}
           </View>
+          {landing() && <Action quiet label="搜索" run={() => props.submit(input())} />}
           {props.tools && <HomeTools actions={props.tools} />}
         </View>
+        {landing() && !!input().trim() && <Button accessibilityLabel={`搜索：${input().trim()}`} onPress={() => props.submit(input())}
+          style={{ flexDirection: "row", gap: 10, paddingHorizontal: 12, alignItems: "center", height: 44, borderRadius: 16 }}
+          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+          <HomeIcon name="search" />
+          <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 1 }}>{input().trim()}</Text>
+        </Button>}
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
         {creatorUid(input()) && (
@@ -187,48 +215,52 @@ export function Discovery(props: {
           {(entry) => <Tab label={entry().label} selected={tab() === entry().id} run={() => selectTab(entry().id)} />}
         </List>}
       </View>
-      <View style={{
-        flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
-        gap: 4, paddingHorizontal: inset(), borderBottomWidth: 1, borderBottomColor: color.divider,
-      }}>
-        {search() ? (
-          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={{ color: color.text, numberOfLines: 1 }}>{`搜索结果 · ${search()!.keyword}`}</Text>
-              {canFilter() && <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>
-                {tab() === "user" ? userSummary(search()!.users) : filterSummary(search()!.filters)}
-              </Text>}
+      {landing() ? <Each of={input().trim() ? [] : [landing()!]}>
+        {(owner) => <SearchHome boards={owner()} assist={assist} wide={wide()} history={props.history} submit={props.submit} />}
+      </Each> : <>
+        <View style={{
+          flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
+          gap: 4, paddingHorizontal: inset(), borderBottomWidth: 1, borderBottomColor: color.divider,
+        }}>
+          {search() ? (
+            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <Text style={{ color: color.text, numberOfLines: 1 }}>{`搜索结果 · ${search()!.keyword}`}</Text>
+                {canFilter() && <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>
+                  {tab() === "user" ? userSummary(search()!.users) : filterSummary(search()!.filters)}
+                </Text>}
+              </View>
+              {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
             </View>
-            {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
-          </View>
-        ) : <List horizontal each={channels}
-          keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
-          {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => {
-            const id = item().id;
-            if (id === "live") props.live();
-            else if (id === "seasons") props.seasons();
-            else selectFeed(id);
-          }} />}
-        </List>}
-        <Button accessibilityLabel="刷新" tooltip="刷新" disabled={loading()} onPress={reload}
-          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}
-          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-          <HomeIcon name="refresh" />
-        </Button>
-      </View>
-      {isWeekly() && props.session.issues().length > 0 && (
-        <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
-      )}
-      <View style={{ flex: 1, minHeight: 0, flexDirection: rail() ? "row" : "column" }}>
-        <Each of={isRanking() ? [rail()] : []}>
-          {(vertical) => <RankingTabs rail={vertical()} selected={category()} select={selectCategory} />}
-        </Each>
-        <Each of={width() > 0 ? [active()] : []}>
-          {(panel) => <Results session={props.session} panel={panel()}
-            width={width() - (rail() ? rankingRailWidth : 0)} inset={inset()}
-            open={props.open} openCreator={props.openCreator} />}
-        </Each>
-      </View>
+          ) : <List horizontal each={channels}
+            keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
+            {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => {
+              const id = item().id;
+              if (id === "live") props.live();
+              else if (id === "seasons") props.seasons();
+              else selectFeed(id);
+            }} />}
+          </List>}
+          <Button accessibilityLabel="刷新" tooltip="刷新" disabled={loading()} onPress={reload}
+            style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}
+            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+            <HomeIcon name="refresh" />
+          </Button>
+        </View>
+        {isWeekly() && props.session.issues().length > 0 && (
+          <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
+        )}
+        <View style={{ flex: 1, minHeight: 0, flexDirection: rail() ? "row" : "column" }}>
+          <Each of={isRanking() ? [rail()] : []}>
+            {(vertical) => <RankingTabs rail={vertical()} selected={category()} select={selectCategory} />}
+          </Each>
+          <Each of={width() > 0 ? [active()] : []}>
+            {(panel) => <Results session={props.session} panel={panel()}
+              width={width() - (rail() ? rankingRailWidth : 0)} inset={inset()}
+              open={props.open} openCreator={props.openCreator} />}
+          </Each>
+        </View>
+      </>}
     </View>
   );
 }

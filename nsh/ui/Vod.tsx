@@ -86,6 +86,10 @@ export function Vod() {
   };
   const detailError = signal("");
   const accountStatus = signal<AccountStatus | null>(null);
+  const { hasSearchBack, landing } = discovery;
+  const browseSearch = () => {
+    if (discovery.browse(accountStatus())) host.post("vod.has-back", true);
+  };
   const playback = createPlaybackSession(accountStatus);
   const { plan, speed, volume, resolving: resolvingMedia, status: playbackStatus, failed: playbackFailed,
     progressError, qualityError, retry } = playback;
@@ -375,7 +379,7 @@ export function Vod() {
     if (profileOpen()) {
       if (profileBack?.()) return;
       profileOpen.set(false);
-      host.post("vod.has-back", !!settingsOpen() || !!library() || !!discovery.search());
+      host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
       return;
     }
     if ((settingsOpen() === "blacklist" || settingsOpen() === "rules") && !route()) {
@@ -389,7 +393,7 @@ export function Vod() {
         return;
       }
       settingsOpen.set(false);
-      host.post("vod.has-back", !!library() || !!discovery.search());
+      host.post("vod.has-back", !!library() || hasSearchBack());
       return;
     }
     if (library() && !route()) {
@@ -410,15 +414,12 @@ export function Vod() {
         return;
       }
       selectLibrary(null);
-      host.post("vod.has-back", !!discovery.search());
+      host.post("vod.has-back", hasSearchBack());
       return;
     }
     if (!route()) {
-      if (discovery.editing()) discovery.editing.set(false);
-      else if (discovery.search()) {
-        discovery.selectFeed(discovery.feed());
-        host.post("vod.has-back", false);
-      }
+      discovery.back();
+      host.post("vod.has-back", hasSearchBack());
       return;
     }
     if (fullScreen()) {
@@ -448,12 +449,12 @@ export function Vod() {
     route.set(null);
     detached.set(false);
     content.set(null);
-    host.post("vod.has-back", !!settingsOpen() || !!library() || !!discovery.search());
+    host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
     if (!discovery.started()) discovery.refresh();
   };
   const submit = (value: string) => {
     const text = value.trim();
-    if (!text) return;
+    if (!text) return browseSearch();
     if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live|[cC][vV])[0-9]+$)/.test(text)) {
       void open(text);
     } else {
@@ -504,7 +505,7 @@ export function Vod() {
     pureBlack.set(status.preferences.isPureBlackTheme === true);
     recordingError.set("");
     accountStatus.set(status);
-    discovery.assist.configure(status);
+    discovery.configure(status);
     const owner = shelf();
     if (owner?.mode === "live" && previous?.roleRevisions[0] !== status.roleRevisions[0]) {
       owner.mainChanged(mainRevision());
@@ -833,12 +834,13 @@ export function Vod() {
         )
         : route() === null ? (
           <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
-            {!discovery.search() && rail() && <HomeRail nav={navigation()} personal={personal()} />}
-            <Discovery session={discovery} submit={submit} tools={home() ? homeTools() : undefined}
+            {!hasSearchBack() && rail() && <HomeRail nav={navigation()} personal={personal()} />}
+            <Discovery session={discovery} submit={submit} tools={home() && !landing() ? homeTools() : undefined}
+              browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               live={() => openLibrary("live")} seasons={() => openLibrary("seasons")}
               openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
               open={(bvid) => void open(bvid)} />
-            {!discovery.search() && !rail() && <HomeBar nav={navigation()} />}
+            {!hasSearchBack() && !rail() && <HomeBar nav={navigation()} />}
           </View>
         )
         : article() ? (
