@@ -1,11 +1,11 @@
 import { Image, List, Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Switch } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { SearchAssist } from "./SearchAssist";
 
 import { icon } from "./IconSource";
-import { Surface } from "./Paint";
+import { Surface, SwitchArt } from "./Paint";
 
 const recent = icon("M3 11a9 9 0 1 1 2 7 M3 5V11H9 M12 7V12L16 14", color.secondary);
 const suggest = icon("M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15L21 21", color.accent);
@@ -37,14 +37,25 @@ export function SearchHints(props: Props) {
   );
 }
 
-export function SearchHistory(props: Props) {
+export function SearchHistory(props: Props & {
+  setRecording: (value: boolean) => void; recordingDisabled: boolean; recordingError: string;
+}) {
   const { history, busy, error, recording, clear, remove, load } = props.assist;
   const confirming = signal(false);
+  const disabled = () => props.recordingDisabled || confirming();
   load();
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 10 }}>
+      <Switch accessibilityLabel="记录本机搜索历史" checked={recording()} disabled={disabled()}
+        onChange={({ checked }) => props.setRecording(checked)} trackStyle={{ display: "none" }}
+        style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 16 }}
+        hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+        <Text style={{ flex: 1, minWidth: 0, color: color.text }}>记录本机搜索历史</Text>
+        <SwitchArt checked={recording()} disabled={disabled()} />
+      </Switch>
+      {!!props.recordingError && <Text style={{ color: color.text }}>{props.recordingError}</Text>}
       <Text style={{ color: color.secondary }}>
-        {recording() ? "本机保留最近 50 条搜索，所有账号共用。可在设置中关闭记录。"
+        {recording() ? "本机保留最近 50 条搜索，所有账号共用。"
           : "已关闭搜索记录。此前保存的搜索仍可查看或删除。"}
       </Text>
       {!!error() && (
@@ -72,13 +83,15 @@ export function SearchHistory(props: Props) {
           {(word) => (
             <View style={{ flexDirection: "row", maxWidth: "100%", alignItems: "center" }}>
               <Surface kind="field" />
-              <Button accessibilityLabel={`重新搜索：${word()}`} onPress={() => props.submit(word())}
+              <View role="button" accessibilityLabel={`重新搜索：${word()}`} accessibilityHint="长按删除"
+                onPress={() => props.submit(word())}
+                onLongPress={() => remove(word())}
                 disabled={confirming() || busy()}
                 style={{ flexShrink: 1, minWidth: 44, height: 44, justifyContent: "center",
                   paddingLeft: 14, paddingRight: 4, borderRadius: 22 }}
                 hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
                 <Text style={{ color: color.text, numberOfLines: 1 }}>{word()}</Text>
-              </Button>
+              </View>
               <Action quiet label="×" accessibilityLabel={`删除搜索：${word()}`} disabled={confirming() || busy()}
                 run={() => remove(word())} />
             </View>

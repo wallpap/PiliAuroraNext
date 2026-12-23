@@ -23,6 +23,7 @@ async function start(options: {
       "profile.command": (data: unknown) => {
         const q = data as Request;
         if (q.action === "setPreferences") {
+          if (options.fail?.("setPreferences")) throw new Error("disk");
           preferences = { ...preferences, ...q.preferences };
           ++revision;
         }
@@ -205,6 +206,30 @@ test("turning off local recording hides matches but still permits review, reuse,
   await app.waitFor("text:暂无搜索历史");
   await app.press("id:vod-back");
   expect(edits.map((q) => q.operation)).toEqual(["list", "list", "remove", "clear"]);
+});
+
+test("history recording waits for a successful save and long press removes without searching", async () => {
+  let fail = true;
+  const { app, searches, edits } = await start({ history: ["旧词", "保留词"],
+    fail: (op) => op === "setPreferences" && fail });
+  await app.setViewport(360, 640);
+  await app.press("label:我的");
+  await app.press("label:搜索历史");
+  const toggle = "label:记录本机搜索历史";
+  expect(app.layout(toggle)?.clipped).toBe(false);
+  await app.press(toggle);
+  await app.waitFor("text:搜索记录设置未保存，请重试");
+  expect(app.accessibility(toggle)?.checked).toBe("true");
+  fail = false;
+  await app.press(toggle);
+  expect(app.accessibility(toggle)?.checked).toBe("false");
+  expect(app.count("text:搜索记录设置未保存，请重试")).toBe(0);
+  await app.longPress("label:重新搜索：旧词");
+  expect(searches).toEqual([]);
+  expect(app.count("label:重新搜索：旧词")).toBe(0);
+  await app.press("label:重新搜索：保留词");
+  expect(searches).toEqual(["保留词"]);
+  expect(edits.map((q) => q.operation)).toEqual(["list", "remove"]);
 });
 
 test("history chips wrap without hiding the delete target or shortening the submitted word", async () => {

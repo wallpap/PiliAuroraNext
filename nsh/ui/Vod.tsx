@@ -483,6 +483,8 @@ export function Vod() {
     ++routeRevision;
   });
   // Publish the account and filter revisions together so a new feed only mounts once.
+  const savingRecording = signal(false);
+  const recordingError = signal("");
   const updateProfile = (status: AccountStatus) => batch(() => {
     if (!alive) return;
     const previous = accountStatus();
@@ -498,6 +500,7 @@ export function Vod() {
       composingDynamic.set(false);
     }
     pureBlack.set(status.preferences.isPureBlackTheme === true);
+    recordingError.set("");
     accountStatus.set(status);
     discovery.assist.configure(status);
     const owner = shelf();
@@ -527,6 +530,21 @@ export function Vod() {
       discovery.refresh();
     }
   });
+  const setRecording = async (recordSearchHistory: boolean) => {
+    const current = accountStatus();
+    if (!current || savingRecording()) return;
+    savingRecording.set(true);
+    recordingError.set("");
+    try {
+      updateProfile(await host.call<AccountStatus>("profile.command", {
+        action: "setPreferences", revision: current.revision, preferences: { recordSearchHistory },
+      }));
+    } catch {
+      if (alive && accountStatus() === current) recordingError.set("搜索记录设置未保存，请重试");
+    } finally {
+      if (alive) savingRecording.set(false);
+    }
+  };
   const { startVideo, startCid, startPositionMs } = host.params;
   void profileStatus().then(updateProfile, () => {}).then(() => {
     if (!alive || routeRevision !== 0 || discovery.started()) return;
@@ -772,7 +790,9 @@ export function Vod() {
           <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} />
         )
         : !route() && library() === "searchHistory" ? (
-          <SearchHistory assist={discovery.assist} submit={(word) => { selectLibrary(null); submit(word); }} />
+          <SearchHistory assist={discovery.assist} setRecording={setRecording}
+            recordingDisabled={!accountStatus() || savingRecording()} recordingError={recordingError()}
+            submit={(word) => { selectLibrary(null); submit(word); }} />
         )
         : !route() && (creator() || library() === "dynamics" || library() === "messages") ? null
         : !route() && shelf() ? (
