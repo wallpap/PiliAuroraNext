@@ -157,7 +157,12 @@ fn main() -> std::process::ExitCode {
     if let Some(input) = input {
         let host = options.host.clone();
         let publish: fixture_player::PublishState = Arc::new(move |state| {
-            let _ = host.send("preview.player-state", state);
+            let event = if state.get("request").is_some() {
+                "preview.player-info"
+            } else {
+                "preview.player-state"
+            };
+            let _ = host.send(event, state);
         });
         options.components.register(
             "piliaurora.fixture-player",

@@ -107,6 +107,7 @@ export function Vod() {
   const floating = signal(false);
   const profileOpen = signal(false);
   let profileBack: (() => boolean) | undefined;
+  let closePlayerInfo: (() => void) | null = null;
   const settingsQuery = signal("");
   const settingsOpen = signal<false | "settings" | "blacklist" | "rules">(false);
   const filterRevision = signal(0);
@@ -375,6 +376,7 @@ export function Vod() {
   };
 
   const back = () => {
+    if (closePlayerInfo) return closePlayerInfo();
     if (gallery.selection()) return gallery.close();
     if (profileOpen()) {
       if (profileBack?.()) return;
@@ -873,6 +875,7 @@ export function Vod() {
                 width={playerWidth()}
                 {...playbackProps}
                 compact={inPip()}
+                registerInfoBack={(close) => { closePlayerInfo = close; }}
                 enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
                 detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
                 fullScreen={fullScreen()}

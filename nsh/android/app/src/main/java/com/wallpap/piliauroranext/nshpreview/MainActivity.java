@@ -94,7 +94,8 @@ public final class MainActivity extends Activity {
                     hasAlternate,
                     muted,
                     queries,
-                    snapshot -> nsh.send("preview.player-state", snapshot),
+                    snapshot -> nsh.send(snapshot.containsKey("request")
+                            ? "preview.player-info" : "preview.player-state", snapshot),
                     () -> fixturePlayer = null);
             if (!foreground) {
                 fixturePlayer.pause();

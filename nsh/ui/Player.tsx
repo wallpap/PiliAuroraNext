@@ -2,6 +2,7 @@ import { cleanup, computed, effect, host, nativeComponent, pixelRatio, Scroll, s
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
 import { SleepMenu, type SleepTimer } from "./SleepTimer";
+import { PlaybackInfo } from "./PlaybackInfo";
 import { createPlaybackRange } from "./PlaybackRange";
 import { TimeSeek } from "./TimeSeek";
 import { initialFit, pictureBounds, VideoFitMenu } from "./VideoFit";
@@ -74,6 +75,7 @@ export function Player(props: {
   immersiveHeight?: number;
   controlsVisible?: boolean;
   toggleControls?: () => void;
+  registerInfoBack?: (close: (() => void) | null) => void;
   toggleFullscreen?: () => void;
   speed?: number;
   onSpeed?: (speed: number) => void;
@@ -200,34 +202,6 @@ export function Player(props: {
     return <PlayerButton label="画面比例" icon="fit" disabled={!ready()} selected={panel() === "fit"}
       run={() => togglePanel("fit")} />;
   }
-  function PlaybackInfo() {
-    // Capture only display values at open time, never the raw media source or native message.
-    const { videoWidth, videoHeight, positionMs, durationMs, bufferedMs } = player();
-    const quality = props.plan?.quality;
-    const source = props.live ? "直播" : props.offline ? "离线视频" : "在线视频";
-    const size = videoWidth && videoHeight && videoWidth > 0 && videoHeight > 0 && Number.isFinite(videoWidth + videoHeight)
-      ? `${Math.round(videoWidth)} × ${Math.round(videoHeight)}` : "暂无";
-    const rows = [
-      "媒体来源：" + source,
-      "画面尺寸：" + size,
-      ...(quality === undefined ? [] : ["所选画质：" + qualityLabel(quality)]),
-      "音量：" + volume() + "%",
-    ];
-    if (!props.live) {
-      rows.push("播放速度：" + (props.speed ?? 1) + "×",
-        "播放进度：" + playbackTime(positionMs) + " / " + (durationMs > 0 ? playbackTime(durationMs) : "暂无"));
-      if (bufferedMs !== undefined && Number.isFinite(bufferedMs) && bufferedMs >= 0) {
-        rows.push("已缓冲至：" + playbackTime(bufferedMs));
-      }
-    }
-    return <>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <Text style={{ color: color.text }}>播放信息（打开时快照）</Text>
-        <Action compact label="完成" accessibilityLabel="收起播放信息" run={collapse} />
-      </View>
-      <Each of={rows}>{(row) => <Text style={{ color: color.secondary }}>{row()}</Text>}</Each>
-    </>;
-  }
   function SecondaryControls() {
     return <>
       {supportsOrder() && <PlayerButton label="播放顺序" icon={narrow() ? undefined : "order"} text="播放顺序"
@@ -248,7 +222,7 @@ export function Player(props: {
       <FitButton />
       {props.sleep && <PlayerButton label="定时暂停" icon={narrow() ? undefined : "timer"} text="定时暂停"
         disabled={!ready()} selected={panel() === "sleep" || props.sleep.active()} run={() => togglePanel("sleep")} />}
-      <PlayerButton label="播放信息" text={narrow() ? "播放信息" : "信息"} disabled={!ready()}
+      <PlayerButton label="播放信息" icon={narrow() ? undefined : "info"} text="播放信息" disabled={!ready()}
         selected={panel() === "info"} run={() => togglePanel("info")} />
       {props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
       {props.detach && <PlayerButton label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
@@ -333,6 +307,7 @@ export function Player(props: {
                   fontVariant: ["tabular-nums"] }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>
               </Button>}
             </View>
+            {props.fixture && <PlayerButton label="播放信息" icon="info" disabled={!ready()} run={() => togglePanel("info")} />}
             {props.fixture && <FitButton />}
             {hasAlternate && <PlayerButton label="切换样片" text="切换样片"
               disabled={!ready()} run={() => command("switch-source")} />}
@@ -363,7 +338,13 @@ export function Player(props: {
           </Text>}
         </View>
       )}
-      {showControls() && ready() && (panel() !== null || (narrow() && extras())) &&
+      {showControls() && ready() && panel() === "info" && <PlaybackInfo frame={player()}
+        source={props.live ? "直播" : props.offline ? "离线视频" : props.fixture ? "本地样片" : "在线视频"}
+        volume={props.fixture ? 0 : volume()} speed={props.live ? undefined : props.speed ?? 1}
+        quality={props.plan?.quality === undefined ? undefined : qualityLabel(props.plan.quality)}
+        registerBack={props.registerInfoBack} close={collapse}
+        request={(generation, request) => surface?.command("info", { generation, request })} />}
+      {showControls() && ready() && panel() !== "info" && (panel() !== null || (narrow() && extras())) &&
             <Scroll style={{ maxHeight: immersive() ? Math.max(88, props.immersiveHeight! - 150) : 216,
               backgroundColor: color.surface, borderRadius: 16,
               ...(props.fullScreen || props.fixture ? { position: "absolute" as const,
@@ -393,7 +374,6 @@ export function Player(props: {
                     </View>}</>;
                 }}
               </Each>}
-              {panel() === "info" && <PlaybackInfo />}
               {panel() === "sleep" && props.sleep && <SleepMenu timer={props.sleep} live={!!props.live} close={collapse} />}
               {panel() === "fit" && <VideoFitMenu value={fit()} change={(mode) => {
                 if (!ready()) return;
@@ -429,7 +409,7 @@ export function Player(props: {
                     position={player().positionMs} duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;
                 }}</Each>}
-              {narrow() && extras() && panel() !== "messages" && panel() !== "compose" && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && panel() !== "info" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {narrow() && extras() && panel() !== "messages" && panel() !== "compose" && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}

@@ -256,6 +256,15 @@ impl NativeComponent for FixtureSurface {
         let Some(generation) = args["generation"].as_u64() else {
             return;
         };
+        if name == "info" {
+            if let Some(request) = args["request"].as_u64() {
+                player.send(Command::Info {
+                    generation,
+                    request,
+                });
+            }
+            return;
+        }
         if name == "fit" {
             if let (Some(width), Some(height)) = (args["width"].as_f64(), args["height"].as_f64())
                 && [width, height].iter().all(|v| *v > 0.0 && *v <= 16.0)
@@ -365,6 +374,10 @@ fn create_output(size: OutputSize) -> WinResult<(ID3D11Device, IDXGISwapChain1)>
 }
 
 enum Command {
+    Info {
+        generation: u64,
+        request: u64,
+    },
     Fit {
         generation: u64,
         width: f64,
@@ -489,6 +502,7 @@ fn run_player(
                 }
                 Ok(
                     Command::Clear
+                    | Command::Info { .. }
                     | Command::Control { .. }
                     | Command::Danmaku { .. }
                     | Command::Fit { .. },
@@ -938,6 +952,31 @@ impl Load {
     }
 }
 
+// Only query playback properties on explicit request, on the owning worker.
+// Do not expose path, track lists, metadata, headers or arbitrary property names.
+fn playback_info(mpv: &Mpv, generation: u64, request: u64) -> Value {
+    json!({
+        "generation": generation,
+        "request": request,
+        "videoCodec": mpv.string(c"current-tracks/video/codec"),
+        "frameRate": mpv.number(c"container-fps"),
+        "videoBitrate": mpv.number(c"video-bitrate"),
+        "hwdec": mpv.string(c"hwdec-current"),
+        "pixelFormat": mpv.string(c"video-params/pixelformat"),
+        "hardwarePixelFormat": mpv.string(c"video-params/hw-pixelformat"),
+        "aspect": mpv.number(c"video-params/aspect"),
+        "colorSpace": mpv.string(c"video-params/colormatrix"),
+        "colorRange": mpv.string(c"video-params/colorlevels"),
+        "gamma": mpv.string(c"video-params/gamma"),
+        "audioCodec": mpv.string(c"current-tracks/audio/codec"),
+        "audioBitrate": mpv.number(c"audio-bitrate"),
+        "sampleRate": mpv.number(c"audio-params/samplerate"),
+        "sampleFormat": mpv.string(c"audio-params/format"),
+        "channelLayout": mpv.string(c"audio-params/channels"),
+        "channels": mpv.number(c"audio-params/channel-count"),
+    })
+}
+
 fn playback(
     device: &ID3D11Device,
     swap: &IDXGISwapChain1,
@@ -978,6 +1017,14 @@ fn playback(
                 Command::Expired(ticket) => return Ok(Some(ticket)),
                 Command::Open(next) => controls.queue(Action::Open(next)),
                 Command::Clear => controls.queue(Action::Clear),
+                Command::Info {
+                    generation,
+                    request,
+                } => {
+                    if generation == load.generation && load.ready() {
+                        publish(playback_info(&mpv, generation, request));
+                    }
+                }
                 Command::Fit {
                     generation,
                     width,

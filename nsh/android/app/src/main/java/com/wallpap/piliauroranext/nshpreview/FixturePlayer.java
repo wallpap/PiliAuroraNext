@@ -18,6 +18,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -34,6 +35,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.longbridge.nsh.NshComponent;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -168,6 +170,8 @@ final class FixturePlayer implements NshComponent {
     private boolean requiresAudio;
     private int generation;
     private String mediaId;
+    private String videoDecoder;
+    private String audioDecoder;
     private long startedMs;
     private long startPositionMs;
     private boolean rendered;
@@ -312,6 +316,7 @@ final class FixturePlayer implements NshComponent {
             public void onVideoDecoderInitialized(
                     EventTime event, String decoder, long timestamp, long initializationMs) {
                 if (owns(event)) {
+                    videoDecoder = decoder;
                     Log.i(TAG, "fixture-video-decoder=" + decoder);
                 }
             }
@@ -320,6 +325,7 @@ final class FixturePlayer implements NshComponent {
             public void onAudioDecoderInitialized(
                     EventTime event, String decoder, long timestamp, long initializationMs) {
                 if (owns(event)) {
+                    audioDecoder = decoder;
                     Log.i(TAG, "fixture-audio-decoder=" + decoder);
                 }
             }
@@ -351,6 +357,8 @@ final class FixturePlayer implements NshComponent {
     private void load(Uri video, Uri audio, androidx.media3.datasource.DataSource.Factory data,
             long positionMs, boolean autoplay) {
         mediaId = sourceId() + ":" + generation;
+        videoDecoder = null;
+        audioDecoder = null;
         startedMs = SystemClock.elapsedRealtime();
         startPositionMs = positionMs;
         startPlaying = autoplay;
@@ -593,6 +601,47 @@ final class FixturePlayer implements NshComponent {
         }
     }
 
+    // The active decoder formats, not the manifest or a MediaItem (which can contain URLs).
+    // Keep these reads off the periodic playback clock.
+    private void publishInfo(int request) {
+        var info = new HashMap<String, Object>();
+        info.put("request", request);
+        info.put("generation", generation);
+        Format video = player.getVideoFormat();
+        if (video != null) {
+            if (videoDecoder != null) info.put("videoDecoder", videoDecoder);
+            if (video.sampleMimeType != null) info.put("videoCodec", video.sampleMimeType);
+            if (Float.isFinite(video.frameRate)) info.put("frameRate", video.frameRate);
+            info.put("videoBitrate", video.averageBitrate);
+            if (video.colorInfo != null) {
+                var color = video.colorInfo;
+                switch (color.colorSpace) {
+                    case C.COLOR_SPACE_BT601 -> info.put("colorSpace", "BT.601");
+                    case C.COLOR_SPACE_BT709 -> info.put("colorSpace", "BT.709");
+                    case C.COLOR_SPACE_BT2020 -> info.put("colorSpace", "BT.2020");
+                }
+                switch (color.colorRange) {
+                    case C.COLOR_RANGE_LIMITED -> info.put("colorRange", "limited");
+                    case C.COLOR_RANGE_FULL -> info.put("colorRange", "full");
+                }
+                switch (color.colorTransfer) {
+                    case C.COLOR_TRANSFER_ST2084 -> info.put("gamma", "PQ");
+                    case C.COLOR_TRANSFER_HLG -> info.put("gamma", "HLG");
+                    case C.COLOR_TRANSFER_SDR -> info.put("gamma", "SDR");
+                }
+            }
+        }
+        Format audio = player.getAudioFormat();
+        if (audio != null) {
+            if (audioDecoder != null) info.put("audioDecoder", audioDecoder);
+            if (audio.sampleMimeType != null) info.put("audioCodec", audio.sampleMimeType);
+            info.put("audioBitrate", audio.averageBitrate);
+            info.put("sampleRate", audio.sampleRate);
+            info.put("channels", audio.channelCount);
+        }
+        publish.accept(info);
+    }
+
     private void publishState() {
         if (!released) {
             if (mediaSession != null) {
@@ -660,6 +709,11 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         switch (name) {
+            case "info" -> {
+                if (control.get("request") instanceof Number id && owns(player.getCurrentMediaItem())) {
+                    publishInfo(id.intValue());
+                }
+            }
             case "pause" -> player.pause();
             case "toggle" -> {
                 if (player.getPlaybackState() == Player.STATE_ENDED) {
