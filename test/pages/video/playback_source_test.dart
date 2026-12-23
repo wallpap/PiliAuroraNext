@@ -51,6 +51,36 @@ void main() {
     );
   });
 
+  test('同画质跳过缺编码或空地址的轨道，保留仅有备用地址的音视频', () {
+    final valid = video('hev1')..baseUrl = null;
+    final fallback = audio(30280)
+      ..baseUrl = null
+      ..backupUrl = ['https://backup.example.com/audio'];
+    final data = PlayUrlModel(
+      dash: Dash(
+        video: [
+          video(''),
+          video('av01')
+            ..baseUrl = ' '
+            ..backupUrl = [],
+          video('unknown'),
+          valid,
+        ],
+        audio: [audio(30251)..baseUrl = null, fallback],
+      ),
+    );
+    final resolved = VideoPlaybackSource.resolve(
+      data,
+      videoQuality: 80,
+      audioQuality: 30251,
+      preferredCodecs: [VideoDecodeFormatType.AV1],
+    );
+    expect(resolved.video, same(valid));
+    expect(resolved.audio, same(fallback));
+    expect(resolved.source.videoSource, valid.backupUrl!.single);
+    expect(resolved.source.audioSource, fallback.backupUrl!.single);
+  });
+
   test('无音轨媒体清除旧音质，后续切画质仍可解析', () {
     final data = PlayUrlModel(dash: Dash(video: [video('avc1')]));
     final resolved = VideoPlaybackSource.resolve(

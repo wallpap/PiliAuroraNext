@@ -106,11 +106,15 @@ class VideoPlaybackSource {
     var rank = preferredCodecs.length;
     for (final track in tracks) {
       if (track.id != quality) continue;
-      first ??= track;
       final code = track.codecs;
-      if (code == null || code.isEmpty) {
-        throw const FormatException('视频来源缺少编码信息');
+      if (code == null ||
+          !VideoDecodeFormatType.values.any(
+            (type) => type.codes.any(code.startsWith),
+          ) ||
+          !_hasSource(track)) {
+        continue;
       }
+      first ??= track;
       if (codec?.codes.any(code.startsWith) == true) return track;
       for (var i = 0; i < rank; i++) {
         if (preferredCodecs[i].codes.any(code.startsWith)) {
@@ -123,24 +127,27 @@ class VideoPlaybackSource {
     return best ?? first ?? (throw const FormatException('没有可用的指定画质'));
   }
 
+  static bool _hasSource(BaseItem track) =>
+      track.playUrls.any((url) => url.trim().isNotEmpty);
+
   static AudioItem? selectAudioTrack(List<AudioItem>? tracks, int quality) {
     if (tracks == null || tracks.isEmpty) return null;
+    AudioItem? first;
+    AudioItem? standard;
     AudioItem? closest;
     var hasHigher = false;
     for (final track in tracks) {
+      if (!_hasSource(track)) continue;
       if (track.id == quality) return track;
+      first ??= track;
+      if (track.id == AudioQuality.k192.code) standard ??= track;
       if (track.id > quality) hasHigher = true;
       if (track.id <= quality && (closest == null || track.id > closest.id)) {
         closest = track;
       }
     }
     // 保留原有偏好：缺少指定音质且存在更高音质时优先使用普通 192K。
-    if (hasHigher) {
-      return tracks.firstWhere(
-        (track) => track.id == AudioQuality.k192.code,
-        orElse: () => tracks.first,
-      );
-    }
-    return closest;
+    if (first == null) throw const FormatException('音轨来源地址为空');
+    return hasHigher ? standard ?? first : closest;
   }
 }
