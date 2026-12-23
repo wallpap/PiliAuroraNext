@@ -5,10 +5,11 @@ import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
 import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
+import { fitLabels, VideoFitMenu } from "./VideoFit";
 import { Action, color, Loading } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
-type ToggleKey = Exclude<keyof Preferences, "speed" | "playRepeat" | keyof DanmakuOptions>;
+type ToggleKey = Exclude<keyof Preferences, "speed" | "playRepeat" | "cacheVideoFit" | keyof DanmakuOptions>;
 const groups: { id: "playback" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
   { id: "playback", title: "播放", items: [
     { name: "autoplay", label: "打开视频时自动播放" },
@@ -36,6 +37,7 @@ export function Settings(props: {
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
   const showProfile = () => matches("账号与备份 扫码登录 用途 导入 导出");
   const showSpeed = () => matches("播放 默认播放倍速 速度");
+  const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showDanmaku = () => matches(danmakuSearch);
   const showBlacklist = () => matches("内容过滤 管理黑名单");
@@ -43,7 +45,7 @@ export function Settings(props: {
     ...group,
     items: group.items.filter((item) => matches([group.title, item.label, item.hint].join(" "))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
-    (group.id === "playback" && (showSpeed() || showOrder())));
+    (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
   const busy = signal(false);
   const error = signal("");
@@ -137,6 +139,12 @@ export function Settings(props: {
                         <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
                           {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
                             : <Text style={{ color: color.secondary, padding: 6, fontSize: 13 }}>指定主账号后可管理黑名单</Text>}
+                        </View>
+                      )}
+                      {group().id === "playback" && showFit() && (
+                        <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+                          <VideoFitMenu value={status()?.preferences.cacheVideoFit ?? 1} disabled={busy()}
+                            change={(cacheVideoFit) => void run({ cacheVideoFit })} />
                         </View>
                       )}
                       {group().id === "playback" && showOrder() && (

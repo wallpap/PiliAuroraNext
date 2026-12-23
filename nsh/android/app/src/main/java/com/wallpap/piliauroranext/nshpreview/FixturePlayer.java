@@ -82,17 +82,42 @@ final class FixturePlayer implements NshComponent {
     // Keep the NSH viewport and overlays fixed. Only the decoder surface fits
     // the picture; changing the viewport must also refit an already paused frame.
     private static final class VideoSurface extends SurfaceView {
-        private double aspect;
+        private double videoWidth;
+        private int videoHeight;
+        private double fitWidth;
+        private double fitHeight;
 
         VideoSurface(Context context) {
             super(context);
+            // Let the parent clip the hole drawn for the video. SurfaceView's
+            // transparent-region optimization otherwise exposes the entire
+            // oversized surface outside the viewport in crop and original modes.
+            setWillNotDraw(false);
         }
 
-        void setVideoSize(VideoSize size) {
-            if (size.width <= 0 || size.height <= 0) return;
-            double next = (double) size.width * size.pixelWidthHeightRatio / size.height;
-            if (!(next > 0) || !Double.isFinite(next) || aspect == next) return;
-            aspect = next;
+        void reset() {
+            videoWidth = videoHeight = 0;
+            fitWidth = fitHeight = 0;
+            requestLayout();
+        }
+
+        boolean setVideoSize(VideoSize size) {
+            if (size.width <= 0 || size.height <= 0) return false;
+            double width = (double) size.width * size.pixelWidthHeightRatio;
+            if (!(width > 0) || !Double.isFinite(width)
+                    || (width == videoWidth && size.height == videoHeight)) return false;
+            videoWidth = width;
+            videoHeight = size.height;
+            fitWidth = fitHeight = 0;
+            requestLayout();
+            return true;
+        }
+
+        void fit(double width, double height) {
+            if (!(width > 0 && height > 0 && width <= 16 && height <= 16)
+                    || (fitWidth == width && fitHeight == height)) return;
+            fitWidth = width;
+            fitHeight = height;
             requestLayout();
         }
 
@@ -101,7 +126,15 @@ final class FixturePlayer implements NshComponent {
             super.onMeasure(widthSpec, heightSpec);
             int width = getMeasuredWidth();
             int height = getMeasuredHeight();
-            if (aspect == 0 || width == 0 || height == 0) return;
+            if (videoHeight == 0 || width == 0 || height == 0) return;
+            if (fitWidth > 0 && fitHeight > 0) {
+                int w = (int) Math.round(width * fitWidth);
+                int h = (int) Math.round(height * fitHeight);
+                setMeasuredDimension(Math.max(1, Math.min(w, 8192)), Math.max(1, Math.min(h, 8192)));
+                return;
+            }
+            // First-frame fallback until the UI knows both the viewport and the sample aspect.
+            double aspect = videoWidth / videoHeight;
             if (width > height * aspect) {
                 width = Math.max(1, (int) Math.round(height * aspect));
             } else {
@@ -246,7 +279,7 @@ final class FixturePlayer implements NshComponent {
         player.addAnalyticsListener(new AnalyticsListener() {
             @Override
             public void onVideoSizeChanged(EventTime event, VideoSize size) {
-                if (owns(event)) surface.setVideoSize(size);
+                if (owns(event) && surface.setVideoSize(size) && ready) publishState();
             }
 
             @Override
@@ -323,6 +356,7 @@ final class FixturePlayer implements NshComponent {
         startPlaying = autoplay;
         error = null;
         rendered = false;
+        surface.reset();
         requiresAudio = audio != null || live;
         bothTracks = false;
         ready = false;
@@ -403,6 +437,7 @@ final class FixturePlayer implements NshComponent {
         if (ready || !rendered || !bothTracks) {
             return;
         }
+        surface.setVideoSize(player.getVideoSize());
         ready = true;
         if (mediaSession != null) {
             mediaSession.setMetadata(new MediaMetadata.Builder()
@@ -578,6 +613,8 @@ final class FixturePlayer implements NshComponent {
                     Map.entry("generation", generation),
                     Map.entry("source", sourceId()),
                     Map.entry("ready", ready),
+                    Map.entry("videoWidth", surface.videoWidth),
+                    Map.entry("videoHeight", surface.videoHeight),
                     Map.entry("durationMs", ready ? Math.max(0, player.getDuration()) : 0),
                     Map.entry("positionMs", ready ? player.getCurrentPosition() : 0),
                     Map.entry("bufferedMs", ready && !live ? Math.max(0, player.getBufferedPosition()) : 0),
@@ -630,6 +667,13 @@ final class FixturePlayer implements NshComponent {
                     player.play();
                 } else {
                     player.setPlayWhenReady(!player.getPlayWhenReady());
+                }
+            }
+            case "fit" -> {
+                if (control.get("width") instanceof Number width && control.get("height") instanceof Number height) {
+                    surface.fit(width.doubleValue(), height.doubleValue());
+                    if (source != null) Log.i(TAG, "fixture-fit=" + Math.round(surface.fitWidth * 1000)
+                            + "x" + Math.round(surface.fitHeight * 1000));
                 }
             }
             case "danmaku" -> {

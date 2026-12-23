@@ -1,7 +1,8 @@
-import { cleanup, computed, effect, host, nativeComponent, Scroll, signal, Text, View, type NativeComponentRef } from "nsh";
+import { cleanup, computed, effect, host, nativeComponent, pixelRatio, Scroll, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
 import { TimeSeek } from "./TimeSeek";
+import { initialFit, pictureBounds, VideoFitMenu } from "./VideoFit";
 import { Action, color, playbackTime } from "./Controls";
 import { danmakuControl } from "./Danmaku";
 import type { PlayerSettings } from "./PlayerSettings";
@@ -29,6 +30,8 @@ export type PlayerState = {
   playWhenReady?: boolean;
   ended?: boolean;
   durationMs: number;
+  videoWidth?: number;
+  videoHeight?: number;
   bufferedMs?: number;
   positionMs: number;
   message: string;
@@ -45,6 +48,8 @@ function isPlayerState(data: unknown): data is PlayerState {
     (!("ended" in data) || typeof data.ended === "boolean") &&
     "durationMs" in data && typeof data.durationMs === "number" && Number.isFinite(data.durationMs) &&
     "positionMs" in data && typeof data.positionMs === "number" && Number.isFinite(data.positionMs) &&
+    (!("videoWidth" in data) || typeof data.videoWidth === "number") &&
+    (!("videoHeight" in data) || typeof data.videoHeight === "number") &&
     (!("bufferedMs" in data) || typeof data.bufferedMs === "number") &&
     "message" in data && typeof data.message === "string" &&
     "failed" in data && typeof data.failed === "boolean";
@@ -54,7 +59,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "time" | "order";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "time" | "order" | "fit";
 export function Player(props: {
   width: number;
   fixture?: boolean;
@@ -140,8 +145,27 @@ export function Player(props: {
     props.order?.observe(data, () => command("toggle"));
   }));
   const immersive = () => !!props.immersiveHeight;
+  const showControls = () => !props.compact && (!immersive() || props.controlsVisible);
+  const viewport = signal({ width: 0, height: 0 });
+  const fitGeneration = computed(() => ready() ? player().generation : undefined);
+  const pictureWidth = computed(() => player().videoWidth ?? 0);
+  const pictureHeight = computed(() => player().videoHeight ?? 0);
+  const explicit = signal<{ generation: number; mode: number }>();
+  const fit = computed(() => {
+    const choice = explicit();
+    const mode = props.settings?.fit() ?? choice?.mode ?? 1;
+    return choice?.generation === player().generation && choice.mode === mode
+      ? mode : initialFit(mode, pictureWidth(), pictureHeight());
+  });
+  effect(() => {
+    const generation = fitGeneration();
+    if (generation === undefined) return;
+    const { width, height } = viewport();
+    const bounds = pictureBounds(fit(), pictureWidth(), pictureHeight(), width * pixelRatio(), height * pixelRatio());
+    if (bounds) surface?.command("fit", { generation, ...bounds });
+  });
   const barWidth = signal(props.width);
-  const narrow = () => barWidth() < (props.live ? 420 : props.offline ? 464 : 656);
+  const narrow = () => barWidth() < (props.live ? 464 : props.offline ? 508 : 700);
   const showSpeed = () => barWidth() >= (immersive() ? 380 : 356);
   const fullscreen = () => props.fullScreen || window.state()?.mode === "fullScreen";
   // System Back and PiP can change presentation without pressing a toolbar button.
@@ -160,6 +184,10 @@ export function Player(props: {
       ...danmakuControl(props.settings.danmaku(), fullscreen(), !!props.compact) });
   });
 
+  function FitButton() {
+    return <PlayerButton label="画面比例" icon="fit" disabled={!ready()} selected={panel() === "fit"}
+      run={() => togglePanel("fit")} />;
+  }
   function SecondaryControls() {
     return <>
       {supportsOrder() && <PlayerButton label="播放顺序" icon={narrow() ? undefined : "order"} text="播放顺序"
@@ -177,6 +205,7 @@ export function Player(props: {
         }} />}
       <PlayerButton label="播放音量" icon={volume() === 0 ? "mute" : "volume"}
         selected={panel() === "volume"} disabled={!ready()} run={() => togglePanel("volume")} />
+      <FitButton />
       {props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
       {props.detach && <PlayerButton label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
     </>;
@@ -184,8 +213,9 @@ export function Player(props: {
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
 
   return (
-    <>
-      <View
+    <View style={{ position: "relative", gap: props.fixture ? 16 : immersive() || props.compact ? 0 : 4 }}>
+      <View testID="player-viewport"
+        onLayout={({ bounds }) => viewport.set(bounds.size)}
         style={{
           position: "relative", alignSelf: "center",
           width: props.width || "100%", backgroundColor: "#000000",
@@ -224,7 +254,7 @@ export function Player(props: {
           </>
         )}
       </View>
-      {!props.compact && (!immersive() || props.controlsVisible) && (
+      {showControls() && (
         <View onLayout={({ bounds }) => {
           if (bounds.size.width !== barWidth()) {
             barWidth.set(bounds.size.width);
@@ -259,6 +289,7 @@ export function Player(props: {
                   fontVariant: ["tabular-nums"] }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>
               </Button>}
             </View>
+            {props.fixture && <FitButton />}
             {hasAlternate && <PlayerButton label="切换样片" text="切换样片"
               disabled={!ready()} run={() => command("switch-source")} />}
             {supportsDanmaku() &&
@@ -283,10 +314,16 @@ export function Player(props: {
           {!!props.settings?.error() && <Text style={{ color: color.secondary }}>{props.settings!.error()}</Text>}
           {props.order?.pending() && <Action label="取消自动连播" run={props.order!.cancel} />}
           {!!props.order?.error() && <Text style={{ color: color.secondary }}>{props.order!.error()}</Text>}
-          {ready() && (panel() !== null || (narrow() && extras())) &&
+          {props.fixture && <Text style={{ color: color.secondary }}>
+            {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
+          </Text>}
+        </View>
+      )}
+      {showControls() && ready() && (panel() !== null || (narrow() && extras())) &&
             <Scroll style={{ maxHeight: immersive() ? Math.max(88, props.immersiveHeight! - 150) : 216,
               backgroundColor: color.surface, borderRadius: 16,
-              ...(props.fullScreen ? { position: "absolute" as const, bottom: props.live ? 56 : 92, left: 12, right: 12 } : {}) }}
+              ...(props.fullScreen || props.fixture ? { position: "absolute" as const,
+                bottom: props.fixture ? 108 : props.live ? 56 : 92, left: 12, right: 12 } : {}) }}
               contentStyle={{ padding: 8, gap: 4 }}>
               {panel() === "time" && <Each of={seekGenerations()} key={(generation) => generation}>
                 {(item) => {
@@ -299,6 +336,12 @@ export function Player(props: {
                     }} />;
                 }}
               </Each>}
+              {panel() === "fit" && <VideoFitMenu value={fit()} change={(mode) => {
+                if (!ready()) return;
+                explicit.set({ generation: player().generation, mode });
+                if (props.settings && props.settings.fit() !== mode) props.settings.change({ cacheVideoFit: mode });
+                collapse();
+              }} />}
               {panel() === "order" && supportsOrder() && <>
                 {(props.order!.canStep(-1) || props.order!.canStep(1)) &&
                   <View style={{ flexDirection: "row", gap: 8 }}>
@@ -315,7 +358,7 @@ export function Player(props: {
               </>}
               {panel() === "danmaku" && supportsDanmaku() && <DanmakuMenu value={props.settings!.danmaku()}
                 change={props.settings!.change} close={collapse} />}
-              {narrow() && extras() && panel() !== "danmaku" && panel() !== "order" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {narrow() && extras() && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}
@@ -358,11 +401,6 @@ export function Player(props: {
                 </View>
               )}
             </Scroll>}
-          {props.fixture && <Text style={{ color: color.secondary }}>
-            {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
-          </Text>}
-        </View>
-      )}
-    </>
+    </View>
   );
 }

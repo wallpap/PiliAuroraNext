@@ -26,7 +26,7 @@ test("only effective danmaku settings reach the renderer; PiP hiding is temporar
 
 test("overlapping edits coalesce against confirmed revisions and stop on disposal", async () => {
   let current: AccountStatus = { ...status, preferences: {
-    autoplay: null, speed: null, playRepeat: null, resumePart: null, isPureBlackTheme: null, filterBlockedAuthors: null,
+    autoplay: null, speed: null, playRepeat: null, cacheVideoFit: null, resumePart: null, isPureBlackTheme: null, filterBlockedAuthors: null,
     hideInvalidSubscriptionVideos: null, checkCooperativeAuthors: null, recordSearchHistory: null, searchSuggestion: null,
   } };
   let release!: () => void;

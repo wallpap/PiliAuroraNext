@@ -51,6 +51,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 const DANMAKU_INTERVAL: Duration = Duration::from_millis(33);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 const DANMAKU_COMMAND: u64 = u64::MAX;
+const FIT_COMMAND: u64 = u64::MAX - 1;
 
 #[derive(Clone, Copy)]
 pub(crate) struct OutputSize {
@@ -255,6 +256,18 @@ impl NativeComponent for FixtureSurface {
         let Some(generation) = args["generation"].as_u64() else {
             return;
         };
+        if name == "fit" {
+            if let (Some(width), Some(height)) = (args["width"].as_f64(), args["height"].as_f64())
+                && [width, height].iter().all(|v| *v > 0.0 && *v <= 16.0)
+            {
+                player.send(Command::Fit {
+                    generation,
+                    width,
+                    height,
+                });
+            }
+            return;
+        }
         if name == "danmaku" {
             player.send(Command::Danmaku {
                 generation,
@@ -351,6 +364,11 @@ fn create_output(size: OutputSize) -> WinResult<(ID3D11Device, IDXGISwapChain1)>
 }
 
 enum Command {
+    Fit {
+        generation: u64,
+        width: f64,
+        height: f64,
+    },
     Control {
         generation: u64,
         action: Action,
@@ -467,7 +485,12 @@ fn run_player(
                     publish_expired(ticket, publish);
                     continue;
                 }
-                Ok(Command::Clear | Command::Control { .. } | Command::Danmaku { .. }) => continue,
+                Ok(
+                    Command::Clear
+                    | Command::Control { .. }
+                    | Command::Danmaku { .. }
+                    | Command::Fit { .. },
+                ) => continue,
                 Ok(Command::Stop) | Err(_) => break,
             },
         };
@@ -731,8 +754,49 @@ enum LoadPhase {
     Ready(i64),
 }
 
+// The swap chain is always 16:9; NSH then maps it to the actual viewport.
+// mpv scales relative to a contained image, not to the whole swap chain.
+// Keep this separate from scrubbing so a resize can never replace a seek.
+struct Picture {
+    width: f64,
+    height: f64,
+    applied: [f64; 2],
+    target: [f64; 2],
+}
+
+impl Picture {
+    fn new() -> Self {
+        Self {
+            width: 0.0,
+            height: 0.0,
+            applied: [1.0; 2],
+            target: [1.0; 2],
+        }
+    }
+
+    fn fit(&mut self, width: f64, height: f64) {
+        if self.width <= 0.0 || self.height <= 0.0 {
+            return;
+        }
+        let ratio = self.width / self.height * 9.0 / 16.0;
+        self.target =
+            [width / ratio.min(1.0), height * ratio.max(1.0)].map(|scale| scale.clamp(0.001, 64.0));
+    }
+
+    fn next(&mut self) -> Option<(&'static str, f64)> {
+        for (axis, name) in ["video-scale-x", "video-scale-y"].into_iter().enumerate() {
+            if (self.applied[axis] - self.target[axis]).abs() > 0.00001 {
+                self.applied[axis] = self.target[axis];
+                return Some((name, self.target[axis]));
+            }
+        }
+        None
+    }
+}
+
 struct Load {
     source: Source,
+    picture: Picture,
     generation: u64,
     started: Instant,
     phase: LoadPhase,
@@ -762,6 +826,7 @@ impl Load {
     fn new(source: Source, generation: u64, position: f64, autoplay: bool) -> Self {
         Self {
             source,
+            picture: Picture::new(),
             generation,
             started: Instant::now(),
             phase: LoadPhase::Requested,
@@ -785,7 +850,7 @@ impl Load {
         let (video, audio) = self.source.tracks()?;
         // loadfile restores these per-file options on unload. Fixed-length
         // quoting preserves commas, spaces, and Unicode in the filename.
-        let mut options = String::from("pause=yes");
+        let mut options = String::from("pause=yes,video-scale-x=1,video-scale-y=1");
         if let Some(audio) = audio {
             options.push_str(&format!(",audio-files-append=%{}%{audio}", audio.len()));
         }
@@ -860,6 +925,8 @@ impl Load {
             "generation": self.generation,
             "source": self.source.name(),
             "ready": self.ready(),
+            "videoWidth": self.picture.width,
+            "videoHeight": self.picture.height,
             "playing": playing,
             "durationMs": duration * 1000.0,
             "positionMs": position * 1000.0,
@@ -909,6 +976,15 @@ fn playback(
                 Command::Expired(ticket) => return Ok(Some(ticket)),
                 Command::Open(next) => controls.queue(Action::Open(next)),
                 Command::Clear => controls.queue(Action::Clear),
+                Command::Fit {
+                    generation,
+                    width,
+                    height,
+                } => {
+                    if generation == load.generation && load.ready() {
+                        load.picture.fit(width, height);
+                    }
+                }
                 Command::Danmaku {
                     generation,
                     enabled,
@@ -1016,6 +1092,18 @@ fn playback(
                         load.phase = LoadPhase::AwaitingFrame(entry);
                     }
                 }
+                EVENT_COMMAND_REPLY if event.userdata == FIT_COMMAND => {
+                    controls.pending_reply = false;
+                    if let Err(error) = mpv.check(event.error, "video scale") {
+                        eprintln!("fixture-fit-error={error}");
+                    } else if catalog.is_none() {
+                        eprintln!(
+                            "fixture-fit={:.0}x{:.0}",
+                            load.picture.applied[0] * 1000.0,
+                            load.picture.applied[1] * 1000.0
+                        );
+                    }
+                }
                 EVENT_COMMAND_REPLY if event.userdata == DANMAKU_COMMAND => {
                     danmaku.finish_draw(&mpv, event.error);
                     if !load.ready() {
@@ -1104,6 +1192,14 @@ fn playback(
             controls.pending_reply = true;
             eprintln!("fixture-playing=true");
         }
+        if load.ready()
+            && !controls.pending_reply
+            && controls.queued.is_none()
+            && let Some((property, value)) = load.picture.next()
+        {
+            mpv.command(FIT_COMMAND, &["set", property, &value.to_string()])?;
+            controls.pending_reply = true;
+        }
         if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_danmaku) {
             if let Some(catalog) = catalog {
                 let position = mpv.number(c"time-pos");
@@ -1113,6 +1209,8 @@ fn playback(
         }
         if load.ready() && Instant::now() >= next_progress {
             let catalog_media = matches!(load.source, Source::Media(_));
+            load.picture.width = mpv.number(c"dwidth");
+            load.picture.height = mpv.number(c"dheight");
             let duration = mpv.number(c"duration");
             let position = mpv.number(c"time-pos");
             let ended = mpv.string(c"eof-reached").as_deref() == Some("yes");
@@ -1164,7 +1262,24 @@ fn playback(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Controls, same_local_track};
+    use super::{Action, Controls, Picture, same_local_track};
+
+    #[test]
+    fn fitting_uses_the_contained_image_and_coalesces_resizes_independently() {
+        let mut picture = Picture::new();
+        picture.width = 960.0;
+        picture.height = 720.0;
+        picture.fit(0.75, 1.0);
+        assert_eq!(picture.next(), None);
+        picture.fit(1.0, 0.5);
+        assert_eq!(picture.next(), Some(("video-scale-x", 4.0 / 3.0)));
+        picture.fit(1.0, 0.75);
+        assert_eq!(picture.next(), Some(("video-scale-y", 0.75)));
+        assert_eq!(picture.next(), None);
+        picture.fit(0.75, 1.0);
+        assert_eq!(picture.next(), Some(("video-scale-x", 1.0)));
+        assert_eq!(picture.next(), Some(("video-scale-y", 1.0)));
+    }
 
     #[test]
     fn offline_track_identity_accepts_file_urls_and_native_paths() {

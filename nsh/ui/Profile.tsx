@@ -9,6 +9,7 @@ export type Preferences = Partial<DanmakuOptions> & {
   resumePart: boolean | null;
   speed: number | null;
   playRepeat: number | null;
+  cacheVideoFit: number | null;
   filterBlockedAuthors: boolean | null;
   hideInvalidSubscriptionVideos: boolean | null;
   checkCooperativeAuthors: boolean | null;
