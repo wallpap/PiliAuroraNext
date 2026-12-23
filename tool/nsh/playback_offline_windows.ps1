@@ -38,6 +38,9 @@ public static class NshOfflineWindow {
     }
 
     public static bool Close(IntPtr window) => PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    public static bool TogglePlayback(IntPtr window) =>
+        PostMessage(window, 0x0100, new IntPtr(0x20), new IntPtr(0x00390001)) &&
+        PostMessage(window, 0x0101, new IntPtr(0x20), new IntPtr(unchecked((int)0xc0390001)));
     public static bool IsTopmost(IntPtr window) => (GetWindowLong(window, -20) & 0x8) != 0;
 }
 '@
@@ -112,7 +115,9 @@ try {
     Press $main '离线播放'
     $null = Wait-For 'offline playback' { Find-Control $main '暂停视频' }
     Start-Sleep -Seconds 2
-    Press $main '暂停视频'
+    # UI Automation can spend two seconds acquiring focus, outliving the
+    # floating toolbar. Send Space to this window and verify the paused UI.
+    if (![NshOfflineWindow]::TogglePlayback($main)) { throw 'Could not pause offline playback.' }
     $null = Wait-For 'paused offline playback' { Find-Control $main '播放视频' }
     if (!(Find-Control $main '独立播放') -and (Find-Control $main '更多播放选项')) {
         Press $main '更多播放选项'
