@@ -285,6 +285,27 @@ void main() {
     );
   });
 
+  test('MCDN 改写到镜像时使用默认端口，原始候选保留来源端口', () async {
+    await GStorage.setting.put(SettingBoxKey.enableMultiCdn, true);
+    await GStorage.setting.put(SettingBoxKey.cdnFallbackOrder, ['hw']);
+    for (final isAudio in [false, true]) {
+      final path = '/upgcxcode/${isAudio ? 'audio' : 'video'}.m4s?sign=A%2Bb';
+      final source = 'https://a.mcdn.bilivideo.cn:4483$path';
+      expect(
+        MediaSourceSelection.getCdnUrls(
+          [source],
+          defaultCDNService: CDNService.backupUrl,
+          isAudio: isAudio,
+        ),
+        [
+          'https://upos-sz-mirrorali.bilivideo.com$path',
+          'https://upos-sz-mirrorhw.bilivideo.com$path',
+          source,
+        ],
+      );
+    }
+  });
+
   test('mcdn 回退优先使用最后一个 upgcxcode 来源，否则包装资源地址', () {
     const resource = 'https://a.mcdn.bilivideo.cn:4483/v1/resource?token=x';
     const upgcxcode =

@@ -202,8 +202,13 @@ class _CdnSources {
         return uri.replace(host: service.host).toString();
       }
       if (_mcdnUpgcxcode case final url?) {
-        return Uri.parse(url)
-            .replace(host: service.host ?? CDNService.ali.host)
+        // MCDN 的专用端口（如 4483）只适用于原节点，镜像使用协议默认端口。
+        final uri = Uri.parse(url);
+        return uri
+            .replace(
+              host: service.host ?? CDNService.ali.host,
+              port: uri.isScheme('http') ? 80 : 443,
+            )
             .toString();
       }
       if (_mcdnTf case final url?) {
