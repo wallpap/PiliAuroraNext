@@ -291,7 +291,7 @@ impl NativeComponent for FixtureSurface {
             return;
         }
         let action = match name {
-            "toggle" => Action::Toggle,
+            "toggle" => return player.send(Command::Toggle(generation)),
             "pause" => Action::Pause,
             "switch-source" => Action::SwitchSource,
             "speed" => {
@@ -388,6 +388,7 @@ enum Command {
         generation: u64,
         action: Action,
     },
+    Toggle(u64),
     Danmaku {
         generation: u64,
         enabled: bool,
@@ -400,7 +401,7 @@ enum Command {
 }
 
 enum Action {
-    Toggle,
+    SetPlaying(bool),
     Pause,
     Seek(f64),
     Speed(f64),
@@ -417,6 +418,20 @@ struct Controls {
 }
 
 impl Controls {
+    // A toggle is relative to the last requested state, including an outstanding
+    // resume after seeking back from EOF. Two unsent toggles cancel each other.
+    fn toggle(&mut self, playing: bool) {
+        if let Some(index) = self
+            .queued
+            .iter()
+            .position(|action| matches!(action, Action::SetPlaying(_)))
+        {
+            self.queued.remove(index);
+        } else {
+            self.queue(Action::SetPlaying(!playing));
+        }
+    }
+
     fn queue(&mut self, action: Action) {
         use Action::*;
         // Keep one pending value per control. Releasing a long press must
@@ -431,7 +446,7 @@ impl Controls {
                 self.queued.push_front(Pause);
                 return;
             }
-            (Toggle | Seek(_), Some(Pause)) => return,
+            (SetPlaying(_) | Seek(_), Some(Pause)) => return,
             _ => self
                 .queued
                 .retain(|old| std::mem::discriminant(old) != std::mem::discriminant(&action)),
@@ -512,6 +527,7 @@ fn run_player(
                 }
                 Ok(
                     Command::Clear
+                    | Command::Toggle(_)
                     | Command::Info { .. }
                     | Command::Control { .. }
                     | Command::Danmaku { .. }
@@ -1059,6 +1075,11 @@ fn playback(
                         next_danmaku = Instant::now();
                     }
                 }
+                Command::Toggle(generation) => {
+                    if generation == load.generation && load.ready() {
+                        controls.toggle(playing || load.autoplay);
+                    }
+                }
                 Command::Control { generation, action }
                     if generation == load.generation && load.ready() =>
                 {
@@ -1079,20 +1100,16 @@ fn playback(
             let generation = load.generation;
             controls.pending_reply = true;
             match action {
-                Action::Toggle
+                Action::SetPlaying(true)
                     if !load.source.live()
                         && mpv.string(c"eof-reached").as_deref() == Some("yes") =>
                 {
                     load.autoplay = true;
                     mpv.command(generation, &["seek", "0", "absolute+exact"])?;
                 }
-                Action::Pause => {
+                Action::Pause | Action::SetPlaying(_) => {
                     load.autoplay = false;
-                    playing = false;
-                    mpv.command(generation, &["set", "pause", "yes"])?;
-                }
-                Action::Toggle => {
-                    playing = !playing;
+                    playing = matches!(action, Action::SetPlaying(true));
                     let pause = if playing { "no" } else { "yes" };
                     mpv.command(generation, &["set", "pause", pause])?;
                     eprintln!("fixture-playing={playing}");
@@ -1375,12 +1392,40 @@ mod tests {
         assert!(matches!(controls.take(), Some(Action::Volume(40.0))));
         assert!(controls.take().is_none());
 
-        controls.queue(Action::Toggle);
+        controls.toggle(false);
         controls.queue(Action::Pause);
         controls.queue(Action::Speed(1.0));
-        controls.queue(Action::Toggle);
+        controls.toggle(false);
         assert!(matches!(controls.take(), Some(Action::Pause)));
         assert!(matches!(controls.take(), Some(Action::Speed(1.0))));
+        assert!(controls.take().is_none());
+    }
+
+    #[test]
+    fn rapid_toggles_cancel_in_pairs_without_losing_interleaved_controls() {
+        let mut controls = Controls {
+            pending_reply: true,
+            ..Controls::default()
+        };
+        controls.toggle(false);
+        controls.queue(Action::Speed(1.0));
+        controls.toggle(false);
+        controls.queue(Action::Seek(8.0));
+        assert!(controls.take().is_none());
+        controls.pending_reply = false;
+        assert!(matches!(controls.take(), Some(Action::Speed(1.0))));
+        assert!(matches!(controls.take(), Some(Action::Seek(8.0))));
+        assert!(controls.take().is_none());
+
+        for _ in 0..3 {
+            controls.toggle(false);
+        }
+        assert!(matches!(controls.take(), Some(Action::SetPlaying(true))));
+        controls.pending_reply = true;
+        controls.toggle(true);
+        assert!(controls.take().is_none());
+        controls.pending_reply = false;
+        assert!(matches!(controls.take(), Some(Action::SetPlaying(false))));
         assert!(controls.take().is_none());
     }
 
@@ -1393,7 +1438,7 @@ mod tests {
         controls.queue(Action::Seek(4.5));
         controls.queue(Action::Speed(2.0));
         controls.queue(Action::SwitchSource);
-        controls.queue(Action::Toggle);
+        controls.toggle(true);
         assert!(controls.take().is_none());
 
         controls.pending_reply = false;
@@ -1415,7 +1460,7 @@ mod tests {
         let mut controls = Controls::default();
         controls.queue(load());
         controls.queue(Action::Clear);
-        controls.queue(Action::Toggle);
+        controls.toggle(true);
         assert!(matches!(controls.take(), Some(Action::Clear)));
         controls.queue(Action::Clear);
         controls.queue(load());
