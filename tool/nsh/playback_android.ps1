@@ -122,7 +122,8 @@ try {
         & $adb @target shell am start -S -W -n "$app/.MainActivity" | Out-Null
         $previewPid = (& $adb @target shell pidof -s $app).Trim()
         if ($previewPid -notmatch '^\d+$') { throw 'Preview process did not start.' }
-        $log = @(Wait-LogMarker $previewPid $since 'fixture-source-ready generation=1 source=primary paused=true')
+        # Allow the player's 15-second load timeout to report its own error first.
+        $log = @(Wait-LogMarker $previewPid $since 'fixture-source-ready generation=1 source=primary paused=true' -TimeoutMs 20000)
         if (!($log -match 'fixture-muted$')) { throw 'The fixture did not confirm muted audio.' }
         if (!($log -match 'fixture-tracks video=true audio=true') -or !($log -match 'fixture-video-decoder=.+')) {
             throw 'The paused first frame requires both selected tracks and an identified video decoder.'
@@ -165,26 +166,23 @@ try {
             }
             $width = [int]$Matches[1]
             $y = [int](($seek.Top + $seek.Bottom) / 2)
-            & $adb @target shell input tap ([int]($width * 0.45)) $y
-            $null = Wait-LogMarker $previewPid $since 'fixture-seek from=\d+ to=\d+'
-            Start-Sleep -Milliseconds 300
-            & $adb @target shell input tap ([int]($width * 0.15)) $y
-            $deadline = [Diagnostics.Stopwatch]::StartNew()
-            do {
-                $log = @(Get-PreviewLog $previewPid $since)
-                foreach ($line in $log) {
-                    if ($line -match 'fixture-seek from=(\d+) to=(\d+)') {
-                        if ([int]$Matches[2] -lt [int]$Matches[1]) {
-                            $backwardSeek = @{ fromMs = [int]$Matches[1]; toMs = [int]$Matches[2] }
-                        }
-                    }
-                }
-                if ($backwardSeek -and ($log -match 'fixture-first-frame paused=true').Count -ge 3) { break }
-                Start-Sleep -Milliseconds 175
-            } while ($deadline.ElapsedMilliseconds -lt 12000)
-            if (!$backwardSeek -or ($log -match 'fixture-first-frame paused=true').Count -lt 3) {
-                throw 'The forward/backward seek did not produce both paused frames.'
+            # Wait for the actual paused frame before issuing the next seek. Media3
+            # can coalesce two pending seeks, especially on a software emulator.
+            $seekMarker = 'fixture-seek from=(\d+) to=(\d+)$'
+            $seekCount = @($log -match $seekMarker).Count
+            foreach ($fraction in @(0.45, 0.15)) {
+                & $adb @target shell input tap ([int]($width * $fraction)) $y
+                $seekCount++
+                $log = @(Wait-LogMarker $previewPid $since $seekMarker $seekCount)
+                $seekEvent = [regex]::Match(($log -match $seekMarker | Select-Object -Last 1), $seekMarker)
+                $fromMs = [int]$seekEvent.Groups[1].Value
+                $toMs = [int]$seekEvent.Groups[2].Value
+                if ($fraction -eq 0.45 -and $toMs -le $fromMs) { throw 'The first seek did not move forward.' }
+                if ($fraction -eq 0.15 -and $toMs -ge $fromMs) { throw 'The second seek did not move backward.' }
+                $frameMarker = "fixture-first-frame paused=true positionMs=$toMs generation=1 source=primary$"
+                $log = @(Wait-LogMarker $previewPid $since $frameMarker -TimeoutMs 30000)
             }
+            $backwardSeek = @{ fromMs = $fromMs; toMs = $toMs }
             $rotationPosition = $backwardSeek.toMs
             if ($SourceSwitches) {
                 $switch = Get-NodeRect $layout '切换样片'
