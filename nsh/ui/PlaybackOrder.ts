@@ -122,7 +122,11 @@ export function createPlaybackOrder(options: {
     const next = target(step);
     return !!next && typeof next !== "string" && ("part" in next || options.canLeave());
   };
-  return { observe, cancel, pending, error, canStep, step: (step: Step) => advance(step) };
+  const stop = () => {
+    playing = undefined;
+    cancel();
+  };
+  return { observe, cancel, stop, pending, error, canStep, step: (step: Step) => advance(step) };
 }
 
 export type PlaybackOrder = ReturnType<typeof createPlaybackOrder>;

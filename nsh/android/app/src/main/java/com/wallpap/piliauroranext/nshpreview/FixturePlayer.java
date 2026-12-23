@@ -660,6 +660,7 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         switch (name) {
+            case "pause" -> player.pause();
             case "toggle" -> {
                 if (player.getPlaybackState() == Player.STATE_ENDED) {
                     if (live) return;

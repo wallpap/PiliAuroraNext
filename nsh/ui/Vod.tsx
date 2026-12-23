@@ -33,6 +33,7 @@ import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { relatedVideos, RelatedVideos } from "./RelatedVideos";
 import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
 import { SearchFilters, UserSearchFilters } from "./SearchFilters";
+import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
 import { Settings } from "./Settings";
 import type { SubtitleTarget } from "./Subtitles";
@@ -671,8 +672,17 @@ export function Vod() {
   });
   cleanup(settings.dispose);
   cleanup(order.cancel);
+  const sleep = createSleepTimer(playback, order.stop);
+  effect(() => {
+    plan();
+    sleep.unbind();
+  });
+  effect(() => {
+    if (lifecycle() === "active") sleep.tick();
+  });
+  cleanup(sleep.cancel);
   const playbackProps = {
-    settings, order,
+    settings, order, sleep,
     get plan() { return plan(); },
     get live() { return !!detail()?.live; },
     get offline() { return !!detail()?.offline; },

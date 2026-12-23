@@ -180,6 +180,12 @@ export function createPlaybackSession(
   };
   return {
     selected, plan, speed, volume, resolving, status, failed, qualityError, progressError: offline.error,
+    live: () => !!selection()?.video.live,
+    stopAutoplay: () => {
+      clearTimeout(reconnect);
+      const current = selection();
+      if (current) current.autoplay = false;
+    },
     select, observe, retry, changeQuality, handoff, close,
   };
 }

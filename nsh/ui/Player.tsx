@@ -1,6 +1,7 @@
 import { cleanup, computed, effect, host, nativeComponent, pixelRatio, Scroll, signal, Text, View, type NativeComponentRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
+import { SleepMenu, type SleepTimer } from "./SleepTimer";
 import { TimeSeek } from "./TimeSeek";
 import { initialFit, pictureBounds, VideoFitMenu } from "./VideoFit";
 import { Action, color, playbackTime } from "./Controls";
@@ -59,7 +60,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "time" | "order" | "fit";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "time" | "order" | "fit" | "sleep";
 export function Player(props: {
   width: number;
   fixture?: boolean;
@@ -78,6 +79,7 @@ export function Player(props: {
   subtitles?: SubtitleTarget;
   settings?: PlayerSettings;
   order?: PlaybackOrder;
+  sleep?: SleepTimer;
   compact?: boolean;
   enterPip?: () => void;
   detach?: () => void;
@@ -142,7 +144,9 @@ export function Player(props: {
     if (props.fixture ? data.generation < player().generation : !props.onState?.(data)) return;
     if (data.generation !== player().generation) collapse();
     player.set(data);
-    props.order?.observe(data, () => command("toggle"));
+    if (props.sleep?.observe(data, () => surface?.command("pause", { generation: data.generation }))) {
+      props.order?.stop();
+    } else props.order?.observe(data, () => command("toggle"));
   }));
   const immersive = () => !!props.immersiveHeight;
   const showControls = () => !props.compact && (!immersive() || props.controlsVisible);
@@ -165,7 +169,7 @@ export function Player(props: {
     if (bounds) surface?.command("fit", { generation, ...bounds });
   });
   const barWidth = signal(props.width);
-  const narrow = () => barWidth() < (props.live ? 464 : props.offline ? 508 : 700);
+  const narrow = () => barWidth() < (props.live ? 508 : props.offline ? 552 : 700);
   const showSpeed = () => barWidth() >= (immersive() ? 380 : 356);
   const fullscreen = () => props.fullScreen || window.state()?.mode === "fullScreen";
   // System Back and PiP can change presentation without pressing a toolbar button.
@@ -206,6 +210,8 @@ export function Player(props: {
       <PlayerButton label="播放音量" icon={volume() === 0 ? "mute" : "volume"}
         selected={panel() === "volume"} disabled={!ready()} run={() => togglePanel("volume")} />
       <FitButton />
+      {props.sleep && <PlayerButton label="定时暂停" icon={narrow() ? undefined : "timer"} text="定时暂停"
+        disabled={!ready()} selected={panel() === "sleep" || props.sleep.active()} run={() => togglePanel("sleep")} />}
       {props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
       {props.detach && <PlayerButton label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
     </>;
@@ -336,6 +342,7 @@ export function Player(props: {
                     }} />;
                 }}
               </Each>}
+              {panel() === "sleep" && props.sleep && <SleepMenu timer={props.sleep} live={!!props.live} close={collapse} />}
               {panel() === "fit" && <VideoFitMenu value={fit()} change={(mode) => {
                 if (!ready()) return;
                 explicit.set({ generation: player().generation, mode });
@@ -358,7 +365,7 @@ export function Player(props: {
               </>}
               {panel() === "danmaku" && supportsDanmaku() && <DanmakuMenu value={props.settings!.danmaku()}
                 change={props.settings!.change} close={collapse} />}
-              {narrow() && extras() && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {narrow() && extras() && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}

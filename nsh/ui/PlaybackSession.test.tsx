@@ -1,5 +1,6 @@
 import { expect, open, test } from "nsh/test";
 import { createPlaybackSession } from "./PlaybackSession";
+import { createSleepTimer } from "./SleepTimer";
 import type { PlayerState } from "./Player";
 
 const bvid = "BV1Kb411W75N";
@@ -13,6 +14,63 @@ const frame: PlayerState = {
 };
 
 const video = { video: { bvid, title: "测试" } };
+
+test("sleep follows a part change, rejects late frames and stops only once after acknowledgement", async () => {
+  let now = 0, ticket = 0, stops = 0;
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: ++ticket }));
+  const sleep = createSleepTimer(playback, () => {}, () => now);
+  const send = (state: PlayerState) => playback.observe(state) && sleep.observe(state, () => { ++stops; });
+  await playback.select(video, parts[0]);
+  send(frame);
+  sleep.start(15);
+  now = 60000;
+  sleep.tick();
+  expect(sleep.remaining()).toBe(840);
+  sleep.unbind();
+  await playback.select(video, parts[1]);
+  const second = { ...frame, generation: 2, source: bvid + ":22" };
+  send(second);
+  now = 900000;
+  send(frame);
+  expect(stops).toBe(0);
+  sleep.tick();
+  expect(stops).toBe(1);
+  send({ ...second, playing: false });
+  send(second);
+  expect(stops).toBe(1);
+  sleep.start(15);
+  sleep.cancel();
+  now += 900000;
+  sleep.tick();
+  expect(stops).toBe(1);
+  playback.close();
+});
+
+test("sleep consumes the bound EOF, drops a wait on handoff and never waits on live", async () => {
+  let now = 0, ticket = 0, stops = 0;
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: ++ticket }));
+  const sleep = createSleepTimer(playback, () => {}, () => now);
+  const send = (state: PlayerState) => playback.observe(state) && sleep.observe(state, () => { ++stops; });
+  sleep.finish.set(true);
+  await playback.select(video, parts[0]);
+  const expire = () => { sleep.start(15); now += 900000; sleep.tick(); };
+  send(frame);
+  expire();
+  expect(sleep.waiting()).toBe(true);
+  expect(send({ ...frame, playing: false, ended: true })).toBe(true);
+  expect(sleep.active()).toBe(false);
+  send(frame);
+  expire();
+  sleep.unbind();
+  expect(sleep.active()).toBe(false);
+  await playback.select({ ...video, live: { id: "1", status: 1 } }, parts[0]);
+  send({ ...frame, generation: 2 });
+  expire();
+  expect(stops).toBe(1);
+  await playback.handoff();
+  expect(playback.plan()?.autoplay).toBe(false);
+  playback.close();
+});
 
 test("quality changes follow confirmed playback during the lookup and survive a failed replacement", async () => {
   let accept!: (ticket: { ticket: number; quality: number }) => void;
@@ -212,6 +270,14 @@ test("mobile fullscreen overlays controls without resizing or replacing the play
   await app.press("label:开启弹幕");
   expect(app.accessibility("label:关闭弹幕")?.selected).toBe(true);
   await app.press("label:更多播放选项");
+  await app.press("label:定时暂停");
+  expect(app.layout("label:60 分钟")?.clipped).toBe(false);
+  await app.press("label:到点后播完本集再暂停");
+  await app.press("label:15 分钟");
+  await app.waitFor("label:取消定时");
+  await app.press("label:取消定时");
+  await app.press("label:收起定时暂停");
+  await app.press("label:更多播放选项");
   await app.press("label:播放音量");
   expect(app.layout("label:音量")?.clipped).toBe(false);
   await app.press("label:静音");
@@ -227,6 +293,8 @@ test("mobile fullscreen overlays controls without resizing or replacing the play
   await app.press("label:更多播放选项");
   expect(app.count("label:选择画质")).toBe(1);
   await app.setViewport(1200, 720);
+  expect(app.layout("label:定时暂停")?.clipped).toBe(false);
+  expect(app.layout("label:全屏播放")?.clipped).toBe(false);
   expect(app.count("label:更多播放选项")).toBe(0);
   expect(app.count("label:选择画质")).toBe(1);
   expect(app.count("label:关闭弹幕")).toBe(1);

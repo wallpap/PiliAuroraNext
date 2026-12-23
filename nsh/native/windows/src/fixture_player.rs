@@ -282,6 +282,7 @@ impl NativeComponent for FixtureSurface {
         }
         let action = match name {
             "toggle" => Action::Toggle,
+            "pause" => Action::Pause,
             "switch-source" => Action::SwitchSource,
             "speed" => {
                 let Some(value) = args["speed"]
@@ -386,6 +387,7 @@ enum Command {
 
 enum Action {
     Toggle,
+    Pause,
     Seek(f64),
     Speed(f64),
     Volume(f64),
@@ -407,7 +409,7 @@ impl Controls {
         if matches!(action, Action::Open(_) | Action::Clear)
             || !matches!(
                 self.queued,
-                Some(Action::SwitchSource | Action::Open(_) | Action::Clear)
+                Some(Action::SwitchSource | Action::Open(_) | Action::Clear | Action::Pause)
             )
         {
             self.queued = Some(action);
@@ -1026,6 +1028,11 @@ fn playback(
                 {
                     load.autoplay = true;
                     mpv.command(generation, &["seek", "0", "absolute+exact"])?;
+                }
+                Action::Pause => {
+                    load.autoplay = false;
+                    playing = false;
+                    mpv.command(generation, &["set", "pause", "yes"])?;
                 }
                 Action::Toggle => {
                     playing = !playing;
