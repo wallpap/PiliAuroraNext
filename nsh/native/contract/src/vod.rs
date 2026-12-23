@@ -102,6 +102,21 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    DanmakuRules {
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    AddDanmakuRule {
+        role_revision: u32,
+        kind: u8,
+        filter: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    DeleteDanmakuRule {
+        role_revision: u32,
+        id: String,
+    },
+    #[serde(rename_all = "camelCase")]
     BlockedAuthors {
         page: u32,
         role_revision: u32,
@@ -608,6 +623,15 @@ impl Catalog {
                 bvid,
                 role_revision,
             } => serde_json::to_value(self.check_authors(&bvid, role_revision)?),
+            Query::DanmakuRules { role_revision } => return self.list_danmaku_rules(role_revision),
+            Query::AddDanmakuRule {
+                role_revision,
+                kind,
+                filter,
+            } => return self.add_danmaku_rule(role_revision, kind, &filter),
+            Query::DeleteDanmakuRule { role_revision, id } => {
+                return self.delete_danmaku_rule(role_revision, &id);
+            }
             Query::BlockedAuthors {
                 page,
                 role_revision,

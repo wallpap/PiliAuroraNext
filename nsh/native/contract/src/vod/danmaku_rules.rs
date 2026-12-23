@@ -8,6 +8,33 @@ pub(super) struct Rules {
     patterns: Vec<regex::Regex>,
 }
 
+fn compile_pattern(filter: &str) -> std::result::Result<regex::Regex, regex::Error> {
+    let pattern = filter
+        .strip_prefix('/')
+        .and_then(|s| s.strip_suffix('/'))
+        .unwrap_or(filter);
+    regex::RegexBuilder::new(pattern)
+        .case_insensitive(true)
+        .size_limit(128 * 1024)
+        .dfa_size_limit(64 * 1024)
+        .build()
+}
+
+// Flutter sends the lowercase, unpadded CRC32 of the decimal UID.
+fn sender_filter(uid: &str) -> Result<String> {
+    if !positive_id(uid) {
+        return Err("请输入有效的用户 UID".into());
+    }
+    let mut crc = u32::MAX;
+    for byte in uid.bytes() {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ if crc & 1 == 1 { 0xedb88320 } else { 0 };
+        }
+    }
+    Ok(format!("{:x}", !crc))
+}
+
 impl Rules {
     fn parse(data: Value) -> Result<Self> {
         let mut rules = Self::default();
@@ -28,17 +55,7 @@ impl Rules {
             match row["type"].as_i64().ok_or("弹幕规则缺少类型")? {
                 0 => rules.keywords.push(filter.into()),
                 1 if rules.patterns.len() < 100 => {
-                    let pattern = filter
-                        .strip_prefix('/')
-                        .and_then(|s| s.strip_suffix('/'))
-                        .unwrap_or(filter);
-                    // Skip unsupported Dart expressions without losing valid rules.
-                    if let Ok(re) = regex::RegexBuilder::new(pattern)
-                        .case_insensitive(true)
-                        .size_limit(128 * 1024)
-                        .dfa_size_limit(64 * 1024)
-                        .build()
-                    {
+                    if let Ok(re) = compile_pattern(filter) {
                         rules.patterns.push(re);
                     }
                 }
@@ -68,6 +85,102 @@ pub(super) struct Snapshot {
 }
 
 impl Catalog {
+    pub(super) fn list_danmaku_rules(&self, revision: u32) -> Result<Value> {
+        let mut cache = self.danmaku_rules.lock().map_err(|_| "无法访问弹幕规则")?;
+        let (current, account) = self.main_account()?;
+        if current != revision {
+            return Err("主账号已变更，请刷新".into());
+        }
+        let data = Self::decode_data(self.get_bytes_for("/x/dm/filter/user", Some(&account))?)?;
+        let rules = Rules::parse(data.clone())?;
+        let mut items = Vec::new();
+        for row in data["rule"].as_array().into_iter().flatten() {
+            let Some(kind @ 0..=2) = row["type"].as_u64() else {
+                continue;
+            };
+            let id = row["id"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .ok_or("弹幕规则编号无效")?;
+            items.push(serde_json::json!({"id":id.to_string(),"kind":kind,"filter":row["filter"]}));
+        }
+        self.check_role(Role::Main, Some(revision))?;
+        *cache = Some(Snapshot {
+            revision,
+            rules: Arc::new(rules),
+            refresh: Instant::now() + Duration::from_secs(300),
+        });
+        Ok(serde_json::json!({"items":items}))
+    }
+
+    pub(super) fn add_danmaku_rule(&self, revision: u32, kind: u8, filter: &str) -> Result<Value> {
+        if filter.trim().is_empty() || filter.len() > 1024 {
+            return Err("请输入有效的屏蔽内容".into());
+        }
+        let value = match kind {
+            0 => filter.to_owned(),
+            1 => {
+                compile_pattern(filter).map_err(|_| "正则表达式无效或暂不支持")?;
+                filter.to_owned()
+            }
+            2 => sender_filter(filter)?,
+            _ => return Err("屏蔽类型无效".into()),
+        };
+        self.write_rule(revision, Some(kind), &value)
+    }
+
+    pub(super) fn delete_danmaku_rule(&self, revision: u32, id: &str) -> Result<Value> {
+        if !positive_id(id) {
+            return Err("弹幕规则编号无效".into());
+        }
+        self.write_rule(revision, None, id)
+    }
+
+    fn write_rule(&self, revision: u32, kind: Option<u8>, value: &str) -> Result<Value> {
+        use super::library::MutationError;
+        use serde_json::json;
+        let mut cache = self
+            .danmaku_rules
+            .try_lock()
+            .map_err(|_| "正在同步弹幕规则，请稍后再试")?;
+        let (current, account) = self.main_account()?;
+        if current != revision {
+            return Err("主账号已变更，请刷新".into());
+        }
+        let csrf = account.csrf().ok_or("请重新登录主账号")?;
+        let reply = if let Some(kind) = kind {
+            self.post_data_for(
+                "/x/dm/filter/user/add",
+                &[
+                    ("type", &kind.to_string()),
+                    ("filter", value),
+                    ("csrf", csrf),
+                ],
+                &account,
+            )
+        } else {
+            self.post_data_for(
+                "/x/dm/filter/user/del",
+                &[("ids", value), ("csrf", csrf)],
+                &account,
+            )
+        };
+        self.check_role(Role::Main, Some(revision))?;
+        if let Err(MutationError::Rejected(message)) = reply {
+            return Ok(json!({"state":"rejected","message":message}));
+        }
+        // A lost reply may have changed the list. Re-read, never replay the POST.
+        *cache = None;
+        let saved = reply.is_ok_and(|row| {
+            kind.is_none_or(|k| {
+                row["id"].as_u64().is_some_and(|id| id > 0)
+                    && row["type"].as_u64() == Some(u64::from(k))
+                    && row["filter"].as_str() == Some(value)
+            })
+        });
+        Ok(json!({"state":if saved {"saved"} else {"unknown"}}))
+    }
+
     pub(super) fn playback_rules(&self, session: &Option<RoleAccount>) -> Result<Arc<Rules>> {
         let Some(RoleAccount {
             revision,
@@ -125,6 +238,45 @@ mod tests {
             ..Catalog::default()
         };
         (catalog, listener)
+    }
+
+    #[test]
+    fn manages_rules_without_rounding_ids_or_replaying_lost_receipts() {
+        let (catalog, listener) = setup();
+        let rev = catalog.main_account().unwrap().0;
+        assert!(catalog.add_danmaku_rule(rev, 1, "[").is_err());
+        assert!(catalog.add_danmaku_rule(rev, 2, "bad").is_err());
+        assert!(catalog.delete_danmaku_rule(rev + 1, "1").is_err());
+        let server = thread::spawn(move || {
+            let (path, form) = serve(
+                &listener,
+                r#"{"code":0,"data":{"id":9007199254740993,"type":2,"filter":"cbf43926"}}"#,
+                || {},
+            );
+            assert!(path.starts_with("POST /x/dm/filter/user/add "));
+            assert_eq!(form, "type=2&filter=cbf43926&csrf=sample-a");
+            serve(
+                &listener,
+                r#"{"code":0,"data":{"rule":[{"id":9007199254740993,"type":2,"filter":"cbf43926"}]}}"#,
+                || {},
+            );
+            let (path, form) = serve(&listener, "{}", || {});
+            assert!(path.starts_with("POST /x/dm/filter/user/del "));
+            assert_eq!(form, "ids=9007199254740993&csrf=sample-a");
+        });
+        assert_eq!(
+            catalog.add_danmaku_rule(rev, 2, "123456789").unwrap()["state"],
+            "saved"
+        );
+        let list = catalog.list_danmaku_rules(rev).unwrap();
+        let id = list["items"][0]["id"].as_str().unwrap();
+        assert_eq!(id, "9007199254740993");
+        assert_eq!(
+            catalog.delete_danmaku_rule(rev, id).unwrap()["state"],
+            "unknown"
+        );
+        assert!(catalog.danmaku_rules.lock().unwrap().is_none());
+        server.join().unwrap();
     }
 
     #[test]
