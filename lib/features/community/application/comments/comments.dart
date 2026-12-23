@@ -61,6 +61,8 @@ class _Owner {
   _Owner(this.account) : rules = CommentFilterSettings.readRules();
   final Account account;
   final CommentFilterRules rules;
+  // 主评论请求使用 cursor，楼中楼和对话只发送 offset。
+  final seenPages = <Object>{};
   Int64? cursor;
   String? offset;
   bool disposed = false;
@@ -268,8 +270,6 @@ class Comments extends Notifier<CommentsState> {
         if (page != null) {
           owner.replyAnchor = null;
           final first = replacing && !applied;
-          final oldCursor = owner.cursor;
-          final oldOffset = owner.offset;
           owner
             ..cursor = page.cursor
             ..offset = page.offset;
@@ -288,8 +288,10 @@ class Comments extends Notifier<CommentsState> {
                 top.copy()..replyControl.isUpTop = true,
             ...page.rows.map((item) => item.copy()),
           ];
-          final unique = <Int64>{...seen};
-          rows.removeWhere((item) => !unique.add(item.id));
+          final pageIds = <Int64>{};
+          rows.removeWhere(
+            (item) => seen.contains(item.id) || !pageIds.add(item.id),
+          );
           final incoming = rows.length;
           final upMid = page.subject.upMid;
           filterRepliesByLevel(
@@ -302,9 +304,7 @@ class Comments extends Notifier<CommentsState> {
           items.addAll(visible);
           hasMore =
               !page.isEnd &&
-              (first ||
-                  oldCursor != owner.cursor ||
-                  oldOffset != owner.offset) &&
+              owner.seenPages.add(thread == null ? page.cursor : page.offset) &&
               (minLevel > 0 || count < 0 || items.length < count);
           applied = true;
           remaining = remaining > 0
@@ -327,7 +327,15 @@ class Comments extends Notifier<CommentsState> {
       loading: replacing && !applied && error != null
           ? error
           : Success(
-              List.unmodifiable(filterReplies(items, isReplyBlocked)),
+              // 本轮规则固定，新页已完成关键词过滤。仅复查请求期间可能变化的黑名单。
+              List.unmodifiable(
+                owner.account.isLogin && BlockedAuthors.hasBlockedAuthors
+                    ? filterReplies(
+                        items,
+                        (row) => BlockedAuthors.contains(row.authorMid.toInt()),
+                      )
+                    : items,
+              ),
             ),
       sort: sort,
       count: count,

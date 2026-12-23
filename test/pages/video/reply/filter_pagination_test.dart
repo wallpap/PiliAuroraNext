@@ -129,6 +129,22 @@ void main() {
     expect(snapshot().loading.dataOrNull!.single.id.toInt(), 6);
   });
 
+  test('主评论游标循环时停止补页，刷新后可以重新使用相同游标', () async {
+    responses.addAll([
+      page(1, next: 7),
+      page(2, next: 8),
+      page(3, next: 7),
+      page(4, next: 7, blocked: false),
+      page(5, blocked: false, end: true),
+    ]);
+    await loaded();
+    expect(requests.map((r) => r.cursor.next.toInt()), [0, 7, 8]);
+    expect(snapshot().hasMore, isFalse);
+    await controller.refresh();
+    await controller.loadMore();
+    expect(snapshot().loading.dataOrNull!.map((row) => row.id.toInt()), [4, 5]);
+  });
+
   test('repeated cursor stops automatic and manual pagination', () async {
     responses.addAll([page(1, next: 7), page(2, next: 7)]);
     await loaded();
