@@ -38,6 +38,7 @@ export type PlayerState = {
   durationMs: number;
   videoWidth?: number;
   videoHeight?: number;
+  brightness?: number;
   bufferedMs?: number;
   positionMs: number;
   message: string;
@@ -56,6 +57,7 @@ function isPlayerState(data: unknown): data is PlayerState {
     "positionMs" in data && typeof data.positionMs === "number" && Number.isFinite(data.positionMs) &&
     (!("videoWidth" in data) || typeof data.videoWidth === "number") &&
     (!("videoHeight" in data) || typeof data.videoHeight === "number") &&
+    (!("brightness" in data) || (typeof data.brightness === "number" && data.brightness >= 0 && data.brightness <= 100)) &&
     (!("bufferedMs" in data) || typeof data.bufferedMs === "number") &&
     "message" in data && typeof data.message === "string" &&
     "failed" in data && typeof data.failed === "boolean";
@@ -140,6 +142,8 @@ export function Player(props: {
   const togglePanel = (next: Panel) =>
     panel.set(panel() === next ? null : next);
   const range = createPlaybackRange();
+  const preview = signal<number>();
+  const position = () => preview() ?? player().positionMs;
   const seek = (generation: number, positionMs: number) => {
     if (seekGeneration() !== generation || props.live) return;
     props.order?.cancel();
@@ -154,6 +158,9 @@ export function Player(props: {
     props.onVolume?.(value);
   };
   const toggleMute = () => setVolume(volume() === 0 ? lastVolume : 0);
+  const setBrightness = (brightness: number) => {
+    if (ready()) surface?.command("brightness", { generation: player().generation, brightness });
+  };
   const toggleDanmaku = () => {
     if (ready() && supportsDanmaku()) props.settings?.change({ enableShowDanmaku: !enabled() });
   };
@@ -290,6 +297,8 @@ export function Player(props: {
       <View testID="player-viewport"
         onLayout={({ bounds }) => viewport.set(bounds.size)}
         onMouseMove={mouseMove}
+        onTouchStartCapture={() => touching.set(true)} onTouchEndCapture={() => touching.set(false)}
+        onTouchCancelCapture={() => touching.set(false)}
         style={{
           position: "relative", alignSelf: "center",
           width: props.width || "100%", backgroundColor: "#000000",
@@ -322,15 +331,16 @@ export function Player(props: {
           </>
         )}
         {!props.compact && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
-          width={viewport().width} settings={props.settings} speed={props.speed ?? 1} volume={volume()}
+          width={viewport().width} height={viewport().height} settings={props.settings} speed={props.speed ?? 1} volume={volume()}
           fullscreen={fullscreen()} controlsVisible={showControls()} menuOpen={menuOpen()}
           toggleControls={toggleControls} toggle={() => command("toggle")} shortcutsDisabled={props.shortcutsDisabled}
           fullscreenToggle={canFullscreen() ? toggleFullscreen : undefined} seek={seek} temporarySpeed={sendSpeed}
+          preview={(ms) => preview.set(ms)} changeBrightness={setBrightness}
           changeSpeed={props.onSpeed ? changeSpeed : undefined} changeVolume={props.fixture ? undefined : setVolume}
           toggleMute={props.fixture ? undefined : toggleMute} toggleDanmaku={supportsDanmaku() ? toggleDanmaku : undefined}
           step={supportsOrder() ? (direction) => { if (props.order?.canStep(direction)) props.order.step(direction); } : undefined}
           detach={props.detach} />}
-        {showProgress() && <CompactProgress position={player().positionMs} duration={player().durationMs} buffered={player().bufferedMs} />}
+        {showProgress() && <CompactProgress position={position()} duration={player().durationMs} buffered={player().bufferedMs} />}
         {showControls() && (props.back || props.windowTools) && <View testID="player-header" style={{
           position: "absolute", top: 0, left: 0, right: 0, pointerEvents: "box-none",
           flexDirection: "row", alignItems: "center", paddingHorizontal: fullscreen() ? 12 : 4, gap: 8,
@@ -351,8 +361,6 @@ export function Player(props: {
           </View>
         </View>}
         {showControls() && <View testID="player-controls" ref={(node) => { bar = node; }}
-          onTouchStartCapture={() => touching.set(true)} onTouchEndCapture={() => touching.set(false)}
-          onTouchCancelCapture={() => touching.set(false)}
           onLayout={({ bounds }) => {
             if (bounds.size.width !== barWidth()) {
               barWidth.set(bounds.size.width);
@@ -369,7 +377,7 @@ export function Player(props: {
                 // A new native load must retire even a gesture still held on the old thumb.
                 const generation = item();
                 return <MediaSlider label={props.fixture ? "样片进度" : "视频进度"}
-                  value={player().positionMs} max={player().durationMs} buffered={player().bufferedMs}
+                  value={position()} max={player().durationMs} buffered={player().bufferedMs}
                   commit={(positionMs) => seek(generation, positionMs)} />;
               }}
             </Each>
@@ -385,7 +393,7 @@ export function Player(props: {
                 style={{ minHeight: 44, justifyContent: "center", borderRadius: 10 }}
                 hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
                 <Text style={{ color: panel() === "time" ? color.accent : color.text, fontSize: 12, numberOfLines: 1,
-                  fontVariant: ["tabular-nums"] }}>{`${playbackTime(player().positionMs)} / ${playbackTime(player().durationMs)}`}</Text>
+                  fontVariant: ["tabular-nums"] }}>{`${playbackTime(position())} / ${playbackTime(player().durationMs)}`}</Text>
               </Button>}
             </View>
             {props.fixture && <PlayerButton label="播放信息" icon="info" disabled={!ready()} run={() => togglePanel("info")} />}

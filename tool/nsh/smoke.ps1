@@ -145,12 +145,19 @@ public static class NshPreviewWindow {
     public static bool Close(IntPtr window) =>
         PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
 
-    public static bool ClickAt(IntPtr window, int x, int y) {
+    public static bool DragAt(IntPtr window, int x, int y, int deltaX) {
         var point = new Point { X = x, Y = y };
         if (!ScreenToClient(window, ref point)) return false;
         var position = new IntPtr((point.Y << 16) | (point.X & 0xffff));
-        return PostMessage(window, 0x0201, new IntPtr(1), position)
-            && PostMessage(window, 0x0202, IntPtr.Zero, position);
+        if (!PostMessage(window, 0x0201, new IntPtr(1), position)) return false;
+        if (deltaX != 0) {
+            for (int step = 1; step <= 6; ++step) {
+                position = new IntPtr((point.Y << 16) | ((point.X + deltaX * step / 6) & 0xffff));
+                PostMessage(window, 0x0200, new IntPtr(1), position);
+                System.Threading.Thread.Sleep(16);
+            }
+        }
+        return PostMessage(window, 0x0202, IntPtr.Zero, position);
     }
 }
 '@
@@ -225,7 +232,7 @@ public static class NshPreviewWindow {
                     @{ fraction = 0.125; position = '^fixture-position-ms=4\d{3}(\.|$)' }
                 )) {
                     $x = [int]($bounds.Left + $bounds.Width * $seek.fraction)
-                    if (![NshPreviewWindow]::ClickAt($window, $x, $y)) { throw 'Could not click the seek slider.' }
+                    if (![NshPreviewWindow]::DragAt($window, $x, $y, 0)) { throw 'Could not click the seek slider.' }
                     $accepted = { @($lines -match $seek.position).Count -gt 0 }
                     if (!(Read-Until $reader ([ref]$pending) $accepted 5000)) {
                         throw "Seek at slider fraction $($seek.fraction) did not reach the expected position."
@@ -237,6 +244,23 @@ public static class NshPreviewWindow {
                     forwardPositionMs = [double]$seekResults[0]
                     backwardPositionMs = [double]$seekResults[1]
                 }
+                $x = [int]($bounds.Left + $bounds.Width * 0.4)
+                $y = [int]($bounds.Top + $bounds.Height * 0.4)
+                $before = @($lines -match '^fixture-seek ').Count
+                if (![NshPreviewWindow]::DragAt($window, $x, $y, [int]($bounds.Width / 10))) {
+                    throw 'Could not drag on the video.'
+                }
+                # The default span is 90 seconds across the whole picture.
+                $dragFrame = {
+                    $latest = $lines[$lines.Count - 1]
+                    $latest -match '^fixture-position-ms=([\d.]+)$' -and
+                        [Math]::Abs([double]$Matches[1] - $report.controls.backwardPositionMs - 9000) -lt 300
+                }
+                if (!(Read-Until $reader ([ref]$pending) $dragFrame 5000) -or
+                    @($lines -match '^fixture-seek ').Count -ne $before + 1) {
+                    throw 'Dragging the picture must issue one nine-second seek on release.'
+                }
+                $report.controls.dragPositionMs = [double]($lines[$lines.Count - 1] -replace '^fixture-position-ms=', '')
                 $fullScreen = Get-PlaybackControl $root '全屏播放'
                 $fullScreen.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
                 $exitFullScreen = Get-PlaybackControl $root '退出全屏'

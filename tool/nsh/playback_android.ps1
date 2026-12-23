@@ -130,6 +130,7 @@ try {
         }
 
         $backwardSeek = $null
+        $dragSeek = $null
         $rotation = $null
         $switches = @()
         $rotationPosition = $null
@@ -158,20 +159,16 @@ try {
             & $adb @target shell screencap -p $remoteScreenshot
             & $adb @target pull $remoteScreenshot (Join-Path $out 'screen.png') | Out-Null
 
-            # The track fills the padded root. The accessibility thumb reports
-            # the track's vertical center even while it is at the left edge.
-            $root = $layout.SelectSingleNode("//node[@package='$app']")
-            if ($root.bounds -notmatch '\[\d+,\d+\]\[(\d+),\d+\]') {
-                throw 'Could not resolve the preview viewport.'
-            }
-            $width = [int]$Matches[1]
-            $y = [int](($seek.Top + $seek.Bottom) / 2)
+            # Use the picture's bounds even when it is narrower than the screen.
+            $surface = Get-NodeRect $layout '隐藏播放控件'
+            $width = $surface.Right - $surface.Left
+            $seekY = [int](($seek.Top + $seek.Bottom) / 2)
             # Wait for the actual paused frame before issuing the next seek. Media3
             # can coalesce two pending seeks, especially on a software emulator.
             $seekMarker = 'fixture-seek from=(\d+) to=(\d+)$'
             $seekCount = @($log -match $seekMarker).Count
             foreach ($fraction in @(0.45, 0.15)) {
-                & $adb @target shell input tap ([int]($width * $fraction)) $y
+                & $adb @target shell input tap ([int]($surface.Left + $width * $fraction)) $seekY
                 $seekCount++
                 $log = @(Wait-LogMarker $previewPid $since $seekMarker $seekCount)
                 $seekEvent = [regex]::Match(($log -match $seekMarker | Select-Object -Last 1), $seekMarker)
@@ -183,7 +180,20 @@ try {
                 $log = @(Wait-LogMarker $previewPid $since $frameMarker -TimeoutMs 30000)
             }
             $backwardSeek = @{ fromMs = $fromMs; toMs = $toMs }
-            $rotationPosition = $backwardSeek.toMs
+            $x = [int]($surface.Left + $width * 0.4)
+            $y = [int]($surface.Top + ($surface.Bottom - $surface.Top) * 0.4)
+            & $adb @target shell input swipe $x $y ($x + [int]($width / 10)) $y 350
+            $seekCount++
+            $log = @(Wait-LogMarker $previewPid $since $seekMarker $seekCount)
+            $seekEvent = [regex]::Match(($log -match $seekMarker | Select-Object -Last 1), $seekMarker)
+            $dragSeek = @{ fromMs = [int]$seekEvent.Groups[1].Value; toMs = [int]$seekEvent.Groups[2].Value }
+            if ([Math]::Abs($dragSeek.toMs - $backwardSeek.toMs - 9000) -gt 300 -or
+                @($log -match $seekMarker).Count -ne $seekCount) {
+                throw 'Dragging the picture must issue one nine-second seek on release.'
+            }
+            $rotationPosition = $dragSeek.toMs
+            $frameMarker = "fixture-first-frame paused=true positionMs=$rotationPosition generation=1 source=primary$"
+            $log = @(Wait-LogMarker $previewPid $since $frameMarker -TimeoutMs 30000)
             if ($SourceSwitches) {
                 $switch = Get-NodeRect $layout '切换样片'
                 $playingCount = @($log -match 'fixture-playing=true$').Count
@@ -217,7 +227,7 @@ try {
                 $rotationPosition = $switches[-1].positionMs
                 if ($ExerciseRotation) {
                     $frameCount = @($log -match 'fixture-first-frame paused=true').Count
-                    & $adb @target shell input tap ([int]($width * 0.24)) $y
+                    & $adb @target shell input tap ([int]($surface.Left + $width * 0.24)) $seekY
                     $log = @(Wait-LogMarker $previewPid $since 'fixture-first-frame paused=true' ($frameCount + 1))
                     $lastFrame = $log -match 'fixture-first-frame paused=true' | Select-Object -Last 1
                     if ($lastFrame -notmatch "positionMs=(\d+) generation=$($SourceSwitches + 1) source=$rotationSource$" -or
@@ -288,6 +298,7 @@ try {
             bothTracksSelected = $true
             decoder = ($decoderLine -replace '^.*fixture-video-decoder=', '')
             backwardSeek = $backwardSeek
+            dragSeek = $dragSeek
             switches = $switches
             rotation = $rotation
             playerReleased = $true

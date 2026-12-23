@@ -14,7 +14,7 @@ type ToggleKey = { [K in keyof Preferences]-?: NonNullable<Preferences[K]> exten
 const defaults: Partial<Preferences> = {
   ...controlDefaults, searchSuggestion: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
-const groups: { id: "playback" | "controls" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
+const groups: { id: "playback" | "controls" | "swipe" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
   { id: "playback", title: "播放", items: [
     { name: "autoplay", label: "打开视频时自动播放" },
     { name: "resumePart", label: "恢复上次播放的分 P" },
@@ -37,6 +37,12 @@ const groups: { id: "playback" | "controls" | "filter" | "search" | "appearance"
     { name: "enableQuickDouble", label: "双击快退/快进", hint: "双击画面左侧快退、右侧快进，中间暂停或播放。关闭后双击任意位置均可暂停或播放。" },
     { name: "enableAutoLongPressSpeed", label: "动态长按倍速", hint: "按住画面时以当前倍速的两倍播放，最高 4×。" },
     { name: "keyboardControl", label: "启用键盘控制", hint: "空格播放或暂停，左右键快退或快进，上下键调节音量，M 静音，F 切换全屏。" },
+  ] },
+  { id: "swipe", title: "滑动手势", items: [
+    { name: "enableSlideVolumeBrightness", label: "左右侧滑动调节亮度/音量", hint: "手机上左侧调节当前窗口亮度，右侧调节播放音量。电脑上两侧均调节音量。" },
+    { name: "enableSlideFS", label: "中间滑动进入/退出全屏" },
+    { name: "fullScreenGestureReverse", label: "全屏手势反向", hint: "开启后在画面中间下滑进入全屏，上滑退出。" },
+    { name: "useRelativeSlide", label: "滑动快进/快退使用相对时长", hint: "从一端滑到另一端时，按视频总时长的百分比跳转。" },
   ] },
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
@@ -73,6 +79,7 @@ export function Settings(props: {
   const showSpeed = () => matches("播放 默认播放倍速 速度");
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
+  const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
@@ -84,6 +91,7 @@ export function Settings(props: {
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed())),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
+    (group.id === "swipe" && showSlide()) ||
     (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
   const controls = computed(() => controlValues(status()?.preferences));
@@ -204,6 +212,10 @@ export function Settings(props: {
                       {group().id === "controls" && showHoldSpeed() && !controls().enableAutoLongPressSpeed && (
                         <Presets title="默认长按倍速" values={speeds} suffix="×" value={controls().longPressSpeedDefault}
                           disabled={busy()} change={(longPressSpeedDefault) => void run({ longPressSpeedDefault })} />
+                      )}
+                      {group().id === "swipe" && showSlide() && (
+                        <Presets title="滑动快进/快退时长" values={[25, 50, 90, 100]} suffix={controls().useRelativeSlide ? "%" : " 秒"}
+                          value={controls().sliderOffset} disabled={busy()} change={(sliderOffset) => void run({ sliderOffset })} />
                       )}
                     </View>
                   </View>

@@ -1,5 +1,6 @@
 package com.wallpap.piliauroranext.nshpreview;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Canvas;
@@ -12,6 +13,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.SurfaceView;
@@ -151,7 +153,10 @@ final class FixturePlayer implements NshComponent {
     private final DanmakuView comment;
     private final ExoPlayer player;
     private final MediaSession mediaSession;
-    private final Context context;
+    private final Activity context;
+    private final float originalBrightness;
+    private int brightness;
+    private boolean brightnessChanged;
     private final boolean hasAlternate;
     private final boolean muted;
     private final Runnable onDestroy;
@@ -190,7 +195,7 @@ final class FixturePlayer implements NshComponent {
     private static native String danmaku(String cid, int segment, String options);
 
     FixturePlayer(
-            Context androidContext, Bookmark bookmark, boolean hasAlternate, boolean muted,
+            Activity androidContext, Bookmark bookmark, boolean hasAlternate, boolean muted,
             Executor queries, Consumer<Map<String, Object>> publish, Runnable onDestroy) {
         this.publish = publish;
         this.onDestroy = onDestroy;
@@ -198,6 +203,8 @@ final class FixturePlayer implements NshComponent {
         this.muted = muted;
         this.queries = queries;
         context = androidContext;
+        originalBrightness = context.getWindow().getAttributes().screenBrightness;
+        brightness = originalBrightness >= 0 ? Math.round(originalBrightness * 100) : systemBrightness();
         surface = new VideoSurface(androidContext);
         root = new FrameLayout(androidContext);
         root.setBackgroundColor(Color.BLACK);
@@ -664,6 +671,7 @@ final class FixturePlayer implements NshComponent {
                     Map.entry("ready", ready),
                     Map.entry("videoWidth", surface.videoWidth),
                     Map.entry("videoHeight", surface.videoHeight),
+                    Map.entry("brightness", brightness),
                     Map.entry("durationMs", ready ? Math.max(0, player.getDuration()) : 0),
                     Map.entry("positionMs", ready ? player.getCurrentPosition() : 0),
                     Map.entry("bufferedMs", ready && !live ? Math.max(0, player.getBufferedPosition()) : 0),
@@ -757,6 +765,14 @@ final class FixturePlayer implements NshComponent {
                     player.setVolume(volume.floatValue() / 100f);
                 }
             }
+            case "brightness" -> {
+                if (control.get("brightness") instanceof Number level && level.doubleValue() >= 0
+                        && level.doubleValue() <= 100 && !stopped && !context.isInPictureInPictureMode()) {
+                    brightness = Math.round(level.floatValue());
+                    brightnessChanged = true;
+                    updateBrightness();
+                }
+            }
             case "switch-source" -> {
                 if (hasAlternate) {
                     loadFixture(source == Source.PRIMARY ? Source.ALTERNATE : Source.PRIMARY, 0);
@@ -789,8 +805,26 @@ final class FixturePlayer implements NshComponent {
         }
     }
 
+    private int systemBrightness() {
+        int level = Settings.System.getInt(context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+        return Math.round(Math.max(0, Math.min(255, level)) * 100f / 255f);
+    }
+
+    // A video owns the Activity window override only while it is on screen.
+    void updateBrightness() {
+        if (!brightnessChanged) return;
+        var window = context.getWindow();
+        var layout = window.getAttributes();
+        float value = released || stopped || context.isInPictureInPictureMode()
+                ? originalBrightness : Math.max(0.01f, brightness / 100f);
+        if (layout.screenBrightness == value) return;
+        layout.screenBrightness = value;
+        window.setAttributes(layout);
+    }
+
     void pause() {
         stopped = true;
+        updateBrightness();
         startPlaying = false;
         player.pause();
         publishState();
@@ -798,6 +832,8 @@ final class FixturePlayer implements NshComponent {
 
     void resume() {
         stopped = false;
+        if (!brightnessChanged && originalBrightness < 0) brightness = systemBrightness();
+        updateBrightness();
         publishState();
     }
 
@@ -813,6 +849,7 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         released = true;
+        updateBrightness();
         mainHandler.removeCallbacks(loadTimeout);
         mainHandler.removeCallbacks(progress);
         player.clearVideoSurfaceView(surface);

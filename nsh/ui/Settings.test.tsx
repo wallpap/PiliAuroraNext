@@ -91,7 +91,7 @@ test("painted controls expose confirmed switch and speed states at phone width",
 });
 
 test("gesture settings preserve imported custom values and only replace confirmed fields", async () => {
-  let preferences = { longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false };
+  let preferences = { longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false, sliderOffset: 85 };
   const edits: unknown[] = [];
   const app = await open("./App.tsx", { width: 320, height: 800, host: { handlers: {
     "profile.command": (data: unknown) => {
@@ -118,6 +118,14 @@ test("gesture settings preserve imported custom values and only replace confirme
   expect(app.accessibility("label:默认长按倍速 2.75×")?.selected).toBe(true);
   await app.press("label:默认长按倍速 4×");
   await app.press("label:启用键盘控制");
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "滑动");
+  expect(app.accessibility("label:滑动快进/快退时长 85 秒")?.selected).toBe(true);
+  await app.press("label:滑动快进/快退使用相对时长");
+  expect(app.accessibility("label:滑动快进/快退时长 85%")?.selected).toBe(true);
+  await app.press("label:滑动快进/快退时长 50%");
+  await app.press("label:中间滑动进入/退出全屏");
   expect(edits).toEqual([[12, { fastForBackwardDuration: 15 }], [13, { enableAutoLongPressSpeed: true }],
-    [14, { enableAutoLongPressSpeed: false }], [15, { longPressSpeedDefault: 4 }], [16, { keyboardControl: false }]]);
+    [14, { enableAutoLongPressSpeed: false }], [15, { longPressSpeedDefault: 4 }], [16, { keyboardControl: false }],
+    [17, { useRelativeSlide: true }], [18, { sliderOffset: 50 }], [19, { enableSlideFS: false }]]);
 });

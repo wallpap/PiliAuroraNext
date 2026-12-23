@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
         nsh.registerComponent("piliaurora.preview-surface", PreviewSurface::new);
         nsh.registerComponent("piliaurora.fixture-player", context -> {
             fixturePlayer = new FixturePlayer(
-                    context.getContext(),
+                    this,
                     hasFixture ? bookmark : null,
                     hasAlternate,
                     muted,
@@ -224,6 +224,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration configuration) {
         super.onPictureInPictureModeChanged(inPip, configuration);
+        if (fixturePlayer != null) fixturePlayer.updateBrightness();
         if (nsh != null) nsh.send("vod.pip-state", inPip);
         if (!inPip && !foreground && fixturePlayer != null) fixturePlayer.pause();
     }
