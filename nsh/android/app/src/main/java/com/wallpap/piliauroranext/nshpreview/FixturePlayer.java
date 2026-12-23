@@ -6,6 +6,7 @@ import android.content.res.AssetManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -789,8 +790,16 @@ final class FixturePlayer implements NshComponent {
     }
 
     boolean canEnterPip() {
-        return mediaSession != null && ready && !released && !stopped
+        return ready && !released && !stopped
                 && (!live || player.getPlaybackState() != Player.STATE_ENDED);
+    }
+
+    double aspectRatio() {
+        return surface.videoHeight > 0 ? surface.videoWidth / surface.videoHeight : 16.0 / 9;
+    }
+
+    void pictureBounds(Rect bounds) {
+        if (!surface.getGlobalVisibleRect(bounds)) root.getGlobalVisibleRect(bounds);
     }
 
     boolean isMuted() {

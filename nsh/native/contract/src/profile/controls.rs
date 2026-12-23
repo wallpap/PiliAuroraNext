@@ -14,6 +14,8 @@ pub struct ControlPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_screen_gesture_reverse: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_screen_mode: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub use_relative_slide: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyboard_control: Option<bool>,
@@ -39,6 +41,9 @@ pub struct ControlPreferences {
 
 impl ControlPreferences {
     pub(super) fn validate(&self) -> Result<()> {
+        if self.full_screen_mode.is_some_and(|mode| mode > 5) {
+            return Err("全屏方向无效".into());
+        }
         if self.btm_progress_behavior.is_some_and(|mode| mode > 3) {
             return Err("底部进度条显示方式无效".into());
         }
@@ -58,6 +63,7 @@ impl ControlPreferences {
             .enable_slide_volume_brightness
             .or(self.enable_slide_volume_brightness);
         self.enable_slide_fs = next.enable_slide_fs.or(self.enable_slide_fs);
+        self.full_screen_mode = next.full_screen_mode.or(self.full_screen_mode);
         self.full_screen_gesture_reverse = next
             .full_screen_gesture_reverse
             .or(self.full_screen_gesture_reverse);

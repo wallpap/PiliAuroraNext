@@ -1,6 +1,7 @@
 import { batch, cleanup, effect, host, lifecycle, Scroll, signal, Text, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
-import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
 import { Article, type ArticleData } from "./Article";
 import { DanmakuRules } from "./DanmakuRules";
@@ -71,7 +72,6 @@ const detailInset = 16;
 const detailSplitWidth = 920;
 
 export function Vod() {
-  const window = currentWindow();
   const checks = createAuthorChecks();
   const discovery = createDiscoverySession(checks);
   const route = signal<string | null>(null);
@@ -99,8 +99,8 @@ export function Vod() {
   };
   const viewport = signal({ width: 0, height: 0 });
   const detailSize = signal({ width: 0, height: 0 });
-  const fullScreen = signal(false);
-  const inPip = signal(false);
+  const screen = createFullscreen(viewport, () => settings.controls().fullScreenMode);
+  const { active: fullScreen, inPip } = screen;
   const pipError = signal("");
   const detached = signal(false);
   const floating = signal(false);
@@ -220,13 +220,7 @@ export function Vod() {
   let awaitingFirstPlay = false;
   const setFullScreen = (enabled: boolean) => {
     awaitingFirstPlay = false;
-    if (fullScreen() === enabled) return;
-    fullScreen.set(enabled);
-    if (desktopWindowAvailable) {
-      window.setMode(enabled ? "fullScreen" : "normal");
-    } else {
-      host.post("vod.fullscreen", enabled);
-    }
+    screen.set(enabled);
   };
 
   const refreshDiscovery = () => {
@@ -291,6 +285,7 @@ export function Vod() {
     chatOpen.set(false);
     if (!continuing) {
       setFullScreen(false);
+      screen.portrait.set(false);
       detached.set(false);
       speed.set(accountStatus()?.preferences.speed ?? 1);
     }
@@ -469,7 +464,6 @@ export function Vod() {
     if (typeof data === "string" && data) void open(data);
   }));
   cleanup(host.on("vod.back", back));
-  cleanup(host.on("vod.pip-state", (data) => inPip.set(data === true)));
   const enterPip = async () => {
     const owner = routeRevision;
     pipError.set("");
@@ -657,15 +651,22 @@ export function Vod() {
   const splitArticle = () => readingComments() && viewport().width >= detailSplitWidth;
   const splitDetail = () => !fullScreen() && !inPip() && !detached() &&
     (viewport().width >= detailSplitWidth || (viewport().width >= 650 && viewport().height < 520));
-  const playerColumn = () => Math.min(Math.floor(viewport().width * 0.62), viewport().width - 320);
+  const settings = createPlayerSettings(accountStatus, updateProfile);
+  const expandPortrait = () => screen.portrait() && settings.controls().enableVerticalExpand;
+  const playerColumn = () => {
+    const width = viewport().width;
+    const available = detailSize().height || viewport().height;
+    const preferred = expandPortrait() ? Math.max(276, Math.round(available * 9 / 16)) : Math.floor(width * 0.62);
+    return Math.min(preferred, width - 320);
+  };
   const playerWidth = () => splitDetail() ? playerColumn() : detailSize().width || viewport().width;
-  const playerHeight = (portrait: boolean) => {
+  const playerHeight = () => {
     const available = detailSize().height || viewport().height;
     if (fullScreen() || inPip()) return available;
     const limit = splitDetail() ? available : available * (readingComments() ? 0.49 : 0.65);
-    return portrait ? limit : Math.min(limit, playerWidth() * 9 / 16);
+    if (screen.portrait()) return limit;
+    return Math.min(limit, playerWidth() * 9 / 16);
   };
-  const settings = createPlayerSettings(accountStatus, updateProfile);
   const order = createPlaybackOrder({
     playback, media: detail, repeat: settings.repeat, checks, recommendations: relatedVideos,
     open: (address) => void open(address, undefined, undefined, "advance"),
@@ -871,7 +872,7 @@ export function Vod() {
                 </View>
               ) : <Player
                 width={playerWidth()}
-                height={playerHeight(false)} portraitHeight={playerHeight(true)}
+                height={playerHeight()} onPortrait={(value) => screen.portrait.set(value)}
                 {...playbackProps}
                 back={back}
                 shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts()}

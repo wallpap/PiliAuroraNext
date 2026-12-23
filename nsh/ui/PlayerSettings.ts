@@ -1,4 +1,4 @@
-import { batch, computed, host, signal } from "nsh";
+import { batch, computed, host, platform, signal } from "nsh";
 import { danmakuValues, type DanmakuOptions } from "./Danmaku";
 import type { AccountStatus } from "./Profile";
 
@@ -8,6 +8,7 @@ export const controlDefaults = {
   enableSlideVolumeBrightness: true,
   enableSlideFS: true,
   fullScreenGestureReverse: false,
+  fullScreenMode: platform.idiom === "pad" ? 1 : 0,
   useRelativeSlide: false,
   keyboardControl: true,
   enableAutoLongPressSpeed: false,

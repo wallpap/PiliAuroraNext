@@ -1,8 +1,9 @@
-import { cleanup, computed, host, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, host, platform, Scroll, signal, Text, View } from "nsh";
 import { Input, Switch } from "nsh/base";
 import { danmakuValues } from "./Danmaku";
 import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
+import { fullscreenModes } from "./Fullscreen";
 import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
 import { controlDefaults, controlValues } from "./PlayerSettings";
@@ -50,6 +51,7 @@ const groups: Group[] = [
   ] },
   { id: "fullscreen", title: "全屏与播放控件", items: [
     { name: "showFsLockBtn", label: "全屏显示锁定按钮", hint: "锁定后，轻触画面可显示解锁按钮。" },
+    { name: "enableVerticalExpand", label: "竖屏扩大展示", hint: "横屏分栏时，竖屏视频按 9∶16 使用播放器区域。" },
     { name: "enableAutoEnter", label: "自动全屏", hint: "视频开始播放时进入全屏。" },
     { name: "enableAutoExit", label: "自动退出全屏", hint: "视频播完且没有下一集时退出全屏。" },
     { name: "enableLongShowControl", label: "延长播放控件显示时间", hint: "控件显示 30 秒，便于使用屏幕阅读器。" },
@@ -57,6 +59,20 @@ const groups: Group[] = [
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
+
+function DisplayChoices(props: {
+  title: string; labels: string[]; value: number; disabled: boolean; change: (index: number) => void;
+}) {
+  return <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
+    <Text style={{ color: color.text, fontSize: 15 }}>{props.title}</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+      <Each of={props.labels}>
+        {(label, index) => <Action compact label={label()} selected={props.value === index()}
+          primary={props.value === index()} disabled={props.disabled} run={() => props.change(index())} />}
+      </Each>
+    </View>
+  </View>;
+}
 
 function Presets(props: {
   title: string; values: number[]; value: number; suffix: string; disabled: boolean; shortLabel?: boolean;
@@ -92,6 +108,7 @@ export function Settings(props: {
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
   const showProgress = () => matches("全屏与播放控件 底部进度条展示 " + progressModes.join(" "));
+  const showOrientation = () => platform.os === "android" && matches("全屏与播放控件 全屏方向 " + fullscreenModes.join(" "));
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
@@ -104,7 +121,7 @@ export function Settings(props: {
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
-    (group.id === "fullscreen" && showProgress()) ||
+    (group.id === "fullscreen" && (showProgress() || showOrientation())) ||
     (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
   const controls = computed(() => controlValues(status()?.preferences));
@@ -231,16 +248,12 @@ export function Settings(props: {
                           value={controls().sliderOffset} disabled={busy()} change={(sliderOffset) => void run({ sliderOffset })} />
                       )}
                       {group().id === "fullscreen" && showProgress() && (
-                        <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
-                          <Text style={{ color: color.text, fontSize: 15 }}>底部进度条展示</Text>
-                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                            <Each of={progressModes}>
-                              {(label, index) => <Action compact label={label()} selected={controls().btmProgressBehavior === index()}
-                                primary={controls().btmProgressBehavior === index()} disabled={busy()}
-                                run={() => void run({ btmProgressBehavior: index() })} />}
-                            </Each>
-                          </View>
-                        </View>
+                        <DisplayChoices title="底部进度条展示" labels={progressModes} value={controls().btmProgressBehavior}
+                          disabled={busy()} change={(btmProgressBehavior) => void run({ btmProgressBehavior })} />
+                      )}
+                      {group().id === "fullscreen" && showOrientation() && (
+                        <DisplayChoices title="全屏方向" labels={fullscreenModes} value={controls().fullScreenMode}
+                          disabled={busy()} change={(fullScreenMode) => void run({ fullScreenMode })} />
                       )}
                     </View>
                   </View>

@@ -281,7 +281,7 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let profile = Profile::new(Memory::default());
     let setting = json!({
         "enableQuickDouble":false, "enableSlideVolumeBrightness":false, "enableSlideFS":true,
-        "fullScreenGestureReverse":true, "useRelativeSlide":true, "keyboardControl":true,
+        "fullScreenGestureReverse":true, "fullScreenMode":5, "useRelativeSlide":true, "keyboardControl":true,
         "enableAutoLongPressSpeed":true, "enableLongShowControl":true, "showFsLockBtn":false,
         "enableVerticalExpand":true, "enableAutoEnter":true, "enableAutoExit":false,
         "fastForBackwardDuration":7, "sliderOffset":85, "btmProgressBehavior":3,
@@ -292,11 +292,12 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let summary = profile
         .inspect(Kind::Settings, data.to_string().as_bytes())
         .unwrap();
-    assert_eq!(summary["summary"]["imported"], 19);
+    assert_eq!(summary["summary"]["imported"], 20);
     assert_eq!(summary["summary"]["skipped"], 0);
     let id = summary["id"].as_u64().unwrap().try_into().unwrap();
     let status = profile.command(Command::Commit { id }).unwrap();
     assert_eq!(status["preferences"]["enableSlideFS"], true);
+    assert_eq!(status["preferences"]["fullScreenMode"], 5);
     let backup =
         || serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap();
     assert_eq!(backup(), data);
@@ -308,7 +309,8 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
         };
     assert!(update(json!({"longPressSpeedDefault":4.1})).is_err());
     assert!(update(json!({"btmProgressBehavior":4})).is_err());
-    update(json!({"enableSlideFS":false,"sliderOffset":0})).unwrap();
+    assert!(update(json!({"fullScreenMode":6})).is_err());
+    update(json!({"enableSlideFS":false,"sliderOffset":0,"fullScreenMode":0})).unwrap();
     assert!(update(json!({"sliderOffset":200})).is_err());
     let id = inspect(
         &profile,
@@ -318,12 +320,14 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     profile.command(Command::Commit { id }).unwrap();
     data["setting"]["enableSlideFS"] = json!(false);
     data["setting"]["sliderOffset"] = json!(0);
+    data["setting"]["fullScreenMode"] = json!(0);
     data["setting"]["keyboardControl"] = json!(false);
     for invalid in [
         json!({"setting":{"enableQuickDouble":1},"video":{}}),
         json!({"setting":{"sliderOffset":-1},"video":{}}),
         json!({"setting":{"fastForBackwardDuration":1.5},"video":{}}),
         json!({"setting":{"btmProgressBehavior":4},"video":{}}),
+        json!({"setting":{"fullScreenMode":6},"video":{}}),
         json!({"setting":{},"video":{"longPressSpeedDefault":0}}),
     ] {
         assert!(

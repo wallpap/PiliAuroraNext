@@ -1,5 +1,6 @@
-import { host, mount, nativeComponent, signal, Text, View } from "nsh";
+import { cleanup, host, mount, nativeComponent, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { createFullscreen } from "./Fullscreen";
 import { Player } from "./Player";
 import { Vod } from "./Vod";
 
@@ -8,7 +9,23 @@ const contractVersion = 1;
 
 function App() {
   const status = signal("正在检查宿主连接…");
-  const fixtureVideoWidth = signal(0);
+  const size = signal({ width: 0, height: 0 });
+  const screen = createFullscreen(size);
+  const fill = () => screen.active() || screen.inPip();
+  const fixtureVideoWidth = () => fill() ? size().width :
+    Math.max(0, Math.min(size().width - 48, (size().height - 180) * 16 / 9));
+  let playerBack: (() => void) | null = null;
+  const toggle = () => {
+    screen.set(!screen.active());
+    host.post("vod.has-back", screen.active());
+  };
+  const enterPip = () => {
+    host.call("vod.pip", true).catch((error: Error) => status.set(error.message));
+  };
+  cleanup(host.on("vod.back", () => {
+    if (playerBack) playerBack();
+    else if (screen.active()) toggle();
+  }));
 
   host.call("preview.contract", contractVersion).then(
     (version) => {
@@ -24,24 +41,22 @@ function App() {
 
   return (
     <View
-      onLayout={({ bounds }) => {
-        fixtureVideoWidth.set(Math.max(0, Math.min(
-          bounds.size.width - 48,
-          (bounds.size.height - 250) * 16 / 9,
-        )));
-      }}
+      onLayout={({ bounds }) => size.set(bounds.size)}
       style={{
         flex: 1,
         backgroundColor: "#141821",
-        padding: 24,
-        paddingTop: "calc(env(safe-area-inset-top) + 24px)",
-        gap: 16,
+        padding: fill() ? 0 : 24,
+        paddingTop: fill() ? 0 : "calc(env(safe-area-inset-top) + 24px)",
+        gap: fill() ? 0 : 16,
       }}
     >
-      <Text style={{ color: "#f4f6fb", fontSize: 24 }}>PiliAurora NSH 预览</Text>
-      <Text style={{ color: "#c8d2e4", fontSize: 16 }}>{status()}</Text>
+      {!fill() && <Text style={{ color: "#f4f6fb", fontSize: 24 }}>PiliAurora NSH 预览</Text>}
+      {!fill() && <Text style={{ color: "#c8d2e4", fontSize: 16 }}>{status()}</Text>}
       {host.params.fixturePlayer === true
-        ? <Player width={fixtureVideoWidth()} fixture />
+        ? <Player width={fixtureVideoWidth()} height={fill() ? size().height : undefined} fixture
+            compact={screen.inPip()} enterPip={host.params.androidPip === true ? enterPip : undefined}
+            fullScreen={screen.active()} toggleFullscreen={toggle} onPortrait={(value) => screen.portrait.set(value)}
+            registerBack={(handler) => { playerBack = handler; }} />
         : <PreviewSurface style={{ width: "100%", height: 96 }} />}
     </View>
   );

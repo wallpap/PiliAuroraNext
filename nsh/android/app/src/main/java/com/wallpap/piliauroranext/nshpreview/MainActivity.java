@@ -3,6 +3,7 @@ package com.wallpap.piliauroranext.nshpreview;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -51,6 +52,8 @@ public final class MainActivity extends Activity {
     private volatile boolean hasBack;
     private boolean smoke;
     private boolean foreground;
+    private int originalOrientation;
+    private String fullscreen;
     private ProfileHost profileHost;
 
     private static native int negotiateVersion(int requested);
@@ -69,6 +72,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        originalOrientation = getRequestedOrientation();
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, navigateBack);
         boolean hasFixture = FixturePlayer.Source.PRIMARY.available(getAssets());
@@ -106,7 +110,7 @@ public final class MainActivity extends Activity {
         parameters.put("fixturePlayer", hasFixture);
         parameters.put("fixtureAlternate", hasAlternate);
         parameters.put("smoke", smoke);
-        parameters.put("androidPip", !hasFixture && getPackageManager()
+        parameters.put("androidPip", getPackageManager()
                 .hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE));
         if (!hasFixture && !smoke) {
             String savedBvid = state == null ? null : state.getString(VOD_BVID);
@@ -146,10 +150,12 @@ public final class MainActivity extends Activity {
                 return;
             }
             var bounds = new Rect();
-            fixturePlayer.view().getGlobalVisibleRect(bounds);
+            fixturePlayer.pictureBounds(bounds);
+            double aspect = fixturePlayer.aspectRatio();
+            var ratio = new Rational((int) Math.round(1000 * Math.max(0.42, Math.min(2.38, aspect))), 1000);
             try {
                 boolean entered = enterPictureInPictureMode(new PictureInPictureParams.Builder()
-                        .setAspectRatio(new Rational(16, 9)).setSourceRectHint(bounds).build());
+                        .setAspectRatio(ratio).setSourceRectHint(bounds).build());
                 if (entered) reply.resolve(true);
                 else reply.reject("系统未开启画中画");
             } catch (IllegalStateException | IllegalArgumentException failure) {
@@ -157,19 +163,37 @@ public final class MainActivity extends Activity {
             }
         }));
         nsh.handle("vod.fullscreen", (data, reply) -> runOnUiThread(() -> {
-            var controller = getWindow().getInsetsController();
-            if (controller == null) {
-                return;
-            }
-            if (Boolean.TRUE.equals(data)) {
+            fullscreen = data instanceof String mode ? mode : Boolean.TRUE.equals(data) ? "keep" : null;
+            applyFullscreen();
+        }));
+        setContentView(nsh);
+        nsh.loadAssetBundle("nsh");
+    }
+
+    private void applyFullscreen() {
+        boolean enabled = fullscreen != null && !isInPictureInPictureMode();
+        var controller = getWindow().getInsetsController();
+        if (controller != null) {
+            if (enabled) {
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 controller.hide(WindowInsets.Type.systemBars());
             } else {
                 controller.show(WindowInsets.Type.systemBars());
             }
-        }));
-        setContentView(nsh);
-        nsh.loadAssetBundle("nsh");
+        }
+        int orientation = enabled && !isInMultiWindowMode() ? switch (fullscreen) {
+            case "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+            case "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            case "sensor" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+            default -> originalOrientation;
+        } : originalOrientation;
+        if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
+    }
+
+    @Override
+    public void onMultiWindowModeChanged(boolean inMultiWindow, Configuration configuration) {
+        super.onMultiWindowModeChanged(inMultiWindow, configuration);
+        if (fullscreen != null) applyFullscreen();
     }
 
     private void query(Object data, NshHostReply reply) {
@@ -224,6 +248,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration configuration) {
         super.onPictureInPictureModeChanged(inPip, configuration);
+        if (fullscreen != null) applyFullscreen();
         if (fixturePlayer != null) fixturePlayer.updateBrightness();
         if (nsh != null) nsh.send("vod.pip-state", inPip);
         if (!inPip && !foreground && fixturePlayer != null) fixturePlayer.pause();

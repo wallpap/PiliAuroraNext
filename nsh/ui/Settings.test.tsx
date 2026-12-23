@@ -93,7 +93,7 @@ test("painted controls expose confirmed switch and speed states at phone width",
 test("gesture settings preserve imported custom values and only replace confirmed fields", async () => {
   let preferences = { longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false, sliderOffset: 85 };
   const edits: unknown[] = [];
-  const app = await open("./App.tsx", { width: 320, height: 800, host: { handlers: {
+  const app = await open("./App.tsx", { width: 320, height: 800, platform: "android", host: { handlers: {
     "profile.command": (data: unknown) => {
       const q = data as { action: string; revision: number; preferences: object };
       if (q.action === "setPreferences") {
@@ -133,8 +133,15 @@ test("gesture settings preserve imported custom values and only replace confirme
   await app.press("label:延长播放控件显示时间");
   await app.press("label:仅全屏时隐藏");
   expect(app.accessibility("label:仅全屏时隐藏")?.selected).toBe(true);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "按重力转屏");
+  expect(app.accessibility("label:按视频方向")?.selected).toBe(true);
+  await app.press("label:按重力转屏");
+  expect(app.accessibility("label:按重力转屏")?.selected).toBe(true);
+  await app.press("label:按视频方向");
   expect(edits).toEqual([[12, { fastForBackwardDuration: 15 }], [13, { enableAutoLongPressSpeed: true }],
     [14, { enableAutoLongPressSpeed: false }], [15, { longPressSpeedDefault: 4 }], [16, { keyboardControl: false }],
     [17, { useRelativeSlide: true }], [18, { sliderOffset: 50 }], [19, { enableSlideFS: false }],
-    [20, { enableLongShowControl: true }], [21, { btmProgressBehavior: 3 }]]);
+    [20, { enableLongShowControl: true }], [21, { btmProgressBehavior: 3 }],
+    [22, { fullScreenMode: 5 }], [23, { fullScreenMode: 0 }]]);
 });

@@ -6,11 +6,13 @@ const frame = {
   videoWidth: 1920, videoHeight: 1080, positionMs: 15000, durationMs: 60000, brightness: 50, message: "",
 };
 
-async function launch(preferences = {}, platform: "android" | "windows" = "android") {
+async function launch(preferences = {}, platform: "android" | "windows" = "android", initial = frame) {
   const plans: string[] = [];
+  const directions: unknown[] = [];
   const app = await open("./App.tsx", {
     width: 360, height: 800, clock: {}, platform,
     host: { params: { startVideo: bvid }, handlers: {
+      "vod.fullscreen": (direction: unknown) => directions.push(direction),
       "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences },
       "vod.query": (data: unknown) => {
         const q = data as { action: string; cid: string };
@@ -22,14 +24,48 @@ async function launch(preferences = {}, platform: "android" | "windows" = "andro
     } },
   });
   await app.waitFor("text:正在缓冲…");
-  await app.host.send("preview.player-state", frame);
+  await app.host.send("preview.player-state", initial);
   const tap = (x: number) => app.press("id:player-surface", { position: { x, y: 82 } });
   const down = (x: number, y: number, id = 1) => app.touch([{ id, actions: [{ type: "down",
     target: app.count("id:fullscreen-surface") ? "id:fullscreen-surface" : "id:player-surface", position: { x, y } }] }]);
   const move = (x: number, y: number) => app.touch([{ id: 1, actions: [{ type: "move", position: { x, y } }] }]);
   const up = (id = 1) => app.touch([{ id, actions: [{ type: "up" }] }]);
-  return { app, plans, tap, down, move, up };
+  return { app, plans, directions, tap, down, move, up };
 }
+
+test("Android auto fullscreen uses the accepted first frame and preserves orientation through PiP", async () => {
+  const portrait = { ...frame, videoWidth: 720, videoHeight: 1280 };
+  const { app, plans, directions } = await launch({ enableAutoEnter: true, enableVerticalExpand: true }, "android", portrait);
+  expect(directions).toEqual(["portrait"]);
+  await app.host.send("preview.player-state", { ...frame, generation: 5 });
+  await app.host.send("preview.player-state", { ...frame, videoWidth: 0, videoHeight: 0 });
+  await app.host.send("vod.pip-state", true);
+  await app.setViewport(180, 320);
+  expect(app.layout("id:player-viewport")).toMatchObject({ width: 180, height: 320 });
+  expect(app.count("id:player-controls")).toBe(0);
+  expect(directions).toEqual(["portrait"]);
+  await app.setViewport(1280, 800);
+  await app.host.send("vod.pip-state", false);
+  await app.host.send("vod.back");
+  expect(directions).toEqual(["portrait", "portrait", false]);
+  expect(app.layout("id:player-viewport")).toMatchObject({ width: 450, height: 800 });
+  await app.host.send("preview.player-state", frame);
+  expect(app.layout("id:player-viewport")?.width).toBe(793);
+  expect(plans).toEqual(["11"]);
+});
+
+test("Android fullscreen follows Flutter mode indices and rechecks the screen ratio after resizing", async () => {
+  const modes = ["landscape", "keep", "portrait", "landscape", "landscape", "sensor"];
+  for (const [fullScreenMode, direction] of modes.entries()) {
+    const { app, directions } = await launch({ fullScreenMode });
+    await app.press("label:全屏播放");
+    expect(directions).toEqual([direction]);
+    await app.setViewport(900, 800);
+    await app.setViewport(960, 800);
+    await app.host.send("vod.back");
+    expect(directions).toEqual(fullScreenMode === 4 ? [direction, "portrait", "landscape", false] : [direction, false]);
+  }
+});
 
 test("inline player bars float over a full-width picture and never move the detail content", async () => {
   const { app, plans } = await launch();

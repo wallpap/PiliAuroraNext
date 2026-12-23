@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, Scroll, signal, Text, View,
+import { batch, cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, Scroll, signal, Text, View,
   type JSX, type NativeComponentRef, type ViewRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
@@ -71,7 +71,7 @@ type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "message
 export function Player(props: {
   width: number;
   height?: number;
-  portraitHeight?: number;
+  onPortrait?: (value: boolean) => void;
   windowTools?: () => JSX.Element;
   fixture?: boolean;
   live?: boolean;
@@ -172,9 +172,13 @@ export function Player(props: {
     sendSpeed(player().generation, speed);
     props.onSpeed?.(speed);
   };
-  cleanup(host.on("preview.player-state", (data) => {
+  cleanup(host.on("preview.player-state", (data) => batch(() => {
     if (!isPlayerState(data)) return;
     if (props.fixture ? data.generation < player().generation : !props.onState?.(data)) return;
+    // Apply the first frame's aspect and automatic fullscreen together. A portrait
+    // video should never request a landscape rotation while its size propagates.
+    const { videoWidth = 0, videoHeight = 0 } = data;
+    if (data.ready && !data.failed && videoWidth > 0 && videoHeight > 0) props.onPortrait?.(videoHeight > videoWidth);
     if (data.generation !== player().generation) collapse();
     player.set(data);
     if (props.sleep?.observe(data, () => surface?.command("pause", { generation: data.generation }))) {
@@ -183,7 +187,7 @@ export function Player(props: {
     } else if (!range.observe(data, (ms) => seek(data.generation, ms))) {
       props.order?.observe(data, () => command("toggle"), finish);
     }
-  }));
+  })));
   const viewport = signal({ width: 0, height: 0 });
   const fitGeneration = computed(() => ready() ? player().generation : undefined);
   const pictureWidth = computed(() => player().videoWidth ?? 0);
@@ -213,10 +217,9 @@ export function Player(props: {
     else window.setMode(fullscreen() ? "normal" : "fullScreen");
   };
   const canFullscreen = () => desktopWindowAvailable || !!props.toggleFullscreen;
-  const portrait = computed(() => pictureWidth() > 0 && pictureHeight() > pictureWidth());
-  const height = () => props.windowTools ? "100%" : (portrait() ? props.portraitHeight : undefined) ?? props.height;
+  const height = () => props.windowTools ? "100%" : props.height;
   const visible = signal(true);
-  const canLock = computed(() => fullscreen() && !props.compact && ready() && !!props.settings?.controls().showFsLockBtn);
+  const canLock = computed(() => fullscreen() && !props.compact && ready() && (props.settings?.controls().showFsLockBtn ?? true));
   const locked = signal(false);
   const toggleLock = () => {
     collapse();
@@ -365,7 +368,7 @@ export function Player(props: {
           left: 20, marginLeft: "env(safe-area-inset-left)", borderRadius: 12, backgroundColor: "#00000060" }}>
           <PlayerButton label={locked() ? "解锁" : "锁定"} icon={locked() ? "lock" : "unlock"} run={toggleLock} />
         </View>}
-        {showControls() && (props.back || props.windowTools) && <View testID="player-header" style={{
+        {showControls() && (props.back || props.windowTools || (props.fixture && props.enterPip)) && <View testID="player-header" style={{
           position: "absolute", top: 0, left: 0, right: 0, pointerEvents: "box-none",
           flexDirection: "row", alignItems: "center", gap: 8,
           paddingLeft: fullscreen() ? "calc(env(safe-area-inset-left) + 12px)" : 4,
@@ -377,6 +380,7 @@ export function Player(props: {
           {fullscreen() && <Text style={{ flex: 1, minWidth: 0, color: "#ffffff", fontSize: 15, numberOfLines: 1, pointerEvents: "none" }}>
             {props.plan?.title ?? ""}
           </Text>}
+          {props.fixture && props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
         </View>}
         {!props.compact && (!!props.message || props.retry) && <View style={{ position: "absolute", top: 0, bottom: 0,
           left: 12, right: 12, alignItems: "center", justifyContent: "center", pointerEvents: "box-none" }}>
@@ -446,7 +450,7 @@ export function Player(props: {
           {!!props.order?.error() && <Text style={{ color: color.secondary }}>{props.order!.error()}</Text>}
         </View>}
       </View>
-      {props.fixture && <Text style={{ color: color.secondary }}>
+      {props.fixture && !fullscreen() && !props.compact && <Text style={{ color: color.secondary }}>
         {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
       </Text>}
       {showControls() && ready() && panel() === "info" && <PlaybackInfo frame={player()}
