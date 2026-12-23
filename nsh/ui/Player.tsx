@@ -2,6 +2,7 @@ import { cleanup, computed, effect, host, nativeComponent, pixelRatio, Scroll, s
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
 import { SleepMenu, type SleepTimer } from "./SleepTimer";
+import { createPlaybackRange } from "./PlaybackRange";
 import { TimeSeek } from "./TimeSeek";
 import { initialFit, pictureBounds, VideoFitMenu } from "./VideoFit";
 import { Action, color, playbackTime } from "./Controls";
@@ -129,9 +130,11 @@ export function Player(props: {
   const collapse = () => { extras.set(false); panel.set(null); };
   const togglePanel = (next: Panel) =>
     panel.set(panel() === next ? null : next);
+  const range = createPlaybackRange();
   const seek = (generation: number, positionMs: number) => {
     if (seekGeneration() !== generation || props.live) return;
     props.order?.cancel();
+    range.manual(positionMs);
     surface?.command("seek", { generation, positionMs });
   };
   const setVolume = (value: number) => {
@@ -147,8 +150,11 @@ export function Player(props: {
     if (data.generation !== player().generation) collapse();
     player.set(data);
     if (props.sleep?.observe(data, () => surface?.command("pause", { generation: data.generation }))) {
+      range.clear();
       props.order?.stop();
-    } else props.order?.observe(data, () => command("toggle"));
+    } else if (!range.observe(data, (ms) => seek(data.generation, ms))) {
+      props.order?.observe(data, () => command("toggle"));
+    }
   }));
   const immersive = () => !!props.immersiveHeight;
   const showControls = () => !props.compact && (!immersive() || props.controlsVisible);
@@ -336,12 +342,25 @@ export function Player(props: {
               {panel() === "time" && <Each of={seekGenerations()} key={(generation) => generation}>
                 {(item) => {
                   const generation = item();
-                  return <TimeSeek durationMs={player().durationMs} positionMs={player().positionMs}
+                  return <><TimeSeek durationMs={player().durationMs} positionMs={player().positionMs}
                     close={collapse} seek={(ms) => {
                       if (generation !== seekGeneration()) return;
                       seek(generation, ms);
                       collapse();
-                    }} />;
+                    }} />
+                    {!props.fixture && <View style={{ gap: 4 }}>
+                      <Text style={{ color: color.secondary }}>{range.start() === undefined ? "A–B 区间循环" :
+                        `A ${playbackTime(range.start()!)} · ${range.end() === undefined ? "至少间隔 1 秒再设 B 点" : "B " + playbackTime(range.end()!) + " · 循环中"}`}</Text>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-around" }}>
+                        <Action compact label="设为 A 点" disabled={player().durationMs - player().positionMs <= 1000}
+                          run={() => range.mark(player())} />
+                        <Action compact label="设为 B 点" disabled={!range.canFinish(player())} run={() => {
+                          const ms = range.finish(player());
+                          if (ms !== undefined) seek(generation, ms);
+                        }} />
+                        <Action compact label="清除区间" disabled={range.start() === undefined} run={range.clear} />
+                      </View>
+                    </View>}</>;
                 }}
               </Each>}
               {panel() === "sleep" && props.sleep && <SleepMenu timer={props.sleep} live={!!props.live} close={collapse} />}
