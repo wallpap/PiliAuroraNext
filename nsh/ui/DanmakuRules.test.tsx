@@ -43,6 +43,26 @@ test("portrait settings add and confirm deletion with the original rule id", asy
   await app.waitFor("label:管理弹幕屏蔽");
 });
 
+test("editing keeps the old rule on rejection and exposes a partial replacement", async () => {
+  const writes: Query[] = [];
+  const app = await launch((q) => {
+    if (q.action === "danmakuRules") return { items: [{ id: "19", kind: 1, filter: "old" }] };
+    if (q.action === "addDanmakuRule" || q.action === "deleteDanmakuRule") {
+      writes.push(q);
+      return writes.length === 2 ? { state: "saved" } : { state: "rejected", message: "保存失败" };
+    }
+  });
+  await app.press("label:正则表达式");
+  await app.press("label:编辑规则 old");
+  await app.type("label:屏蔽内容", "new");
+  await app.press("label:保存修改");
+  await app.waitFor("text:保存失败");
+  expect(writes.length).toBe(1);
+  await app.press("label:保存修改");
+  await app.waitFor("text:新规则已保存，旧规则删除未确认，请核对列表。");
+  expect(writes[2]).toEqual({ action: "deleteDanmakuRule", roleRevision: 8, id: "19" });
+});
+
 test("an uncertain write and failed readback permit manual refresh without replay", async () => {
   let reads = 0;
   const writes: Query[] = [];
