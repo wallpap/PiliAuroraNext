@@ -31,7 +31,7 @@ const groups: { id: "playback" | "filter" | "search" | "appearance"; title: stri
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
 export function Settings(props: {
-  onChange: (next: AccountStatus) => void; manageBlacklist: () => void; profile: () => void;
+  onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
   query: { (): string; set: (value: string) => void };
 }) {
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
@@ -39,7 +39,8 @@ export function Settings(props: {
   const showSpeed = () => matches("播放 默认播放倍速 速度");
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
-  const showDanmaku = () => matches(danmakuSearch);
+  const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
+  const showDanmaku = () => matches(danmakuSearch) || showRules();
   const showBlacklist = () => matches("内容过滤 管理黑名单");
   const results = () => groups.map((group) => ({
     ...group,
@@ -176,8 +177,11 @@ export function Settings(props: {
               {showDanmaku() && <View style={{ gap: 8 }}>
                 <Text style={{ color: color.accent, fontSize: 14, fontWeight: "600", paddingHorizontal: 12 }}>弹幕设置</Text>
                 <View style={{ backgroundColor: color.surface, borderRadius: 20, padding: 8 }}>
-                  <DanmakuMenu value={danmakuValues(status()?.preferences)} query={props.query()} disabled={busy()}
-                    change={(patch) => void run(patch)} />
+                  {showRules() && (status()?.roles[0] ?
+                    <Action label="管理弹幕屏蔽" disabled={busy()} run={props.manageRules} /> :
+                    <Text style={{ color: color.secondary }}>指定主账号后可管理弹幕屏蔽</Text>)}
+                  {matches(danmakuSearch) && <DanmakuMenu value={danmakuValues(status()?.preferences)} query={props.query()} disabled={busy()}
+                    change={(patch) => void run(patch)} />}
                 </View>
               </View>}
             </>

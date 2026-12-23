@@ -3,6 +3,7 @@ import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { currentWindow, Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { createGallery, Gallery } from "./Gallery";
 import { Article, type ArticleData } from "./Article";
+import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
@@ -103,7 +104,7 @@ export function Vod() {
   const profileOpen = signal(false);
   let profileBack: (() => boolean) | undefined;
   const settingsQuery = signal("");
-  const settingsOpen = signal<false | "settings" | "blacklist">(false);
+  const settingsOpen = signal<false | "settings" | "blacklist" | "rules">(false);
   const filterRevision = signal(0);
   const currentLibrary = signal<Shelf | StaticPage | null>(null);
   const shelf = () => {
@@ -377,7 +378,7 @@ export function Vod() {
       host.post("vod.has-back", !!settingsOpen() || !!library() || !!discovery.search());
       return;
     }
-    if (settingsOpen() === "blacklist" && !route()) {
+    if ((settingsOpen() === "blacklist" || settingsOpen() === "rules") && !route()) {
       if (creator()) creator.set(null);
       else settingsOpen.set("settings");
       return;
@@ -613,7 +614,7 @@ export function Vod() {
   };
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
-    if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : "设置";
+    if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
     if (route()) {
       if (article() && readingComments()) return "专栏评论";
       if (article() || /^cv[0-9]+$/i.test(route()!)) return "专栏详情";
@@ -794,7 +795,9 @@ export function Vod() {
       )}
       {profileOpen() ? <Profile onChange={updateProfile} registerBack={(handler) => { profileBack = handler; }} />
         : !route() && settingsOpen() === "blacklist" && mainRevision() !== undefined ? null
-        : !route() && settingsOpen() ? <Settings onChange={updateProfile} query={settingsQuery} profile={tools.profile}
+        : !route() && settingsOpen() === "rules" && mainRevision() !== undefined ?
+          <Each of={[mainRevision()!]}>{(revision) => <DanmakuRules revision={revision()} />}</Each>
+        : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
           manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
           <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} />
