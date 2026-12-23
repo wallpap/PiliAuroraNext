@@ -114,6 +114,9 @@ try {
     Start-Sleep -Seconds 2
     Press $main '暂停视频'
     $null = Wait-For 'paused offline playback' { Find-Control $main '播放视频' }
+    if (!(Find-Control $main '独立播放') -and (Find-Control $main '更多播放选项')) {
+        Press $main '更多播放选项'
+    }
     Press $main '独立播放'
     $floating = Wait-For 'detached window' { [NshOfflineWindow]::Find($preview.Id, $title) }
     $null = Wait-For 'paused detached playback' { Find-Control $floating '播放视频' }

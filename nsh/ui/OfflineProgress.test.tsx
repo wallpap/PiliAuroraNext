@@ -67,6 +67,7 @@ test("offline progress writes at the periodic interval and flushes on exit", asy
   await send({ positionMs: 19500 });
   await send({ positionMs: 19750 });
   expect(saves).toEqual([{ ticket: 1, positionMs: 19500 }]);
+  await app.press("label:显示播放控件");
   await app.press("id:vod-back");
   expect(saves).toEqual([{ ticket: 1, positionMs: 19500 }, { ticket: 1, positionMs: 19750 }]);
 });

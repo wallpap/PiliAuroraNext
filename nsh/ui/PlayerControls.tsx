@@ -52,16 +52,31 @@ export function PlayerButton(props: {
   </Button>;
 }
 
-export function ControlShade() {
-  return <Canvas accessible={false} style={{ position: "absolute", left: 0, right: 0, top: -36, bottom: 0,
+export function ControlShade(props: { top?: boolean }) {
+  return <Canvas accessible={false} style={{ position: "absolute", left: 0, right: 0, top: props.top ? 0 : -24, bottom: props.top ? -20 : 0,
     pointerEvents: "none" }} draw={(cx, { width, height }) => {
-    const shade = cx.createLinearGradient(0, 0, 0, height);
+    const shade = cx.createLinearGradient(0, props.top ? height : 0, 0, props.top ? 0 : height);
     shade.addColorStop(0, "#00000000");
-    shade.addColorStop(0.45, "#00000090");
-    shade.addColorStop(1, "#000000de");
+    shade.addColorStop(0.52, "#00000070");
+    shade.addColorStop(1, "#000000b8");
     cx.fillStyle = shade;
     cx.fillRect(0, 0, width, height);
   }} />;
+}
+
+export function CompactProgress(props: { position: number; duration: number; buffered?: number }) {
+  return <Canvas testID="player-compact-progress" accessible={false}
+    style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 2, pointerEvents: "none" }}
+    draw={(cx, { width, height }) => {
+      if (props.duration <= 0) return;
+      const paint = (ms: number, ink: string) => {
+        cx.fillStyle = ink;
+        cx.fillRect(0, 0, width * Math.min(1, Math.max(0, ms / props.duration)), height);
+      };
+      paint(props.duration, "#ffffff40");
+      paint(props.buffered ?? 0, "#ffffff55");
+      paint(props.position, color.accent);
+    }} />;
 }
 
 export function MediaSlider(props: {

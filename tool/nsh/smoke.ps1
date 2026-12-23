@@ -215,9 +215,9 @@ public static class NshPreviewWindow {
                 if (!(Read-Until $reader ([ref]$pending) { $lines.Contains('fixture-playing=false') } 5000)) {
                     throw 'The pause control did not reach libmpv.'
                 }
-                # The slider track fills the same padded width as the heading.
-                # Its accessibility thumb gives the track center on the Y axis.
-                $bounds = (Get-PlaybackControl $root 'PiliAurora NSH 预览').Current.BoundingRectangle
+                # The controls float over the video, which can be narrower than
+                # the window in a short viewport. Use the actual picture area.
+                $bounds = (Get-PlaybackControl $root '点击画面播放').Current.BoundingRectangle
                 $thumb = $slider.Current.BoundingRectangle
                 $y = [int]($thumb.Top + $thumb.Height / 2)
                 $seekResults = foreach ($seek in @(

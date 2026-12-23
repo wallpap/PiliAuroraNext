@@ -98,9 +98,8 @@ export function Vod() {
     return part ? partKey(part) : "";
   };
   const viewport = signal({ width: 0, height: 0 });
+  const detailSize = signal({ width: 0, height: 0 });
   const fullScreen = signal(false);
-  const controlsVisible = signal(false);
-  const immersive = () => !desktopWindowAvailable && fullScreen() && !inPip() && !playbackFailed();
   const inPip = signal(false);
   const pipError = signal("");
   const detached = signal(false);
@@ -220,7 +219,6 @@ export function Vod() {
 
   const setFullScreen = (enabled: boolean) => {
     if (fullScreen() === enabled) return;
-    controlsVisible.set(false);
     fullScreen.set(enabled);
     if (desktopWindowAvailable) {
       window.setMode(enabled ? "fullScreen" : "normal");
@@ -656,15 +654,13 @@ export function Vod() {
   const splitArticle = () => readingComments() && viewport().width >= detailSplitWidth;
   const splitDetail = () => !fullScreen() && !inPip() && !detached() &&
     (viewport().width >= detailSplitWidth || (viewport().width >= 650 && viewport().height < 520));
-  const playerInset = () => inPip() || immersive() ? 0 : desktopWindowAvailable ? detailInset : 8;
   const playerColumn = () => Math.min(Math.floor(viewport().width * 0.62), viewport().width - 320);
-  const playerWidth = () => {
-    const { width, height } = viewport();
-    if (inPip()) return Math.max(1, Math.min(width, height * 16 / 9));
-    if (immersive()) return width;
-    const available = (splitDetail() ? playerColumn() : width) - 2 * playerInset();
-    if (fullScreen()) return Math.max(1, Math.min(available, (height - 136) * 16 / 9));
-    return Math.max(1, Math.min(available, Math.max(148, height - 208) * 16 / 9));
+  const playerWidth = () => splitDetail() ? playerColumn() : detailSize().width || viewport().width;
+  const playerHeight = (portrait: boolean) => {
+    const available = detailSize().height || viewport().height;
+    if (fullScreen() || inPip()) return available;
+    const limit = splitDetail() ? available : available * (readingComments() ? 0.49 : 0.65);
+    return portrait ? limit : Math.min(limit, playerWidth() * 9 / 16);
   };
   const settings = createPlayerSettings(accountStatus, updateProfile);
   const order = createPlaybackOrder({
@@ -693,6 +689,8 @@ export function Vod() {
     get subtitles() { return subtitleTarget(); },
     get mainRevision() { return mainRevision(); },
     get disabled() { return resolvingMedia(); },
+    get message() { return playbackStatus() || qualityError() || (detail()?.offline ? progressError() : ""); },
+    get retry() { return playbackFailed() ? retry : undefined; },
     get speed() { return speed(); },
     get initialVolume() { return volume(); },
     onVolume: (value: number) => volume.set(value),
@@ -707,28 +705,21 @@ export function Vod() {
         viewport.set({ width: bounds.size.width, height: bounds.size.height });
       }}
       style={{
-        flex: 1, backgroundColor: inPip() || immersive() ? "#000000" : color.background,
-        paddingTop: inPip() || immersive() ? 0 : "env(safe-area-inset-top)",
-        paddingBottom: inPip() || immersive() ? 0 : "env(safe-area-inset-bottom)",
+        flex: 1, backgroundColor: inPip() || fullScreen() ? "#000000" : color.background,
+        paddingTop: inPip() || fullScreen() ? 0 : "env(safe-area-inset-top)",
+        paddingBottom: inPip() || fullScreen() ? 0 : "env(safe-area-inset-bottom)",
       }}
     >
       {desktopWindowAvailable && <Window id="vod-playback" parent="main" kind="normal"
         open={detached()} title={detail()?.video.title ?? "PiliAurora"} level={floating() ? "floating" : "normal"}
         defaultSize={{ width: 800, height: 550 }} defaultPosition="parentCenter" restoreBounds
         onOpenChange={({ open, reason }) => { if (!open && reason !== "parentClose") movePlayer(false); }}>
-        <Scroll style={{ flex: 1, backgroundColor: color.background }} contentStyle={{ padding: 12, gap: 8 }}>
-          <Player width={0} {...playbackProps} />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Action label="回到主窗口" run={() => movePlayer(false)} />
-            <Action label={floating() ? "取消置顶" : "置顶"} primary={floating()} run={() => floating.set(!floating())} />
-            {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
-          </View>
-          {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-          {detail()?.offline && !!progressError() && <Text style={{ color: color.secondary }}>{progressError()}</Text>}
-          {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
-        </Scroll>
+        <Player width={0} {...playbackProps} windowTools={() => <>
+          <Action quiet label="回到主窗口" run={() => movePlayer(false)} />
+          <Action quiet label={floating() ? "取消置顶" : "置顶"} primary={floating()} run={() => floating.set(!floating())} />
+        </>} />
       </Window>}
-      {!home() && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
+      {!home() && (!detail() || detached()) && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
@@ -861,37 +852,28 @@ export function Vod() {
           </View>
         )
         : detail() ? (
-          <View style={{ flex: 1, minHeight: 0, flexDirection: splitDetail() ? "row" : "column" }}>
-            <Scroll testID="vod-player-column" style={{
-              minWidth: 0, minHeight: 0,
-              ...(splitDetail() ? { width: playerColumn() }
-                : fullScreen() || inPip() ? { flex: 1 } : { maxHeight: readingComments() ? "49%" : "65%" }),
-            }} scrollable={!fullScreen() && !inPip()} contentStyle={{ padding: playerInset(), gap: inPip() || immersive() ? 0 : 4 }}>
+          <View onLayout={({ bounds }) => detailSize.set(bounds.size)}
+            style={{ flex: 1, minHeight: 0, flexDirection: splitDetail() ? "row" : "column" }}>
+            <View testID="vod-player-column" style={{ minWidth: 0, minHeight: 0, width: playerWidth() }}>
               {detached() ? (
                 <View style={{ alignItems: "flex-start" }}>
                   <Action label="查看独立播放窗口" run={() => Window.get("vod-playback")?.focus()} />
                 </View>
               ) : <Player
                 width={playerWidth()}
+                height={playerHeight(false)} portraitHeight={playerHeight(true)}
                 {...playbackProps}
+                back={back}
+                shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts()}
                 compact={inPip()}
                 registerInfoBack={(close) => { closePlayerInfo = close; }}
                 enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
                 detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
                 fullScreen={fullScreen()}
-                immersiveHeight={immersive() ? viewport().height : undefined}
-                controlsVisible={controlsVisible()}
-                toggleControls={() => controlsVisible.set(!controlsVisible())}
                 toggleFullscreen={() => setFullScreen(!fullScreen())}
               />}
               {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
-              {!inPip() && !detached() && <>
-                {!!qualityError() && <Text style={{ color: color.secondary }}>{qualityError()}</Text>}
-                {detail()?.offline && !!progressError() && <Text style={{ color: color.secondary }}>{progressError()}</Text>}
-                {!!playbackStatus() && <Text style={{ color: color.secondary }}>{playbackStatus()}</Text>}
-                {playbackFailed() && <Action label={detail()?.live ? "重新连接" : "重试播放"} run={retry} />}
-              </>}
-            </Scroll>
+            </View>
             {!inPip() && <View accessibilityElementsHidden={fullScreen()} style={{
               display: fullScreen() ? "none" : "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0,
               borderLeftWidth: splitDetail() ? 1 : 0, borderLeftColor: color.divider,

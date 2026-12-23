@@ -41,6 +41,7 @@ async function launch(entries = parts, selected = "11", withCollection = false) 
 
 test("collection follows the current cid and recommendation cards expose the original video", async () => {
   const { app, media } = await launch(parts, "22", true);
+  await app.setViewport(320, 690);
   await app.press("label:查看合集");
   await app.scroll("id:vod-intro", 800);
   expect(app.accessibility("label:进阶")?.selected).toBe(true);
