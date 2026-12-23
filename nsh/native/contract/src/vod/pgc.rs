@@ -252,6 +252,7 @@ impl Catalog {
         id: &str,
         cid: String,
         quality: Option<u64>,
+        line: usize,
     ) -> Result<MediaTicket> {
         let session = self.role_account(Role::Video);
         let data = self.episode_play_url(id, &cid, Role::Video, &session)?;
@@ -265,6 +266,7 @@ impl Catalog {
             video_info,
             role_revision(&session),
             quality,
+            line,
         )
     }
 

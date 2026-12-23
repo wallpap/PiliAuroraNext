@@ -98,6 +98,60 @@ test("quality changes follow confirmed playback during the lookup and survive a 
   expect(playback.qualityError()).toBe("");
 });
 
+test("DASH recovery keeps the last confirmed position, pause and quality, and only retries once", async () => {
+  const requests: [number, number | undefined][] = [];
+  const playback = createPlaybackSession(() => null, async (q) => {
+    if (q.action !== "media") throw new Error("unexpected media");
+    return { ticket: requests.push([q.line, q.quality]), line: q.line % 2, quality: q.quality ?? 64 };
+  });
+  const fail = (generation: number) => playback.observe({ ...frame, generation, ready: false, playing: false,
+    positionMs: 0, failed: true, message: "播放失败" });
+  await playback.select(video, parts[0]);
+  playback.speed.set(1.5);
+  playback.volume.set(45);
+  playback.observe({ ...frame, playing: false, positionMs: 12999 });
+  expect(fail(1)).toBe(true);
+  expect(fail(1)).toBe(false);
+  await Promise.resolve();
+  expect(playback.plan()).toMatchObject({ ticket: 2, quality: 64, autoplay: false,
+    positionMs: 12999, speed: 1.5, volume: 45 });
+  expect(playback.failed()).toBe(false);
+  await playback.handoff();
+  expect(fail(3)).toBe(true);
+  expect(playback.failed()).toBe(true);
+  await playback.retry();
+  playback.observe({ ...frame, generation: 4, playing: false, playWhenReady: true });
+  await playback.changeQuality(80);
+  expect(fail(5)).toBe(true);
+  await Promise.resolve();
+  expect(playback.plan()).toMatchObject({ ticket: 6, quality: 80, autoplay: true, positionMs: 5100 });
+  expect(requests).toEqual([[0, undefined], [1, 64], [1, 64], [2, 64], [0, 80], [1, 80]]);
+});
+
+test("a late episode mirror cannot replace another part and a single line still offers manual retry", async () => {
+  let release!: () => void;
+  const playback = createPlaybackSession(() => null, async (q) => {
+    if (q.action === "episodeMedia" && q.id === "123" && q.cid === "11") {
+      if (!q.line) return { ticket: 1, quality: 80, line: 0 };
+      return new Promise((resolve) => { release = () => resolve({ ticket: 3, quality: 80, line: 1 }); });
+    }
+    return { ticket: 2, quality: 64 };
+  });
+  const failure = { ...frame, ready: false, playing: false, failed: true, message: "播放中断" };
+  await playback.select(video, { ...parts[0], episodeId: "123" });
+  playback.observe({ ...failure, source: "ep123:11" });
+  expect(playback.status()).toBe("正在尝试备用线路…");
+  await playback.select(video, parts[1]);
+  release();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(playback.plan()?.ticket).toBe(2);
+  playback.observe({ ...failure, generation: 2, source: bvid + ":22" });
+  expect(playback.failed()).toBe(true);
+  expect(playback.resolving()).toBe(false);
+  expect(playback.status()).toBe("播放中断");
+});
+
 test("replacement and close revoke pending media and reject a late error with no source", async () => {
   let release!: (ticket: { ticket: number }) => void;
   const playback = createPlaybackSession(() => null, async (query) => {

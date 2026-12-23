@@ -24,9 +24,9 @@ impl Catalog {
         let downloads = self.managed()?;
         let job = downloads.job(id)?;
         let ticket = if let Some(episode) = job.source.strip_prefix("ep") {
-            self.episode_media(episode, job.cid, Some(job.quality))?
+            self.episode_media(episode, job.cid, Some(job.quality), 0)?
         } else {
-            self.media(job.source, job.cid, Some(job.quality))?
+            self.media(job.source, job.cid, Some(job.quality), 0)?
         };
         let plan = self
             .take_plan(ticket.ticket)

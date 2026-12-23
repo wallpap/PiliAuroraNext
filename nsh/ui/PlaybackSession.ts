@@ -16,18 +16,18 @@ type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: n
 type MediaQuery =
   | { action: "liveMedia"; room: string; line: number }
   | { action: "offlineMedia"; id: string }
-  | { action: "episodeMedia"; id: string; cid: string; quality?: number }
-  | { action: "media"; bvid: string; cid: string; quality?: number };
+  | { action: "episodeMedia"; id: string; cid: string; quality?: number; line: number }
+  | { action: "media"; bvid: string; cid: string; quality?: number; line: number };
 type Selection = {
   video: PlaybackDetail; part: Part; source: string;
-  positionMs?: number; autoplay: boolean; quality?: number; line: number; recovered: boolean;
+  positionMs?: number; autoplay: boolean; quality?: number; line?: number; recovered: boolean;
 };
 
-function mediaQuery({ video, part, line }: Selection, quality?: number): MediaQuery {
+function mediaQuery({ video, part }: Selection, line: number, quality?: number): MediaQuery {
   if (video.live) return { action: "liveMedia", room: video.live.id, line };
   if (video.offline) return { action: "offlineMedia", id: video.offline };
-  if (part.episodeId) return { action: "episodeMedia", id: part.episodeId, cid: part.cid, quality };
-  return { action: "media", bvid: video.video.bvid, cid: part.cid, quality };
+  if (part.episodeId) return { action: "episodeMedia", id: part.episodeId, cid: part.cid, quality, line };
+  return { action: "media", bvid: video.video.bvid, cid: part.cid, quality, line };
 }
 
 export function createPlaybackSession(
@@ -55,27 +55,28 @@ export function createPlaybackSession(
 
   // Only a quality lookup keeps the previous ticket eligible for observations.
   // A handoff must withdraw it before a new surface can consume a plan.
-  const load = async (target: Selection, newQuality?: number) => {
+  const load = async (target: Selection, newQuality?: number, line = target.line ?? 0) => {
     const requestId = ++revision;
     clearTimeout(reconnect);
     resolving.set(true);
     if (newQuality === undefined) plan.set(undefined);
     qualityError.set("");
     failed.set(false);
-    status.set("正在获取播放地址…");
+    status.set(line > 0 && line !== target.line ? "正在尝试备用线路…" : "正在获取播放地址…");
     try {
       if (target.video.offline) {
         await offline.close();
         if (requestId !== revision) return;
       }
-      const ticket = await request(mediaQuery(target, newQuality ?? target.quality));
+      const ticket = await request(mediaQuery(target, line, newQuality ?? target.quality));
       if (requestId !== revision) return;
       if (target.video.offline) {
         offline.begin(ticket.ticket);
         target.positionMs ??= ticket.resumeMs;
       }
       target.quality = ticket.quality;
-      target.line = ticket.line ?? 0;
+      target.line = target.video.live ? ticket.line ?? 0 : ticket.line;
+      if (newQuality !== undefined) target.recovered = false;
       status.set("正在缓冲…");
       failed.set(false);
       plan.set({
@@ -116,7 +117,7 @@ export function createPlaybackSession(
       });
     }
     const current = {
-      video, part, positionMs, autoplay, line: 0, recovered: false,
+      video, part, positionMs, autoplay, recovered: false,
       source: `${episodeId ? `ep${episodeId}` : video.video.bvid}:${cid}`,
     };
     selection.set(current);
@@ -126,8 +127,7 @@ export function createPlaybackSession(
   const retry = () => {
     const current = selection();
     if (!current || resolving()) return;
-    if (current.video.live) ++current.line;
-    return load(current);
+    return load(current, undefined, current.line === undefined ? 0 : current.line + 1);
   };
   const observe = (state: PlayerState) => {
     const target = selection();
@@ -152,6 +152,11 @@ export function createPlaybackSession(
           if (target === selection() && state.generation === plan()?.ticket && failed()) void retry();
         }, 750);
       }
+    } else if (state.failed && !resolving() && !target.video.offline && target.line !== undefined && !target.recovered) {
+      // Only multi-line DASH tickets advertise a line. Resolve fresh URLs once
+      // per part/quality, retaining the last confirmed position and play intent.
+      target.recovered = true;
+      void retry();
     } else if (state.ready && !state.failed) {
       target.positionMs = restartPosition(state);
       if (target.video.offline) offline.observe(state);
@@ -161,7 +166,7 @@ export function createPlaybackSession(
   };
   const changeQuality = (quality: number) => {
     const current = selection();
-    if (current && plan() && !resolving() && !failed()) return load(current, quality);
+    if (current && plan() && !resolving() && !failed()) return load(current, quality, 0);
   };
   const handoff = () => {
     const current = selection();

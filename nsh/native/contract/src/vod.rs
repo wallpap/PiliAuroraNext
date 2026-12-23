@@ -219,6 +219,8 @@ pub enum Query {
         bvid: String,
         cid: String,
         quality: Option<u64>,
+        #[serde(default)]
+        line: usize,
     },
     Seasons {
         cinema: bool,
@@ -245,6 +247,8 @@ pub enum Query {
         id: String,
         cid: String,
         quality: Option<u64>,
+        #[serde(default)]
+        line: usize,
     },
     SubtitleTracks {
         bvid: String,
@@ -742,9 +746,12 @@ impl Catalog {
                 request,
             } => return self.comment_write(&subject, role_revision, request),
             Query::Detail { input } => return self.detail(&input),
-            Query::Media { bvid, cid, quality } => {
-                serde_json::to_value(self.media(bvid, cid, quality)?)
-            }
+            Query::Media {
+                bvid,
+                cid,
+                quality,
+                line,
+            } => serde_json::to_value(self.media(bvid, cid, quality, line)?),
             Query::Seasons { cinema, page } => return self.seasons(cinema, page),
             Query::FollowedSeasons { cinema, page } => return self.followed_seasons(cinema, page),
             Query::SeasonFollow { id } => return self.season_follow(&id),
@@ -756,9 +763,12 @@ impl Catalog {
                 return self.set_season_follow(&id, selected, role_revision);
             }
             Query::EpisodeResume { id, cid } => return self.episode_resume(&id, &cid),
-            Query::EpisodeMedia { id, cid, quality } => {
-                serde_json::to_value(self.episode_media(&id, cid, quality)?)
-            }
+            Query::EpisodeMedia {
+                id,
+                cid,
+                quality,
+                line,
+            } => serde_json::to_value(self.episode_media(&id, cid, quality, line)?),
             Query::SubtitleTracks { bvid, cid, episode } => {
                 serde_json::to_value(self.subtitle_tracks(&bvid, &cid, episode.as_deref())?)
             }
@@ -1041,13 +1051,19 @@ impl Catalog {
         })
     }
 
-    fn media(&self, bvid: String, cid: String, quality: Option<u64>) -> Result<MediaTicket> {
+    fn media(
+        &self,
+        bvid: String,
+        cid: String,
+        quality: Option<u64>,
+        line: usize,
+    ) -> Result<MediaTicket> {
         if !valid_bvid(&bvid) || !positive_id(&cid) {
             return Err("视频或分 P 标识无效".into());
         }
         let session = self.role_account(Role::Video);
         let data = self.play_url(&bvid, &cid, Role::Video, &session)?;
-        self.dash_ticket(bvid, cid, &data, role_revision(&session), quality)
+        self.dash_ticket(bvid, cid, &data, role_revision(&session), quality, line)
     }
 
     fn dash_ticket(
@@ -1057,6 +1073,7 @@ impl Catalog {
         data: &Value,
         role_revision: Option<u32>,
         requested: Option<u64>,
+        line: usize,
     ) -> Result<MediaTicket> {
         let dash = &data["dash"];
         let (quality, qualities, video) = video_quality(&dash["video"], requested)?;
@@ -1064,17 +1081,22 @@ impl Catalog {
             track["bandwidth"].as_u64().or_else(|| track["id"].as_u64())
         })
         .ok_or("此视频没有可用的 AAC 音频轨")?;
+        // The two tracks can have different mirror counts. Keep each signed
+        // URL verbatim and reuse a single-source track across all lines.
+        let lines = video.len().max(audio.len());
+        let index = line % lines;
         let mut ticket = self.store_ticket(MediaPlan {
             ticket: 0,
             bvid,
             cid,
-            video,
-            audio: Some(audio),
+            video: video[index % video.len()].to_owned(),
+            audio: Some(audio[index % audio.len()].to_owned()),
             kind: MediaKind::Vod,
             role_revision,
         })?;
         ticket.quality = Some(quality);
         ticket.qualities = qualities;
+        ticket.line = (lines > 1).then_some(index);
         Ok(ticket)
     }
 
@@ -1569,13 +1591,13 @@ fn image_source(path: &str) -> Option<String> {
     (host.ends_with(".hdslb.com") && !path.contains('@')).then(|| format!("https://{host}{path}"))
 }
 
-fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64>, String)> {
+fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64>, Vec<&str>)> {
     let mut qualities: Vec<u64> = tracks
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|track| {
-            track_url(track, "avc")?;
+            track_urls(track, "avc")?;
             track["id"]
                 .as_u64()
                 .filter(|quality| (1..=127).contains(quality))
@@ -1601,41 +1623,46 @@ fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64
     Ok((quality, qualities, video))
 }
 
-fn select_track(
-    tracks: &Value,
+fn select_track<'a>(
+    tracks: &'a Value,
     codec: &str,
     rank: impl Fn(&Value) -> Option<u64>,
-) -> Option<String> {
+) -> Option<Vec<&'a str>> {
     tracks
         .as_array()?
         .iter()
-        .filter_map(|track| Some((rank(track)?, track_url(track, codec)?)))
+        .filter_map(|track| Some((rank(track)?, track_urls(track, codec)?)))
         .max_by_key(|(priority, _)| *priority)
-        .map(|(_, url)| url.to_owned())
+        .map(|(_, urls)| urls)
 }
 
-fn track_url<'a>(track: &'a Value, codec: &str) -> Option<&'a str> {
+fn track_urls<'a>(track: &'a Value, codec: &str) -> Option<Vec<&'a str>> {
     if !track["codecs"].as_str()?.starts_with(codec) {
         return None;
     }
     let primary = [track["baseUrl"].as_str(), track["base_url"].as_str()]
         .into_iter()
         .flatten();
-    let backup = track["backupUrl"]
-        .as_array()
-        .or_else(|| track["backup_url"].as_array())
+    let backup = ["backupUrl", "backup_url"]
         .into_iter()
+        .filter_map(|key| track[key].as_array())
         .flatten()
         .filter_map(Value::as_str);
-    primary.chain(backup).find(|value| {
-        Url::parse(value).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.domain().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && !value.chars().any(char::is_control)
+    let mut seen = HashSet::new();
+    let urls: Vec<_> = primary
+        .chain(backup)
+        .filter(|value| seen.insert(*value))
+        .filter(|value| {
+            Url::parse(value).is_ok_and(|url| {
+                url.scheme() == "https"
+                    && url.domain().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && !value.chars().any(char::is_control)
+            })
         })
-    })
+        .collect();
+    (!urls.is_empty()).then_some(urls)
 }
 
 #[cfg(test)]
@@ -1702,8 +1729,50 @@ mod tests {
         assert_eq!(available, [32, 64, 80]);
         let (quality, _, url) = video_quality(&tracks, Some(80)).unwrap();
         assert_eq!(quality, 80);
-        assert_eq!(url, "https://media.example/1080.m4s");
+        assert_eq!(url, ["https://media.example/1080.m4s"]);
         assert!(video_quality(&tracks, Some(120)).is_err());
+    }
+
+    #[test]
+    fn dash_lines_reuse_single_tracks_and_keep_distinct_signed_urls_in_service_order() {
+        let catalog = Catalog::default();
+        let video = "https://media.example/video.m4s";
+        let mirror = "https://mirror.example/video.m4s?part=a%2Fb&v=2";
+        let audio = "https://media.example/audio.m4s";
+        let mut data = json!({"dash":{
+            "video":[{"id":64,"codecs":"avc1","baseUrl":video,"base_url":video,
+                "backupUrl":[video,"http://invalid.example/v","https://user@invalid.example/v"],
+                "backup_url":[null, mirror, mirror]}],
+            "audio":[{"codecs":"mp4a.40.2","id":30280,"base_url":audio}]
+        }});
+        let open = |data: &Value, line| {
+            let ticket = catalog
+                .dash_ticket(
+                    "BV1xx411c7mD".into(),
+                    "11".into(),
+                    data,
+                    None,
+                    Some(64),
+                    line,
+                )
+                .unwrap();
+            let public = serde_json::to_value(&ticket).unwrap();
+            assert!(!public.to_string().contains("https://"));
+            let plan = catalog.take_plan(ticket.ticket).unwrap();
+            assert!(catalog.take_plan(ticket.ticket).is_none());
+            (ticket.line, plan.video, plan.audio.unwrap())
+        };
+        for (line, expected) in [(0, video), (1, mirror), (2, video)] {
+            assert_eq!(
+                open(&data, line),
+                (Some(line % 2), expected.into(), audio.into())
+            );
+        }
+        data["dash"]["video"][0]["backup_url"] = json!([]);
+        assert_eq!(open(&data, 1), (None, video.into(), audio.into()));
+        let other_audio = "https://mirror.example/audio.m4s";
+        data["dash"]["audio"][0]["backupUrl"] = json!([other_audio]);
+        assert_eq!(open(&data, 1), (Some(1), video.into(), other_audio.into()));
     }
 
     #[test]
@@ -1884,11 +1953,7 @@ mod tests {
             })
         );
         let ticket = catalog
-            .query(Query::Media {
-                bvid: bvid.into(),
-                cid: cid.into(),
-                quality: None,
-            })
+            .query(serde_json::from_value(json!({"action":"media","bvid":bvid,"cid":cid})).unwrap())
             .unwrap();
         assert_eq!(ticket["quality"], 64);
         assert_eq!(ticket["qualities"], json!([64, 80]));
