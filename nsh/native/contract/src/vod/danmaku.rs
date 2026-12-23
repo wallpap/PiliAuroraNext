@@ -18,6 +18,8 @@ pub(super) struct DanmakuSegment {
 
 #[derive(Message)]
 pub(super) struct Danmaku {
+    #[prost(uint64, tag = "1")]
+    pub(super) id: u64,
     #[prost(uint32, tag = "2")]
     pub position_ms: u32,
     #[prost(uint32, tag = "3")]
@@ -110,14 +112,7 @@ impl Catalog {
             return Ok(Vec::new());
         }
         let session = self.role_account(Role::Main);
-        let current = match self.danmaku_cache.get(cid, segment) {
-            Some(data) => data,
-            None => {
-                let data = Arc::new(self.read_danmaku(cid, segment)?);
-                self.danmaku_cache.put(cid, segment, data.clone());
-                data
-            }
-        };
+        let current = self.segment_entries(cid, segment)?;
         // Include the previous tail when available. Starting placement from
         // the same rows also reserves occupied lanes across a segment edge.
         let previous = self.danmaku_cache.get(cid, segment - 1);
@@ -131,6 +126,54 @@ impl Catalog {
         self.check_role(Role::Main, role_revision(&session))?;
         result.retain(|entry| entry.position_ms + entry.duration_ms > start);
         Ok(result)
+    }
+
+    fn segment_entries(&self, cid: &str, segment: u32) -> Result<Arc<Vec<Danmaku>>> {
+        if let Some(rows) = self.danmaku_cache.get(cid, segment) {
+            return Ok(rows);
+        }
+        let rows = Arc::new(self.read_danmaku(cid, segment)?);
+        self.danmaku_cache.put(cid, segment, rows.clone());
+        Ok(rows)
+    }
+
+    pub(super) fn danmaku_page(
+        &self,
+        cid: &str,
+        segment: u32,
+        page: u32,
+        revision: Option<u32>,
+    ) -> Result<Value> {
+        use serde_json::json;
+        if !positive_id(cid) || !(1..=1000).contains(&segment) || !(1..=667).contains(&page) {
+            return Err("弹幕页码无效".into());
+        }
+        let session = self.role_account(Role::Main);
+        let owner = credentials(&session);
+        if owner.map(|_| session.as_ref().unwrap().revision) != revision {
+            return Err("主账号已变更".into());
+        }
+        let sender = owner
+            .map(|account| danmaku_rules::sender_filter(account.uid()))
+            .transpose()?;
+        let rows = self.segment_entries(cid, segment)?;
+        let rules = self.playback_rules(&session)?;
+        let mut visible = rows
+            .iter()
+            .filter(|entry| !rules.blocks(entry))
+            .skip((page - 1) as usize * 30);
+        let items: Vec<_> = visible
+            .by_ref()
+            .take(30)
+            .map(|entry| {
+                json!({
+                    "id":entry.id.to_string(),"ms":entry.position_ms,"text":entry.content,
+                    "mine":sender.as_ref()==Some(&entry.mid_hash)
+                })
+            })
+            .collect();
+        self.check_role(Role::Main, role_revision(&session))?;
+        Ok(json!({"items":items,"hasMore":visible.next().is_some()}))
     }
 
     fn read_danmaku(&self, cid: &str, segment: u32) -> Result<Vec<Danmaku>> {
@@ -508,6 +551,26 @@ mod tests {
         assert_eq!(visible[0].content, "赞");
         assert_eq!(visible[0].y, 8);
         assert_eq!(catalog.danmaku_cache.get("7", 2).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn pages_keep_exact_ids_times_and_reject_stale_accounts() {
+        let catalog = Catalog::default();
+        let rows = (0..31)
+            .map(|i| Danmaku {
+                id: 9007199254740993 + u64::from(i),
+                ..line(i, 1, "弹幕")
+            })
+            .collect();
+        catalog.danmaku_cache.put("7", 1, Arc::new(rows));
+        let first = catalog.danmaku_page("7", 1, 1, None).unwrap();
+        assert_eq!(first["items"][0]["id"], "9007199254740993");
+        assert_eq!(first["hasMore"], true);
+        let last = catalog.danmaku_page("7", 1, 2, None).unwrap();
+        assert_eq!(last["items"][0]["ms"], 30);
+        assert_eq!(last["hasMore"], false);
+        assert!(catalog.danmaku_page("7", 1, 1, Some(3)).is_err());
+        assert!(catalog.danmaku_page("7", 0, 1, None).is_err());
     }
 
     #[test]

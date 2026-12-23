@@ -21,7 +21,7 @@ fn compile_pattern(filter: &str) -> std::result::Result<regex::Regex, regex::Err
 }
 
 // Flutter sends the lowercase, unpadded CRC32 of the decimal UID.
-fn sender_filter(uid: &str) -> Result<String> {
+pub(super) fn sender_filter(uid: &str) -> Result<String> {
     if !positive_id(uid) {
         return Err("请输入有效的用户 UID".into());
     }

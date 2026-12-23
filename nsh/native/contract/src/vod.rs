@@ -102,6 +102,13 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    DanmakuPage {
+        cid: String,
+        segment: u32,
+        page: u32,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     DanmakuRules {
         role_revision: u32,
     },
@@ -623,6 +630,12 @@ impl Catalog {
                 bvid,
                 role_revision,
             } => serde_json::to_value(self.check_authors(&bvid, role_revision)?),
+            Query::DanmakuPage {
+                cid,
+                segment,
+                page,
+                role_revision,
+            } => return self.danmaku_page(&cid, segment, page, role_revision),
             Query::DanmakuRules { role_revision } => return self.list_danmaku_rules(role_revision),
             Query::AddDanmakuRule {
                 role_revision,
