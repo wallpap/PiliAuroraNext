@@ -9,6 +9,7 @@ import { danmakuControl } from "./Danmaku";
 import type { PlayerSettings } from "./PlayerSettings";
 import type { PlaybackOrder } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
+import { DanmakuPanel } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
@@ -60,7 +61,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "time" | "order" | "fit" | "sleep";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep";
 export function Player(props: {
   width: number;
   fixture?: boolean;
@@ -77,6 +78,7 @@ export function Player(props: {
   onSpeed?: (speed: number) => void;
   onQuality?: (quality: number) => void;
   subtitles?: SubtitleTarget;
+  mainRevision?: number;
   settings?: PlayerSettings;
   order?: PlaybackOrder;
   sleep?: SleepTimer;
@@ -363,9 +365,21 @@ export function Player(props: {
                   collapse();
                 }} />
               </>}
-              {panel() === "danmaku" && supportsDanmaku() && <DanmakuMenu value={props.settings!.danmaku()}
-                change={props.settings!.change} close={collapse} />}
-              {narrow() && extras() && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {panel() === "danmaku" && supportsDanmaku() && <>
+                {props.subtitles && <View style={{ flexDirection: "row", justifyContent: "space-around" }}>
+                  <Action label="弹幕列表" run={() => panel.set("messages")} />
+                  <Action label="发弹幕" run={() => panel.set("compose")} />
+                </View>}
+                <DanmakuMenu value={props.settings!.danmaku()} change={props.settings!.change} close={collapse} />
+              </>}
+              {(panel() === "messages" || panel() === "compose") && supportsDanmaku() && props.subtitles &&
+                <Each of={[`${player().generation}:${props.subtitles.cid}:${props.mainRevision}`]}>{() => {
+                  const generation = player().generation;
+                  return <DanmakuPanel target={props.subtitles!} revision={props.mainRevision} compose={panel() === "compose"}
+                    position={player().positionMs} duration={player().durationMs} close={collapse}
+                    seek={(ms) => { seek(generation, ms); collapse(); }} />;
+                }}</Each>}
+              {narrow() && extras() && panel() !== "messages" && panel() !== "compose" && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}

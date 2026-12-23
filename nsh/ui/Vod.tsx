@@ -688,6 +688,7 @@ export function Vod() {
     get live() { return !!detail()?.live; },
     get offline() { return !!detail()?.offline; },
     get subtitles() { return subtitleTarget(); },
+    get mainRevision() { return mainRevision(); },
     get disabled() { return resolvingMedia(); },
     get speed() { return speed(); },
     get initialVolume() { return volume(); },
