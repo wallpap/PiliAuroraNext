@@ -24,6 +24,8 @@ pub(super) struct Danmaku {
     pub(super) mode: u32,
     #[prost(uint32, optional, tag = "5")]
     pub(super) color: Option<u32>,
+    #[prost(string, tag = "6")]
+    pub(super) mid_hash: String,
     #[prost(string, tag = "7")]
     pub content: String,
     #[prost(int32, tag = "9")]
@@ -107,6 +109,7 @@ impl Catalog {
         if options.danmaku_opacity == Some(0.0) {
             return Ok(Vec::new());
         }
+        let session = self.role_account(Role::Main);
         let current = match self.danmaku_cache.get(cid, segment) {
             Some(data) => data,
             None => {
@@ -123,7 +126,9 @@ impl Catalog {
             .iter()
             .flat_map(|data| data.iter())
             .chain(current.iter());
-        let mut result = place(entries, options);
+        let rules = self.playback_rules(&session)?;
+        let mut result = place(entries.filter(|entry| !rules.blocks(entry)), options);
+        self.check_role(Role::Main, role_revision(&session))?;
         result.retain(|entry| entry.position_ms + entry.duration_ms > start);
         Ok(result)
     }
@@ -148,7 +153,7 @@ impl Catalog {
                 .content
                 .chars()
                 .filter(|ch| !ch.is_control())
-                .take(45)
+                .take(512)
                 .collect();
             !entry.content.is_empty()
         });
@@ -212,11 +217,11 @@ fn place<'a>(
     let mut result = Vec::new();
     let mut latest_end_ms = 0;
     for (entry, occurrences) in lines {
-        let content = if occurrences > 1 {
-            format!("{} ×{occurrences}", entry.content)
-        } else {
-            entry.content.clone()
-        };
+        // Match rules before clipping to the visible line.
+        let mut content: String = entry.content.chars().take(45).collect();
+        if occurrences > 1 {
+            let _ = write!(content, " ×{occurrences}");
+        }
         let font_size = if options.merge_danmaku_scale.unwrap_or(true)
             && occurrences > u32::from(options.merge_danmaku_threshold.unwrap_or(7))
         {

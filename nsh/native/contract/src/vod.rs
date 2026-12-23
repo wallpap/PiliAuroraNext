@@ -2,6 +2,7 @@ mod article;
 mod blacklist;
 mod curated;
 mod danmaku;
+mod danmaku_rules;
 mod discovery;
 mod dynamics;
 mod filtering;
@@ -512,6 +513,7 @@ pub struct Catalog {
     next_ticket: AtomicU32,
     plans: Mutex<VecDeque<(Instant, MediaPlan)>>,
     danmaku_cache: danmaku::SegmentCache,
+    danmaku_rules: Mutex<Option<danmaku_rules::Snapshot>>,
     profile: Option<Arc<Profile>>,
     downloads: Arc<downloads::Library>,
     managed_downloads: Option<Arc<downloads::managed::Managed>>,
@@ -545,6 +547,7 @@ impl Default for Catalog {
             next_ticket: AtomicU32::new(1),
             plans: Mutex::new(VecDeque::new()),
             danmaku_cache: danmaku::SegmentCache::default(),
+            danmaku_rules: Mutex::default(),
             profile: None,
             downloads: Arc::default(),
             managed_downloads: None,
