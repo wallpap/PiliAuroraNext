@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::VecDeque,
     ffi::c_void,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -405,35 +406,44 @@ enum Action {
     Speed(f64),
     Volume(f64),
     SwitchSource,
-    Open(Load),
+    Open(Box<Load>),
     Clear,
 }
 
 #[derive(Default)]
 struct Controls {
     pending_reply: bool,
-    queued: Option<Action>,
+    queued: VecDeque<Action>,
 }
 
 impl Controls {
     fn queue(&mut self, action: Action) {
-        // A queued switch replaces old-source controls. A burst of scrub or
-        // play requests can retain one latest action while the native call runs.
-        if matches!(action, Action::Open(_) | Action::Clear)
-            || !matches!(
-                self.queued,
-                Some(Action::SwitchSource | Action::Open(_) | Action::Clear | Action::Pause)
-            )
-        {
-            self.queued = Some(action);
+        use Action::*;
+        // Keep one pending value per control. Releasing a long press must
+        // restore speed even when a pause, seek or volume edit is in flight.
+        match (&action, self.queued.front()) {
+            (Open(_) | Clear, _) => self.queued.clear(),
+            (_, Some(Open(_) | Clear | SwitchSource)) => return,
+            (SwitchSource, _) => self.queued.clear(),
+            (Pause, _) => {
+                self.queued
+                    .retain(|old| matches!(old, Speed(_) | Volume(_)));
+                self.queued.push_front(Pause);
+                return;
+            }
+            (Toggle | Seek(_), Some(Pause)) => return,
+            _ => self
+                .queued
+                .retain(|old| std::mem::discriminant(old) != std::mem::discriminant(&action)),
         }
+        self.queued.push_back(action);
     }
 
     fn take(&mut self) -> Option<Action> {
         if self.pending_reply {
             return None;
         }
-        self.queued.take()
+        self.queued.pop_front()
     }
 }
 
@@ -527,8 +537,8 @@ fn run_player(
                 break;
             }
             Err(error) => {
-                if let Some(Action::Open(waiting)) = controls.queued.take() {
-                    next = Some(waiting);
+                if let Some(Action::Open(waiting)) = controls.queued.pop_front() {
+                    next = Some(*waiting);
                 }
                 eprintln!("fixture-playback-error={error}");
                 load.phase = LoadPhase::Requested;
@@ -1015,7 +1025,7 @@ fn playback(
             match command {
                 Command::Stop => return Ok(None),
                 Command::Expired(ticket) => return Ok(Some(ticket)),
-                Command::Open(next) => controls.queue(Action::Open(next)),
+                Command::Open(next) => controls.queue(Action::Open(Box::new(next))),
                 Command::Clear => controls.queue(Action::Clear),
                 Command::Info {
                     generation,
@@ -1107,7 +1117,7 @@ fn playback(
                 Action::Open(next) => {
                     danmaku.enabled = false;
                     danmaku.show(&mpv, u64::MAX);
-                    *load = next;
+                    *load = *next;
                     playing = false;
                     load.open(&mpv, publish)?;
                 }
@@ -1196,7 +1206,7 @@ fn playback(
         // request already queued by the UI takes precedence over recovery.
         if matches!(load.phase, LoadPhase::RestartAtZero)
             && !controls.pending_reply
-            && controls.queued.is_none()
+            && controls.queued.is_empty()
         {
             load.phase = LoadPhase::Requested;
             load.position = 0.0;
@@ -1239,7 +1249,7 @@ fn playback(
                 next_danmaku = next_progress;
             }
         }
-        if load.ready() && !controls.pending_reply && controls.queued.is_none() && load.autoplay {
+        if load.ready() && !controls.pending_reply && controls.queued.is_empty() && load.autoplay {
             load.autoplay = false;
             playing = true;
             mpv.command(load.generation, &["set", "pause", "no"])?;
@@ -1248,7 +1258,7 @@ fn playback(
         }
         if load.ready()
             && !controls.pending_reply
-            && controls.queued.is_none()
+            && controls.queued.is_empty()
             && let Some((property, value)) = load.picture.next()
         {
             mpv.command(FIT_COMMAND, &["set", property, &value.to_string()])?;
@@ -1290,7 +1300,7 @@ fn playback(
             publish(state);
             next_progress = Instant::now() + PROGRESS_INTERVAL;
         }
-        if !controls.pending_reply && controls.queued.is_some() {
+        if !controls.pending_reply && !controls.queued.is_empty() {
             continue;
         }
         // Timeout only refreshes the scrubber while playing. Native callbacks
@@ -1347,12 +1357,41 @@ mod tests {
     }
 
     #[test]
+    fn speed_restoration_survives_concurrent_controls_and_a_timer_pause() {
+        let mut controls = Controls {
+            pending_reply: true,
+            ..Controls::default()
+        };
+        controls.queue(Action::Speed(3.0));
+        controls.queue(Action::Volume(60.0));
+        controls.queue(Action::Seek(11.0));
+        controls.queue(Action::Speed(1.25));
+        controls.queue(Action::Seek(20.0));
+        controls.queue(Action::Volume(40.0));
+        assert!(controls.take().is_none());
+        controls.pending_reply = false;
+        assert!(matches!(controls.take(), Some(Action::Speed(1.25))));
+        assert!(matches!(controls.take(), Some(Action::Seek(20.0))));
+        assert!(matches!(controls.take(), Some(Action::Volume(40.0))));
+        assert!(controls.take().is_none());
+
+        controls.queue(Action::Toggle);
+        controls.queue(Action::Pause);
+        controls.queue(Action::Speed(1.0));
+        controls.queue(Action::Toggle);
+        assert!(matches!(controls.take(), Some(Action::Pause)));
+        assert!(matches!(controls.take(), Some(Action::Speed(1.0))));
+        assert!(controls.take().is_none());
+    }
+
+    #[test]
     fn queued_switch_discards_old_source_controls_and_waits_for_the_reply() {
         let mut controls = Controls {
             pending_reply: true,
             ..Controls::default()
         };
         controls.queue(Action::Seek(4.5));
+        controls.queue(Action::Speed(2.0));
         controls.queue(Action::SwitchSource);
         controls.queue(Action::Toggle);
         assert!(controls.take().is_none());
@@ -1366,12 +1405,12 @@ mod tests {
     fn withdrawing_a_plan_supersedes_old_controls_but_admits_the_next_load() {
         use super::{Load, Source};
         let load = || {
-            Action::Open(Load::new(
+            Action::Open(Box::new(Load::new(
                 Source::Fixture("fixture".into(), false),
                 2,
                 0.0,
                 false,
-            ))
+            )))
         };
         let mut controls = Controls::default();
         controls.queue(load());
