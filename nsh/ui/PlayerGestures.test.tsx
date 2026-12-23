@@ -194,6 +194,66 @@ test("disabled side jumps, keyboard opt-out and the long display preference appl
   expect(app.count("id:player-compact-progress")).toBe(0);
 });
 
+test("fullscreen lock hides other controls, rejects gestures and handles Back before leaving fullscreen", async () => {
+  const { app, plans } = await launch();
+  await app.press("label:全屏播放");
+  await app.press("label:显示播放控件");
+  expect(app.layout("label:锁定")?.clipped).toBe(false);
+  await app.press("label:锁定");
+  expect(app.count("id:player-controls")).toBe(0);
+  await app.drag("id:fullscreen-surface", { x: 120 });
+  await app.drag("id:fullscreen-surface", { y: 90 });
+  await app.keyboard.press("right");
+  await app.keyboard.press("]");
+  expect(app.count("id:player-feedback")).toBe(0);
+  expect(plans).toEqual(["11"]);
+  await app.press("label:显示解锁按钮");
+  expect(app.count("label:解锁")).toBe(1);
+  expect(app.count("label:暂停视频")).toBe(0);
+  await app.wait(3100);
+  expect(app.count("label:解锁")).toBe(0);
+  await app.host.send("vod.back");
+  expect(app.count("label:退出全屏")).toBe(1);
+  await app.keyboard.press("l");
+  await app.press("label:显示解锁按钮");
+  await app.press("label:解锁");
+  await app.host.send("vod.back");
+  expect(app.count("label:全屏播放")).toBe(1);
+});
+
+test("automatic fullscreen enters once and exits only on completion of the playing ticket", async () => {
+  const { app } = await launch({ enableAutoEnter: true });
+  expect(app.count("id:fullscreen-surface")).toBe(1);
+  await app.host.send("vod.back");
+  await app.host.send("preview.player-state", { ...frame, positionMs: 18000 });
+  expect(app.count("id:player-surface")).toBe(1);
+  await app.press("label:全屏播放");
+  await app.keyboard.press("l");
+  const ended = { ...frame, playing: false, ended: true, positionMs: frame.durationMs };
+  await app.host.send("preview.player-state", { ...ended, generation: 94 });
+  expect(app.count("label:显示解锁按钮")).toBe(1);
+  await app.host.send("preview.player-state", ended);
+  expect(app.count("label:全屏播放")).toBe(1);
+  await app.press("label:全屏播放");
+  await app.host.send("preview.player-state", ended);
+  expect(app.count("id:fullscreen-surface")).toBe(1);
+});
+
+test("sequential playback keeps the viewport through the next part and honors fullscreen opt-outs", async () => {
+  const { app, plans } = await launch({ playRepeat: 1, enableAutoEnter: true, enableAutoExit: false, showFsLockBtn: false });
+  await app.press("label:显示播放控件");
+  expect(app.count("label:锁定")).toBe(0);
+  await app.host.send("preview.player-state", { ...frame, playing: false, ended: true });
+  await app.wait(50);
+  expect(plans).toEqual(["11", "22"]);
+  const next = { ...frame, generation: 2, source: `${bvid}:22` };
+  await app.host.send("preview.player-state", next);
+  expect(app.count("id:fullscreen-surface")).toBe(1);
+  await app.host.send("preview.player-state", { ...next, playing: false, ended: true });
+  expect(app.count("label:退出全屏")).toBe(1);
+  expect(app.count("label:锁定")).toBe(0);
+});
+
 test("desktop clicks, keyboard shortcuts and focused editors share only the active player", async () => {
   const { app, tap, plans } = await launch({ fastForBackwardDuration: 5 }, "windows");
   await tap(150);

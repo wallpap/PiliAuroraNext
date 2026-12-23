@@ -18,6 +18,7 @@ const percent = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
 export function PlayerGestures(props: {
   frame: PlayerState; ready: boolean; live?: boolean; playing: boolean; width: number; height: number;
   fullscreen: boolean; controlsVisible: boolean; menuOpen: boolean;
+  locked: boolean; toggleLock?: () => void;
   settings?: PlayerSettings; speed: number; volume: number; shortcutsDisabled?: boolean;
   toggleControls: () => void; toggle: () => void; fullscreenToggle?: () => void;
   seek: (generation: number, positionMs: number) => void;
@@ -78,6 +79,7 @@ export function PlayerGestures(props: {
     props.width;
     props.height;
     props.fullscreen;
+    props.locked;
     lifecycle();
     focused();
     props.menuOpen;
@@ -88,7 +90,7 @@ export function PlayerGestures(props: {
   const hold = () => {
     clearTap();
     const owner = generation();
-    if (owner === undefined || props.live || !props.playing || held || suppressTap || drag?.mode) return;
+    if (owner === undefined || props.locked || props.live || !props.playing || held || suppressTap || drag?.mode) return;
     drag = undefined;
     const options = settings();
     const rate = options.enableAutoLongPressSpeed ? Math.min(4, props.speed * 2) : options.longPressSpeedDefault;
@@ -125,6 +127,7 @@ export function PlayerGestures(props: {
   };
   const press = ({ position, clickCount }: PressEvent) => {
     if (suppressTap && clickCount !== 0) return;
+    if (props.locked) return props.toggleControls();
     if (!props.ready || clickCount === 0 || props.menuOpen || (!desktop && props.live)) {
       clearTap();
       single();
@@ -164,7 +167,7 @@ export function PlayerGestures(props: {
     }
     suppressTap = false;
     const owner = generation();
-    if (owner === undefined || props.menuOpen || !props.width || !props.height) return;
+    if (owner === undefined || props.locked || props.menuOpen || !props.width || !props.height) return;
     // Leave the edges to system navigation and the player's own controls.
     if (!desktop && Math.min(x, y, props.width - x, props.height - y) < 25) return;
     drag = { id: identifier, generation: owner, x, y, position: props.frame.positionMs,
@@ -249,7 +252,12 @@ export function PlayerGestures(props: {
   effect(() => {
     if (!props.ready || !settings().keyboardControl || props.shortcutsDisabled || props.menuOpen) return;
     const options = { when: "notEditing", overFocused: "pointer" } as const;
+    if (props.locked && props.toggleLock) {
+      cleanup(keymap.bind({ l: props.toggleLock, escape: props.toggleLock }, options));
+      return;
+    }
     const keys: Record<string, () => void> = { space: toggle };
+    if (props.toggleLock) keys.l = props.toggleLock;
     if (props.fullscreenToggle) keys.f = props.fullscreenToggle;
     if (props.fullscreen && props.fullscreenToggle) keys.escape = props.fullscreenToggle;
     if (props.toggleMute) keys.m = () => { props.toggleMute?.(); tell(`音量 ${Math.round(props.volume)}%`); };
@@ -274,16 +282,17 @@ export function PlayerGestures(props: {
   });
 
   return <View role="button" testID={props.fullscreen ? "fullscreen-surface" : "player-surface"}
-    accessibilityLabel={desktop ? (props.playing ? "点击画面暂停" : "点击画面播放") :
+    accessibilityLabel={props.locked ? (props.controlsVisible ? "隐藏解锁按钮" : "显示解锁按钮") :
+      desktop ? (props.playing ? "点击画面暂停" : "点击画面播放") :
       props.controlsVisible ? "隐藏播放控件" : "显示播放控件"}
     onPress={press} onLongPress={hold} onPressUp={release}
     onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={reset}
     onPanStart={clearTap} onPanEnd={({ cancelled }) => { if (cancelled) reset(); }}
     onMouseUp={({ button }) => {
-      if (desktop && !props.menuOpen && (button === "middle" || button === "right")) props.fullscreenToggle?.();
+      if (desktop && !props.locked && !props.menuOpen && (button === "middle" || button === "right")) props.fullscreenToggle?.();
     }}
     onWheel={({ delta, deltaMode }) => {
-      if (!delta.y || !props.changeVolume || !props.ready || props.menuOpen) return;
+      if (!delta.y || !props.changeVolume || !props.ready || props.locked || props.menuOpen) return;
       if (wheelVolume === undefined || Math.round(wheelVolume) !== props.volume) wheelVolume = props.volume;
       wheelVolume = Math.max(0, Math.min(100, wheelVolume - delta.y * (deltaMode === "lines" ? 5 : 1 / 40)));
       setVolume(Math.round(wheelVolume));

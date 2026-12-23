@@ -83,7 +83,7 @@ export function Player(props: {
   message?: string;
   retry?: () => void;
   shortcutsDisabled?: boolean;
-  registerInfoBack?: (close: (() => void) | null) => void;
+  registerBack?: (handler: (() => void) | null) => void;
   toggleFullscreen?: () => void;
   speed?: number;
   onSpeed?: (speed: number) => void;
@@ -181,7 +181,7 @@ export function Player(props: {
       range.clear();
       props.order?.stop();
     } else if (!range.observe(data, (ms) => seek(data.generation, ms))) {
-      props.order?.observe(data, () => command("toggle"));
+      props.order?.observe(data, () => command("toggle"), finish);
     }
   }));
   const viewport = signal({ width: 0, height: 0 });
@@ -216,8 +216,27 @@ export function Player(props: {
   const portrait = computed(() => pictureWidth() > 0 && pictureHeight() > pictureWidth());
   const height = () => props.windowTools ? "100%" : (portrait() ? props.portraitHeight : undefined) ?? props.height;
   const visible = signal(true);
+  const canLock = computed(() => fullscreen() && !props.compact && ready() && !!props.settings?.controls().showFsLockBtn);
+  const locked = signal(false);
+  const toggleLock = () => {
+    collapse();
+    visible.set(locked());
+    locked.set(!locked());
+  };
+  function finish() {
+    locked.set(false);
+    visible.set(true);
+    if (!props.compact && fullscreen() && props.settings?.controls().enableAutoExit) toggleFullscreen();
+  }
+  effect(() => { if (!canLock()) locked.set(false); });
+  effect(() => {
+    const handler = locked() ? toggleLock : panel() === "info" ? collapse : null;
+    props.registerBack?.(handler);
+    cleanup(() => props.registerBack?.(null));
+  });
   const touching = signal(false);
-  const showControls = () => !props.compact && (visible() || !!props.retry || !!props.settings?.error() || !!props.order?.pending());
+  const showControls = () => !props.compact && !locked() &&
+    (visible() || !!props.retry || !!props.settings?.error() || !!props.order?.pending());
   const showProgress = () => {
     if (props.compact || props.live || seekGeneration() === undefined || showControls()) return false;
     const mode = props.settings?.controls().btmProgressBehavior ?? 0;
@@ -226,7 +245,7 @@ export function Player(props: {
   let hide: ReturnType<typeof setTimeout> | undefined;
   const scheduleHide = () => {
     clearTimeout(hide);
-    if (!visible() || !playing() || menuOpen() || touching() || props.compact) return;
+    if (!visible() || (!playing() && !locked()) || menuOpen() || touching() || props.compact) return;
     hide = setTimeout(() => visible.set(false), props.settings?.controls().enableLongShowControl ? 30000 : 3000);
   };
   effect(scheduleHide);
@@ -332,7 +351,8 @@ export function Player(props: {
         )}
         {!props.compact && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
           width={viewport().width} height={viewport().height} settings={props.settings} speed={props.speed ?? 1} volume={volume()}
-          fullscreen={fullscreen()} controlsVisible={showControls()} menuOpen={menuOpen()}
+          fullscreen={fullscreen()} controlsVisible={locked() ? visible() : showControls()} menuOpen={menuOpen()}
+          locked={locked()} toggleLock={canLock() ? toggleLock : undefined}
           toggleControls={toggleControls} toggle={() => command("toggle")} shortcutsDisabled={props.shortcutsDisabled}
           fullscreenToggle={canFullscreen() ? toggleFullscreen : undefined} seek={seek} temporarySpeed={sendSpeed}
           preview={(ms) => preview.set(ms)} changeBrightness={setBrightness}
@@ -341,9 +361,15 @@ export function Player(props: {
           step={supportsOrder() ? (direction) => { if (props.order?.canStep(direction)) props.order.step(direction); } : undefined}
           detach={props.detach} />}
         {showProgress() && <CompactProgress position={position()} duration={player().durationMs} buffered={player().bufferedMs} />}
+        {canLock() && visible() && !menuOpen() && <View style={{ position: "absolute", top: "50%", marginTop: -22,
+          left: 20, marginLeft: "env(safe-area-inset-left)", borderRadius: 12, backgroundColor: "#00000060" }}>
+          <PlayerButton label={locked() ? "解锁" : "锁定"} icon={locked() ? "lock" : "unlock"} run={toggleLock} />
+        </View>}
         {showControls() && (props.back || props.windowTools) && <View testID="player-header" style={{
           position: "absolute", top: 0, left: 0, right: 0, pointerEvents: "box-none",
-          flexDirection: "row", alignItems: "center", paddingHorizontal: fullscreen() ? 12 : 4, gap: 8,
+          flexDirection: "row", alignItems: "center", gap: 8,
+          paddingLeft: fullscreen() ? "calc(env(safe-area-inset-left) + 12px)" : 4,
+          paddingRight: fullscreen() ? "calc(env(safe-area-inset-right) + 12px)" : 4,
           paddingTop: fullscreen() ? "env(safe-area-inset-top)" : 0 }}>
           <ControlShade top />
           {props.back && <BackButton run={props.back} />}
@@ -368,7 +394,8 @@ export function Player(props: {
             }
           }}
           style={{ position: "absolute", bottom: 0, left: 0, right: 0,
-            paddingHorizontal: props.fixture ? 0 : fullscreen() ? 12 : 6,
+            paddingLeft: props.fixture ? 0 : fullscreen() ? "calc(env(safe-area-inset-left) + 12px)" : 6,
+            paddingRight: props.fixture ? 0 : fullscreen() ? "calc(env(safe-area-inset-right) + 12px)" : 6,
             paddingBottom: fullscreen() ? "calc(env(safe-area-inset-bottom) + 6px)" : 2 }}>
           <ControlShade />
           {!props.live && <View style={{ height: 36, marginBottom: -6 }}>
@@ -426,7 +453,7 @@ export function Player(props: {
         source={props.live ? "直播" : props.offline ? "离线视频" : props.fixture ? "本地样片" : "在线视频"}
         volume={props.fixture ? 0 : volume()} speed={props.live ? undefined : props.speed ?? 1}
         quality={props.plan?.quality === undefined ? undefined : qualityLabel(props.plan.quality)}
-        registerBack={props.registerInfoBack} close={collapse}
+        close={collapse}
         request={(generation, request) => surface?.command("info", { generation, request })} />}
       {showControls() && ready() && panel() !== "info" && (panel() !== null || (narrow() && extras())) &&
         <Overlay anchor={bar} placement={fullscreen() || props.fixture ? "top" : "bottom"} margin={6} offset={4}

@@ -125,7 +125,16 @@ test("gesture settings preserve imported custom values and only replace confirme
   expect(app.accessibility("label:滑动快进/快退时长 85%")?.selected).toBe(true);
   await app.press("label:滑动快进/快退时长 50%");
   await app.press("label:中间滑动进入/退出全屏");
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "全屏与播放控件");
+  expect(app.accessibility("label:全屏显示锁定按钮")?.checked).toBe("true");
+  expect(app.accessibility("label:自动全屏")?.checked).toBe("false");
+  expect(app.accessibility("label:自动退出全屏")?.checked).toBe("true");
+  await app.press("label:延长播放控件显示时间");
+  await app.press("label:仅全屏时隐藏");
+  expect(app.accessibility("label:仅全屏时隐藏")?.selected).toBe(true);
   expect(edits).toEqual([[12, { fastForBackwardDuration: 15 }], [13, { enableAutoLongPressSpeed: true }],
     [14, { enableAutoLongPressSpeed: false }], [15, { longPressSpeedDefault: 4 }], [16, { keyboardControl: false }],
-    [17, { useRelativeSlide: true }], [18, { sliderOffset: 50 }], [19, { enableSlideFS: false }]]);
+    [17, { useRelativeSlide: true }], [18, { sliderOffset: 50 }], [19, { enableSlideFS: false }],
+    [20, { enableLongShowControl: true }], [21, { btmProgressBehavior: 3 }]]);
 });

@@ -34,14 +34,14 @@ test("Flutter order prefers parts before collection sections and only cycles at 
 });
 
 test("only a played ticket can complete once, replay in place or start the adjacent part unpaused", async () => {
-  let mode = 2, tickets = 0, replays = 0;
+  let mode = 2, tickets = 0, replays = 0, completions = 0;
   const playback = createPlaybackSession(() => null, async () => ({ ticket: ++tickets }));
   const order = createPlaybackOrder({
     playback, repeat: () => mode, media: () => media, checks: createAuthorChecks(), recommendations: async () => [],
     filterKey: () => "", canLeave: () => true, open: () => { throw new Error("unexpected navigation"); },
   });
   const send = (sample: PlayerState) => {
-    if (playback.observe(sample)) order.observe(sample, () => ++replays);
+    if (playback.observe(sample)) order.observe(sample, () => ++replays, () => ++completions);
   };
   await playback.select(media, parts[0], 0, false);
   send(frame(1, "11", true));
@@ -60,8 +60,11 @@ test("only a played ticket can complete once, replay in place or start the adjac
   await Promise.resolve();
   expect(playback.plan()).toMatchObject({ ticket: 2, autoplay: true, positionMs: 0 });
   expect(playback.selected()).toEqual(parts[1]);
+  expect(completions).toBe(0);
   send(frame(2, "22"));
   send(frame(2, "22", true));
+  send(frame(2, "22", true));
+  expect(completions).toBe(1);
   expect(tickets).toBe(2);
   playback.close();
 });

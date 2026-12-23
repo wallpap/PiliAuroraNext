@@ -29,7 +29,7 @@ import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
 import { createPlayerSettings } from "./PlayerSettings";
 import { createPlaybackOrder } from "./PlaybackOrder";
-import { Player } from "./Player";
+import { Player, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { relatedVideos, RelatedVideos } from "./RelatedVideos";
 import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
@@ -106,7 +106,7 @@ export function Vod() {
   const floating = signal(false);
   const profileOpen = signal(false);
   let profileBack: (() => boolean) | undefined;
-  let closePlayerInfo: (() => void) | null = null;
+  let playerBack: (() => void) | null = null;
   const settingsQuery = signal("");
   const settingsOpen = signal<false | "settings" | "blacklist" | "rules">(false);
   const filterRevision = signal(0);
@@ -217,7 +217,9 @@ export function Vod() {
     };
   };
 
+  let awaitingFirstPlay = false;
   const setFullScreen = (enabled: boolean) => {
+    awaitingFirstPlay = false;
     if (fullScreen() === enabled) return;
     fullScreen.set(enabled);
     if (desktopWindowAvailable) {
@@ -359,6 +361,7 @@ export function Vod() {
       }
       initialPartIndex = result.parts.findIndex((part) => partKey(part) === selected);
       if (initialPartIndex < 0) throw new Error("所选分集暂不可用");
+      awaitingFirstPlay = !continuing && !restore && !result.live;
       content.set(result);
       void playback.select(result, result.parts[initialPartIndex], position,
         restore ? false : continuing || !!result.live || (accountStatus()?.preferences.autoplay ?? true));
@@ -374,7 +377,7 @@ export function Vod() {
   };
 
   const back = () => {
-    if (closePlayerInfo) return closePlayerInfo();
+    if (playerBack) return playerBack();
     if (gallery.selection()) return gallery.close();
     if (profileOpen()) {
       if (profileBack?.()) return;
@@ -696,7 +699,14 @@ export function Vod() {
     onVolume: (value: number) => volume.set(value),
     onSpeed: (rate: number) => speed.set(rate),
     onQuality: playback.changeQuality,
-    onState: playback.observe,
+    onState: (state: PlayerState) => {
+      if (!playback.observe(state)) return false;
+      if (awaitingFirstPlay && state.ready && state.playing && !state.failed && !state.ended) {
+        awaitingFirstPlay = false;
+        if (settings.controls().enableAutoEnter && !detached() && !inPip()) setFullScreen(true);
+      }
+      return true;
+    },
   };
 
   return (
@@ -866,7 +876,7 @@ export function Vod() {
                 back={back}
                 shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts()}
                 compact={inPip()}
-                registerInfoBack={(close) => { closePlayerInfo = close; }}
+                registerBack={(handler) => { playerBack = handler; }}
                 enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
                 detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
                 fullScreen={fullScreen()}

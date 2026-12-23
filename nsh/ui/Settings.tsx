@@ -14,7 +14,11 @@ type ToggleKey = { [K in keyof Preferences]-?: NonNullable<Preferences[K]> exten
 const defaults: Partial<Preferences> = {
   ...controlDefaults, searchSuggestion: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
-const groups: { id: "playback" | "controls" | "swipe" | "filter" | "search" | "appearance"; title: string; items: { name: ToggleKey; label: string; hint?: string }[] }[] = [
+type Group = {
+  id: "playback" | "controls" | "swipe" | "fullscreen" | "filter" | "search" | "appearance";
+  title: string; items: { name: ToggleKey; label: string; hint?: string }[];
+};
+const groups: Group[] = [
   { id: "playback", title: "播放", items: [
     { name: "autoplay", label: "打开视频时自动播放" },
     { name: "resumePart", label: "恢复上次播放的分 P" },
@@ -44,8 +48,15 @@ const groups: { id: "playback" | "controls" | "swipe" | "filter" | "search" | "a
     { name: "fullScreenGestureReverse", label: "全屏手势反向", hint: "开启后在画面中间下滑进入全屏，上滑退出。" },
     { name: "useRelativeSlide", label: "滑动快进/快退使用相对时长", hint: "从一端滑到另一端时，按视频总时长的百分比跳转。" },
   ] },
+  { id: "fullscreen", title: "全屏与播放控件", items: [
+    { name: "showFsLockBtn", label: "全屏显示锁定按钮", hint: "锁定后，轻触画面可显示解锁按钮。" },
+    { name: "enableAutoEnter", label: "自动全屏", hint: "视频开始播放时进入全屏。" },
+    { name: "enableAutoExit", label: "自动退出全屏", hint: "视频播完且没有下一集时退出全屏。" },
+    { name: "enableLongShowControl", label: "延长播放控件显示时间", hint: "控件显示 30 秒，便于使用屏幕阅读器。" },
+  ] },
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
 
 function Presets(props: {
   title: string; values: number[]; value: number; suffix: string; disabled: boolean; shortLabel?: boolean;
@@ -80,6 +91,7 @@ export function Settings(props: {
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
+  const showProgress = () => matches("全屏与播放控件 底部进度条展示 " + progressModes.join(" "));
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
@@ -92,6 +104,7 @@ export function Settings(props: {
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
+    (group.id === "fullscreen" && showProgress()) ||
     (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
   const controls = computed(() => controlValues(status()?.preferences));
@@ -216,6 +229,18 @@ export function Settings(props: {
                       {group().id === "swipe" && showSlide() && (
                         <Presets title="滑动快进/快退时长" values={[25, 50, 90, 100]} suffix={controls().useRelativeSlide ? "%" : " 秒"}
                           value={controls().sliderOffset} disabled={busy()} change={(sliderOffset) => void run({ sliderOffset })} />
+                      )}
+                      {group().id === "fullscreen" && showProgress() && (
+                        <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
+                          <Text style={{ color: color.text, fontSize: 15 }}>底部进度条展示</Text>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+                            <Each of={progressModes}>
+                              {(label, index) => <Action compact label={label()} selected={controls().btmProgressBehavior === index()}
+                                primary={controls().btmProgressBehavior === index()} disabled={busy()}
+                                run={() => void run({ btmProgressBehavior: index() })} />}
+                            </Each>
+                          </View>
+                        </View>
                       )}
                     </View>
                   </View>

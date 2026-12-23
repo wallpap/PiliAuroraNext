@@ -63,7 +63,7 @@ export function createPlaybackOrder(options: {
     pending.set(false);
     error.set("");
   };
-  const recommend = async (bvid: string) => {
+  const recommend = async (bvid: string, finish?: () => void) => {
     const owner = ++revision;
     const plan = playback.plan();
     const filter = options.filterKey();
@@ -83,7 +83,10 @@ export function createPlaybackOrder(options: {
     } catch {
       if (current()) error.set("无法获取下一条推荐，已停止连播");
     } finally {
-      if (owner === revision) pending.set(false);
+      if (owner === revision) {
+        pending.set(false);
+        if (error() && current()) finish?.();
+      }
     }
   };
   const target = (step?: Step) => {
@@ -92,28 +95,28 @@ export function createPlaybackOrder(options: {
     return video && part && playback.plan() && !playback.resolving() && !playback.failed()
       ? playbackTarget(video, part, repeat(), step) : undefined;
   };
-  const advance = (step?: Step, replay?: () => void) => {
+  const advance = (step?: Step, replay?: () => void, finish?: () => void) => {
     cancel();
     const next = target(step);
-    if (!next) return;
+    if (!next) return finish?.();
     if (next === "replay") return replay?.();
     if (next !== "related" && "part" in next) {
       void playback.select(media()!, next.part, 0, true);
     } else if (options.canLeave()) {
-      if (next === "related") void recommend(media()!.video.bvid);
+      if (next === "related") void recommend(media()!.video.bvid, finish);
       else options.open(next.address);
-    }
+    } else finish?.();
   };
   // Only accepted states reach this point. Paused restore at EOF, a failed
   // ticket and repeated EOF clock events must never initiate a new session.
-  const observe = (state: PlayerState, replay: () => void) => {
+  const observe = (state: PlayerState, replay: () => void, finish?: () => void) => {
     if ((!state.ended || state.failed || !state.ready) && (pending() || error())) cancel();
     if (!state.ready || state.failed || media()?.live) {
       playing = undefined;
     } else if (state.ended) {
       const completed = playing === state.generation;
       playing = undefined;
-      if (completed) advance(undefined, replay);
+      if (completed) advance(undefined, replay, finish);
     } else if (state.playing) {
       playing = state.generation;
     }

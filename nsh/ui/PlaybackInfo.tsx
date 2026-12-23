@@ -100,7 +100,6 @@ function sections(snapshot: Snapshot, format: Format) {
 let nextRequest = 0;
 export function PlaybackInfo(props: Snapshot & {
   request: (generation: number, request: number) => void; close: () => void;
-  registerBack?: (close: (() => void) | null) => void;
 }) {
   const { frame, source, quality, volume, speed } = props;
   const snapshot = { frame, source, quality, volume, speed };
@@ -111,8 +110,7 @@ export function PlaybackInfo(props: Snapshot & {
   const notice = signal("");
   let alive = true;
   let received = false;
-  props.registerBack?.(props.close);
-  cleanup(() => { alive = false; props.registerBack?.(null); });
+  cleanup(() => { alive = false; });
   cleanup(host.on("preview.player-info", (value) => {
     if (received || !value || typeof value !== "object") return;
     const data = value as Format;
