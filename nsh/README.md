@@ -57,4 +57,4 @@ Native Shell 和 AndroidX Media3 采用 Apache-2.0，`libloading` 采用 ISC。W
 
 网络访问范围见[应用清单](ui/nsh.json)，Android 原生调用见 [JNI 保留规则](android/app/proguard-rules.pro)。
 
-专栏旧版 HTML 使用 [`html5ever`](https://crates.io/crates/html5ever) 的分词器，采用 MIT 或 Apache-2.0 双许可。点播、登录和备份的 Rust 依赖来自 crates.io，版本与摘要由 [Cargo.lock](native/Cargo.lock) 锁定。`ureq`、`url`、`md-5`、`serde`、`serde_json`、`jni`、`base64`、`windows`、`zeroize` 和 `qrcode` 采用 MIT 或 Apache-2.0 双许可。`prost` 采用 Apache-2.0，`ring` 采用 Apache-2.0 和 ISC。
+专栏旧版 HTML 使用 [`html5ever`](https://crates.io/crates/html5ever) 的分词器，采用 MIT 或 Apache-2.0 双许可。点播、登录和备份的 Rust 依赖来自 crates.io，版本与摘要由 [Cargo.lock](native/Cargo.lock) 锁定。`ureq`、`url`、`md-5`、`serde`、`serde_json`、`jni`、`base64`、`windows`、`zeroize`、`regex` 和 `qrcode` 采用 MIT 或 Apache-2.0 双许可。`prost` 采用 Apache-2.0，`ring` 采用 Apache-2.0 和 ISC。

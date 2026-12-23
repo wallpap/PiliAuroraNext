@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Rules {
     keywords: Vec<String>,
     senders: HashSet<String>,
+    patterns: Vec<regex::Regex>,
 }
 
 impl Rules {
@@ -26,6 +27,21 @@ impl Rules {
             }
             match row["type"].as_i64().ok_or("弹幕规则缺少类型")? {
                 0 => rules.keywords.push(filter.into()),
+                1 if rules.patterns.len() < 100 => {
+                    let pattern = filter
+                        .strip_prefix('/')
+                        .and_then(|s| s.strip_suffix('/'))
+                        .unwrap_or(filter);
+                    // Skip unsupported Dart expressions without losing valid rules.
+                    if let Ok(re) = regex::RegexBuilder::new(pattern)
+                        .case_insensitive(true)
+                        .size_limit(128 * 1024)
+                        .dfa_size_limit(64 * 1024)
+                        .build()
+                    {
+                        rules.patterns.push(re);
+                    }
+                }
                 2 => {
                     rules.senders.insert(filter.into());
                 }
@@ -41,6 +57,7 @@ impl Rules {
                 .keywords
                 .iter()
                 .any(|word| entry.content.contains(word))
+            || self.patterns.iter().any(|re| re.is_match(&entry.content))
     }
 }
 
@@ -52,10 +69,14 @@ pub(super) struct Snapshot {
 
 impl Catalog {
     pub(super) fn playback_rules(&self, session: &Option<RoleAccount>) -> Result<Arc<Rules>> {
-        let Some(account) = credentials(session) else {
+        let Some(RoleAccount {
+            revision,
+            credentials: Some(account),
+        }) = session
+        else {
             return Ok(Arc::default());
         };
-        let revision = session.as_ref().unwrap().revision;
+        let revision = *revision;
         // Serialize refreshes across player windows, never holding the profile lock during I/O.
         let mut cache = self.danmaku_rules.lock().map_err(|_| "无法访问弹幕规则")?;
         self.check_role(Role::Main, Some(revision))?;
@@ -104,6 +125,25 @@ mod tests {
             ..Catalog::default()
         };
         (catalog, listener)
+    }
+
+    #[test]
+    fn regexes_ignore_case_and_skip_invalid_patterns_without_folding_keywords() {
+        let rules = Rules::parse(serde_json::json!({"rule":[
+            {"type":1,"filter":"/^ad[0-9]+$/"},
+            {"type":1,"filter":"["},
+            {"type":1,"filter":"sale$"},
+            {"type":0,"filter":"ABC"}
+        ]}))
+        .unwrap();
+        let blocked = |s: &str| {
+            rules.blocks(&Danmaku {
+                content: s.into(),
+                ..Default::default()
+            })
+        };
+        assert!(blocked("AD12") && blocked("bSale") && blocked("aABC"));
+        assert!(!blocked("bad12") && !blocked("abc"));
     }
 
     #[test]

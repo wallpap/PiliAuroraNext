@@ -467,6 +467,50 @@ mod tests {
     }
 
     #[test]
+    fn account_rules_filter_cached_tail_and_current_entries_before_merging() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            profile: Some(crate::profile::tests::sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = std::thread::spawn(move || {
+            crate::vod::test_http::serve(
+                &listener,
+                r#"{"code":0,"data":{"rule":[
+                {"type":0,"filter":"广告"},{"type":1,"filter":"^spam"},{"type":2,"filter":"abc"}
+            ]}}"#,
+                || {},
+            );
+        });
+        catalog
+            .danmaku_cache
+            .put("7", 1, Arc::new(vec![line(359_990, 5, "广告")]));
+        catalog.danmaku_cache.put(
+            "7",
+            2,
+            Arc::new(vec![
+                line(360_000, 1, "SPAM"),
+                Danmaku {
+                    mid_hash: "abc".into(),
+                    ..line(360_001, 1, "赞")
+                },
+                line(360_002, 1, "赞"),
+            ]),
+        );
+        let prefs = DanmakuPreferences {
+            merge_danmaku: Some(true),
+            ..Default::default()
+        };
+        let visible = catalog.danmaku("7", 2, &prefs).unwrap();
+        server.join().unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].content, "赞");
+        assert_eq!(visible[0].y, 8);
+        assert_eq!(catalog.danmaku_cache.get("7", 2).unwrap().len(), 3);
+    }
+
+    #[test]
     fn editing_filters_reuses_raw_segments_and_reflows_the_previous_tail() {
         let catalog = Catalog::default();
         catalog
