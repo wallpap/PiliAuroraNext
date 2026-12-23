@@ -2,6 +2,31 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.4.5 — 2026-12-23
+
+### 播放
+
+- 修复 Android 和 Windows 上部分视频一直缓冲、最终打开失败的问题。切换到镜像线路时，音视频地址使用镜像的默认端口。
+- 同一画质下遇到编码信息缺失或地址为空的轨道时，继续选择可用轨道。只有备用地址的音视频也能正常选用。
+- 修复保存 4:3 或 16:9 画面比例后，打开竖屏视频时画面被压扁的问题。
+
+### 评论与链接
+
+- 评论、楼中楼和对话列表在分页位置重复时停止请求。筛选评论后自动补页时，减少对已有评论的重复匹配。
+- 改进 Android 接收站内链接和分享文案的处理，保留视频分 P 和播放时间。修复部分评论链接跳转到错误内容的问题。
+- 修复部分专栏链接缺少信息时显示异常的问题，私信中没有封面的专栏分享也能显示。
+
+### 检查更新
+
+- 兼容以 JSON 文本返回的版本列表，改进网络请求失败时的诊断信息。
+
+### 下载版本
+
+- Android 按设备架构选择 `arm64-v8a.apk`、`armeabi-v7a.apk` 或 `x86_64.apk`。
+- Windows x64 可选择安装版 `x64_setup.exe` 或便携版 `x64_portable.zip`。使用便携版时先完整解压，再运行 `PiliAuroraNext.exe`。
+
+[查看 1.4.4 至 1.4.5 的提交](https://github.com/wallpap/PiliAuroraNext/compare/1.4.4...1.4.5)
+
 ## 1.4.4 — 2026-12-06
 
 ### 搜索与筛选
