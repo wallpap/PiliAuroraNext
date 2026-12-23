@@ -98,6 +98,138 @@ test("quality changes follow confirmed playback during the lookup and survive a 
   expect(playback.qualityError()).toBe("");
 });
 
+test("a quality that never presents a frame rolls back once to the confirmed source", async () => {
+  const requests: [number, number][] = [];
+  const playback = createPlaybackSession(() => null, async (q) => {
+    if (q.action !== "media") throw new Error("unexpected media");
+    const quality = q.quality ?? 64;
+    return { ticket: requests.push([quality, q.line]), quality };
+  });
+  await playback.select(video, parts[0]);
+  playback.observe({ ...frame, playing: false, positionMs: 8000 });
+  await playback.changeQuality(80);
+  playback.observe({ ...frame, generation: 2, ready: false, positionMs: 0, playing: false });
+  const fail = (generation: number) => playback.observe({ ...frame, generation, playing: false, ready: false,
+    positionMs: 0, failed: true, message: "解码失败" });
+  fail(2);
+  await Promise.resolve();
+  expect(playback.plan()).toMatchObject({ ticket: 3, quality: 64, autoplay: false, positionMs: 8000 });
+  expect(fail(2)).toBe(false);
+  fail(3);
+  expect(playback.failed()).toBe(true);
+  expect(requests).toEqual([[64, 0], [80, 0], [64, 0]]);
+  await playback.retry();
+  playback.observe({ ...frame, generation: 4 });
+  await playback.changeQuality(80);
+  playback.observe({ ...frame, generation: 5 });
+  fail(5);
+  expect(playback.plan()?.ticket).toBe(5);
+  expect(playback.failed()).toBe(true);
+});
+
+test("failing to resolve a new quality's backup still restores the working quality and line", async () => {
+  const requests: [number, number][] = [];
+  const playback = createPlaybackSession(() => null, async (q) => {
+    if (q.action !== "media") throw new Error("unexpected media");
+    const quality = q.quality ?? 64;
+    const ticket = requests.push([quality, q.line]);
+    if (quality === 80 && q.line === 1) throw new Error("备用线路暂不可用");
+    return { ticket, quality, line: q.line };
+  });
+  const failure = { ...frame, ready: false, playing: false, failed: true, message: "连接中断" };
+  await playback.select(video, parts[0]);
+  playback.observe(failure);
+  await Promise.resolve();
+  playback.observe({ ...frame, generation: 2 });
+  await playback.changeQuality(80);
+  playback.observe({ ...failure, generation: 3 });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(requests).toEqual([[64, 0], [64, 1], [80, 0], [80, 1], [64, 1]]);
+  expect(playback.plan()).toMatchObject({ ticket: 5, quality: 64, autoplay: true, positionMs: 5100 });
+  expect(playback.failed()).toBe(false);
+});
+
+test("completion during a quality lookup lets playback order advance and revokes the late replacement", async () => {
+  let resolve!: () => void;
+  const playback = createPlaybackSession(() => null, async (q) => {
+    if (q.action === "media" && q.quality === 80) {
+      return new Promise((accept) => { resolve = () => accept({ ticket: 2, quality: 80 }); });
+    }
+    return { ticket: 1, quality: 64 };
+  });
+  await playback.select(video, parts[0]);
+  playback.observe(frame);
+  const pending = playback.changeQuality(80);
+  playback.observe({ ...frame, ended: true, playing: false, positionMs: 60000 });
+  expect(playback.resolving()).toBe(false);
+  resolve();
+  await pending;
+  expect(playback.plan()?.ticket).toBe(1);
+  expect(playback.status()).toBe("");
+});
+
+test("a rejected lookup still recovers a stream that failed while switching quality", async () => {
+  let reject!: (error: Error) => void;
+  const requests: [number, number][] = [];
+  const playback = createPlaybackSession(() => null, async (q) => {
+    if (q.action !== "media") throw new Error("unexpected media");
+    const quality = q.quality ?? 64;
+    const ticket = requests.push([quality, q.line]);
+    if (quality === 80) return new Promise((_, fail) => { reject = fail; });
+    return { ticket, quality, line: q.line };
+  });
+  await playback.select(video, parts[0]);
+  playback.observe(frame);
+  const pending = playback.changeQuality(80);
+  playback.observe({ ...frame, ready: false, playing: false, failed: true, message: "播放中断" });
+  reject(new Error("画质不可用"));
+  await pending;
+  expect(requests).toEqual([[64, 0], [80, 0], [64, 1]]);
+  expect(playback.plan()).toMatchObject({ ticket: 3, quality: 64, autoplay: true, positionMs: 5100 });
+  expect(playback.qualityError()).toBe("");
+  expect(playback.failed()).toBe(false);
+});
+
+test("the quality menu returns to the working stream if the replacement fails before its first picture", async () => {
+  const requests: number[] = [];
+  const app = await open("./App.tsx", { width: 380, height: 820, clock: {}, host: {
+    params: { startVideo: bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; quality?: number };
+        if (q.action === "detail") return { ...video, parts, selected: "11" };
+        if (q.action === "media") {
+          const quality = q.quality ?? 64;
+          if (quality === 32) throw new Error("画质暂不可用");
+          return { ticket: requests.push(quality), quality, qualities: [32, 64, 80] };
+        }
+        return { items: [], hasMore: false };
+      },
+    },
+  } });
+  await app.waitFor("text:正在缓冲…");
+  await app.host.send("preview.player-state", frame);
+  await app.press("label:更多播放选项");
+  await app.press("label:选择画质");
+  await app.press("label:1080P");
+  await app.host.send("preview.player-state", { ...frame, generation: 2, ready: false, playing: false,
+    failed: true, message: "播放失败" });
+  await app.host.send("preview.player-state", { ...frame, generation: 3 });
+  expect(requests).toEqual([64, 80, 64]);
+  expect(app.count("label:重试播放")).toBe(0);
+  expect(app.enabled("label:暂停视频")).toBe(true);
+  await app.press("label:更多播放选项");
+  await app.press("label:选择画质");
+  expect(app.accessibility("label:720P")?.selected).toBe(true);
+  await app.press("label:480P");
+  await app.waitFor("text:画质暂不可用");
+  await app.clock!.runFor(3100);
+  expect(app.count("text:画质暂不可用")).toBe(0);
+  expect(app.count("label:重试播放")).toBe(0);
+  expect(requests).toEqual([64, 80, 64]);
+});
+
 test("DASH recovery keeps the last confirmed position, pause and quality, and only retries once", async () => {
   const requests: [number, number | undefined][] = [];
   const playback = createPlaybackSession(() => null, async (q) => {

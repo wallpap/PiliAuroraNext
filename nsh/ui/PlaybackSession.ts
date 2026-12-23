@@ -21,6 +21,7 @@ type MediaQuery =
 type Selection = {
   video: PlaybackDetail; part: Part; source: string;
   positionMs?: number; autoplay: boolean; quality?: number; line?: number; recovered: boolean;
+  confirmed?: { quality: number; line?: number };
 };
 
 function mediaQuery({ video, part }: Selection, line: number, quality?: number): MediaQuery {
@@ -52,17 +53,24 @@ export function createPlaybackSession(
   let history: ReturnType<typeof startHistory> | undefined;
   let revision = 0;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
+  let qualityNotice: ReturnType<typeof setTimeout> | undefined;
+
+  const clearQualityError = () => {
+    clearTimeout(qualityNotice);
+    qualityError.set("");
+  };
 
   // Only a quality lookup keeps the previous ticket eligible for observations.
   // A handoff must withdraw it before a new surface can consume a plan.
-  const load = async (target: Selection, newQuality?: number, line = target.line ?? 0) => {
+  const load = async (target: Selection, options: { newQuality?: number; line?: number; message?: string } = {}) => {
+    const { newQuality, line = target.line ?? 0, message = "正在获取播放地址…" } = options;
     const requestId = ++revision;
     clearTimeout(reconnect);
     resolving.set(true);
     if (newQuality === undefined) plan.set(undefined);
-    qualityError.set("");
+    clearQualityError();
     failed.set(false);
-    status.set(line > 0 && line !== target.line ? "正在尝试备用线路…" : "正在获取播放地址…");
+    status.set(message);
     try {
       if (target.video.offline) {
         await offline.close();
@@ -88,15 +96,40 @@ export function createPlaybackSession(
       if (requestId !== revision) return;
       const message = error instanceof Error ? error.message : "读取失败，请重试";
       if (newQuality !== undefined) {
-        if (!failed()) status.set("");
+        // The playing source may also have failed while the lookup was pending.
+        if (failed()) return recover(target);
+        status.set("");
         qualityError.set(message);
-      } else {
+        qualityNotice = setTimeout(clearQualityError, 3000);
+      } else if (!restoreQuality(target)) {
         status.set(message);
         failed.set(true);
       }
     } finally {
       if (requestId === revision) resolving.set(false);
     }
+  };
+
+  // A ticket only means the URL lookup succeeded. Keep the last working
+  // quality until the replacement decoder has actually presented a frame.
+  const restoreQuality = (target: Selection) => {
+    const previous = target.confirmed;
+    if (!previous || previous.quality === target.quality) return false;
+    target.quality = previous.quality;
+    target.line = previous.line;
+    target.recovered = true;
+    void load(target, { message: "新画质不可用，正在恢复原画质…" });
+    return true;
+  };
+
+  const nextLine = (target: Selection) => target.line === undefined ? load(target)
+    : load(target, { line: target.line + 1, message: "正在尝试备用线路…" });
+  const recover = (target: Selection) => {
+    // Try one alternate DASH line per part/quality before giving up on the replacement.
+    if (target.line !== undefined && !target.recovered) {
+      target.recovered = true;
+      void nextLine(target);
+    } else restoreQuality(target);
   };
 
   const finishPart = () => {
@@ -126,8 +159,7 @@ export function createPlaybackSession(
 
   const retry = () => {
     const current = selection();
-    if (!current || resolving()) return;
-    return load(current, undefined, current.line === undefined ? 0 : current.line + 1);
+    if (current && !resolving()) return nextLine(current);
   };
   const observe = (state: PlayerState) => {
     const target = selection();
@@ -137,6 +169,12 @@ export function createPlaybackSession(
       return false;
     }
     const streamEnded = !!target.video.live && state.ended === true;
+    // During a quality lookup the old ticket can finish. Let its EOF advance
+    // the playlist before the late response can reopen the completed part.
+    if (resolving() && state.ready && state.ended && !state.failed) {
+      ++revision;
+      resolving.set(false);
+    }
     if (!resolving() || state.failed) {
       status.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
       failed.set(state.failed || streamEnded);
@@ -152,12 +190,13 @@ export function createPlaybackSession(
           if (target === selection() && state.generation === plan()?.ticket && failed()) void retry();
         }, 750);
       }
-    } else if (state.failed && !resolving() && !target.video.offline && target.line !== undefined && !target.recovered) {
-      // Only multi-line DASH tickets advertise a line. Resolve fresh URLs once
-      // per part/quality, retaining the last confirmed position and play intent.
-      target.recovered = true;
-      void retry();
+    } else if (state.failed && !resolving() && !target.video.offline) {
+      recover(target);
     } else if (state.ready && !state.failed) {
+      if (target.quality !== undefined &&
+          (target.confirmed?.quality !== target.quality || target.confirmed.line !== target.line)) {
+        target.confirmed = { quality: target.quality, line: target.line };
+      }
       target.positionMs = restartPosition(state);
       if (target.video.offline) offline.observe(state);
       else history?.observe(state);
@@ -166,7 +205,7 @@ export function createPlaybackSession(
   };
   const changeQuality = (quality: number) => {
     const current = selection();
-    if (current && plan() && !resolving() && !failed()) return load(current, quality, 0);
+    if (current && plan() && !resolving() && !failed()) return load(current, { newQuality: quality, line: 0 });
   };
   const handoff = () => {
     const current = selection();
@@ -181,7 +220,7 @@ export function createPlaybackSession(
     resolving.set(false);
     status.set("");
     failed.set(false);
-    qualityError.set("");
+    clearQualityError();
   };
   return {
     selected, plan, speed, volume, resolving, status, failed, qualityError, progressError: offline.error,
