@@ -72,6 +72,45 @@ test("sleep consumes the bound EOF, drops a wait on handoff and never waits on l
   playback.close();
 });
 
+test("sleep follows play intent through startup and rebuffering, including a state received at expiry", async () => {
+  let now = 0, stops = 0;
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: 1 }));
+  const sleep = createSleepTimer(playback, () => {}, () => now);
+  const send = (state: PlayerState) => playback.observe(state) && sleep.observe(state, () => { ++stops; });
+  const buffer = { ...frame, playing: false, playWhenReady: true };
+  const paused = { ...buffer, playWhenReady: false };
+  const expire = () => { sleep.start(15); now += 900000; };
+  await playback.select(video, parts[0]);
+  sleep.finish.set(true);
+  send({ ...buffer, ready: false, playWhenReady: false });
+  expire();
+  sleep.tick();
+  expect(sleep.waiting()).toBe(true);
+  send(frame);
+  expect(stops).toBe(0);
+  send(buffer);
+  expire();
+  sleep.tick();
+  expect(sleep.waiting()).toBe(true);
+  expect(stops).toBe(0);
+  expect(send({ ...paused, ended: true })).toBe(true);
+  send(frame);
+  expire();
+  send(paused);
+  expect(sleep.active()).toBe(false);
+  expire();
+  send(buffer);
+  expect(sleep.waiting()).toBe(true);
+  sleep.finish.set(false);
+  expire();
+  send(buffer);
+  expect(stops).toBe(1);
+  send(paused);
+  send(frame);
+  expect(stops).toBe(1);
+  playback.close();
+});
+
 test("quality changes follow confirmed playback during the lookup and survive a failed replacement", async () => {
   let accept!: (ticket: { ticket: number; quality: number }) => void;
   const playback = createPlaybackSession(() => null, async (query) => {
@@ -479,6 +518,18 @@ test("mobile fullscreen overlays controls without resizing or replacing the play
   await app.press("label:到点后播完本集再暂停");
   await app.press("label:15 分钟");
   await app.waitFor("label:取消定时");
+  expect(app.layout("label:开始定时")?.clipped).toBe(false);
+  await app.type("label:自定义定时", "25:00");
+  await app.press("label:开始定时");
+  await app.waitFor("text:请输入 1 分钟至 24 小时 59 分钟");
+  expect(app.count("label:取消定时")).toBe(1);
+  await app.clear("label:自定义定时");
+  await app.type("label:自定义定时", "１：３０");
+  await app.press("label:开始定时");
+  await app.waitFor("text:剩余 1:30:00");
+  await app.type("label:自定义定时", "7");
+  await app.press("label:开始定时");
+  await app.waitFor("text:剩余 7:00");
   await app.press("label:取消定时");
   await app.press("label:收起定时暂停");
   await app.press("label:更多播放选项");
