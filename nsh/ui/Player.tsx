@@ -62,7 +62,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
 export function Player(props: {
   width: number;
   fixture?: boolean;
@@ -177,7 +177,7 @@ export function Player(props: {
     if (bounds) surface?.command("fit", { generation, ...bounds });
   });
   const barWidth = signal(props.width);
-  const narrow = () => barWidth() < (props.live ? 508 : props.offline ? 552 : 700);
+  const narrow = () => barWidth() < (props.live ? 552 : props.offline ? 596 : 700);
   const showSpeed = () => barWidth() >= (immersive() ? 380 : 356);
   const fullscreen = () => props.fullScreen || window.state()?.mode === "fullScreen";
   // System Back and PiP can change presentation without pressing a toolbar button.
@@ -200,6 +200,34 @@ export function Player(props: {
     return <PlayerButton label="画面比例" icon="fit" disabled={!ready()} selected={panel() === "fit"}
       run={() => togglePanel("fit")} />;
   }
+  function PlaybackInfo() {
+    // Capture only display values at open time, never the raw media source or native message.
+    const { videoWidth, videoHeight, positionMs, durationMs, bufferedMs } = player();
+    const quality = props.plan?.quality;
+    const source = props.live ? "直播" : props.offline ? "离线视频" : "在线视频";
+    const size = videoWidth && videoHeight && videoWidth > 0 && videoHeight > 0 && Number.isFinite(videoWidth + videoHeight)
+      ? `${Math.round(videoWidth)} × ${Math.round(videoHeight)}` : "暂无";
+    const rows = [
+      "媒体来源：" + source,
+      "画面尺寸：" + size,
+      ...(quality === undefined ? [] : ["所选画质：" + qualityLabel(quality)]),
+      "音量：" + volume() + "%",
+    ];
+    if (!props.live) {
+      rows.push("播放速度：" + (props.speed ?? 1) + "×",
+        "播放进度：" + playbackTime(positionMs) + " / " + (durationMs > 0 ? playbackTime(durationMs) : "暂无"));
+      if (bufferedMs !== undefined && Number.isFinite(bufferedMs) && bufferedMs >= 0) {
+        rows.push("已缓冲至：" + playbackTime(bufferedMs));
+      }
+    }
+    return <>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={{ color: color.text }}>播放信息（打开时快照）</Text>
+        <Action compact label="完成" accessibilityLabel="收起播放信息" run={collapse} />
+      </View>
+      <Each of={rows}>{(row) => <Text style={{ color: color.secondary }}>{row()}</Text>}</Each>
+    </>;
+  }
   function SecondaryControls() {
     return <>
       {supportsOrder() && <PlayerButton label="播放顺序" icon={narrow() ? undefined : "order"} text="播放顺序"
@@ -220,6 +248,8 @@ export function Player(props: {
       <FitButton />
       {props.sleep && <PlayerButton label="定时暂停" icon={narrow() ? undefined : "timer"} text="定时暂停"
         disabled={!ready()} selected={panel() === "sleep" || props.sleep.active()} run={() => togglePanel("sleep")} />}
+      <PlayerButton label="播放信息" text={narrow() ? "播放信息" : "信息"} disabled={!ready()}
+        selected={panel() === "info"} run={() => togglePanel("info")} />
       {props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
       {props.detach && <PlayerButton label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
     </>;
@@ -363,6 +393,7 @@ export function Player(props: {
                     </View>}</>;
                 }}
               </Each>}
+              {panel() === "info" && <PlaybackInfo />}
               {panel() === "sleep" && props.sleep && <SleepMenu timer={props.sleep} live={!!props.live} close={collapse} />}
               {panel() === "fit" && <VideoFitMenu value={fit()} change={(mode) => {
                 if (!ready()) return;
@@ -398,7 +429,7 @@ export function Player(props: {
                     position={player().positionMs} duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;
                 }}</Each>}
-              {narrow() && extras() && panel() !== "messages" && panel() !== "compose" && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {narrow() && extras() && panel() !== "messages" && panel() !== "compose" && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && panel() !== "info" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}

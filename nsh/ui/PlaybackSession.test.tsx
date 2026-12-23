@@ -270,6 +270,18 @@ test("mobile fullscreen overlays controls without resizing or replacing the play
   await app.press("label:开启弹幕");
   expect(app.accessibility("label:关闭弹幕")?.selected).toBe(true);
   await app.press("label:更多播放选项");
+  await app.press("label:播放信息");
+  expect(app.layout("text:画面尺寸：暂无")?.clipped).toBe(false);
+  expect(app.count("text:所选画质：720P")).toBe(1);
+  await app.host.send("preview.player-state", { ...frame, videoWidth: 1280, videoHeight: 720 });
+  expect(app.count("text:已缓冲至：0:45")).toBe(1);
+  await app.press("label:收起播放信息");
+  await app.press("label:更多播放选项");
+  await app.press("label:播放信息");
+  expect(app.count("text:画面尺寸：1280 × 720")).toBe(1);
+  expect(app.count("text:已缓冲至：0:45")).toBe(0);
+  await app.press("label:收起播放信息");
+  await app.press("label:更多播放选项");
   await app.press("label:定时暂停");
   expect(app.layout("label:60 分钟")?.clipped).toBe(false);
   await app.press("label:到点后播完本集再暂停");
@@ -294,6 +306,7 @@ test("mobile fullscreen overlays controls without resizing or replacing the play
   expect(app.count("label:选择画质")).toBe(1);
   await app.setViewport(1200, 720);
   expect(app.layout("label:定时暂停")?.clipped).toBe(false);
+  expect(app.layout("label:播放信息")?.clipped).toBe(false);
   expect(app.layout("label:全屏播放")?.clipped).toBe(false);
   expect(app.count("label:更多播放选项")).toBe(0);
   expect(app.count("label:选择画质")).toBe(1);
