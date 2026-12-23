@@ -3,6 +3,42 @@ import type { PlayerState } from "./Player";
 
 const saveIntervalMs = 15000;
 
+// Match Flutter's start and stall budgets. A host may stop publishing entirely
+// during buffering, so the last sample must be able to expire on its own.
+export function createProgressWatch(stalled: (ticket: number) => void) {
+  let watch: { ticket: number; position: number; deadline: number } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    watch = undefined;
+  };
+  const check = () => {
+    if (!watch) return;
+    const remaining = watch.deadline - performance.now();
+    if (remaining > 0) {
+      timer = setTimeout(check, Math.ceil(remaining));
+      return;
+    }
+    const { ticket } = watch;
+    stop();
+    stalled(ticket);
+  };
+  const observe = (state: PlayerState) => {
+    if (!state.ready || state.ended || state.failed || !(state.playWhenReady ?? state.playing) ||
+        (!state.playing && state.buffering === false)) return stop();
+    if (watch?.ticket !== state.generation) {
+      stop();
+      watch = { ticket: state.generation, position: state.positionMs, deadline: performance.now() + 15000 };
+      timer = setTimeout(check, 15000);
+    } else if (state.positionMs !== watch.position) {
+      // Repeated observations of an unchanged position are not progress.
+      watch.position = state.positionMs;
+      watch.deadline = performance.now() + 30000;
+    }
+  };
+  return { observe, stop };
+}
+
 export function restartPosition(state: PlayerState) {
   if (state.ended || !Number.isFinite(state.positionMs) ||
       (state.durationMs > 0 && state.positionMs >= state.durationMs)) return 0;
@@ -100,6 +136,7 @@ export function createHistoryProgress(revision: () => number | undefined) {
     };
     const observe = (state: PlayerState) => {
       // Opening paused (including after completion) isn't a new viewing.
+      if (!state.playing && state.playWhenReady && !state.ended) return;
       if (!state.playing && (seconds === undefined || seconds === -1)) return;
       const paused = playing && !state.playing;
       playing = state.playing;

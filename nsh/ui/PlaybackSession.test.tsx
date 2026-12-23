@@ -323,6 +323,85 @@ test("a late episode mirror cannot replace another part and a single line still 
   expect(playback.status()).toBe("播放中断");
 });
 
+test("startup and mid-stream stalls use separate deadlines and leave an exhausted line for manual retry", async () => {
+  const lines: number[] = [];
+  const reports: number[] = [];
+  const app = await open("./App.tsx", { width: 380, height: 820, clock: {}, host: {
+    params: { startVideo: bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: ["1"], roles: [null, "1", null, null],
+        roleRevisions: [0, 1, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; line: number; seconds: number };
+        if (q.action === "detail") return { ...video, parts, selected: "11" };
+        if (q.action === "media") return { ticket: lines.push(q.line), line: q.line, quality: 64 };
+        if (q.action === "report") reports.push(q.seconds);
+        return { items: [], hasMore: false };
+      },
+    },
+  } });
+  const send = (sample: Partial<PlayerState>) => app.host.send("preview.player-state", { ...frame, ...sample });
+  const buffering = { playing: false, playWhenReady: true, buffering: true };
+  await app.waitFor("text:正在缓冲…");
+  await send(buffering);
+  expect(app.shows("text:正在缓冲…")).toBe(true);
+  expect(app.enabled("label:暂停视频")).toBe(true);
+  await app.clock!.runFor(14900);
+  await send(buffering);
+  expect(lines).toEqual([0]);
+  await app.clock!.runFor(200);
+  expect(lines).toEqual([0, 1]);
+  expect(reports).toEqual([]);
+  await send({ generation: 2 });
+  await app.clock!.runFor(14000);
+  await send({ generation: 2, positionMs: 12000 });
+  await send({ generation: 2, ...buffering, positionMs: 12000 });
+  expect(reports).toEqual([5]);
+  await app.clock!.runFor(29900);
+  expect(app.count("label:重试播放")).toBe(0);
+  await app.clock!.runFor(200);
+  await send({ generation: 2, positionMs: 14000 });
+  expect(app.count("label:重试播放")).toBe(1);
+  expect(lines).toEqual([0, 1]);
+  await app.press("label:重试播放");
+  expect(lines).toEqual([0, 1, 2]);
+});
+
+test("pause, audio suppression, a new part and back cancel stall recovery even on a single URL", async () => {
+  const reads: string[] = [];
+  const app = await open("./App.tsx", { width: 380, height: 820, clock: {}, host: {
+    params: { startVideo: bvid }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; cid: string };
+        if (q.action === "detail") return { ...video, parts, selected: "11" };
+        if (q.action === "media") return { ticket: reads.push(q.cid), quality: 64 };
+        return { items: [], hasMore: false };
+      },
+    },
+  } });
+  const send = (sample: Partial<PlayerState>) => app.host.send("preview.player-state", { ...frame, ...sample });
+  await app.waitFor("text:正在缓冲…");
+  await send({});
+  await send({ playing: false, playWhenReady: false, buffering: true });
+  await app.clock!.runFor(31000);
+  expect(app.count("text:正在缓冲…")).toBe(0);
+  await send({ playing: false, playWhenReady: true, buffering: false });
+  await app.clock!.runFor(31000);
+  expect(reads).toEqual(["11"]);
+  await send({});
+  await app.press("id:vod-part-2");
+  await send({});
+  await app.clock!.runFor(31000);
+  expect(reads).toEqual(["11", "22"]);
+  await send({ generation: 2, source: bvid + ":22" });
+  await app.clock!.runFor(15100);
+  expect(reads).toEqual(["11", "22", "22"]);
+  await send({ generation: 3, source: bvid + ":22" });
+  await app.press("id:vod-back");
+  await app.clock!.runFor(31000);
+  expect(reads).toEqual(["11", "22", "22"]);
+});
+
 test("replacement and close revoke pending media and reject a late error with no source", async () => {
   let release!: (ticket: { ticket: number }) => void;
   const playback = createPlaybackSession(() => null, async (query) => {
@@ -437,10 +516,20 @@ test("live recovery runs once per room and stops on back", async () => {
   await app.press("label:重新连接");
   expect(lines).toEqual([0, 1, 2]);
   await app.host.send("vod.open", "live11");
-  await end(4);
+  const buffering = (generation: number) => app.host.send("preview.player-state", {
+    ...frame, generation, source: "live11:11", playing: false, playWhenReady: true, buffering: true,
+  });
+  await buffering(4);
+  await app.clock!.runFor(15100);
+  expect(lines).toEqual([0, 1, 2, 0, 1]);
+  await buffering(5);
+  await app.clock!.runFor(15100);
+  expect(app.count("label:重新连接")).toBe(1);
+  await app.host.send("vod.open", "live11");
+  await end(6);
   await app.press("id:vod-back");
   await app.clock!.runFor(800);
-  expect(lines).toEqual([0, 1, 2, 0]);
+  expect(lines).toEqual([0, 1, 2, 0, 1, 0]);
 });
 
 test("mobile fullscreen overlays controls without resizing or replacing the playing surface", async () => {

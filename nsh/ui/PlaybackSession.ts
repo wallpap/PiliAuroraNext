@@ -1,5 +1,5 @@
 import { host, signal } from "nsh";
-import { createHistoryProgress, createOfflineProgress, restartPosition } from "./PlaybackProgress";
+import { createHistoryProgress, createOfflineProgress, createProgressWatch, restartPosition } from "./PlaybackProgress";
 import type { LoadRequest, PlayerState } from "./Player";
 import type { AccountStatus } from "./Profile";
 
@@ -67,7 +67,10 @@ export function createPlaybackSession(
     const requestId = ++revision;
     clearTimeout(reconnect);
     resolving.set(true);
-    if (newQuality === undefined) plan.set(undefined);
+    if (newQuality === undefined) {
+      watch.stop();
+      plan.set(undefined);
+    }
     clearQualityError();
     failed.set(false);
     status.set(message);
@@ -78,6 +81,7 @@ export function createPlaybackSession(
       }
       const ticket = await request(mediaQuery(target, line, newQuality ?? target.quality));
       if (requestId !== revision) return;
+      watch.stop();
       if (target.video.offline) {
         offline.begin(ticket.ticket);
         target.positionMs ??= ticket.resumeMs;
@@ -97,7 +101,7 @@ export function createPlaybackSession(
       const message = error instanceof Error ? error.message : "读取失败，请重试";
       if (newQuality !== undefined) {
         // The playing source may also have failed while the lookup was pending.
-        if (failed()) return recover(target);
+        if (failed()) return recover(target, !plan());
         status.set("");
         qualityError.set(message);
         qualityNotice = setTimeout(clearQualityError, 3000);
@@ -124,13 +128,23 @@ export function createPlaybackSession(
 
   const nextLine = (target: Selection) => target.line === undefined ? load(target)
     : load(target, { line: target.line + 1, message: "正在尝试备用线路…" });
-  const recover = (target: Selection) => {
-    // Try one alternate DASH line per part/quality before giving up on the replacement.
-    if (target.line !== undefined && !target.recovered) {
+  const recover = (target: Selection, stalled = false) => {
+    // For a stalled single URL, allow one fresh lookup even without a mirror.
+    if ((target.line !== undefined || stalled) && !target.recovered) {
       target.recovered = true;
       void nextLine(target);
     } else restoreQuality(target);
   };
+
+  const watch = createProgressWatch((ticket) => {
+    const current = selection();
+    if (!current || plan()?.ticket !== ticket || !current.autoplay) return;
+    // Withdraw the native source so a late frame cannot undo a terminal timeout.
+    plan.set(undefined);
+    status.set("播放超时，请重试");
+    failed.set(true);
+    if (!resolving()) recover(current, true);
+  });
 
   const finishPart = () => {
     history?.flush();
@@ -176,9 +190,11 @@ export function createPlaybackSession(
       resolving.set(false);
     }
     if (!resolving() || state.failed) {
-      status.set(streamEnded ? "直播连接已结束，可重新连接" : state.message);
+      const buffering = state.buffering && state.playWhenReady && !state.failed && !state.ended;
+      status.set(streamEnded ? "直播连接已结束，可重新连接" : buffering ? "正在缓冲…" : state.message);
       failed.set(state.failed || streamEnded);
     }
+    if (!target.video.offline) watch.observe(state);
     if (state.ready && !state.failed && !streamEnded) {
       target.autoplay = !state.ended && (state.playWhenReady ?? state.playing);
     }
@@ -214,6 +230,7 @@ export function createPlaybackSession(
   const close = () => {
     ++revision;
     clearTimeout(reconnect);
+    watch.stop();
     finishPart();
     selection.set(undefined);
     plan.set(undefined);
@@ -227,6 +244,7 @@ export function createPlaybackSession(
     live: () => !!selection()?.video.live,
     stopAutoplay: () => {
       clearTimeout(reconnect);
+      watch.stop();
       const current = selection();
       if (current) current.autoplay = false;
     },

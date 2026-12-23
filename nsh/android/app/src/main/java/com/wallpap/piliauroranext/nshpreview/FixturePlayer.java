@@ -258,13 +258,19 @@ final class FixturePlayer implements NshComponent {
 
             @Override
             public void onPlaybackStateChanged(int state) {
-                if (ready && state == Player.STATE_ENDED) publishState();
+                if (ready && state != Player.STATE_IDLE) publishState();
             }
 
             @Override
             public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
-                // During buffering the play intent can change without isPlaying changing.
-                if (ready && player.getPlaybackState() == Player.STATE_BUFFERING) publishState();
+                // During buffering or audio focus loss, intent can change without
+                // a corresponding isPlaying change.
+                if (ready && !player.isPlaying()) publishState();
+            }
+
+            @Override
+            public void onPlaybackSuppressionReasonChanged(int reason) {
+                if (ready) publishState();
             }
 
             @Override
@@ -652,14 +658,18 @@ final class FixturePlayer implements NshComponent {
 
     private void publishState() {
         if (!released) {
+            boolean buffering = ready && player.getPlayWhenReady()
+                    && player.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    && player.getPlaybackState() == Player.STATE_BUFFERING;
             if (mediaSession != null) {
                 boolean active = canEnterPip();
                 if (mediaSession.isActive() != active) mediaSession.setActive(active);
                 if (active) {
                     long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE;
                     if (!live) actions |= PlaybackState.ACTION_SEEK_TO;
-                    var state = new PlaybackState.Builder().setActions(actions).setState(
-                            player.isPlaying() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                    int playbackState = buffering ? PlaybackState.STATE_BUFFERING
+                            : player.isPlaying() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+                    var state = new PlaybackState.Builder().setActions(actions).setState(playbackState,
                             player.getCurrentPosition(), player.isPlaying() ? player.getPlaybackParameters().speed : 0f);
                     mediaSession.setPlaybackState(state.build());
                 }
@@ -678,6 +688,7 @@ final class FixturePlayer implements NshComponent {
                     Map.entry("bufferedMs", ready && !live ? Math.max(0, player.getBufferedPosition()) : 0),
                     Map.entry("playing", ready && player.isPlaying()),
                     Map.entry("playWhenReady", ready && player.getPlayWhenReady()),
+                    Map.entry("buffering", buffering),
                     Map.entry("ended", ready && player.getPlaybackState() == Player.STATE_ENDED),
                     Map.entry("message", error != null ? error : message),
                     Map.entry("failed", error != null)));

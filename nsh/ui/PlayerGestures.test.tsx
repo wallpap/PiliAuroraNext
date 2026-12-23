@@ -217,7 +217,7 @@ test("disabled swipe preferences leave taps available and desktops adjust volume
 });
 
 test("disabled side jumps, keyboard opt-out and the long display preference apply immediately", async () => {
-  const { app, tap } = await launch({ enableQuickDouble: false, keyboardControl: false,
+  const { app, tap, plans } = await launch({ enableQuickDouble: false, keyboardControl: false,
     enableLongShowControl: true, btmProgressBehavior: 2 });
   await tap(30);
   await tap(30);
@@ -225,7 +225,9 @@ test("disabled side jumps, keyboard opt-out and the long display preference appl
   await app.keyboard.press("f");
   await app.wait(3500);
   expect(app.count("label:全屏播放")).toBe(1);
+  await app.host.send("preview.player-state", { ...frame, positionMs: 18500 });
   await app.wait(27000);
+  expect(plans).toEqual(["11"]);
   expect(app.count("id:player-controls")).toBe(0);
   expect(app.count("id:player-compact-progress")).toBe(0);
 });

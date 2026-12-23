@@ -8,6 +8,7 @@ use libloading::Library;
 
 // libmpv client and render ABI at commit 46787be25.
 const FORMAT_STRING: i32 = 1;
+const FORMAT_FLAG: i32 = 3;
 const FORMAT_DOUBLE: i32 = 5;
 const PARAM_API_TYPE: i32 = 1;
 const PARAM_NEXT_FRAME_INFO: i32 = 11;
@@ -222,18 +223,36 @@ impl Mpv {
         })
     }
 
+    pub fn flag(&self, property: &CStr) -> bool {
+        let mut value = 0_i32;
+        // SAFETY: MPV_FORMAT_FLAG writes a C int into the provided slot.
+        let result = unsafe {
+            (self.api.get_property)(
+                self.client.as_ptr(),
+                property.as_ptr(),
+                FORMAT_FLAG,
+                ptr::from_mut(&mut value).cast(),
+            )
+        };
+        result >= 0 && value != 0
+    }
+
     pub fn number(&self, property: &CStr) -> f64 {
+        self.try_number(property).unwrap_or_default()
+    }
+
+    pub fn try_number(&self, property: &CStr) -> Option<f64> {
         let mut value = 0.0;
         // SAFETY: double matches the requested format; the output lives for the call.
-        unsafe {
+        let result = unsafe {
             (self.api.get_property)(
                 self.client.as_ptr(),
                 property.as_ptr(),
                 FORMAT_DOUBLE,
                 ptr::from_mut(&mut value).cast(),
-            );
-        }
-        value
+            )
+        };
+        (result >= 0 && f64::is_finite(value)).then_some(value)
     }
 
     pub fn string(&self, property: &CStr) -> Option<String> {

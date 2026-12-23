@@ -1032,7 +1032,8 @@ fn playback(
     eprintln!("fixture-player-created");
     load.open(&mpv, publish)?;
     controls.pending_reply = true;
-    let mut playing = false;
+    // A cache pause stops the clock, but controls and wakeups still follow intent.
+    let mut play_when_ready = false;
     let mut danmaku = DanmakuOverlay::default();
     let mut next_progress = Instant::now();
     let mut next_danmaku = Instant::now();
@@ -1077,7 +1078,7 @@ fn playback(
                 }
                 Command::Toggle(generation) => {
                     if generation == load.generation && load.ready() {
-                        controls.toggle(playing || load.autoplay);
+                        controls.toggle(play_when_ready || load.autoplay);
                     }
                 }
                 Command::Control { generation, action }
@@ -1100,19 +1101,16 @@ fn playback(
             let generation = load.generation;
             controls.pending_reply = true;
             match action {
-                Action::SetPlaying(true)
-                    if !load.source.live()
-                        && mpv.string(c"eof-reached").as_deref() == Some("yes") =>
-                {
+                Action::SetPlaying(true) if !load.source.live() && mpv.flag(c"eof-reached") => {
                     load.autoplay = true;
                     mpv.command(generation, &["seek", "0", "absolute+exact"])?;
                 }
                 Action::Pause | Action::SetPlaying(_) => {
                     load.autoplay = false;
-                    playing = matches!(action, Action::SetPlaying(true));
-                    let pause = if playing { "no" } else { "yes" };
+                    play_when_ready = matches!(action, Action::SetPlaying(true));
+                    let pause = if play_when_ready { "no" } else { "yes" };
                     mpv.command(generation, &["set", "pause", pause])?;
-                    eprintln!("fixture-playing={playing}");
+                    eprintln!("fixture-playing={play_when_ready}");
                 }
                 Action::Seek(position) => {
                     let start = mpv.number(c"time-pos");
@@ -1128,20 +1126,20 @@ fn playback(
                 }
                 Action::SwitchSource => {
                     *load = Load::new(load.source.other(), generation + 1, 0.0, false);
-                    playing = false;
+                    play_when_ready = false;
                     load.open(&mpv, publish)?;
                 }
                 Action::Open(next) => {
                     danmaku.enabled = false;
                     danmaku.show(&mpv, u64::MAX);
                     *load = *next;
-                    playing = false;
+                    play_when_ready = false;
                     load.open(&mpv, publish)?;
                 }
                 Action::Clear => {
                     // Keep the render context and swap chain for the next part.
                     load.phase = LoadPhase::Idle;
-                    playing = false;
+                    play_when_ready = false;
                     danmaku.enabled = false;
                     danmaku.show(&mpv, u64::MAX);
                     mpv.command(generation, &["stop"])?;
@@ -1247,7 +1245,7 @@ fn playback(
                     .map_err(|error| error.to_string())?;
             }
             if let Some(entry) = first {
-                let paused = mpv.string(c"pause").as_deref() == Some("yes");
+                let paused = mpv.flag(c"pause");
                 if !paused {
                     return Err("The requested fixture did not open paused".into());
                 }
@@ -1268,7 +1266,7 @@ fn playback(
         }
         if load.ready() && !controls.pending_reply && controls.queued.is_empty() && load.autoplay {
             load.autoplay = false;
-            playing = true;
+            play_when_ready = true;
             mpv.command(load.generation, &["set", "pause", "no"])?;
             controls.pending_reply = true;
             eprintln!("fixture-playing=true");
@@ -1293,13 +1291,20 @@ fn playback(
             load.picture.width = mpv.number(c"dwidth");
             load.picture.height = mpv.number(c"dheight");
             let duration = mpv.number(c"duration");
-            let position = mpv.number(c"time-pos");
-            let ended = mpv.string(c"eof-reached").as_deref() == Some("yes");
-            playing &= !ended;
+            let ended = mpv.flag(c"eof-reached");
+            let seeking = mpv.flag(c"seeking");
+            play_when_ready &= !ended;
+            let buffering = play_when_ready && (seeking || mpv.flag(c"paused-for-cache"));
+            let playing = play_when_ready && !buffering && !mpv.flag(c"pause");
+            // time-pos can be unavailable during a seek or a network stall.
+            // Keep the last confirmed value for retries and window handoffs.
+            if !seeking && let Some(position) = mpv.try_number(c"time-pos") {
+                load.position = position.max(0.0);
+            }
             let mut state = load.snapshot(
                 playing,
                 duration,
-                position,
+                load.position,
                 if catalog_media {
                     ""
                 } else {
@@ -1307,6 +1312,8 @@ fn playback(
                 },
                 false,
             );
+            state["playWhenReady"] = Value::Bool(play_when_ready || load.autoplay);
+            state["buffering"] = Value::Bool(buffering);
             state["ended"] = Value::Bool(ended);
             if !load.source.live() {
                 let buffered = mpv.number(c"demuxer-cache-time");
@@ -1322,7 +1329,7 @@ fn playback(
         }
         // Timeout only refreshes the scrubber while playing. Native callbacks
         // wake rendering immediately and the paused worker sleeps indefinitely.
-        if playing {
+        if play_when_ready {
             let deadline = if danmaku.enabled {
                 next_progress.min(next_danmaku)
             } else {
