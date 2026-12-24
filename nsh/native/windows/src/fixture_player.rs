@@ -49,7 +49,17 @@ use crate::mpv::{
 };
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
-const DANMAKU_INTERVAL: Duration = Duration::from_millis(33);
+const DANMAKU_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+fn next_overlay_tick(previous: Instant, now: Instant) -> Instant {
+    // Preserve cadence across small wakeup delays, skip missed frames after stalls.
+    let next = previous + DANMAKU_INTERVAL;
+    if next <= now || previous > now {
+        now + DANMAKU_INTERVAL
+    } else {
+        next
+    }
+}
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 const DANMAKU_COMMAND: u64 = u64::MAX;
 const FIT_COMMAND: u64 = u64::MAX - 1;
@@ -594,6 +604,7 @@ struct DanmakuOverlay {
     options: DanmakuPreferences,
     track: DanmakuTrack,
     visible: String,
+    scratch: String,
     drawing: Option<(u64, bool)>,
     reported_generation: u64,
     enabled: bool,
@@ -653,7 +664,8 @@ impl DanmakuOverlay {
         if self.drawing.is_some() {
             return;
         }
-        let mut frame = String::new();
+        let frame = &mut self.scratch;
+        frame.clear();
         if self.enabled {
             let weight = (u16::from(self.options.font_weight.unwrap_or(6)) + 1) * 100;
             // ASS specifies the outer border, Canvas centers the stroke on the glyph.
@@ -682,7 +694,7 @@ impl DanmakuOverlay {
                 frame.push('\n');
             }
         }
-        if self.visible != frame {
+        if self.visible != *frame {
             let (format, content) = if frame.is_empty() {
                 ("none", "")
             } else {
@@ -694,7 +706,7 @@ impl DanmakuOverlay {
             ) {
                 Ok(()) => {
                     self.drawing = Some((self.generation, !frame.is_empty()));
-                    self.visible = frame;
+                    std::mem::swap(&mut self.visible, frame);
                 }
                 Err(error) => eprintln!("fixture-danmaku-error={error}"),
             }
@@ -1289,11 +1301,12 @@ fn playback(
             controls.pending_reply = true;
         }
         if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_danmaku) {
-            if let Some(catalog) = catalog {
-                let position = mpv.number(c"time-pos");
+            next_danmaku = next_overlay_tick(next_danmaku, Instant::now());
+            if let Some(catalog) = catalog
+                && let Some(position) = mpv.try_number(c"time-pos")
+            {
                 danmaku.update(&mpv, load, catalog, (position * 1000.0) as u64);
             }
-            next_danmaku = Instant::now() + DANMAKU_INTERVAL;
         }
         if load.ready() && Instant::now() >= next_progress {
             let catalog_media = matches!(load.source, Source::Media(_));
@@ -1359,7 +1372,17 @@ fn playback(
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Controls, Picture, same_local_track};
+    use super::{Action, Controls, DANMAKU_INTERVAL, Picture, next_overlay_tick, same_local_track};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn overlay_keeps_cadence_and_skips_missed_ticks() {
+        let start = Instant::now();
+        let late = start + Duration::from_millis(4);
+        assert_eq!(next_overlay_tick(start, late), start + DANMAKU_INTERVAL);
+        let resumed = start + Duration::from_secs(2);
+        assert_eq!(next_overlay_tick(start, resumed), resumed + DANMAKU_INTERVAL);
+    }
 
     #[test]
     fn fitting_uses_the_contained_image_and_coalesces_resizes_independently() {
