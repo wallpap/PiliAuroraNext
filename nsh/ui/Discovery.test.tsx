@@ -198,7 +198,7 @@ test("filters cooperation before opening a card and preserves the server rank", 
       },
     } },
   });
-  await app.press("label:排行榜");
+  await app.press("label:分区");
   await app.waitFor("label:第 4 名 普通视频");
   expect(app.count("text:4")).toBe(1);
   expect(app.count(`id:vod-card-${collab.bvid}`)).toBe(0);
@@ -251,25 +251,27 @@ test("cards and rows keep real zero plays, omit unknown stats and announce the e
   expect(app.count("text:0")).toBe(0);
   expect(app.count("text:已关注")).toBe(0);
   expect(app.count("text:1:02:03")).toBe(0);
-  await app.press("label:排行榜");
+  await app.press("label:分区");
   await app.waitFor("text:1.2亿");
   expect(app.count("text:9999万")).toBe(1);
   expect(app.count("text:01:01")).toBe(1);
   expect(app.accessibility("label:第 1 名 普通视频")?.description).toBe("作者，123456789 次播放，99999999 条弹幕，时长 1:01");
 });
 
-test("ranking selects a category and replaces the previous ranks on a narrow screen", async () => {
+test("ranking restores category readers across resize and reselection", async () => {
+  const categories: number[] = [];
   const app = await open("./App.tsx", {
     width: 320, height: 680,
     host: { handlers: {
       "profile.command": profile,
       "vod.query": (data: unknown) => {
         const { category } = data as { category?: number };
+        if (category !== undefined) categories.push(category);
         return { items: [category === 1005 ? { ...last, position: 100 } : video], hasMore: false };
       },
     } },
   });
-  await app.press("label:排行榜");
+  await app.press("label:分区");
   await app.waitFor("label:第 1 名 普通视频");
   expect(app.accessibility("label:全站")?.selected).toBe(true);
   await app.press("label:动画");
@@ -279,7 +281,7 @@ test("ranking selects a category and replaces the previous ranks on a narrow scr
   expect(app.accessibility("label:全站")?.selected).toBe(false);
   expect(app.accessibility("label:动画")?.selected).toBe(true);
   const y = (label: string) => app.layout(`label:${label}`)!.y;
-  expect(y("全站")).toBe(y("动画"));
+  expect(y("全站") < y("动画")).toBe(true);
   await app.setViewport(480, 680);
   expect(y("全站") < y("动画")).toBe(true);
   expect(app.layout("label:动画")!.x < app.layout("label:第 100 名 最后一条")!.x).toBe(true);
@@ -287,6 +289,8 @@ test("ranking selects a category and replaces the previous ranks on a narrow scr
   await app.press("label:全站");
   await app.waitFor("label:第 1 名 普通视频");
   expect(app.count("text:100")).toBe(0);
+  await app.press("label:全站");
+  expect(categories).toEqual([0, 1005]);
 });
 
 test("limits empty-page reads and retries only the failed search page", async () => {

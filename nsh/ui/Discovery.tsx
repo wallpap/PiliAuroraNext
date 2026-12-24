@@ -236,7 +236,6 @@ export function Discovery(props: {
   };
   const isWeekly = () => !search() && feed() === "weekly";
   const isRanking = () => !search() && feed() === "ranking";
-  const rail = () => isRanking() && width() >= 400;
 
   return (
     <View style={{ flex: 1 }} onLayout={({ bounds }) => {
@@ -327,13 +326,11 @@ export function Discovery(props: {
         {isWeekly() && props.session.issues().length > 0 && (
           <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
         )}
-        <View style={{ flex: 1, minHeight: 0, flexDirection: rail() ? "row" : "column" }}>
-          <Each of={isRanking() ? [rail()] : []}>
-            {(vertical) => <RankingTabs rail={vertical()} selected={category()} select={selectCategory} />}
-          </Each>
+        <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
+          {isRanking() && <RankingTabs selected={category()} select={selectCategory} />}
           <Each of={width() > 0 ? [active()] : []}>
             {(panel) => <Results session={props.session} more={props.more} panel={panel()}
-              width={width() - (rail() ? rankingRailWidth : 0)} inset={inset()}
+              width={width() - (isRanking() ? rankingRailWidth : 0)} inset={inset()}
               height={props.desktop ? height() - 56 : 0}
               open={props.open} openCreator={props.openCreator} />}
           </Each>

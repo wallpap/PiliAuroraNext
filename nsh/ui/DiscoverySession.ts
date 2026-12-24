@@ -9,7 +9,7 @@ import { defaults, searchParameters, userDefaults, type UserFilters, type VideoF
 export const feeds = [
   { id: "recommendations", label: "推荐" },
   { id: "popular", label: "热门" },
-  { id: "ranking", label: "排行榜" },
+  { id: "ranking", label: "分区" },
   { id: "weekly", label: "每周必看" },
   { id: "precious", label: "入站必刷" },
 ] as const;
@@ -36,13 +36,13 @@ const createCategoryList = () => createNumberedList<SearchEntry>((item) => item.
 type Issue = { number: number; name: string };
 type WeeklyInfo = { label?: string | null; reminder?: string | null };
 type Directory = { revision: number | null; issues: Issue[] };
-type Panel =
+type Panel = { cacheKey: Tab | Feed | number } & (
   | { key: Feed | "video"; tab: "video"; list: ReturnType<typeof createDiscoveryList> }
-  | { key: Exclude<Tab, "video">; tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> };
+  | { key: Exclude<Tab, "video">; tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> });
 
 type Read = <T>(query: Record<string, unknown>) => Promise<T>;
 
-// One reader per feed (not per ranking category or weekly issue) and per
+// One reader per feed, ranking category and
 // tab of the current search. Navigating back drops only the search readers.
 export function createDiscoverySession(checks: AuthorChecks, read: Read = (query) => host.call("vod.query", query)) {
   const input = signal("");
@@ -54,14 +54,15 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const directory = signal<Directory | null>(null);
   const issue = signal<number | null>(null);
   const weeklyInfo = signal<WeeklyInfo>({});
-  const panels = new Map<Tab | Feed, Panel>();
+  const panels = new Map<Panel["cacheKey"], Panel>();
   const panel = (key: Tab | Feed): Panel => {
-    const cached = panels.get(key);
+    const cacheKey = key === "ranking" ? category() : key;
+    const cached = panels.get(cacheKey);
     if (cached) return cached;
     const next: Panel = isCategory(key)
-      ? { key, tab: key, list: createCategoryList() }
-      : { key, tab: "video", list: createDiscoveryList(checks) };
-    panels.set(key, next);
+      ? { cacheKey, key, tab: key, list: createCategoryList() }
+      : { cacheKey, key, tab: "video", list: createDiscoveryList(checks) };
+    panels.set(cacheKey, next);
     return next;
   };
   const active = signal(panel(feed()));
@@ -87,7 +88,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const assist = createSearchAssist(async (draft) =>
     running < 2 ? run<string[]>({ action: "searchSuggestions", ...draft }) : []);
   const request = async <T>(owner: Panel, query: Record<string, unknown>) => {
-    while (panels.get(owner.key) === owner) {
+    while (panels.get(owner.cacheKey) === owner) {
       if (visible && running < 2 && owner === active()) return run<T>(query);
       await new Promise<void>((resolve) => waiting.set(owner, resolve));
     }
@@ -125,7 +126,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     }
     const query = selected
       ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters), ...privacy }
-      : next.key === "ranking" ? { action: "ranking", category: category() } : { action: next.key };
+      : next.key === "ranking" ? { action: "ranking", category: next.cacheKey } : { action: next.key };
     void next.list.load((page) => request(next, query.action === "ranking" ? query : { ...query, page }));
   };
   const activate = (id: Tab | Feed) => {
@@ -137,7 +138,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   const discard = (page: Panel) => {
     if (page.key === "weekly") weeklyInfo.set({});
-    panels.delete(page.key);
+    panels.delete(page.cacheKey);
     page.list.dispose();
     wake(page);
   };
@@ -251,9 +252,10 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     // A creator fallback may be an automatically supplied nickname, not user input.
     searchCreator: (keyword: string, mid: string) => searchFor(keyword, { ...defaults, creatorUid: mid }, "video"),
     selectCategory: (id: number) => {
-      if (active().key !== "ranking" || category() === id) return;
+      if (active().key !== "ranking") return;
+      if (category() === id) return scrollToTop?.();
       category.set(id);
-      reload();
+      activate("ranking");
     },
     reload,
     loadMore: () => void current().load(),
