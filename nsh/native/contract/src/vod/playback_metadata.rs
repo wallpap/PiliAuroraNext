@@ -41,6 +41,36 @@ pub(super) struct Cue {
 }
 
 impl Catalog {
+    pub(super) fn online_total(
+        &self,
+        bvid: &str,
+        cid: &str,
+        expected_revision: Option<u32>,
+    ) -> Result<Value> {
+        if !valid_bvid(bvid) || !positive_id(cid) {
+            return Err("视频或分 P 标识无效".into());
+        }
+        let session = self.role_account(Role::Heartbeat);
+        let revision = role_revision(&session);
+        if expected_revision.is_some() && expected_revision != revision {
+            return Err("心跳账号已变更，请重新加载".into());
+        }
+        let result = self.get_data_for(
+            "/x/player/online/total",
+            &[("bvid", bvid), ("cid", cid)],
+            credentials(&session),
+        );
+        self.check_role(Role::Heartbeat, revision)?;
+        let data = result?;
+        match &data["total"] {
+            Value::String(total) if !total.trim().is_empty() && total.len() <= 32 => {
+                Ok(Value::String(total.trim().to_owned()))
+            }
+            Value::Number(total) if total.is_u64() => Ok(Value::String(total.to_string())),
+            _ => Err("观看人数暂不可用".into()),
+        }
+    }
+
     pub(super) fn playback_metadata(
         &self,
         bvid: &str,
@@ -226,6 +256,37 @@ mod tests {
     use crate::vod::test_http::serve_for;
     use serde_json::json;
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn online_total_uses_the_heartbeat_role_and_preserves_display_units() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let revision = profile.role_account(Role::Heartbeat).unwrap().revision;
+        let catalog = Catalog {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            profile: Some(profile),
+            ..Catalog::default()
+        };
+        let request = |role| {
+            serde_json::from_value(json!({
+                "action":"onlineTotal","roleRevision":role,"bvid":"BV1xx411c7mD","cid":"123"
+            }))
+            .unwrap()
+        };
+        assert!(catalog.query(request(revision + 1)).is_err());
+        let server = thread::spawn(move || {
+            serve_for(
+                &listener,
+                "sample-b",
+                r#"{"code":0,"data":{"total":"1.2万"}}"#,
+                || {},
+            )
+            .0
+        });
+        assert_eq!(catalog.query(request(revision)).unwrap(), "1.2万");
+        let path = server.join().unwrap();
+        assert!(path.starts_with("GET /x/player/online/total?bvid=BV1xx411c7mD&cid=123 "));
+    }
 
     #[test]
     fn a_single_video_role_request_returns_chapters_and_opaque_subtitle_choices() {

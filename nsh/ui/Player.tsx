@@ -79,6 +79,9 @@ export function Player(props: {
   height?: number;
   onPortrait?: (value: boolean) => void;
   windowTools?: () => JSX.Element;
+  actions?: () => JSX.Element;
+  actionOpen?: boolean;
+  online?: string;
   fixture?: boolean;
   live?: boolean;
   offline?: boolean;
@@ -298,7 +301,7 @@ export function Player(props: {
   let hide: ReturnType<typeof setTimeout> | undefined;
   const scheduleHide = () => {
     clearTimeout(hide);
-    if (!visible() || (!playing() && !locked()) || menuOpen() || touching() || props.compact) return;
+    if (!visible() || props.actionOpen || (!playing() && !locked()) || menuOpen() || touching() || props.compact) return;
     hide = setTimeout(() => visible.set(false), props.settings?.controls().enableLongShowControl ? 30000 : 3000);
   };
   effect(scheduleHide);
@@ -434,9 +437,15 @@ export function Player(props: {
           <ControlShade top />
           {props.back && <BackButton run={props.back} />}
           {props.windowTools?.()}
-          {fullscreen() && <Text style={{ flex: 1, minWidth: 0, color: "#ffffff", fontSize: 15, numberOfLines: 1, pointerEvents: "none" }}>
-            {props.plan?.title ?? ""}
-          </Text>}
+          {fullscreen() && <View style={{ flex: 1, minWidth: 0, pointerEvents: "none" }}>
+            <Text style={{ color: "#ffffff", fontSize: 15, numberOfLines: 1 }}>{props.plan?.title ?? ""}</Text>
+            {!!props.online && <Text style={{ color: "#ffffff", fontSize: 12, numberOfLines: 1 }}>{props.online}人正在看</Text>}
+          </View>}
+          {props.fullScreen && props.settings?.controls().showFSActionItem && props.actions &&
+            <View style={barWidth() < 480 ? { position: "absolute", right: 12, marginRight: "env(safe-area-inset-right)",
+              top: 46, marginTop: "env(safe-area-inset-top)", backgroundColor: "#00000066", borderRadius: 12 } : {}}>
+              {props.actions()}
+            </View>}
           {props.fixture && props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
         </View>}
         {!props.compact && (!!props.message || props.retry) && <View style={{ position: "absolute", top: 0, bottom: 0,

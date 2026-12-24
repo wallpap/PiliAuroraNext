@@ -50,6 +50,8 @@ const groups: Group[] = [
     { name: "useRelativeSlide", label: "滑动快进/快退使用相对时长", hint: "从一端滑到另一端时，按视频总时长的百分比跳转。" },
   ] },
   { id: "fullscreen", title: "全屏与播放控件", items: [
+    { name: "showFSActionItem", label: "全屏显示互动按钮", hint: "全屏时显示点赞、投币、收藏、稍后再看和三连。" },
+    { name: "enableOnlineTotal", label: "观看人数", hint: "在简介和全屏标题下显示同时在看人数。" },
     { name: "showFsLockBtn", label: "全屏显示锁定按钮", hint: "锁定后，轻触画面可显示解锁按钮。" },
     { name: "enableVerticalExpand", label: "竖屏扩大展示", hint: "横屏分栏时，竖屏视频按 9∶16 使用播放器区域。" },
     { name: "enableAutoEnter", label: "自动全屏", hint: "视频开始播放时进入全屏。" },

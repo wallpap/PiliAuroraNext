@@ -20,12 +20,13 @@ export function VideoTabs(props: { comments: boolean; count?: number | null; sel
   );
 }
 
-export function VideoTitle(props: { title: string; description: string; intro?: Intro; bvid: string }) {
+export function VideoTitle(props: { title: string; description: string; online?: string; intro?: Intro; bvid: string }) {
   const expanded = signal(false);
   const views = () => props.intro?.views;
   const danmaku = () => props.intro?.danmaku;
   const published = () => props.intro?.published ? dateLabel(props.intro.published) : "";
-  const stats = () => [views() != null && `${views()} 次播放`, danmaku() != null && `${danmaku()} 条弹幕`, published()]
+  const stats = () => [views() != null && `${views()} 次播放`, danmaku() != null && `${danmaku()} 条弹幕`,
+    props.online && `${props.online}人正在看`, published()]
     .filter(Boolean).join("，");
   return (
     <View style={{ gap: 6 }}>
@@ -46,6 +47,7 @@ export function VideoTitle(props: { title: string; description: string; intro?: 
       {!!stats() && <View accessible accessibilityLabel={stats()}
         style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <VideoStats views={views()} danmaku={danmaku()} />
+        {!!props.online && <Text style={{ color: color.secondary, fontSize: 12 }}>{props.online}人正在看</Text>}
         {!!published() && <Text style={{ color: color.secondary, fontSize: 12 }}>{published()}</Text>}
       </View>}
       {expanded() && <>

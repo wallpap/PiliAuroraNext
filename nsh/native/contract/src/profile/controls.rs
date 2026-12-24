@@ -25,6 +25,10 @@ pub struct ControlPreferences {
     pub enable_long_show_control: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show_fs_lock_btn: Option<bool>,
+    #[serde(rename = "showFSActionItem", skip_serializing_if = "Option::is_none")]
+    pub show_fs_action_item: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_online_total: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_vertical_expand: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,6 +124,8 @@ impl ControlPreferences {
             .enable_long_show_control
             .or(self.enable_long_show_control);
         self.show_fs_lock_btn = next.show_fs_lock_btn.or(self.show_fs_lock_btn);
+        self.show_fs_action_item = next.show_fs_action_item.or(self.show_fs_action_item);
+        self.enable_online_total = next.enable_online_total.or(self.enable_online_total);
         self.enable_vertical_expand = next.enable_vertical_expand.or(self.enable_vertical_expand);
         self.enable_auto_enter = next.enable_auto_enter.or(self.enable_auto_enter);
         self.enable_auto_exit = next.enable_auto_exit.or(self.enable_auto_exit);

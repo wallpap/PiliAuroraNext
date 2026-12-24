@@ -26,6 +26,8 @@ export const controlDefaults = {
   enableAutoLongPressSpeed: false,
   enableLongShowControl: false,
   showFsLockBtn: true,
+  showFSActionItem: true,
+  enableOnlineTotal: false,
   enableVerticalExpand: false,
   enableAutoEnter: false,
   enableAutoExit: true,

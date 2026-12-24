@@ -38,11 +38,11 @@ import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
 import { Settings } from "./Settings";
-import { createPlaybackMetadata, type MetadataTarget } from "./PlaybackMetadata";
+import { createPlaybackMetadata, watchOnlineTotal, type MetadataTarget } from "./PlaybackMetadata";
 import { VideoTool } from "./VideoTool";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
-import { VideoActions, type VideoPanel } from "./VideoActions";
+import { createVideoActions, VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
@@ -390,6 +390,10 @@ export function Vod() {
   };
 
   const back = () => {
+    if (fullScreen() && videoPanel()) {
+      if (!actions()?.savingFavorite()) videoPanel.set(null);
+      return;
+    }
     if (playerBack) return playerBack();
     if (accountSwitchBack) return accountSwitchBack();
     if (gallery.selection()) return gallery.close();
@@ -593,6 +597,32 @@ export function Vod() {
     owner.selected.set(null);
     owner.direct.selected.set(contact);
   };
+  const actionOwner = computed(() => interactiveVideo() && inbox() && mainRevision() !== undefined
+    ? [detail()!.aid, mainRevision()].join(":") : undefined);
+  const actions = signal<ReturnType<typeof createVideoActions>>();
+  effect(() => {
+    const key = actionOwner();
+    if (!key) {
+      actions.set(undefined);
+      return;
+    }
+    untracked(() => {
+      const owner = shelf();
+      const video = detail()!;
+      actions.set(createVideoActions({
+        aid: video.aid!, authorId: video.authorId, video: video.video, coinLimit: video.coinLimit,
+        favoritesChanged: owner?.mode === "favorites" ? owner.favoritesChanged : undefined,
+        laterChanged: owner?.mode === "later" ? owner.reload : undefined,
+        revision: mainRevision()!, inbox: inbox()!, openChat,
+      }));
+    });
+  });
+  function ActionBar(props: { compact?: boolean }) {
+    return <Each of={actions() ? [actions()!] : []} key={(session) => session.aid + ":" + session.revision}>
+      {(session) => <VideoActions session={session()} compact={props.compact}
+        panel={videoPanel()} setPanel={videoPanel.set} />}
+    </Each>;
+  }
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
     void open(address, cid, positionMs, "library");
   };
@@ -679,6 +709,22 @@ export function Vod() {
     untracked(() => void metadata.select(source, preferences));
   });
   cleanup(() => { void metadata.select(); });
+  const online = signal("");
+  const onlineEnabled = computed(() => settings.controls().enableOnlineTotal && lifecycle() === "active" && !inPip());
+  const onlineBvid = computed(() => metadataTarget()?.bvid);
+  const onlineCid = computed(() => metadataTarget()?.cid);
+  const heartbeatRevision = computed(() => accountStatus()?.roleRevisions[1]);
+  effect(() => {
+    online.set("");
+    if (!onlineEnabled()) return;
+    const bvid = onlineBvid();
+    const cid = onlineCid();
+    const roleRevision = heartbeatRevision();
+    if (!bvid || !cid || roleRevision === undefined) return;
+    cleanup(watchOnlineTotal(() => host.call<string>("vod.query", {
+      action: "onlineTotal", bvid, cid, roleRevision,
+    }), online.set));
+  });
   const expandPortrait = () => screen.portrait() && settings.controls().enableVerticalExpand;
   const playerColumn = () => {
     const width = viewport().width;
@@ -714,6 +760,7 @@ export function Vod() {
   cleanup(sleep.cancel);
   const playbackProps = {
     settings, order, sleep, metadata,
+    get online() { return online(); },
     get plan() { return plan(); },
     get live() { return !!detail()?.live; },
     get offline() { return !!detail()?.offline; },
@@ -903,6 +950,7 @@ export function Vod() {
                 height={playerHeight()} onPortrait={(value) => screen.portrait.set(value)}
                 {...playbackProps}
                 back={back}
+                actions={() => <ActionBar compact />} actionOpen={!!videoPanel()}
                 shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts()}
                 compact={inPip()}
                 registerBack={(handler) => { playerBack = handler; }}
@@ -932,19 +980,12 @@ export function Vod() {
                   </Each>
                 ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
                 {interactiveVideo() ? <VideoTitle title={detail()!.video.title} description={detail()!.description}
-                  intro={detail()!.intro} bvid={detail()!.video.bvid} /> : <>
+                  online={online()} intro={detail()!.intro} bvid={detail()!.video.bvid} /> : <>
                   <Text style={{ color: color.text, fontSize: 18, fontWeight: "600" }}>{detail()?.video.title}</Text>
+                  {!!online() && <Text style={{ color: color.secondary, fontSize: 12 }}>{online()}人正在看</Text>}
                   {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
                 </>}
-                <Each of={interactiveVideo() && inbox() && mainRevision() !== undefined ? [`${detail()!.aid}:${mainRevision()}`] : []}>
-                  {() => {
-                    const owner = shelf();
-                    return <VideoActions aid={detail()!.aid!} authorId={detail()!.authorId} video={detail()!.video}
-                      coinLimit={detail()!.coinLimit} favoritesChanged={owner?.mode === "favorites" ? owner.favoritesChanged : undefined}
-                      laterChanged={owner?.mode === "later" ? owner.reload : undefined}
-                      revision={mainRevision()!} inbox={inbox()!} panel={videoPanel()} setPanel={videoPanel.set} openChat={openChat} />;
-                  }}
-                </Each>
+                {!fullScreen() && <ActionBar />}
                 {!allParts() && (detail()?.parts.length ?? 0) > 1 &&
                   <VideoParts parts={detail()!.parts} current={playback.selected() ?? detail()!.parts[initialPartIndex]} all={false}
                     select={selectPart} toggle={() => allParts.set(true)} />}

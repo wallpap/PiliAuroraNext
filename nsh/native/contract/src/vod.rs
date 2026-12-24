@@ -253,6 +253,12 @@ pub enum Query {
         line: usize,
     },
     #[serde(rename_all = "camelCase")]
+    OnlineTotal {
+        bvid: String,
+        cid: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     PlaybackMetadata {
         bvid: String,
         cid: String,
@@ -785,6 +791,11 @@ impl Catalog {
                 quality,
                 line,
             } => serde_json::to_value(self.episode_media(&id, cid, quality, line)?),
+            Query::OnlineTotal {
+                bvid,
+                cid,
+                role_revision,
+            } => return self.online_total(&bvid, &cid, role_revision),
             Query::PlaybackMetadata {
                 bvid,
                 cid,

@@ -10,6 +10,28 @@ type Cue = { startMs: number; endMs: number; text: string };
 type TimedCue = Cue & { maxEndMs: number };
 type Metadata = { tracks: Track[]; chapters: Chapter[] };
 
+// Schedule after the reply to avoid overlapping requests. Ignore replies after disposal.
+export function watchOnlineTotal(request: () => Promise<string>, publish: (total: string) => void) {
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function refresh() {
+    let total = "";
+    try {
+      total = await request();
+    } catch {
+      // The count is optional. Hide stale values until the next successful refresh.
+    }
+    if (!active) return;
+    publish(typeof total === "string" ? total : "");
+    timer = setTimeout(refresh, 10000);
+  }
+  void refresh();
+  return () => {
+    active = false;
+    clearTimeout(timer);
+  };
+}
+
 // Flutter indices: off, prefer authored, authored only, allow AI when muted.
 export function preferredSubtitle(tracks: Track[], mode: number, muted: boolean) {
   if (!mode) return;

@@ -1,7 +1,18 @@
 import { expect, open, test } from "nsh/test";
-import { chapterAt, createPlaybackMetadata, preferredSubtitle } from "./PlaybackMetadata";
+import { chapterAt, createPlaybackMetadata, preferredSubtitle, watchOnlineTotal } from "./PlaybackMetadata";
 import { subtitleDefaults } from "./PlayerSettings";
 import { subtitleStyle } from "./Subtitles";
+
+test("a retired viewer count request cannot publish into a different part", async () => {
+  const values: string[] = [];
+  let resolve!: (value: string) => void;
+  const pending = new Promise<string>((done) => { resolve = done; });
+  const stop = watchOnlineTotal(() => pending, (value) => values.push(value));
+  stop();
+  resolve("88");
+  await pending;
+  expect(values).toEqual([]);
+});
 
 const bvid = "BV1Kb411W75N";
 const first = { bvid, cid: "11", roleRevision: 2 };

@@ -15,13 +15,13 @@ const paths = {
 };
 
 export function VideoTool(props: {
-  icon: keyof typeof paths; label: string; caption: string; selected?: boolean; disabled?: boolean; run: () => void;
+  compact?: boolean; icon: keyof typeof paths; label: string; caption: string; selected?: boolean; disabled?: boolean; run: () => void;
 }) {
-  const ink = () => props.selected ? color.accent : color.secondary;
+  const ink = () => props.selected ? color.accent : props.compact ? "#ffffff" : color.secondary;
   return (
     <Button accessibilityLabel={props.label} tooltip={props.label} selected={props.selected}
       disabled={props.disabled} onPress={props.run}
-      style={{ flex: 1, minWidth: 44, minHeight: 56, gap: 5, alignItems: "center", justifyContent: "center",
+      style={{ flex: 1, minWidth: 44, minHeight: props.compact ? 44 : 56, gap: 5, alignItems: "center", justifyContent: "center",
         borderRadius: 12, borderWidth: 1, borderColor: "transparent" }}
       hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ backgroundColor: color.divider }}
       focusVisibleStyle={{ borderColor: color.accent }} disabledStyle={{ opacity: props.selected ? 0.85 : 0.5 }}>
@@ -37,7 +37,7 @@ export function VideoTool(props: {
         cx.lineWidth = 1.8;
         cx.stroke(path);
       }} />
-      <Text style={{ color: ink(), fontSize: 12, lineHeight: 16, numberOfLines: 1 }}>{props.caption}</Text>
+      {!props.compact && <Text style={{ color: ink(), fontSize: 12, lineHeight: 16, numberOfLines: 1 }}>{props.caption}</Text>}
     </Button>
   );
 }

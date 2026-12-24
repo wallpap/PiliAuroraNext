@@ -14,10 +14,9 @@ import { VideoTool } from "./VideoTool";
 
 export type VideoPanel = "favorite" | "share" | "coin" | "triple" | "download" | null;
 
-type Props = {
+type Owner = {
   aid: string; authorId: string | null; video: Video; coinLimit?: number;
   revision: number; inbox: Inbox; favoritesChanged?: () => void; laterChanged?: () => void;
-  panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
   openChat: (owner: Inbox, contact: Contact) => void;
 };
 
@@ -88,8 +87,8 @@ function summary(s: Reactions) {
 }
 
 // Mounted per video and main-account revision, independently of part and quality changes.
-export function VideoActions(props: Props) {
-  const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged, laterChanged } = props;
+export function createVideoActions(owner: Owner) {
+  const { aid, revision, favoritesChanged, laterChanged } = owner;
   const later = createAddWatchLater({ aid, revision, onAdded: laterChanged });
   const reactions = createReactions(async (request) => {
     const receipt = await host.call<Receipt>("vod.query", {
@@ -102,9 +101,17 @@ export function VideoActions(props: Props) {
     return receipt;
   });
   cleanup(reactions.dispose);
+  return { ...owner, reactions, later, savingFavorite: signal(false) };
+}
+
+export function VideoActions(props: {
+  session: ReturnType<typeof createVideoActions>; compact?: boolean;
+  panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
+}) {
+  const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged, openChat,
+    reactions, later, savingFavorite } = props.session;
   const { phase, message, snapshot } = reactions;
   const limit = coinLimit === 1 || coinLimit === 2 ? coinLimit : 0;
-  const savingFavorite = signal(false);
   const blocked = () => phase() !== "ready" || savingFavorite();
   const toggle = (panel: VideoPanel) => props.setPanel(props.panel === panel ? null : panel);
   const submit = (change: Change) => {
@@ -113,40 +120,44 @@ export function VideoActions(props: Props) {
     void reactions.submit(change);
   };
   const checking = () => phase() === "checking" || phase() === "unchecked" || phase() === "review";
+  const feedback = () => phase() !== "ready" || !!message() || !!later.message() || (!props.compact && !limit);
   return (
-    <View style={{ width: "100%", gap: 8, alignItems: "flex-start" }}>
+    <View style={{ width: props.compact ? (snapshot() ? 220 : 88) : "100%", gap: 8, alignItems: "flex-start" }}>
       <View style={{ width: "100%", flexDirection: "row", flexWrap: "wrap" }}>
         {snapshot() && <>
-          <VideoTool icon="like" caption={snapshot()!.like ? "已赞" : "点赞"} label={snapshot()!.like ? "已点赞" : "点赞"}
+          <VideoTool compact={props.compact} icon="like" caption={snapshot()!.like ? "已赞" : "点赞"} label={snapshot()!.like ? "已点赞" : "点赞"}
             selected={snapshot()!.like} disabled={blocked()} run={() => submit({ kind: "like", liked: !snapshot()!.like })} />
-          <VideoTool icon="coin" caption={snapshot()!.coin ? `已投${snapshot()!.coin}` : "投币"}
+          <VideoTool compact={props.compact} icon="coin" caption={snapshot()!.coin ? `已投${snapshot()!.coin}` : "投币"}
             label={snapshot()!.coin ? `已投 ${snapshot()!.coin} 枚` : "投币"} selected={snapshot()!.coin > 0 || props.panel === "coin"}
             disabled={blocked() || snapshot()!.coin >= limit} run={() => toggle("coin")} />
         </>}
-        <VideoTool icon="star" caption={snapshot()?.favorite ? "已收藏" : "收藏"}
+        <VideoTool compact={props.compact} icon="star" caption={snapshot()?.favorite ? "已收藏" : "收藏"}
           label={snapshot()?.favorite ? "已收藏" : "收藏到…"}
           selected={!!snapshot()?.favorite || props.panel === "favorite"}
           disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
           run={() => toggle("favorite")} />
-        <VideoTool icon="later" caption={later.added() ? "已加入" : "稍后看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
+        <VideoTool compact={props.compact} icon="later" caption={later.added() ? "已加入" : "稍后看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
           selected={later.added()} disabled={later.disabled()} run={() => void later.add()} />
-        {authorId && <VideoTool icon="share" caption="分享" label="私信分享"
+        {!props.compact && authorId && <VideoTool icon="share" caption="分享" label="私信分享"
           selected={props.panel === "share"} disabled={savingFavorite()} run={() => toggle("share")} />}
-        {snapshot() && <VideoTool icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
+        {snapshot() && <VideoTool compact={props.compact} icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
           label={complete(snapshot()!) ? "已三连" : "一键三连"} selected={complete(snapshot()!) || props.panel === "triple"}
           disabled={blocked() || !limit || complete(snapshot()!)} run={() => toggle("triple")} />}
       </View>
-      {!!later.message() && <Text style={{ color: color.text }}>{later.message()}</Text>}
-      {phase() === "loading" && <Loading label="正在读取互动状态…" />}
-      {phase() === "writing" && <Loading label="正在提交…" />}
-      {checking() && <Text style={{ color: color.text }}>{phase() === "review"
-        ? `回执不明确，请核对最新状态：${summary(snapshot()!)}`
-        : phase() === "checking" ? "回执不明确，正在核对互动状态…" : "操作结果待确认，请先刷新核对。"}</Text>}
-      {!!message() && <Text style={{ color: color.secondary }}>{message()}</Text>}
-      {phase() === "review" && <Action label="已核对，继续操作" run={reactions.review} />}
-      {(phase() === "unchecked" || phase() === "failed") && <Action label="刷新互动状态" disabled={savingFavorite()}
-        run={() => { if (props.panel === "favorite") props.setPanel(null); reactions.retry(); }} />}
-      {snapshot() && !limit && <Text style={{ color: color.secondary }}>暂未取得投币上限，投币和三连不可用。</Text>}
+      {feedback() && <View style={props.compact ? { position: "absolute", top: 46, right: 0, width: 220, gap: 4, padding: 8,
+        backgroundColor: "#101014df", borderRadius: 10, overflow: "hidden" } : { gap: 8 }}>
+        {!!later.message() && <Text style={{ color: color.text }}>{later.message()}</Text>}
+        {phase() === "loading" && <Loading label="正在读取互动状态…" />}
+        {phase() === "writing" && <Loading label="正在提交…" />}
+        {checking() && <Text style={{ color: color.text }}>{phase() === "review"
+          ? `回执不明确，请核对最新状态：${summary(snapshot()!)}`
+          : phase() === "checking" ? "回执不明确，正在核对互动状态…" : "操作结果待确认，请先刷新核对。"}</Text>}
+        {!!message() && <Text style={{ color: color.secondary }}>{message()}</Text>}
+        {phase() === "review" && <Action label="已核对，继续操作" run={reactions.review} />}
+        {(phase() === "unchecked" || phase() === "failed") && <Action label="刷新互动状态" disabled={savingFavorite()}
+          run={() => { if (props.panel === "favorite") props.setPanel(null); reactions.retry(); }} />}
+        {!props.compact && snapshot() && !limit && <Text style={{ color: color.secondary }}>暂未取得投币上限，投币和三连不可用。</Text>}
+      </View>}
       {props.panel === "coin" && snapshot() && <ConfirmSpend snapshot={snapshot()!} limit={limit}
         triple={false} submit={submit} close={() => props.setPanel(null)} />}
       {props.panel === "triple" && snapshot() && <ConfirmSpend snapshot={snapshot()!} limit={limit}
@@ -154,7 +165,7 @@ export function VideoActions(props: Props) {
       {props.panel === "share" && authorId && <VideoSheet title="私信分享" dismiss="收起分享" close={() => props.setPanel(null)}>
         <VideoSharing direct={inbox.direct} card={{
           aid, authorId, title: video.title, author: video.author, cover: video.cover,
-        }} openChat={(contact) => props.openChat(inbox, contact)} />
+        }} openChat={(contact) => openChat(inbox, contact)} />
       </VideoSheet>}
       {props.panel === "favorite" && <VideoSheet title="收藏到" dismiss="关闭收藏" locked={savingFavorite()} close={() => props.setPanel(null)}>
         <FavoriteEditor aid={aid} revision={revision}

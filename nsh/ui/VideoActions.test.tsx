@@ -10,12 +10,13 @@ const detail = {
   parts: [{ cid: "44", number: 1, title: "开头" }, { cid: "45", number: 2, title: "第二段" }],
 };
 
-async function launch(handler: (request: ReactionRequest) => Receipt, limit = 2, signedIn = true) {
+async function launch(handler: (request: ReactionRequest) => Receipt, limit = 2, signedIn = true,
+  preferences = {}, online?: (cid: string) => string) {
   const app = await open("./App.tsx", {
-    width: 380, height: 840,
+    width: 380, height: 840, platform: "android", clock: {},
     host: { handlers: {
       "profile.command": () => ({ revision: 1, accounts: ["1"], roles: [signedIn ? "1" : null, null, null, null],
-        roleRevisions: [9, 0, 0, 0], preferences: {} }),
+        roleRevisions: [9, 7, 0, 0], preferences }),
       "vod.query": (data: unknown) => {
         const query = data as Record<string, unknown>;
         switch (query.action) {
@@ -25,6 +26,9 @@ async function launch(handler: (request: ReactionRequest) => Receipt, limit = 2,
           case "resume": return null;
           case "folders": case "favorite":
             return [{ title: "默认收藏夹", selected: query.action === "favorite", id: "77", count: 1 }];
+          case "onlineTotal":
+            if (query.bvid !== detail.video.bvid || query.roleRevision !== 7) throw new Error("观看人数归属不匹配");
+            return online?.(String(query.cid));
           case "videoReaction":
             if (query.aid !== aid || query.roleRevision !== 9) throw new Error("互动归属不匹配");
             return handler(query.request as ReactionRequest);
@@ -38,6 +42,73 @@ async function launch(handler: (request: ReactionRequest) => Receipt, limit = 2,
   await app.waitFor("text:视频互动");
   return app;
 }
+
+const frame = { generation: 1, source: detail.video.bvid + ":44", ready: true, playing: true, failed: false,
+  positionMs: 2000, durationMs: 60000, message: "" };
+
+test("fullscreen shares reactions with the intro, keeps confirmations visible and handles back first", async () => {
+  const requests: ReactionRequest[] = [];
+  const app = await launch((request) => {
+    requests.push(request);
+    return request.kind === "like" ? { state: "confirmed", snapshot: { ...empty, like: true } } : current;
+  });
+  await app.host.send("preview.player-state", frame);
+  await app.setViewport(320, 740);
+  await app.press("label:全屏播放");
+  await app.press("label:显示播放控件");
+  for (const label of ["点赞", "投币", "收藏到…", "加入稍后再看", "一键三连"]) {
+    expect(app.layout("label:" + label)?.clipped).toBe(false);
+  }
+  await app.press("label:点赞");
+  await app.waitFor("label:已点赞");
+  await app.setViewport(850, 420);
+  await app.press("label:投币");
+  await app.wait(3500);
+  expect(app.layout("label:确认投 1 枚")?.clipped).toBe(false);
+  await app.host.send("vod.back");
+  expect(app.count("id:video-sheet")).toBe(0);
+  expect(app.count("label:退出全屏")).toBe(1);
+  await app.host.send("vod.back");
+  expect(app.count("label:已点赞")).toBe(1);
+  expect(requests).toEqual([{ kind: "read" }, { kind: "like", liked: true }]);
+});
+
+test("hidden fullscreen actions leave the intro enabled and online polling defaults off", async () => {
+  let polls = 0;
+  const app = await launch(() => current, 2, true, { showFSActionItem: false }, () => String(++polls));
+  await app.host.send("preview.player-state", frame);
+  await app.press("label:全屏播放");
+  await app.press("label:显示播放控件");
+  expect(app.count("label:点赞")).toBe(0);
+  await app.host.send("vod.back");
+  expect(app.count("label:点赞")).toBe(1);
+  expect(polls).toBe(0);
+});
+
+test("online viewers share a timer across fullscreen, stop in PiP and resume on return", async () => {
+  const calls: string[] = [];
+  const app = await launch(() => current, 2, false, { enableOnlineTotal: true }, (cid) => {
+    calls.push(cid);
+    if (calls.length === 2) throw new Error("offline");
+    return calls.length === 1 ? "1.2万" : "99";
+  });
+  await app.host.send("preview.player-state", frame);
+  await app.waitFor("text:1.2万人正在看");
+  await app.press("label:全屏播放");
+  await app.press("label:显示播放控件");
+  expect(app.layout("text:1.2万人正在看")?.clipped).toBe(false);
+  await app.wait(10100);
+  await app.press("label:显示播放控件");
+  expect(app.count("text:1.2万人正在看")).toBe(0);
+  expect(calls).toEqual(["44", "44"]);
+  await app.host.send("vod.pip-state", true);
+  await app.wait(11000);
+  await app.host.send("vod.pip-state", false);
+  await app.host.send("vod.back");
+  await app.waitFor("text:99人正在看");
+  expect(app.count("text:1.2万人正在看")).toBe(0);
+  expect(calls).toEqual(["44", "44", "44"]);
+});
 
 test("only exposes account reactions on authenticated video details", async () => {
   let reads = 0;
