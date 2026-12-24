@@ -54,6 +54,35 @@ const mainProfile = {
   roleRevisions: [8, 0, 0, 0], preferences: {},
 };
 
+test("desktop rail keeps the active timeline across mine and search", async () => {
+  const reads: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 1180, height: 800,
+    host: { handlers: {
+      "profile.command": mainProfile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; feed: string };
+        if (q.action === "dynamics") reads.push(q.feed);
+        return { items: [], offset: null, hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:动态");
+  await app.press("label:投稿");
+  expect(app.accessibility("label:动态")?.selected).toBe(true);
+  await app.press("label:我的");
+  expect(app.accessibility("label:我的")?.selected).toBe(true);
+  await app.press("label:搜索");
+  await app.waitFor("id:vod-input");
+  await app.host.send("vod.back");
+  await app.waitFor("label:切换账号");
+  await app.press("label:动态");
+  expect(app.accessibility("label:投稿")?.selected).toBe(true);
+  await app.press("label:首页");
+  expect(app.accessibility("label:首页")?.selected).toBe(true);
+  expect(reads).toEqual(["all", "video"]);
+});
+
 test("category tabs request distinct feeds from the first page", async () => {
   const reads: unknown[] = [];
   const app = await open("./App.tsx", {

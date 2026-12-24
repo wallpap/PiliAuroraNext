@@ -58,7 +58,12 @@ function Links(props: { items: Destination[] }) {
   )}</Each>;
 }
 
-type Navigation = { home: () => void; dynamics: () => void; mine: () => void };
+type Navigation = {
+  selected: "home" | "dynamics" | "mine";
+  home: () => void;
+  dynamics: () => void;
+  mine: () => void;
+};
 
 function Destinations(props: { nav: Navigation; rail?: boolean }) {
   const items = () => [
@@ -67,17 +72,17 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
     { icon: "mine", label: "我的", run: props.nav.mine },
   ] as const;
   return <Each of={items()}>{(item) => (
-    <Button accessibilityLabel={item().label} selected={item().icon === "home"} onPress={item().run}
+    <Button accessibilityLabel={item().label} selected={item().icon === props.nav.selected} onPress={item().run}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       activeStyle={{ backgroundColor: color.divider }}
       style={{ flex: props.rail ? undefined : 1, minHeight: props.rail ? 56 : 60, alignItems: "center", justifyContent: "center",
-        backgroundColor: props.rail && item().icon === "home" ? "#41452f" : "transparent",
+        backgroundColor: props.rail && item().icon === props.nav.selected ? "#41452f" : "transparent",
         borderRadius: 16, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
       <View style={{ width: props.rail ? 36 : 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
-        {!props.rail && item().icon === "home" && <Surface kind="selection" />}
+        {!props.rail && item().icon === props.nav.selected && <Surface kind="selection" />}
         <HomeIcon name={item().icon} />
       </View>
-      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "600", color: props.rail ? color.text : item().icon === "home" ? color.accent : color.secondary }}>
+      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "600", color: props.rail ? color.text : item().icon === props.nav.selected ? color.accent : color.secondary }}>
         {item().label}
       </Text>
     </Button>

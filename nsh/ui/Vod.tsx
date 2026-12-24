@@ -87,8 +87,15 @@ export function Vod() {
   const detailError = signal("");
   const accountStatus = signal<AccountStatus | null>(null);
   const { hasSearchBack, landing } = discovery;
+  let searchOrigin: "personal" | "dynamics" | null = null;
   const browseSearch = () => {
-    if (discovery.browse(accountStatus())) host.post("vod.has-back", true);
+    const source = library();
+    if (!discovery.browse(accountStatus())) return;
+    if (source === "personal" || source === "dynamics") {
+      searchOrigin = source;
+      selectLibrary(null);
+    }
+    host.post("vod.has-back", true);
   };
   const playback = createPlaybackSession(accountStatus);
   const { plan, speed, volume, resolving: resolvingMedia, status: playbackStatus, failed: playbackFailed,
@@ -462,6 +469,11 @@ export function Vod() {
     }
     if (!route()) {
       discovery.back();
+      if (!hasSearchBack() && searchOrigin) {
+        openLibrary(searchOrigin);
+        searchOrigin = null;
+        return;
+      }
       host.post("vod.has-back", hasSearchBack());
       return;
     }
@@ -655,6 +667,9 @@ export function Vod() {
     void open(address, cid, positionMs, "library");
   };
   const desktopHome = () => rail() && !hasSearchBack() && !discovery.input();
+  const desktopTab = () => rail() && !route() && !creator() && !settingsOpen() && !profileOpen() &&
+    (library() === "personal" || (library() === "dynamics" && !selectedDynamic() && !composingDynamic()));
+  const showRail = () => desktopTab() || (rail() && home() && !hasSearchBack());
   const rail = () => viewport().width >= 760;
   const showTools = () => !route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing();
   const home = () => showTools() && !discovery.search();
@@ -675,9 +690,14 @@ export function Vod() {
     label, run: () => openLibrary(page),
   });
   const navigation = () => ({
-    home: () => discovery.topOrRefresh(),
-    dynamics: () => openLibrary("dynamics"),
-    mine: () => openLibrary("personal"),
+    selected: library() === "personal" ? "mine" as const : library() === "dynamics" ? "dynamics" as const : "home" as const,
+    home: () => {
+      if (!library()) return discovery.topOrRefresh();
+      selectLibrary(null);
+      host.post("vod.has-back", hasSearchBack());
+    },
+    dynamics: () => { if (library() !== "dynamics") openLibrary("dynamics"); },
+    mine: () => { if (library() !== "personal") openLibrary("personal"); },
   });
   const homeTools = () => {
     const unread = inbox()?.total();
@@ -905,7 +925,11 @@ export function Vod() {
           <Action quiet label={floating() ? "取消置顶" : "置顶"} primary={floating()} run={() => floating.set(!floating())} />
         </>} />
       </Window>}
-      {!home() && (!detail() || detached()) && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
+      <View style={{ flex: 1, flexDirection: "row" }}>
+      {showRail() && <HomeRail nav={navigation()} personal={personal()} search={browseSearch}
+        tools={desktopTab() || desktopHome() ? homeTools() : undefined} />}
+      <View style={{ flex: 1, minWidth: 0 }}>
+      {!home() && !desktopTab() && (!detail() || detached()) && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
@@ -1014,7 +1038,6 @@ export function Vod() {
         )
         : route() === null ? (
           <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
-            {!hasSearchBack() && rail() && <HomeRail nav={navigation()} personal={personal()} search={browseSearch} tools={desktopHome() ? homeTools() : undefined} />}
             <Discovery desktop={desktopHome()} more={(video) => { menuVideo.set(video); host.post("vod.has-back", true); }} session={discovery} submit={submit} tools={home() && !landing() ? homeTools() : undefined}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               live={() => openLibrary("live")} seasons={(movies) => {
@@ -1091,6 +1114,8 @@ export function Vod() {
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}
+      </View>
+      </View>
       {menuVideo() && <DiscoveryMenu video={menuVideo()!} revision={mainRevision()} close={closeCard}
         registerBack={(handler) => { cardBack = handler; }} preview={(url) => gallery.preview([url], 0)}
         openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }} />}
