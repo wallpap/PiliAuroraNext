@@ -9,8 +9,8 @@ use std::{
     ffi::OsStr,
     rc::Rc,
     sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+        mpsc::{TrySendError, sync_channel},
     },
     thread,
 };
@@ -22,13 +22,37 @@ use nsh_platform_windows::{
         ID2D1DeviceContext,
     },
 };
-use preview_contract::vod::Catalog;
+use preview_contract::vod::{Catalog, Query};
 use serde_json::Value;
 
 const APP_ID: &str = "com.wallpap.piliauroranext.nshpreview";
 const BUNDLE: &[u8] = include_bytes!(env!("PILIAURORA_NSH_BUNDLE"));
 const CAPABILITIES: &str = include_str!(env!("PILIAURORA_NSH_CAPABILITIES"));
 const APP_CONFIGURATION: &str = include_str!(env!("PILIAURORA_NSH_APP_CONFIG"));
+
+fn query_queue<T>(
+    query: &Query,
+    general: &std::sync::mpsc::SyncSender<T>,
+    playback: &std::sync::mpsc::SyncSender<T>,
+) -> std::sync::mpsc::SyncSender<T> {
+    match query {
+        Query::Media { .. }
+        | Query::EpisodeMedia { .. }
+        | Query::LiveMedia { .. }
+        | Query::OfflineMedia { .. } => playback.clone(),
+        _ => general.clone(),
+    }
+}
+
+#[test]
+fn media_is_admitted_when_general_requests_are_full() {
+    let (general, _requests) = sync_channel(1);
+    let (playback, media) = sync_channel(1);
+    general.try_send(1).unwrap();
+    let query = Query::OfflineMedia { id: "sample".into() };
+    query_queue(&query, &general, &playback).try_send(2).unwrap();
+    assert_eq!(media.try_recv().unwrap(), 2);
+}
 
 fn main() -> std::process::ExitCode {
     let mut arguments = std::env::args_os().skip(1);
@@ -127,30 +151,36 @@ fn main() -> std::process::ExitCode {
         let profile = profile_host::install(&options, downloads.clone()).ok();
         let download_folder = profile_host::data_directory().map(|path| path.join("downloads"));
         let catalog = Arc::new(Catalog::with_profile(profile, downloads, download_folder));
-        let query_catalog = catalog.clone();
-        let active = Arc::new(AtomicUsize::new(0));
+        // A details page can request the owner, actions and related items together.
+        // Keep playback independent of those reads even on a slow connection.
+        let (general, requests) = sync_channel(16);
+        let (playback, media) = sync_channel(4);
         options.host.handle("vod.query", move |mut call| {
-            let Ok(query) = serde_json::from_value(call.take_data()) else {
+            let Ok(query) = serde_json::from_value::<Query>(call.take_data()) else {
                 return call.reject("视频请求格式无效");
             };
-            if active.fetch_add(1, Ordering::Relaxed) >= 3 {
-                active.fetch_sub(1, Ordering::Relaxed);
-                return call.reject("视频请求较多，请重试");
-            }
-            let request_catalog = query_catalog.clone();
-            let request_count = active.clone();
-            if thread::Builder::new()
-                .name("vod-query".into())
-                .spawn(move || {
-                    let result = request_catalog.query(query);
-                    request_count.fetch_sub(1, Ordering::Relaxed);
-                    call.reply(result);
-                })
-                .is_err()
-            {
-                active.fetch_sub(1, Ordering::Relaxed);
+            let queue = query_queue(&query, &general, &playback);
+            match queue.try_send((query, call)) {
+                Ok(()) => {}
+                Err(TrySendError::Full((_, call))) => call.reject("视频请求较多，请重试"),
+                Err(TrySendError::Disconnected((_, call))) => call.reject("视频服务已停止"),
             }
         });
+        for (name, workers, receiver) in [("vod-query", 3, requests), ("vod-media", 2, media)] {
+            let receiver = Arc::new(Mutex::new(receiver));
+            for _ in 0..workers {
+                let queue = receiver.clone();
+                let catalog = catalog.clone();
+                thread::Builder::new()
+                    .name(name.into())
+                    .spawn(move || loop {
+                        let task = queue.lock().unwrap().recv();
+                        let Ok((query, call)) = task else { break };
+                        call.reply(catalog.query(query));
+                    })
+                    .expect("start VOD worker");
+            }
+        }
         Some(fixture_player::Input::Vod { catalog, muted })
     };
     options.host.set_params(parameters);
