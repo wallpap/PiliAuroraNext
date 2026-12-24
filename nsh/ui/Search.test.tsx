@@ -28,6 +28,7 @@ test("search applies a draft once, freezes dates and retries against the submitt
       },
     } },
   });
+  await app.press("label:搜索");
   await app.type("id:vod-input", keyword);
   await app.press("id:vod-submit");
   await app.waitFor("text:第一项");
@@ -65,8 +66,10 @@ test("search applies a draft once, freezes dates and retries against the submitt
   expect(requests[4]).toEqual(requests[0]);
   expect(app.count("text:第二项")).toBe(0);
   await app.press("id:vod-back");
-  await app.waitFor("label:推荐");
+  await app.waitFor("text:搜索历史");
   expect(app.value("id:vod-input")).toBe("");
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
 });
 
 test("only offers exact positive numeric UIDs without rounding", () => {

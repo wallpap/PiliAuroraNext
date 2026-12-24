@@ -654,7 +654,7 @@ export function Vod() {
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
     void open(address, cid, positionMs, "library");
   };
-  const desktopHome = () => viewport().width >= 1280 && viewport().height >= 560 && !hasSearchBack();
+  const desktopHome = () => rail() && !hasSearchBack() && !discovery.input();
   const rail = () => viewport().width >= 760;
   const showTools = () => !route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing();
   const home = () => showTools() && !discovery.search();
@@ -675,7 +675,7 @@ export function Vod() {
     label, run: () => openLibrary(page),
   });
   const navigation = () => ({
-    home: () => discovery.selectFeed("recommendations"),
+    home: () => discovery.topOrRefresh(),
     dynamics: () => openLibrary("dynamics"),
     mine: () => openLibrary("personal"),
   });
@@ -1017,7 +1017,10 @@ export function Vod() {
             {!hasSearchBack() && rail() && <HomeRail nav={navigation()} personal={personal()} search={browseSearch} tools={desktopHome() ? homeTools() : undefined} />}
             <Discovery desktop={desktopHome()} more={(video) => { menuVideo.set(video); host.post("vod.has-back", true); }} session={discovery} submit={submit} tools={home() && !landing() ? homeTools() : undefined}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
-              live={() => openLibrary("live")} seasons={() => openLibrary("seasons")}
+              live={() => openLibrary("live")} seasons={(movies) => {
+                if (movies !== undefined) cinema.set(movies);
+                openLibrary("seasons");
+              }}
               openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
               open={(bvid) => void open(bvid)} />
             {!hasSearchBack() && !rail() && <HomeBar nav={navigation()} />}

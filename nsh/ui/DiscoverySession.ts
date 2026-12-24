@@ -147,6 +147,11 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     discard(active());
     activate(key);
   };
+  let scrollToTop: (() => void) | undefined;
+  const topOrRefresh = () => {
+    if (current().position().firstVisible > 0 && scrollToTop) scrollToTop();
+    else if (!current().loading()) reload();
+  };
   const resetSearch = () => {
     for (const { id } of tabs) {
       const page = panels.get(id);
@@ -212,7 +217,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   return {
     input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
-    browse, configure, hasSearchBack, landing,
+    browse, configure, hasSearchBack, landing, topOrRefresh,
+    bindScroll(handler?: () => void) { scrollToTop = handler; },
     back() {
       const owner = boards();
       if (editing()) editing.set(false);

@@ -220,6 +220,14 @@ test("desktop fills a short grid, fits seven cards across and opens search from 
   const row = (index: number) => app.layout(`id:vod-card-grid-${index}`)!.y;
   expect(row(0)).toBe(row(6));
   expect(row(7) > row(0)).toBe(true);
+  await app.setViewport(1266, 754);
+  expect(row(0)).toBe(row(4));
+  expect(row(5) > row(0)).toBe(true);
+  await app.setViewport(960, 640);
+  expect(row(0)).toBe(row(3));
+  expect(row(4) > row(0)).toBe(true);
+  expect(app.count("id:vod-input")).toBe(0);
+  expect(app.layout("id:profile-open")!.x < 130).toBe(true);
   await app.press("label:搜索");
   await app.waitFor("id:vod-input");
 });

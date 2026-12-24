@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, effect, List, signal, Text, View } from "nsh";
+import { type ListRef, cleanup, Clipboard, effect, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
@@ -22,6 +22,13 @@ const channels = [
   { id: "live", label: "直播" }, ...feeds.slice(0, 3),
   { id: "seasons", label: "番剧与影视" }, ...feeds.slice(3),
 ] as const;
+
+const desktopChannels = [
+  { id: "live", label: "直播" }, ...feeds.slice(0, 3),
+  { id: "bangumi", label: "番剧" }, { id: "cinema", label: "影视" },
+] as const;
+
+type Channel = typeof channels[number] | typeof desktopChannels[number];
 
 export function DiscoveryMenu(props: {
   video: DiscoveryVideo; revision?: number; close: () => void; openCreator: (mid: string) => void;
@@ -106,16 +113,20 @@ function Results(props: {
     const rows = Math.ceil(count / columns());
     if (rows * (estimatedHeight() + gridGap) <= props.height) panel.list.prefetch?.();
   });
+  const bindList = (list: ListRef) => {
+    props.session.bindScroll(() => list.scrollToIndex({ index: 0, animated: true }));
+  };
+  cleanup(() => props.session.bindScroll());
   const footer = <DiscoveryFooter session={props.session} inset={props.inset} columns={columns} height={estimatedHeight} />;
   if (panel.tab !== "video") return (
-    <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
+    <List ref={bindList} {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       estimatedItemSize={panel.tab === "bangumi" || panel.tab === "cinema" ? 168 : 104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
       {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
     </List>
   );
   // A recycled cell's item can finish author verification in place.
   if (grid) return (
-    <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} numColumns={columns()}
+    <List ref={bindList} {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} numColumns={columns()}
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, paddingTop: 12, gap: gridGap }}>
       {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
@@ -124,7 +135,7 @@ function Results(props: {
   );
   // An explicit index 0 scrolls past the popular shortcuts to the first video.
   return (
-    <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
+    <List ref={bindList} {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
       initialScrollIndex={viewport.initialScrollIndex || undefined}
       header={panel.key === "popular" && <PopularLinks select={props.session.selectFeed} />}
       numColumns={curated ? columns() : 1} style={{ flex: 1 }}
@@ -187,7 +198,7 @@ export function Discovery(props: {
   history: () => void;
   back: () => void;
   live: () => void;
-  seasons: () => void;
+  seasons: (movies?: boolean) => void;
   session: Session;
   submit: (value: string) => void;
   openCreator: (mid: string) => void;
@@ -296,12 +307,14 @@ export function Discovery(props: {
               </View>
               {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
             </View>
-          ) : <List horizontal each={channels}
+          ) : <List horizontal each={(props.desktop ? desktopChannels : channels) as readonly Channel[]}
             keyExtractor={(item) => item.id} estimatedItemSize={54} contentStyle={{ paddingLeft: props.desktop ? Math.max(0, (width() - 584) / 2) : 0, gap: props.desktop ? 14 : 0 }} style={{ flex: 1, minWidth: 0, height: 44 }}>
             {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => {
               const id = item().id;
               if (id === "live") props.live();
               else if (id === "seasons") props.seasons();
+              else if (id === "bangumi" || id === "cinema") props.seasons(id === "cinema");
+              else if (feed() === id) props.session.topOrRefresh();
               else selectFeed(id);
             }} />}
           </List>}

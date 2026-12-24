@@ -14,12 +14,12 @@ export type HomeActions = {
 
 const toolStyle = { width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 } as const;
 
-export function HomeTools(props: { actions: HomeActions; search?: () => void }) {
+export function HomeTools(props: { actions: HomeActions; search?: () => void; mine?: () => void }) {
   return (
     <View style={{ flexDirection: props.search ? "column-reverse" : "row", alignItems: "center" }}>
-      <Button accessibilityLabel="设置" tooltip="设置" onPress={props.actions.settings} style={toolStyle}>
+      {!props.search && <Button accessibilityLabel="设置" tooltip="设置" onPress={props.actions.settings} style={toolStyle}>
         <HomeIcon name="settings" />
-      </Button>
+      </Button>}
       {props.search && <Button accessibilityLabel="搜索" tooltip="搜索" onPress={props.search} style={toolStyle}>
         <HomeIcon name="search" />
       </Button>}
@@ -31,7 +31,8 @@ export function HomeTools(props: { actions: HomeActions; search?: () => void }) 
           {props.actions.messages.unread > 99 ? "99+" : props.actions.messages.unread}
         </Text>}
       </Button>}
-      <Button accessibilityLabel="账号与备份" tooltip="账号与备份" testID="profile-open" onPress={props.actions.profile} style={toolStyle}>
+      <Button accessibilityLabel={props.mine ? "个人中心" : "账号与备份"} tooltip={props.mine ? "个人中心" : "账号与备份"}
+        testID="profile-open" onPress={props.mine ?? props.actions.profile} style={toolStyle}>
         <UserAvatar src={props.actions.avatar} size={34} />
       </Button>
     </View>
@@ -69,14 +70,14 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
     <Button accessibilityLabel={item().label} selected={item().icon === "home"} onPress={item().run}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       activeStyle={{ backgroundColor: color.divider }}
-      style={{ flex: props.rail ? undefined : 1, minHeight: 60, alignItems: "center", justifyContent: "center",
+      style={{ flex: props.rail ? undefined : 1, minHeight: props.rail ? 56 : 60, alignItems: "center", justifyContent: "center",
         backgroundColor: props.rail && item().icon === "home" ? "#41452f" : "transparent",
-        borderRadius: 14, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
+        borderRadius: 16, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
       <View style={{ width: 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
         {!props.rail && item().icon === "home" && <Surface kind="selection" />}
         <HomeIcon name={item().icon} />
       </View>
-      <Text style={{ fontSize: props.rail ? 14 : 12, color: item().icon === "home" ? color.accent : color.secondary }}>
+      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "600", color: props.rail ? color.text : item().icon === "home" ? color.accent : color.secondary }}>
         {item().label}
       </Text>
     </Button>
@@ -85,9 +86,9 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
 
 export function HomeRail(props: { nav: Navigation; personal: Destination[]; tools?: HomeActions; search: () => void }) {
   if (props.tools) return (
-    <View testID="home-rail" style={{ width: 130, paddingHorizontal: 12, paddingTop: 20 }}>
-      <HomeTools actions={props.tools} search={props.search} />
-      <View style={{ flex: 1, justifyContent: "center", gap: 6 }}>
+    <View testID="home-rail" style={{ width: 130, paddingHorizontal: 12, paddingTop: 25 }}>
+      <HomeTools actions={props.tools} search={props.search} mine={props.nav.mine} />
+      <View style={{ flex: 1, justifyContent: "center", gap: 10 }}>
         <Destinations nav={props.nav} rail />
       </View>
     </View>
