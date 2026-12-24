@@ -21,6 +21,7 @@ impl Profile {
             let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
             let snapshot = self.load(&mut state)?;
             if snapshot.revision != *revision
+                || snapshot.incognito()
                 || snapshot.preferences.record_search_history == Some(false)
                 || !recordable(keyword.trim())
             {

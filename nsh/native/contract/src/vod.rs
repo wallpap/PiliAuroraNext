@@ -75,6 +75,8 @@ pub enum Query {
     },
     Search {
         keyword: String,
+        #[serde(rename = "privateRevision")]
+        private_revision: Option<u32>,
         page: u32,
         #[serde(default)]
         target: search::Target,
@@ -643,10 +645,17 @@ impl Catalog {
             }
             Query::Search {
                 keyword,
+                private_revision,
                 page,
                 target,
                 filters,
-            } => serde_json::to_value(self.search(&keyword, page, target, filters)?),
+            } => serde_json::to_value(self.search(
+                &keyword,
+                page,
+                target,
+                filters,
+                private_revision,
+            )?),
             Query::Popular { page } => serde_json::to_value(self.popular(page)?),
             Query::WeeklyIssues => serde_json::to_value(self.weekly_issues()?),
             Query::Weekly { number, revision } => {

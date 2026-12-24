@@ -63,6 +63,7 @@ impl Catalog {
         page: u32,
         target: Target,
         filters: Option<Filters>,
+        private_revision: Option<u32>,
     ) -> Result<Results> {
         let keyword = keyword.trim();
         if !crate::search_input::valid_length(keyword) {
@@ -75,7 +76,11 @@ impl Catalog {
         };
         let page = valid_page(page)?;
         let scope = self.discovery_account();
-        let session = self.role_account(Role::Recommend);
+        let session = self
+            .profile
+            .as_ref()
+            .map(|profile| profile.search_account(private_revision))
+            .transpose()?;
         let expression = relevance::Expression::parse(keyword);
         let page_number = page.to_string();
         let size = PAGE_SIZE.to_string();

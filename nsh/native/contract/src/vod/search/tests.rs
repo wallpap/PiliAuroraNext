@@ -312,6 +312,51 @@ fn only_ordinary_text_with_current_consent_can_start_a_suggestion_request() {
 }
 
 #[test]
+fn private_search_omits_cookies_and_rejects_late_results_and_queued_pages_on_exit() {
+    use crate::profile::IncognitoMode;
+    let (catalog, listener) = setup();
+    let profile = catalog.profile.clone().unwrap();
+    set_consent(&profile, 2, true);
+    let status = profile
+        .command(Command::SetIncognito {
+            revision: 3,
+            mode: IncognitoMode::Temporary,
+        })
+        .unwrap();
+    let revision = status["roleRevisions"][2].as_u64().unwrap() as u32;
+    let server = thread::spawn(move || {
+        serve_for(&listener, "", r#"{"code":0,"data":{"list":[]}}"#, || {});
+        serve_for(
+            &listener,
+            "",
+            r#"{"code":0,"data":{"result":{"tag":[]}}}"#,
+            || {},
+        );
+        serve_for(&listener, "", r#"{"code":0,"data":{"result":[]}}"#, || {
+            profile
+                .command(Command::SetIncognito {
+                    revision: 4,
+                    mode: IncognitoMode::Off,
+                })
+                .unwrap();
+        });
+    });
+    catalog.search_board(Board::Trending, 4).unwrap();
+    catalog.search_suggestions("测试", 4).unwrap();
+    let search = |page| {
+        catalog.query(
+            serde_json::from_value(json!({
+                "action":"search", "keyword":"测试", "page":page, "privateRevision":revision
+            }))
+            .unwrap(),
+        )
+    };
+    assert!(search(1).unwrap_err().contains("账号用途"));
+    server.join().unwrap();
+    assert!(search(2).unwrap_err().contains("无痕"));
+}
+
+#[test]
 fn signed_suggestions_use_recommend_and_return_bounded_plain_unique_terms() {
     let (catalog, listener) = setup();
     set_consent(catalog.profile.as_ref().unwrap(), 2, true);
@@ -682,7 +727,7 @@ fn discards_search_if_recommend_changes_during_main_blacklist_read() {
     });
     assert!(
         catalog
-            .search("词", 1, Target::Video, None)
+            .search("词", 1, Target::Video, None, None)
             .err()
             .unwrap()
             .contains("账号用途")

@@ -260,6 +260,8 @@ pub(crate) fn valid_uid(value: &str) -> bool {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Snapshot {
+    #[serde(skip)]
+    temporary_incognito: bool,
     version: u8,
     revision: u32,
     accounts: BTreeMap<String, Arc<Credentials>>,
@@ -273,6 +275,7 @@ struct Snapshot {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
+            temporary_incognito: false,
             version: PROFILE_VERSION,
             revision: 0,
             accounts: BTreeMap::new(),
@@ -285,17 +288,54 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    fn advance_revisions(&mut self, previous: &Self) {
+        self.revision = self.revision.wrapping_add(1);
+        for role in [Role::Main, Role::Heartbeat, Role::Recommend, Role::Video] {
+            // Search uses the recommendation role's request guards, even when
+            // its credentials are suppressed for the current privacy mode.
+            let privacy_changed =
+                matches!(role, Role::Recommend) && previous.incognito() != self.incognito();
+            if privacy_changed
+                || !same_credentials(previous.account(role).as_ref(), self.account(role).as_ref())
+            {
+                let revision = &mut self.role_revisions[role as usize];
+                *revision = revision.wrapping_add(1);
+            }
+        }
+    }
+
+    fn incognito(&self) -> bool {
+        !self.accounts.is_empty()
+            && (self.temporary_incognito || self.roles.0[Role::Heartbeat as usize].is_none())
+    }
+
+    fn search_credentials(&self) -> Option<Arc<Credentials>> {
+        if self.incognito() {
+            return None;
+        }
+        self.account(Role::Recommend)
+    }
+
     fn overview(&self) -> Value {
+        let mut roles = self.roles.clone();
+        if self.temporary_incognito {
+            roles.0[Role::Heartbeat as usize] = None;
+        }
         json!({
             "revision": self.revision,
             "accounts": self.accounts.keys().collect::<Vec<_>>(),
-            "roles": self.roles.0,
+            "roles": roles.0,
+            "incognito": self.incognito(),
+            "temporaryIncognito": self.temporary_incognito,
             "roleRevisions": self.role_revisions,
             "preferences": self.preferences,
         })
     }
 
     fn account(&self, role: Role) -> Option<Arc<Credentials>> {
+        if matches!(role, Role::Heartbeat) && self.temporary_incognito {
+            return None;
+        }
         self.accounts
             .get(self.roles.0[role as usize].as_ref()?)
             .cloned()
@@ -323,6 +363,10 @@ struct Runtime {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
     Status,
+    SetIncognito {
+        revision: u32,
+        mode: IncognitoMode,
+    },
     SearchHistory {
         #[serde(flatten)]
         edit: HistoryEdit,
@@ -359,6 +403,14 @@ pub enum Command {
     CompleteLogin {
         id: u64,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IncognitoMode {
+    Temporary,
+    Permanent,
+    Off,
 }
 
 impl Command {
@@ -422,6 +474,37 @@ impl Profile {
         let snapshot = self.load(&mut state)?;
         match command {
             Command::Status => Ok(snapshot.overview()),
+            Command::SetIncognito { revision, mode } => {
+                if snapshot.revision != revision {
+                    return Err("账号已变更，请刷新后重试".into());
+                }
+                if snapshot.accounts.is_empty() {
+                    return Err("请先登录".into());
+                }
+                let mut next = snapshot.clone();
+                let heartbeat = Role::Heartbeat as usize;
+                match mode {
+                    IncognitoMode::Temporary => {
+                        if snapshot.incognito() {
+                            return Ok(snapshot.overview());
+                        }
+                        next.temporary_incognito = true;
+                        next.advance_revisions(snapshot);
+                        let result = next.overview();
+                        state.snapshot = Some(next);
+                        return Ok(result);
+                    }
+                    IncognitoMode::Permanent => next.roles.0[heartbeat] = None,
+                    IncognitoMode::Off => {
+                        let main = next.roles.0[Role::Main as usize]
+                            .clone()
+                            .ok_or("请先选择主账号")?;
+                        next.roles.0[heartbeat] = Some(main);
+                    }
+                }
+                next.temporary_incognito = false;
+                self.save(&mut state, next)
+            }
             Command::Discard { id } => {
                 if state
                     .pending
@@ -468,6 +551,9 @@ impl Profile {
                     return Err("找不到该账号".into());
                 }
                 let mut next = snapshot.clone();
+                if matches!(role, Role::Heartbeat) {
+                    next.temporary_incognito = false;
+                }
                 next.roles.0[role as usize] = uid;
                 self.save(&mut state, next)
             }
@@ -571,6 +657,19 @@ impl Profile {
         })
     }
 
+    pub(crate) fn search_account(&self, private_revision: Option<u32>) -> Result<RoleAccount> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let snapshot = self.load(&mut state)?;
+        let revision = snapshot.role_revisions[Role::Recommend as usize];
+        if private_revision.is_some_and(|expected| !snapshot.incognito() || expected != revision) {
+            return Err("无痕状态已更新，请重新搜索".into());
+        }
+        Ok(RoleAccount {
+            revision,
+            credentials: snapshot.search_credentials(),
+        })
+    }
+
     pub(crate) fn search_board_account(
         &self,
         revision: u32,
@@ -586,7 +685,7 @@ impl Profile {
         if snapshot.revision != revision || enabled == Some(false) {
             return Err("搜索设置已更新，请重新打开搜索".into());
         }
-        Ok(snapshot.account(Role::Recommend))
+        Ok(snapshot.search_credentials())
     }
 
     // Unsubmitted text needs explicit consent. A role revision alone cannot
@@ -597,7 +696,7 @@ impl Profile {
         if snapshot.revision != revision || snapshot.preferences.search_suggestion != Some(true) {
             return Err("搜索联想未开启或设置已更新".into());
         }
-        Ok(snapshot.account(Role::Recommend))
+        Ok(snapshot.search_credentials())
     }
 
     pub(crate) fn discovery_account(&self) -> Result<DiscoveryAccount> {
@@ -686,14 +785,10 @@ impl Profile {
 
     fn save(&self, state: &mut Runtime, mut next: Snapshot) -> Result<Value> {
         let current = state.snapshot.as_ref().expect("profile loaded");
-        for (index, (old, new)) in current.roles.0.iter().zip(&next.roles.0).enumerate() {
-            let previous = old.as_ref().and_then(|uid| current.accounts.get(uid));
-            let updated = new.as_ref().and_then(|uid| next.accounts.get(uid));
-            if !same_credentials(previous, updated) {
-                next.role_revisions[index] = next.role_revisions[index].wrapping_add(1);
-            }
+        if next.roles.0[Role::Heartbeat as usize].is_none() {
+            next.temporary_incognito = false;
         }
-        next.revision = next.revision.wrapping_add(1);
+        next.advance_revisions(current);
         let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| "无法编码本机数据")?);
         if bytes.len() > BACKUP_LIMIT {
             return Err("本机数据超过 2 MiB".into());

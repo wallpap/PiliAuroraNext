@@ -129,6 +129,60 @@ fn history(profile: &Profile, edit: Value) -> Result<Value> {
 }
 
 #[test]
+fn temporary_incognito_survives_edits_but_only_explicit_promotion_survives_restart() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    let original = profile.command(Command::Commit { id }).unwrap();
+    let change = |revision, mode| profile.command(Command::SetIncognito { revision, mode });
+    let temporary = change(1, IncognitoMode::Temporary).unwrap();
+    assert_eq!(temporary["temporaryIncognito"], true);
+    assert_eq!(temporary["roles"][1], Value::Null);
+    assert_ne!(original["roleRevisions"][1], temporary["roleRevisions"][1]);
+    assert!(profile.account(Role::Heartbeat).unwrap().is_none());
+    assert_eq!(profile.history_account().unwrap().1.unwrap().uid(), "10001");
+    assert_eq!(
+        profile.account(Role::Recommend).unwrap().unwrap().uid(),
+        "10001"
+    );
+    assert!(profile.search_account(None).unwrap().credentials.is_none());
+    assert!(change(1, IncognitoMode::Permanent).is_err());
+    profile
+        .command(Command::SetPreferences {
+            revision: 2,
+            preferences: Box::default(),
+        })
+        .unwrap();
+    let reopened = || Profile::new(disk.clone()).command(Command::Status).unwrap();
+    assert_eq!(reopened()["roles"], original["roles"]);
+    assert_eq!(reopened()["incognito"], false);
+    for revision in [1, 3] {
+        profile
+            .command(Command::SearchHistory {
+                edit: HistoryEdit::Record {
+                    keyword: "隐私搜索".into(),
+                    revision,
+                },
+            })
+            .unwrap();
+    }
+    assert!(disk.0.lock().unwrap().searches.is_none());
+    disk.0.lock().unwrap().fail = true;
+    assert!(change(3, IncognitoMode::Permanent).is_err());
+    assert_eq!(
+        profile.command(Command::Status).unwrap()["temporaryIncognito"],
+        true
+    );
+    disk.0.lock().unwrap().fail = false;
+    let permanent = change(3, IncognitoMode::Permanent).unwrap();
+    assert_eq!(permanent["temporaryIncognito"], false);
+    assert_eq!(reopened()["incognito"], true);
+    let restored = change(4, IncognitoMode::Off).unwrap();
+    assert_eq!(restored["roles"][1], "10001");
+    assert_eq!(reopened()["incognito"], false);
+}
+
+#[test]
 fn search_history_is_local_bounded_and_independent_of_backup_and_account_revisions() {
     let disk = Memory::default();
     let profile = Profile::new(disk.clone());
