@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { chapterAt, createPlaybackMetadata } from "./PlaybackMetadata";
+import { chapterAt, createPlaybackMetadata, preferredSubtitle } from "./PlaybackMetadata";
 
 const bvid = "BV1Kb411W75N";
 const first = { bvid, cid: "11", roleRevision: 2 };
@@ -22,6 +22,70 @@ test("chapter lookup preserves gaps and exact boundaries on backward and forward
   expect(chapterAt([], 0)).toBe(-1);
 });
 
+test("manual subtitle preferences consider all languages and only allow AI when the mode permits it", () => {
+  const [human, ai] = tracks;
+  expect(preferredSubtitle(tracks, 0, true)).toBe(undefined);
+  expect(preferredSubtitle([ai, human], 1, false)).toBe(human);
+  expect(preferredSubtitle([ai], 1, false)).toBe(ai);
+  expect(preferredSubtitle([ai, human], 2, true)).toBe(human);
+  expect(preferredSubtitle([ai], 2, true)).toBe(undefined);
+  expect(preferredSubtitle([ai], 3, true)).toBe(ai);
+  expect(preferredSubtitle([ai], 3, false)).toBe(undefined);
+  expect(preferredSubtitle([], 3, true)).toBe(undefined);
+});
+
+test("first-frame mute, manual choices and changing parts resolve in either request order", async () => {
+  const requests: number[] = [];
+  const prefs = { showViewPoints: false, subtitlePreferenceV2: 3 };
+  const session = createPlaybackMetadata(async () => ({ tracks: [tracks[1]], chapters }), async (token) => {
+    requests.push(token);
+    return [{ startMs: 0, endMs: 90000, text: "句子" }];
+  });
+  await session.select(first, prefs);
+  expect(requests.length).toBe(0);
+  await session.firstFrame(true);
+  expect(session.active()).toBe(tracks[1]);
+  session.off();
+  await session.firstFrame(true);
+  expect(session.active()).toBe(undefined);
+  const second = session.select({ ...first, cid: "22" }, prefs);
+  await session.firstFrame(false);
+  await second;
+  await session.firstFrame(true);
+  expect(session.active()).toBe(undefined);
+  const third = session.select(first, prefs);
+  session.off();
+  await session.firstFrame(true);
+  await third;
+  expect(session.active()).toBe(undefined);
+  expect(requests).toEqual([2]);
+});
+
+test("subtitle inheritance keeps an explicit language or off only between parts of the same video and role", async () => {
+  const prefs = { inheritSubtitleState: true, subtitlePreferenceV2: 1 };
+  const session = createPlaybackMetadata(async () => ({ tracks, chapters }), async () =>
+    [{ startMs: 0, endMs: 90000, text: "句子" }]);
+  await session.select(first, prefs);
+  expect(session.active()).toBe(tracks[0]);
+  await session.choose(tracks[1]);
+  await session.select({ ...first, cid: "22" }, prefs);
+  expect(session.active()).toBe(tracks[1]);
+  session.off();
+  await session.select(first, prefs);
+  expect(session.active()).toBe(undefined);
+  await session.select({ ...first, roleRevision: 3 }, prefs);
+  expect(session.active()).toBe(tracks[0]);
+  session.off();
+  await session.select({ ...first, roleRevision: 3, episode: "123" }, prefs);
+  expect(session.active()).toBe(tracks[0]);
+  session.off();
+  await session.select({ ...first, bvid: "BV1xx411c7mD" }, prefs);
+  expect(session.active()).toBe(tracks[0]);
+  await session.select();
+  expect(session.textAt(1234)).toBe("");
+  expect(session.target()).toBe(undefined);
+});
+
 test("only the latest part and video role can publish metadata, even after returning to the first part", async () => {
   let release!: () => void;
   let count = 0;
@@ -30,15 +94,15 @@ test("only the latest part and video role can publish metadata, even after retur
     if (n === 1) await new Promise<void>((resolve) => { release = resolve; });
     return { tracks: [], chapters: [chapters[n - 1]] };
   });
-  const old = session.select(first, true);
-  await session.select({ ...first, cid: "22" }, true);
-  await session.select(first, true);
+  const old = session.select(first);
+  await session.select({ ...first, cid: "22" });
+  await session.select(first);
   release();
   await old;
   expect(session.data()?.chapters).toEqual([chapters[2]]);
-  await session.select({ ...first }, true);
+  await session.select({ ...first });
   expect(count).toBe(3);
-  await session.select({ ...first, roleRevision: 3 }, false);
+  await session.select({ ...first, roleRevision: 3 }, { showViewPoints: false });
   expect(session.data()).toBe(undefined);
   expect(count).toBe(3);
 });
@@ -51,7 +115,7 @@ test("a failed language switch retains its old cues and a late track cannot undo
     if (token === 2) await new Promise<void>((resolve) => { release = resolve; });
     return [{ startMs: 0, endMs: 5000, text: "长句" }, { startMs: 1000, endMs: 2000, text: "短句" }];
   });
-  await session.select(first, true);
+  await session.select(first);
   await session.choose(tracks[0]);
   expect(session.textAt(1000)).toBe("长句\n短句");
   expect(session.textAt(2000)).toBe("长句");
@@ -70,14 +134,14 @@ test("a failed language switch retains its old cues and a late track cannot undo
   expect(session.pending()).toBe(undefined);
 });
 
-async function launch(showViewPoints = true, width = 320) {
+async function launch(showViewPoints = true, width = 320, preferences = {}) {
   const requests: string[] = [];
   const plans: string[] = [];
   const app = await open("./App.tsx", {
     width, height: 720, clock: {}, platform: "android",
     host: { params: { startVideo: bvid }, handlers: {
       "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [0, 0, 0, 2],
-        preferences: { showViewPoints } },
+        preferences: { showViewPoints, ...preferences } },
       "vod.query": (data: unknown) => {
         const q = data as { action: string; cid: string; roleRevision: number };
         switch (q.action) {
@@ -155,4 +219,24 @@ test("disabling chapter discovery keeps manual subtitle loading lazy and never s
   await app.press("label:收起字幕");
   expect(requests).toEqual(["11:2"]);
   expect(app.count("id:chapter-marks")).toBe(0);
+});
+
+test("the player applies automatic subtitles, keeps the selection on quality change and honors explicit off on part two", async () => {
+  const { app, requests, plans } = await launch(false, 360, { subtitlePreferenceV2: 1, inheritSubtitleState: true });
+  await app.waitFor("text:正在播放");
+  await app.press("label:更多播放选项");
+  await app.press("label:选择画质");
+  await app.press("label:1080P");
+  await app.host.send("preview.player-state", { ...frame, generation: 2 });
+  expect(requests).toEqual(["11:2"]);
+  expect(app.count("text:正在播放")).toBe(1);
+  await app.press("label:更多播放选项");
+  await app.press("label:字幕已开");
+  await app.press("label:关闭字幕");
+  await app.press("label:收起字幕");
+  await app.press("id:vod-part-2");
+  await app.host.send("preview.player-state", { ...frame, generation: 3, source: bvid + ":22" });
+  expect(requests).toEqual(["11:2"]);
+  expect(plans).toEqual(["11", "11", "22"]);
+  expect(app.count("text:正在播放")).toBe(0);
 });

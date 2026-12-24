@@ -21,6 +21,8 @@ export const controlDefaults = {
   sliderOffset: 90,
   btmProgressBehavior: 0,
   showViewPoints: true,
+  subtitlePreferenceV2: 0,
+  inheritSubtitleState: false,
 };
 type Controls = typeof controlDefaults;
 export type ControlPreferences = { [K in keyof Controls]?: Controls[K] | null };

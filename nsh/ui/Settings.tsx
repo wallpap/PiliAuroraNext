@@ -16,7 +16,7 @@ const defaults: Partial<Preferences> = {
   ...controlDefaults, searchSuggestion: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
 type Group = {
-  id: "playback" | "controls" | "swipe" | "fullscreen" | "filter" | "search" | "appearance";
+  id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "search" | "appearance";
   title: string; items: { name: ToggleKey; label: string; hint?: string }[];
 };
 const groups: Group[] = [
@@ -57,9 +57,13 @@ const groups: Group[] = [
     { name: "enableLongShowControl", label: "延长播放控件显示时间", hint: "控件显示 30 秒，便于使用屏幕阅读器。" },
     { name: "showViewPoints", label: "显示视频分段信息", hint: "在进度条标记章节，点开分段列表可跳转。" },
   ] },
+  { id: "subtitles", title: "字幕", items: [
+    { name: "inheritSubtitleState", label: "分 P 继承字幕状态", hint: "切换同一视频的分 P 时，沿用字幕开关和可用的语言。" },
+  ] },
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
+const subtitleModes = ["默认关闭", "优先人工字幕", "仅人工字幕", "静音时允许 AI 字幕"];
 
 function DisplayChoices(props: {
   title: string; labels: string[]; value: number; disabled: boolean; change: (index: number) => void;
@@ -109,6 +113,7 @@ export function Settings(props: {
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
   const showProgress = () => matches("全屏与播放控件 底部进度条展示 " + progressModes.join(" "));
+  const showSubtitles = () => matches("自动启用字幕 字幕选择偏好 自动生成 " + subtitleModes.join(" "));
   const showOrientation = () => platform.os === "android" && matches("全屏与播放控件 全屏方向 " + fullscreenModes.join(" "));
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
@@ -122,6 +127,7 @@ export function Settings(props: {
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
+    (group.id === "subtitles" && showSubtitles()) ||
     (group.id === "fullscreen" && (showProgress() || showOrientation())) ||
     (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
@@ -251,6 +257,10 @@ export function Settings(props: {
                       {group().id === "fullscreen" && showProgress() && (
                         <DisplayChoices title="底部进度条展示" labels={progressModes} value={controls().btmProgressBehavior}
                           disabled={busy()} change={(btmProgressBehavior) => void run({ btmProgressBehavior })} />
+                      )}
+                      {group().id === "subtitles" && showSubtitles() && (
+                        <DisplayChoices title="自动启用字幕" labels={subtitleModes} value={controls().subtitlePreferenceV2}
+                          disabled={busy()} change={(subtitlePreferenceV2) => void run({ subtitlePreferenceV2 })} />
                       )}
                       {group().id === "fullscreen" && showOrientation() && (
                         <DisplayChoices title="全屏方向" labels={fullscreenModes} value={controls().fullScreenMode}

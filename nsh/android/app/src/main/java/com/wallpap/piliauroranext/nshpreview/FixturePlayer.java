@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -158,6 +159,7 @@ final class FixturePlayer implements NshComponent {
     private final float originalBrightness;
     private int brightness;
     private boolean brightnessChanged;
+    private boolean systemMuted;
     private final boolean hasAlternate;
     private final boolean muted;
     private final Runnable onDestroy;
@@ -460,6 +462,10 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         surface.setVideoSize(player.getVideoSize());
+        // Sample the media stream once per source for automatic subtitles.
+        // Never query the system volume service on the playback clock.
+        AudioManager audio = context.getSystemService(AudioManager.class);
+        systemMuted = audio != null && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
         ready = true;
         if (mediaSession != null) {
             mediaSession.setMetadata(new MediaMetadata.Builder()
@@ -683,6 +689,7 @@ final class FixturePlayer implements NshComponent {
                     Map.entry("videoWidth", surface.videoWidth),
                     Map.entry("videoHeight", surface.videoHeight),
                     Map.entry("brightness", brightness),
+                    Map.entry("systemMuted", systemMuted),
                     Map.entry("durationMs", ready ? Math.max(0, player.getDuration()) : 0),
                     Map.entry("positionMs", ready ? player.getCurrentPosition() : 0),
                     Map.entry("bufferedMs", ready && !live ? Math.max(0, player.getBufferedPosition()) : 0),

@@ -1,4 +1,5 @@
 import { batch, host, signal } from "nsh";
+import type { ControlPreferences } from "./PlayerSettings";
 
 export type MetadataTarget = {
   bvid: string; cid: string; episode?: string; roleRevision?: number;
@@ -8,6 +9,12 @@ export type Track = { token: number; label: string; language: string; ai: boolea
 type Cue = { startMs: number; endMs: number; text: string };
 type TimedCue = Cue & { maxEndMs: number };
 type Metadata = { tracks: Track[]; chapters: Chapter[] };
+
+// Flutter indices: off, prefer authored, authored only, allow AI when muted.
+export function preferredSubtitle(tracks: Track[], mode: number, muted: boolean) {
+  if (!mode) return;
+  return tracks.find((item) => !item.ai) ?? (mode === 1 || (mode === 3 && muted) ? tracks[0] : undefined);
+}
 
 // Native chapters are sorted, disjoint and half-open. Gaps do not belong
 // to the preceding chapter, including when the last one ends before EOF.
@@ -39,6 +46,24 @@ export function createPlaybackMetadata(
   const error = signal("");
   const markers = signal(true);
   let request = 0;
+  let automatic = 0;
+  let startMuted: boolean | undefined;
+  let inherited: Track | undefined;
+
+  const applyPreference = () => {
+    const tracks = data()?.tracks;
+    if (!automatic || !tracks?.length || loading()) return;
+    if (automatic === 3 && startMuted === undefined) return;
+    const track = (inherited && tracks.find((item) => item.language === inherited!.language && item.ai === inherited!.ai))
+      ?? preferredSubtitle(tracks, automatic, !!startMuted);
+    automatic = 0;
+    if (track) return choose(track);
+  };
+  const firstFrame = (muted: boolean) => {
+    if (startMuted !== undefined) return;
+    startMuted = muted;
+    return applyPreference();
+  };
 
   const refresh = async () => {
     const source = target();
@@ -62,10 +87,13 @@ export function createPlaybackMetadata(
     } finally {
       if (revision === request) loading.set(false);
     }
+    if (revision === request) await applyPreference();
   };
 
   const choose = async (track: Track) => {
     if (loading() || !data()?.tracks.includes(track) || pending() === track.token) return;
+    automatic = 0;
+    inherited = undefined;
     const revision = ++request;
     pending.set(track.token);
     error.set("");
@@ -84,6 +112,8 @@ export function createPlaybackMetadata(
   };
 
   const off = () => {
+    automatic = 0;
+    inherited = undefined;
     if (pending() !== undefined) ++request;
     pending.set(undefined);
     active.set(undefined);
@@ -91,19 +121,26 @@ export function createPlaybackMetadata(
     error.set("");
   };
 
-  const select = (next: MetadataTarget | undefined, showChapters: boolean) => {
+  const select = (next?: MetadataTarget, preferences: ControlPreferences = {}) => {
     const previous = target();
     if (previous?.bvid === next?.bvid && previous?.cid === next?.cid &&
       previous?.episode === next?.episode && previous?.roleRevision === next?.roleRevision) return;
+    const inherit = preferences.inheritSubtitleState && next && previous && !next.episode && !previous.episode &&
+      next.bvid === previous.bvid && next.roleRevision === previous.roleRevision;
+    const prior = inherit ? active() ?? data()?.tracks?.find((row) => row.token === pending()) ?? inherited : undefined;
+    const mode = inherit ? (prior ? 1 : automatic) : preferences.subtitlePreferenceV2 ?? 0;
     ++request;
     batch(() => {
       target.set(next);
       data.set(undefined);
       loading.set(false);
       off();
+      automatic = mode;
+      startMuted = undefined;
+      inherited = prior;
       markers.set(true);
     });
-    if (next && showChapters) return refresh();
+    if (next && (preferences.showViewPoints !== false || automatic)) return refresh();
   };
 
   const textAt = (position: number) => {
@@ -124,7 +161,7 @@ export function createPlaybackMetadata(
     }
     return lines.join("\n");
   };
-  return { select, target, data, active, markers, loading, pending, error, refresh, choose, off, textAt };
+  return { select, firstFrame, target, data, active, markers, loading, pending, error, refresh, choose, off, textAt };
 }
 
 export type PlaybackMetadata = ReturnType<typeof createPlaybackMetadata>;

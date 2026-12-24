@@ -655,10 +655,10 @@ export function Vod() {
   const metadata = createPlaybackMetadata();
   effect(() => {
     const source = metadataTarget();
-    const showChapters = settings.controls().showViewPoints;
-    untracked(() => void metadata.select(source, showChapters));
+    const preferences = settings.controls();
+    untracked(() => void metadata.select(source, preferences));
   });
-  cleanup(() => { void metadata.select(undefined, false); });
+  cleanup(() => { void metadata.select(); });
   const expandPortrait = () => screen.portrait() && settings.controls().enableVerticalExpand;
   const playerColumn = () => {
     const width = viewport().width;
@@ -708,6 +708,7 @@ export function Vod() {
     onQuality: playback.changeQuality,
     onState: (state: PlayerState) => {
       if (!playback.observe(state)) return false;
+      if (state.ready && !state.failed) void metadata.firstFrame(volume() === 0 || !!state.systemMuted);
       if (awaitingFirstPlay && state.ready && state.playing && !state.failed && !state.ended) {
         awaitingFirstPlay = false;
         if (settings.controls().enableAutoEnter && !detached() && !inPip()) setFullScreen(true);

@@ -42,6 +42,7 @@ export type PlayerState = {
   videoWidth?: number;
   videoHeight?: number;
   brightness?: number;
+  systemMuted?: boolean;
   bufferedMs?: number;
   positionMs: number;
   message: string;
@@ -55,6 +56,7 @@ function isPlayerState(data: unknown): data is PlayerState {
     "ready" in data && typeof data.ready === "boolean" &&
     "playing" in data && typeof data.playing === "boolean" &&
     (!("playWhenReady" in data) || typeof data.playWhenReady === "boolean") &&
+    (!("systemMuted" in data) || typeof data.systemMuted === "boolean") &&
     (!("buffering" in data) || typeof data.buffering === "boolean") &&
     (!("ended" in data) || typeof data.ended === "boolean") &&
     "durationMs" in data && typeof data.durationMs === "number" && Number.isFinite(data.durationMs) &&

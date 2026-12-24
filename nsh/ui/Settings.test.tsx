@@ -1,5 +1,34 @@
 import { expect, open, test } from "nsh/test";
 
+test("chapter and subtitle search applies sparse Flutter defaults and preserves explicit zero values", async () => {
+  const edits: unknown[] = [];
+  let preferences = { subtitlePreferenceV2: 3 };
+  const app = await open("./App.tsx", { width: 320, height: 640, platform: "android", host: { handlers: {
+    "profile.command": (data: unknown) => {
+      const q = data as { preferences?: object };
+      if (q.preferences) {
+        preferences = { ...preferences, ...q.preferences };
+        edits.push(q.preferences);
+      }
+      return { revision: 1 + edits.length, accounts: [], roles: [], roleRevisions: [], preferences };
+    },
+    "vod.query": () => ({ items: [], hasMore: false }),
+  } } });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "字幕");
+  expect(app.accessibility("label:静音时允许 AI 字幕")?.selected).toBe(true);
+  expect(app.layout("label:静音时允许 AI 字幕")?.clipped).toBe(false);
+  expect(app.accessibility("label:分 P 继承字幕状态")?.checked).toBe("false");
+  await app.press("label:默认关闭");
+  await app.press("label:分 P 继承字幕状态");
+  expect(app.accessibility("label:默认关闭")?.selected).toBe(true);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "章节");
+  expect(app.accessibility("label:显示视频分段信息")?.checked).toBe("true");
+  await app.press("label:显示视频分段信息");
+  expect(edits).toEqual([{ subtitlePreferenceV2: 0 }, { inheritSubtitleState: true }, { showViewPoints: false }]);
+});
+
 test("settings search narrows individual controls and survives a round trip to accounts", async () => {
   const app = await open("./App.tsx", {
     width: 320, height: 600,
