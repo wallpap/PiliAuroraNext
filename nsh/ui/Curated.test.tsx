@@ -228,6 +228,10 @@ test("desktop fills a short grid, fits seven cards across and opens search from 
   expect(row(4) > row(0)).toBe(true);
   expect(app.count("id:vod-input")).toBe(0);
   expect(app.layout("id:profile-open")!.x < 130).toBe(true);
+  const first = app.layout("label:直播")!;
+  const last = app.layout("label:影视")!;
+  expect((first.x + last.x + last.width) / 2).toBe((960 + 130) / 2);
+  expect(app.layout("label:分区")!.height).toBe(42);
   await app.press("label:搜索");
   await app.waitFor("id:vod-input");
 });

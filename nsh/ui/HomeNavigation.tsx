@@ -25,7 +25,7 @@ export function HomeTools(props: { actions: HomeActions; search?: () => void; mi
       </Button>}
       {props.actions.messages && <Button accessibilityLabel={props.actions.messages.label} tooltip={props.actions.messages.label}
         onPress={props.actions.messages.run} style={toolStyle}>
-        <HomeIcon name="mail" />
+        <HomeIcon name={props.search ? "notifications" : "mail"} />
         {!!props.actions.messages.unread && <Text style={{ position: "absolute", top: 0, right: 0,
           backgroundColor: color.accent, color: color.background, borderRadius: 9, paddingHorizontal: 4, fontSize: 11 }}>
           {props.actions.messages.unread > 99 ? "99+" : props.actions.messages.unread}
@@ -73,7 +73,7 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
       style={{ flex: props.rail ? undefined : 1, minHeight: props.rail ? 56 : 60, alignItems: "center", justifyContent: "center",
         backgroundColor: props.rail && item().icon === "home" ? "#41452f" : "transparent",
         borderRadius: 16, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
-      <View style={{ width: 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
+      <View style={{ width: props.rail ? 36 : 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
         {!props.rail && item().icon === "home" && <Surface kind="selection" />}
         <HomeIcon name={item().icon} />
       </View>
@@ -86,7 +86,8 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
 
 export function HomeRail(props: { nav: Navigation; personal: Destination[]; tools?: HomeActions; search: () => void }) {
   if (props.tools) return (
-    <View testID="home-rail" style={{ width: 130, paddingHorizontal: 12, paddingTop: 25 }}>
+    <View testID="home-rail" style={{ width: 130, paddingHorizontal: 12, paddingTop: 20,
+      borderRightWidth: 1, borderRightColor: color.surface }}>
       <HomeTools actions={props.tools} search={props.search} mine={props.nav.mine} />
       <View style={{ flex: 1, justifyContent: "center", gap: 10 }}>
         <Destinations nav={props.nav} rail />

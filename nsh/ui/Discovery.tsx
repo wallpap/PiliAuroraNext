@@ -24,7 +24,7 @@ const channels = [
 ] as const;
 
 const desktopChannels = [
-  { id: "live", label: "直播" }, ...feeds.slice(0, 3),
+  { id: "live", label: "直播" }, feeds[0], feeds[1], feeds[2],
   { id: "bangumi", label: "番剧" }, { id: "cinema", label: "影视" },
 ] as const;
 
@@ -236,6 +236,13 @@ export function Discovery(props: {
   };
   const isWeekly = () => !search() && feed() === "weekly";
   const isRanking = () => !search() && feed() === "ranking";
+  const openChannel = (id: Channel["id"]) => {
+    if (id === "live") props.live();
+    else if (id === "seasons") props.seasons();
+    else if (id === "bangumi" || id === "cinema") props.seasons(id === "cinema");
+    else if (feed() === id) props.session.topOrRefresh();
+    else selectFeed(id);
+  };
 
   return (
     <View style={{ flex: 1 }} onLayout={({ bounds }) => {
@@ -292,7 +299,20 @@ export function Discovery(props: {
       {landing() ? <Each of={input().trim() ? [] : [landing()!]}>
         {(owner) => <SearchHome boards={owner()} assist={assist} wide={wide()} history={props.history} submit={props.submit} />}
       </Each> : <>
-        <View style={{
+        {props.desktop ? <View style={{ flexDirection: "row", justifyContent: "center", paddingTop: 4 }}>
+          <Each of={desktopChannels}>{(item) => (
+            <Button accessibilityLabel={item().label} selected={feed() === item().id}
+              onPress={() => openChannel(item().id)}
+              hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
+              style={{ height: 42, width: 60, borderRadius: 12, alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ color: feed() === item().id ? color.accent : color.text, fontSize: 14, fontWeight: "600" }}>
+                {item().label}
+              </Text>
+              {feed() === item().id && <View style={{ position: "absolute", bottom: 0,
+                width: 28, height: 3, borderRadius: 2, backgroundColor: color.accent }} />}
+            </Button>
+          )}</Each>
+        </View> : <View style={{
           flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
           gap: 4, paddingHorizontal: inset(), borderBottomWidth: 1, borderBottomColor: color.divider,
         }}>
@@ -306,23 +326,16 @@ export function Discovery(props: {
               </View>
               {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
             </View>
-          ) : <List horizontal each={(props.desktop ? desktopChannels : channels) as readonly Channel[]}
-            keyExtractor={(item) => item.id} estimatedItemSize={54} contentStyle={{ paddingLeft: props.desktop ? Math.max(0, (width() - 584) / 2) : 0, gap: props.desktop ? 14 : 0 }} style={{ flex: 1, minWidth: 0, height: 44 }}>
-            {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => {
-              const id = item().id;
-              if (id === "live") props.live();
-              else if (id === "seasons") props.seasons();
-              else if (id === "bangumi" || id === "cinema") props.seasons(id === "cinema");
-              else if (feed() === id) props.session.topOrRefresh();
-              else selectFeed(id);
-            }} />}
+          ) : <List horizontal each={channels}
+            keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
+            {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => openChannel(item().id)} />}
           </List>}
           <Button accessibilityLabel="刷新" tooltip="刷新" disabled={loading()} onPress={reload}
             style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
             <HomeIcon name="refresh" />
           </Button>
-        </View>
+        </View>}
         {isWeekly() && props.session.issues().length > 0 && (
           <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
         )}

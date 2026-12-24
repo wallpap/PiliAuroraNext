@@ -30,7 +30,8 @@ export const libraryIcons = {
 const icons = {
   ...libraryIcons,
   home: icon("M3 10 12 3 21 10V20H15V14H9V20H3Z", color.accent),
-  dynamics: icon("M3 5H21V18H13L8 21V18H3Z M7 10H17 M7 14H13"),
+  dynamics: icon("M5 3H19 M3 6H21 M3 9H21V21H3Z M10 12L15 15 10 18Z"),
+  notifications: icon("M5 18H19L17 15V10a5 5 0 0 0-10 0V15Z M12 3V5 M10 21H14"),
   mine: icon("M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M4 21a8 6 0 0 1 16 0"),
   mail: icon("M3 5H21V19H3Z M3 6L12 13 21 6"),
   search: icon("M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15L21 21", color.secondary),
