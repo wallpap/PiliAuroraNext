@@ -59,6 +59,7 @@ test("Android fullscreen follows Flutter mode indices and rechecks the screen ra
   for (const [fullScreenMode, direction] of modes.entries()) {
     const { app, directions } = await launch({ fullScreenMode });
     await app.press("label:全屏播放");
+    await app.waitFor("id:fullscreen-surface");
     expect(directions).toEqual([direction]);
     await app.setViewport(900, 800);
     await app.setViewport(960, 800);

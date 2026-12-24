@@ -16,7 +16,7 @@ import { DanmakuPanel } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { CompactProgress, ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { PlayerGestures } from "./PlayerGestures";
-import { SubtitleMenu } from "./Subtitles";
+import { SubtitleMenu, subtitleStyle } from "./Subtitles";
 import { ChapterButton, ChapterPanel } from "./Chapters";
 import { chapterAt, type PlaybackMetadata } from "./PlaybackMetadata";
 
@@ -351,9 +351,10 @@ export function Player(props: {
         />
         {!!subtitle() && (
           <Text style={{
-            position: "absolute", bottom: showControls() ? (fullscreen() ? 100 : 78) : 12, left: 12, right: 12,
+            ...subtitleStyle(props.settings?.controls(), fullscreen(), showControls(), viewport()),
+            position: "absolute",
             alignSelf: "center", textAlign: "center", paddingHorizontal: 8,
-            color: "#ffffff", backgroundColor: "#000000b0", fontSize: 16, numberOfLines: 4, pointerEvents: "none",
+            color: "#ffffff", pointerEvents: "none",
           }}>{subtitle()}</Text>
         )}
         {props.fixture && (
@@ -573,7 +574,7 @@ export function Player(props: {
                 </View>
               )}
               {panel() === "subtitles" && target() && props.metadata &&
-                <SubtitleMenu metadata={props.metadata} close={collapse} />}
+                <SubtitleMenu metadata={props.metadata} settings={props.settings} close={collapse} />}
               {panel() === "speed" && (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                   <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>

@@ -2,7 +2,19 @@ import { batch, computed, host, platform, signal } from "nsh";
 import { danmakuValues, type DanmakuOptions } from "./Danmaku";
 import type { AccountStatus } from "./Profile";
 
+export const subtitleDefaults = {
+  subtitleFontScale: 1,
+  subtitleFontScaleFS: 1.5,
+  subtitleFontWeight: 5,
+  subtitlePaddingH: 24,
+  subtitlePaddingB: 24,
+  subtitleBgOpacity: 0.67,
+  subtitleStrokeWidth: 2,
+};
+export type SubtitleStyle = typeof subtitleDefaults;
+
 export const controlDefaults = {
+  ...subtitleDefaults,
   longPressSpeedDefault: 3,
   enableQuickDouble: true,
   enableSlideVolumeBrightness: true,
@@ -32,7 +44,7 @@ export function controlValues(source?: ControlPreferences): Controls {
     [key, source?.[key as keyof Controls] ?? fallback])) as Controls;
 }
 
-type Patch = Partial<DanmakuOptions> & { playRepeat?: number; cacheVideoFit?: number };
+type Patch = Partial<DanmakuOptions & SubtitleStyle> & { playRepeat?: number; cacheVideoFit?: number };
 
 // Both player windows share the same revision and the same optimistic changes.
 // A drag only saves on release; edits during a save use its returned revision.
@@ -46,7 +58,7 @@ export function createPlayerSettings(
   const danmaku = computed(() => danmakuValues({ ...status()?.preferences, ...draft() }));
   const repeat = computed(() => draft().playRepeat ?? status()?.preferences.playRepeat ?? 0);
   const fit = computed(() => draft().cacheVideoFit ?? status()?.preferences.cacheVideoFit ?? 1);
-  const controls = computed(() => controlValues(status()?.preferences));
+  const controls = computed(() => controlValues({ ...status()?.preferences, ...draft() }));
   const error = signal("");
   let waiting: Patch | undefined;
   let saving = false;
@@ -70,8 +82,9 @@ export function createPlayerSettings(
     } catch {
       waiting = undefined;
       if (alive) {
-        error.set(draft().playRepeat !== undefined || draft().cacheVideoFit !== undefined
-          ? "播放设置未保存，请重试" : "弹幕设置未保存，请重试");
+        const playback = Object.keys(draft()).some((key) =>
+          key === "playRepeat" || key === "cacheVideoFit" || key in subtitleDefaults);
+        error.set(playback ? "播放设置未保存，请重试" : "弹幕设置未保存，请重试");
         draft.set({});
       }
     } finally {

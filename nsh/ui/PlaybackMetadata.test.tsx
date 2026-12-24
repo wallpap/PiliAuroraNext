@@ -1,5 +1,7 @@
 import { expect, open, test } from "nsh/test";
 import { chapterAt, createPlaybackMetadata, preferredSubtitle } from "./PlaybackMetadata";
+import { subtitleDefaults } from "./PlayerSettings";
+import { subtitleStyle } from "./Subtitles";
 
 const bvid = "BV1Kb411W75N";
 const first = { bvid, cid: "11", roleRevision: 2 };
@@ -137,11 +139,20 @@ test("a failed language switch retains its old cues and a late track cannot undo
 async function launch(showViewPoints = true, width = 320, preferences = {}) {
   const requests: string[] = [];
   const plans: string[] = [];
+  const edits: object[] = [];
+  const saved = { showViewPoints, ...preferences };
   const app = await open("./App.tsx", {
     width, height: 720, clock: {}, platform: "android",
     host: { params: { startVideo: bvid }, handlers: {
-      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [0, 0, 0, 2],
-        preferences: { showViewPoints, ...preferences } },
+      "profile.command": (data: unknown) => {
+        const command = data as { action: string; preferences: object };
+        if (command.action === "setPreferences") {
+          edits.push(command.preferences);
+          Object.assign(saved, command.preferences);
+        }
+        return { revision: 1 + edits.length, accounts: [], roles: [], roleRevisions: [0, 0, 0, 2],
+          preferences: { ...saved } };
+      },
       "vod.query": (data: unknown) => {
         const q = data as { action: string; cid: string; roleRevision: number };
         switch (q.action) {
@@ -159,8 +170,37 @@ async function launch(showViewPoints = true, width = 320, preferences = {}) {
   });
   await app.waitFor("text:正在缓冲…");
   await app.host.send("preview.player-state", frame);
-  return { app, requests, plans };
+  return { app, requests, plans, edits };
 }
+
+test("subtitle styles respect fullscreen scale, transparent outlines and short viewports", () => {
+  const viewport = { width: 320, height: 180 };
+  const normal = subtitleStyle(subtitleDefaults, false, true, viewport);
+  expect(normal.fontSize).toBe(16);
+  expect(normal.bottom).toBe(78);
+  expect(normal.backgroundColor).toBe("#000000ab");
+  expect(normal.textShadow).toEqual([]);
+  const large = subtitleStyle({ ...subtitleDefaults, subtitlePaddingB: 200, subtitleBgOpacity: 0 },
+    true, false, viewport);
+  expect(large.fontSize).toBe(24);
+  expect(large.bottom).toBe(144);
+  expect(large.numberOfLines).toBe(1);
+  expect(large.textShadow.length).toBe(8);
+});
+
+test("phone subtitle menu saves scale on release without reloading tracks", async () => {
+  const { app, edits, requests } = await launch(true, 320, { subtitlePreferenceV2: 1 });
+  await app.waitFor("text:正在播放");
+  await app.press("label:更多播放选项");
+  await app.press("label:字幕已开");
+  await app.press("label:字幕样式");
+  expect(app.layout("label:字幕大小")?.clipped).toBe(false);
+  await app.drag("label:字幕大小", { x: 150 });
+  expect(edits).toEqual([{ subtitleFontScale: 2.5 }]);
+  await app.press("label:收起字幕");
+  expect(requests).toEqual(["11:2"]);
+  expect(app.count("text:正在播放")).toBe(1);
+});
 
 test("phone chapters track the clock, toggle marks, seek and close before leaving playback", async () => {
   const { app, requests, plans } = await launch();
