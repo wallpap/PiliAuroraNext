@@ -1,6 +1,20 @@
-import { Image } from "nsh";
+import { Canvas, Path2D } from "nsh";
 import { color } from "./Controls";
-import { icon } from "./IconSource";
+function icon(path: string, stroke = color.text) {
+  return { path, stroke };
+}
+
+export function LineIcon(props: { path: string; stroke: string; size: number }) {
+  return <Canvas accessible={false} style={{ width: props.size, height: props.size, pointerEvents: "none" }}
+    draw={(cx, { width, height }) => {
+      cx.scale(width / 24, height / 24);
+      cx.strokeStyle = props.stroke;
+      cx.lineWidth = 2;
+      cx.lineCap = "round";
+      cx.lineJoin = "round";
+      cx.stroke(new Path2D(props.path));
+    }} />;
+}
 
 export const libraryIcons = {
   downloads: icon("M3 19H21V14 M3 19V14 M12 3V15 M7 10L12 15 17 10", color.accent),
@@ -23,5 +37,5 @@ const icons = {
 };
 
 export function HomeIcon(props: { name: keyof typeof icons }) {
-  return <Image src={icons[props.name]} style={{ width: 24, height: 24 }} />;
+  return <LineIcon path={icons[props.name].path} stroke={icons[props.name].stroke} size={21} />;
 }

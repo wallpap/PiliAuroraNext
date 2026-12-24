@@ -1,4 +1,4 @@
-import { cleanup, host, Image, Overlay, Scroll, signal, Text, View } from "nsh";
+import { cleanup, host, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ProfileBackdrop } from "./Paint";
@@ -149,7 +149,7 @@ export function PersonalMenu(props: Props) {
     <Button accessibilityLabel={label} onPress={() => props.open(page)} hoverStyle={hover} focusVisibleStyle={hover}
       style={{ flex: 1, minWidth: 0, minHeight: 90, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 7 }}>
       <View style={{ padding: 8, borderRadius: 15, backgroundColor: "#ff99b818" }}>
-        <Image src={icons[page]} style={{ width: 24, height: 24 }} />
+        <HomeIcon name={page} />
       </View>
       <Text style={{ color: color.text, fontSize: 13, numberOfLines: 1 }}>{title}</Text>
     </Button>
@@ -211,7 +211,7 @@ export function PersonalMenu(props: Props) {
             <Button accessibilityLabel={page === "favorites" ? "收藏" : "我的订阅"} onPress={() => props.open(page)}
             hoverStyle={hover} focusVisibleStyle={hover}
             style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 12 }}>
-            <Image src={icons[page]} style={{ width: 24, height: 24 }} />
+            <HomeIcon name={page} />
             <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>{page === "favorites" ? "我的收藏" : "我的订阅"}</Text>
             <Text style={{ color: color.secondary, fontSize: 18 }}>›</Text>
           </Button>))}

@@ -1,7 +1,7 @@
 import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, playbackTime } from "./Controls";
-import { icon } from "./IconSource";
+import { LineIcon } from "./HomeIcon";
 
 export type Video = {
   bvid: string;
@@ -31,14 +31,14 @@ export function description(video: Video) {
 
 const medals = ["#ffda80", "#d6e2ef", "#f6b791"];
 
-export function Cover(props: { video: Video; grid?: boolean; narrow?: boolean; compact?: boolean; rank?: number; related?: boolean; progress?: number }) {
+export function Cover(props: { video: Video; grid?: boolean; compact?: boolean; rank?: number; related?: boolean; progress?: number }) {
   return (
     <View style={{
-      width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: 16 / 9,
+      width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: props.grid ? 1.6 : 16 / 9,
       borderRadius: props.compact || props.related ? 9 : 0, overflow: "hidden", backgroundColor: color.divider,
       alignItems: "center", justifyContent: "center",
     }}>
-      <Image accessible={false} src={playIcon} style={{ width: 26, height: 26, opacity: 0.6 }} />
+      <LineIcon path={playPath} stroke={color.secondary} size={26} />
       {props.video.cover && <Image src={props.video.cover} style={{ position: "absolute", top: 0, left: 0,
         width: "100%", height: "100%", objectFit: "cover" }} />}
       {props.rank !== undefined && (
@@ -54,19 +54,8 @@ export function Cover(props: { video: Video; grid?: boolean; narrow?: boolean; c
           <View style={{ height: 3, width: `${props.progress}%`, backgroundColor: color.accent }} />
         </View>
       )}
-      {props.grid && (props.video.views != null || props.video.danmaku != null) && (
-        <View style={{ position: "absolute", bottom: 5, left: 5, right: props.video.duration && !props.narrow ? 68 : 5,
-          flexDirection: "row", alignItems: "center", overflow: "hidden" }}>
-          <View style={{ flexDirection: "row", gap: 5, paddingHorizontal: 4, paddingVertical: 2,
-            borderRadius: 4, backgroundColor: "#000000b3", maxWidth: "100%" }}>
-            {props.video.views != null && <Stat overlay src={whitePlay} count={props.video.views} />}
-            {props.video.danmaku != null && <Stat overlay src={whiteDanmaku} count={props.video.danmaku} />}
-          </View>
-        </View>
-      )}
       {!!props.video.duration && (
-        <Text style={{ position: "absolute", bottom: props.narrow ? undefined : 5, top: props.narrow ? 5 : undefined,
-          right: 5, paddingHorizontal: 4, paddingVertical: 2,
+        <Text style={{ position: "absolute", bottom: 5, right: 5, paddingHorizontal: 4, paddingVertical: 2,
           borderRadius: 4, backgroundColor: "#000000b3", color: "#ffffff", fontSize: 12 }}>
           {playbackTime(props.video.duration * 1000)}
         </Text>
@@ -77,16 +66,11 @@ export function Cover(props: { video: Video; grid?: boolean; narrow?: boolean; c
 
 const playPath = "M3 4H21V20H3Z M10 9L15 12 10 15Z";
 const danmakuPath = "M3 4H21V20H3Z M7 9H11 M15 9H17 M10 15H17";
-const playIcon = icon(playPath, color.secondary);
-const danmakuIcon = icon(danmakuPath, color.secondary);
-const whitePlay = icon(playPath, "#ffffff");
-const whiteDanmaku = icon(danmakuPath, "#ffffff");
-
-function Stat(props: { src: string; count: number; overlay?: boolean }) {
+function Stat(props: { path: string; count: number }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-      <Image src={props.src} style={{ width: 13, height: 13 }} />
-      <Text style={{ color: props.overlay ? "#ffffff" : color.secondary, fontSize: props.overlay ? 11 : 12, lineHeight: 15, numberOfLines: 1 }}>
+      <LineIcon path={props.path} stroke={color.secondary} size={13} />
+      <Text style={{ color: color.secondary, fontSize: 12, lineHeight: 15, numberOfLines: 1 }}>
         {compactCount(props.count)}
       </Text>
     </View>
@@ -95,9 +79,9 @@ function Stat(props: { src: string; count: number; overlay?: boolean }) {
 
 export function VideoStats(props: { views?: number | null; danmaku?: number | null }) {
   return (
-    <View style={{ flexDirection: "row", gap: 5 }}>
-      {props.views != null && <Stat src={playIcon} count={props.views} />}
-      {props.danmaku != null && <Stat src={danmakuIcon} count={props.danmaku} />}
+    <View style={{ flexDirection: "row", gap: 5, minHeight: 15 }}>
+      {props.views != null && <Stat path={playPath} count={props.views} />}
+      {props.danmaku != null && <Stat path={danmakuPath} count={props.danmaku} />}
     </View>
   );
 }
@@ -105,7 +89,7 @@ export function VideoStats(props: { views?: number | null; danmaku?: number | nu
 function Byline(props: { video: Video; more?: boolean; grid?: boolean }) {
   return (
     <>
-      {!props.grid && (props.video.views !== undefined || props.video.danmaku !== undefined) && (
+      {(props.grid || props.video.views !== undefined || props.video.danmaku !== undefined) && (
         <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
       )}
       {(!!props.video.author || !!props.video.badge) && (
@@ -122,12 +106,12 @@ function Byline(props: { video: Video; more?: boolean; grid?: boolean }) {
 }
 
 // Includes the card border, but not the responsive 16:9 cover.
-export const cardDetailsHeight = 76;
+export const cardDetailsHeight = 92;
 
 function CardDetails(props: { video: Video }) {
   return (
-    <View style={{ minHeight: cardDetailsHeight - 2, paddingHorizontal: 8, paddingVertical: 7, gap: 5 }}>
-      <Text style={{ minHeight: 40, numberOfLines: 2, lineHeight: 20, fontSize: 15, fontWeight: "500", color: color.text }}>
+    <View style={{ minHeight: cardDetailsHeight - 2, paddingHorizontal: 6, paddingVertical: 6, gap: 4 }}>
+      <Text style={{ minHeight: 40, numberOfLines: 2, lineHeight: 19, fontSize: 14, fontWeight: "500", color: color.text }}>
         {props.video.title}
       </Text>
       <Byline video={props.video} more grid />
@@ -135,18 +119,16 @@ function CardDetails(props: { video: Video }) {
   );
 }
 
-const dots = icon("M12 5v.5 M12 11.75v.5 M12 18.5v.5", color.secondary);
-
 function MoreButton(props: { video: Video; run: () => void }) {
   return <Button accessibilityLabel={`更多操作 · ${props.video.title}`} tooltip="更多操作" onPress={props.run}
     style={{ position: "absolute", right: 0, bottom: 0, width: 44, height: 44, borderRadius: 12,
       alignItems: "flex-end", justifyContent: "flex-end", paddingRight: 4, paddingBottom: 3 }}
     hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-    <Image accessible={false} src={dots} style={{ width: 22, height: 22 }} />
+    <LineIcon path="M12 5v.5 M12 11.75v.5 M12 18.5v.5" stroke={color.secondary} size={19} />
   </Button>;
 }
 
-export function VideoCard(props: { video: Video; narrow?: boolean; open: () => void; more: () => void }) {
+export function VideoCard(props: { video: Video; open: () => void; more: () => void }) {
   return <View style={{ width: "100%", minWidth: 0 }}>
     <View role="button" focusable testID={`vod-card-${props.video.bvid}`} accessibilityLabel={props.video.title}
       accessibilityDescription={description(props.video)} onPress={props.open}
@@ -155,7 +137,7 @@ export function VideoCard(props: { video: Video; narrow?: boolean; open: () => v
         backgroundColor: color.surface, borderWidth: 1, borderColor: "transparent" }}
       hoverStyle={{ borderColor: color.secondary }} activeStyle={{ backgroundColor: color.divider }}
       focusVisibleStyle={{ borderColor: color.accent }}>
-      <Cover video={props.video} grid narrow={props.narrow} />
+      <Cover video={props.video} grid />
       <CardDetails video={props.video} />
     </View>
     <MoreButton video={props.video} run={props.more} />

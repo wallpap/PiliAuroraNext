@@ -61,7 +61,7 @@ export function DiscoveryMenu(props: {
   </VideoSheet>;
 }
 
-const gridGap = 12;
+const gridGap = 8;
 const videoKey = (video: DiscoveryVideo) => video.bvid;
 
 export function PendingAuthors(props: { height: number }) {
@@ -82,6 +82,7 @@ function Results(props: {
   panel: ReturnType<Session["active"]>;
   more: (video: DiscoveryVideo) => void;
   width: number;
+  height: number;
   inset: number;
   open: (bvid: string) => void;
   openCreator: (mid: string) => void;
@@ -94,11 +95,17 @@ function Results(props: {
     const available = gridWidth();
     if (curated) return Math.max(1, Math.min(4, Math.floor((available + gridGap) / (360 + gridGap))));
     if (available < 2 * 140 + gridGap) return 1;
-    return Math.max(2, Math.round((available + gridGap) / (264 + gridGap)));
+    return Math.max(2, Math.round((available + gridGap) / (214 + gridGap)));
   };
   const cellWidth = () => (gridWidth() - (columns() - 1) * gridGap) / columns();
-  const estimatedHeight = () => Math.max(150, (cellWidth() - 2) * 9 / 16 + cardDetailsHeight);
+  const estimatedHeight = () => Math.max(150, (cellWidth() - 2) / 1.6 + cardDetailsHeight);
   const viewport = listViewport(panel.list, grid || curated ? columns : undefined, grid ? 3 : 2);
+  if (grid) effect(() => {
+    const count = panel.list.items().length;
+    if (!count || panel.list.loading() || !panel.list.more() || panel.list.error()) return;
+    const rows = Math.ceil(count / columns());
+    if (rows * (estimatedHeight() + gridGap) <= props.height) panel.list.prefetch?.();
+  });
   const footer = <DiscoveryFooter session={props.session} inset={props.inset} columns={columns} height={estimatedHeight} />;
   if (panel.tab !== "video") return (
     <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
@@ -112,7 +119,7 @@ function Results(props: {
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, paddingTop: 12, gap: gridGap }}>
       {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
-        : <VideoCard video={item()} narrow={cellWidth() < 210} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
+        : <VideoCard video={item()} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
     </List>
   );
   // An explicit index 0 scrolls past the popular shortcuts to the first video.
@@ -146,7 +153,7 @@ function DiscoveryFooter(props: { session: Session; inset: number; columns: () =
             <View style={{ flexDirection: "row", gap: gridGap }}>
               <Each of={Array.from({ length: props.columns() }, (_, i) => i)}>{() => (
                 <View style={{ flex: 1, gap: 8, height: props.height() }}>
-                  <View style={{ aspectRatio: 16 / 9, width: "100%", backgroundColor: color.surface, borderRadius: 8 }} />
+                  <View style={{ aspectRatio: 1.6, width: "100%", backgroundColor: color.surface, borderRadius: 8 }} />
                   <View style={{ height: 14, width: "92%", backgroundColor: color.surface, borderRadius: 4 }} />
                   <View style={{ height: 12, width: "55%", backgroundColor: color.surface, borderRadius: 4 }} />
                 </View>
@@ -175,6 +182,7 @@ function DiscoveryFooter(props: { session: Session; inset: number; columns: () =
 export function Discovery(props: {
   tools?: HomeActions;
   more: (video: DiscoveryVideo) => void;
+  desktop?: boolean;
   browse: () => void;
   history: () => void;
   back: () => void;
@@ -195,8 +203,9 @@ export function Discovery(props: {
   });
   const canFilter = () => tab() === "video" || tab() === "user";
   const width = signal(0);
+  const height = signal(0);
   const wide = () => width() >= 760;
-  const inset = () => wide() ? 24 : 12;
+  const inset = () => props.desktop ? 12 : wide() ? 24 : 12;
   // Keyboard users can start typing straight away. Don't fetch two boards
   // or move the field under their pointer for a focus followed by a keystroke.
   let pending: ReturnType<typeof setTimeout> | undefined;
@@ -221,8 +230,9 @@ export function Discovery(props: {
   return (
     <View style={{ flex: 1 }} onLayout={({ bounds }) => {
       if (bounds.size.width !== width()) width.set(bounds.size.width);
+      if (bounds.size.height !== height()) height.set(bounds.size.height);
     }}>
-      <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
+      {!props.desktop && <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {landing() && <BackButton run={props.back} />}
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
@@ -268,7 +278,7 @@ export function Discovery(props: {
           style={{ height: 44 }} contentStyle={{ gap: 4 }}>
           {(entry) => <Tab label={entry().label} selected={tab() === entry().id} run={() => selectTab(entry().id)} />}
         </List>}
-      </View>
+      </View>}
       {landing() ? <Each of={input().trim() ? [] : [landing()!]}>
         {(owner) => <SearchHome boards={owner()} assist={assist} wide={wide()} history={props.history} submit={props.submit} />}
       </Each> : <>
@@ -287,7 +297,7 @@ export function Discovery(props: {
               {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
             </View>
           ) : <List horizontal each={channels}
-            keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
+            keyExtractor={(item) => item.id} estimatedItemSize={54} contentStyle={{ paddingLeft: props.desktop ? Math.max(0, (width() - 584) / 2) : 0, gap: props.desktop ? 14 : 0 }} style={{ flex: 1, minWidth: 0, height: 44 }}>
             {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => {
               const id = item().id;
               if (id === "live") props.live();
@@ -311,6 +321,7 @@ export function Discovery(props: {
           <Each of={width() > 0 ? [active()] : []}>
             {(panel) => <Results session={props.session} more={props.more} panel={panel()}
               width={width() - (rail() ? rankingRailWidth : 0)} inset={inset()}
+              height={props.desktop ? height() - 56 : 0}
               open={props.open} openCreator={props.openCreator} />}
           </Each>
         </View>

@@ -173,7 +173,8 @@ test("a grid and a search reader restore their own visible rows after navigation
   });
   const shown = (title: string) => app.layout(`id:vod-card-${title}`)?.clipped === false;
   await app.waitFor("text:recommendations-0");
-  await app.scroll("id:vod-card-recommendations-0", 1860);
+  const stride = app.layout("id:vod-card-recommendations-2")!.y - app.layout("id:vod-card-recommendations-0")!.y;
+  await app.scroll("id:vod-card-recommendations-0", stride * 10);
   expect(shown("recommendations-20")).toBe(true);
   await app.press("label:热门");
   expect(shown("popular-0")).toBe(true);
@@ -199,6 +200,28 @@ test("a grid and a search reader restore their own visible rows after navigation
   await app.press("label:刷新");
   expect(shown("popular-0")).toBe(true);
   expect(reads).toEqual(["recommendations", "popular", "search", "popular"]);
+});
+
+test("desktop fills a short grid, fits seven cards across and opens search from the rail", async () => {
+  let pages = 0;
+  const app = await open("./App.tsx", {
+    width: 1706, height: 890,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        if ((data as { action: string }).action !== "recommendations") return { items: [], hasMore: false };
+        pages++;
+        return { items: many("grid").slice((pages - 1) * 14, pages * 14), hasMore: pages < 2 };
+      },
+    } },
+  });
+  await app.waitFor("text:grid-14");
+  expect(pages).toBe(2);
+  const row = (index: number) => app.layout(`id:vod-card-grid-${index}`)!.y;
+  expect(row(0)).toBe(row(6));
+  expect(row(7) > row(0)).toBe(true);
+  await app.press("label:搜索");
+  await app.waitFor("id:vod-input");
 });
 
 test("scrolling near the end requests one page, never retries an error or spends another empty-page budget", async () => {

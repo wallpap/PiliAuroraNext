@@ -14,12 +14,15 @@ export type HomeActions = {
 
 const toolStyle = { width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 } as const;
 
-export function HomeTools(props: { actions: HomeActions }) {
+export function HomeTools(props: { actions: HomeActions; search?: () => void }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
+    <View style={{ flexDirection: props.search ? "column-reverse" : "row", alignItems: "center" }}>
       <Button accessibilityLabel="设置" tooltip="设置" onPress={props.actions.settings} style={toolStyle}>
         <HomeIcon name="settings" />
       </Button>
+      {props.search && <Button accessibilityLabel="搜索" tooltip="搜索" onPress={props.search} style={toolStyle}>
+        <HomeIcon name="search" />
+      </Button>}
       {props.actions.messages && <Button accessibilityLabel={props.actions.messages.label} tooltip={props.actions.messages.label}
         onPress={props.actions.messages.run} style={toolStyle}>
         <HomeIcon name="mail" />
@@ -67,9 +70,10 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       activeStyle={{ backgroundColor: color.divider }}
       style={{ flex: props.rail ? undefined : 1, minHeight: 60, alignItems: "center", justifyContent: "center",
+        backgroundColor: props.rail && item().icon === "home" ? "#41452f" : "transparent",
         borderRadius: 14, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
       <View style={{ width: 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
-        {item().icon === "home" && <Surface kind="selection" />}
+        {!props.rail && item().icon === "home" && <Surface kind="selection" />}
         <HomeIcon name={item().icon} />
       </View>
       <Text style={{ fontSize: props.rail ? 14 : 12, color: item().icon === "home" ? color.accent : color.secondary }}>
@@ -79,7 +83,15 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
   )}</Each>;
 }
 
-export function HomeRail(props: { nav: Navigation; personal: Destination[] }) {
+export function HomeRail(props: { nav: Navigation; personal: Destination[]; tools?: HomeActions; search: () => void }) {
+  if (props.tools) return (
+    <View testID="home-rail" style={{ width: 130, paddingHorizontal: 12, paddingTop: 20 }}>
+      <HomeTools actions={props.tools} search={props.search} />
+      <View style={{ flex: 1, justifyContent: "center", gap: 6 }}>
+        <Destinations nav={props.nav} rail />
+      </View>
+    </View>
+  );
   return (
     <Scroll testID="home-rail" style={{ width: 144, borderRightWidth: 1, borderRightColor: color.divider }}
       contentStyle={{ padding: 8, gap: 2 }}>

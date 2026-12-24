@@ -3,12 +3,12 @@ import { Canvas, signal, type CanvasRenderingContext2D } from "nsh";
 export const pureBlack = signal(false);
 
 export const color = {
-  get background() { return pureBlack() ? "#000000" : "#141315"; },
-  get surface() { return pureBlack() ? "#141414" : "#211f22"; },
-  divider: "#3b373c",
-  text: "#f4eff1",
-  secondary: "#c5bcc1",
-  accent: "#ffabc5",
+  get background() { return pureBlack() ? "#000000" : "#050505"; },
+  get surface() { return pureBlack() ? "#141414" : "#141412"; },
+  divider: "#2b2b26",
+  text: "#efefe5",
+  secondary: "#adad9f",
+  accent: "#c2d27c",
 };
 
 export const likePath = "M3 10 H7 V21 H3 Z M7 11 Q11 8 12 3 Q16 2 15 9 H20 Q22 9 21 13 L19 19 Q18 21 16 21 H7";
@@ -46,11 +46,11 @@ export function Surface(props: { kind: "primary" | "tonal" | "field" | "selectio
     cx.beginPath();
     cx.roundRect(0.5, 0.5, width - 1, height - 1, field || selected ? height / 2 : Math.min(height / 2, 16));
     cx.fillStyle = props.disabled ? color.surface : primary ? blend(cx, width, height, "#ffb3c1", "#ff87ae")
-      : selected ? blend(cx, width, height, "#592d43", "#402438")
+      : selected ? blend(cx, width, height, "#42462d", "#393e25")
       : field ? blend(cx, width, height, "#262732", "#20212b") : blend(cx, width, height, "#30303d", "#262733");
     cx.fill();
     cx.lineWidth = 1;
-    cx.strokeStyle = props.disabled ? color.divider : primary ? "#ffc3d5" : selected ? "#753c59" : "#ffffff12";
+    cx.strokeStyle = props.disabled ? color.divider : primary ? "#ffc3d5" : selected ? "#585d40" : "#ffffff12";
     cx.stroke();
   }} />;
 }
