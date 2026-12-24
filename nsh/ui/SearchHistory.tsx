@@ -68,7 +68,7 @@ export function SearchHistory(props: Props & {
 }) {
   const { history, busy, error, recording, clear, load } = props.assist;
   const confirming = signal(false);
-  const disabled = () => props.recordingDisabled || confirming();
+  const disabled = () => props.recordingDisabled || confirming() || props.assist.incognito();
   load();
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 10 }}>
@@ -81,7 +81,8 @@ export function SearchHistory(props: Props & {
       </Switch>
       {!!props.recordingError && <Text style={{ color: color.text }}>{props.recordingError}</Text>}
       <Text style={{ color: color.secondary }}>
-        {recording() ? "本机保留最近 50 条搜索，所有账号共用。"
+        {props.assist.incognito() ? "无痕模式下暂停记录。此前保存的搜索仍可查看或删除。"
+          : recording() ? "本机保留最近 50 条搜索，所有账号共用。"
           : "已关闭搜索记录。此前保存的搜索仍可查看或删除。"}
       </Text>
       {!!error() && (

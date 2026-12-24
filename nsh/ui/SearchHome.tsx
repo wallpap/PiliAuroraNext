@@ -80,7 +80,7 @@ export function SearchHome(props: Submit & {
             <Text style={{ color: color.text, flex: 1, fontSize: 16, fontWeight: "700" }}>搜索历史</Text>
             <Action quiet label="管理" accessibilityLabel="管理搜索历史" run={props.history} />
           </View>
-          {!assist.recording() ? <Text style={{ color: color.secondary }}>未开启搜索记录</Text>
+          {!assist.recording() ? <Text style={{ color: color.secondary }}>{assist.incognito() ? "无痕模式下暂停记录" : "未开启搜索记录"}</Text>
             : <>
               {!!assist.error() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
               {!assist.busy() && !assist.error() && !assist.history()?.length && <Text style={{ color: color.secondary }}>暂无搜索历史</Text>}

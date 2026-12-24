@@ -8,7 +8,10 @@ import { icon } from "./IconSource";
 import type { AccountStatus } from "./Profile";
 
 type Page = "downloads" | "history" | "following" | "later" | "favorites" | "subscriptions" | "searchHistory";
-type Props = { status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void };
+type Props = {
+  status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void;
+  onChange: (status: AccountStatus) => void;
+};
 type Card = { name: string; avatar: string | null; signature: string; fans: number | null; followingCount: number | null };
 
 const icons = {
@@ -67,6 +70,24 @@ function Identity(props: { uid: string; profile: () => void }) {
 
 export function PersonalMenu(props: Props) {
   const main = () => props.status?.roles[0];
+  const saving = signal(false);
+  const failure = signal("");
+  const setPrivacy = async (mode: "temporary" | "permanent" | "off") => {
+    const current = props.status;
+    if (!current || saving()) return;
+    saving.set(true);
+    failure.set("");
+    try {
+      const next = await host.call<AccountStatus>("profile.command", {
+        action: "setIncognito", revision: current.revision, mode,
+      });
+      props.onChange(next);
+    } catch {
+      if (props.status === current) failure.set("无痕模式切换失败，请重试");
+    } finally {
+      saving.set(false);
+    }
+  };
   const shortcut = (page: Exclude<keyof typeof icons, "favorites" | "subscriptions">, label: string, title = label) => (
     <Button accessibilityLabel={label} onPress={() => props.open(page)} hoverStyle={hover} focusVisibleStyle={hover}
       style={{ flex: 1, minWidth: 0, minHeight: 90, borderRadius: 14, alignItems: "center", justifyContent: "center", gap: 7 }}>
@@ -108,6 +129,23 @@ export function PersonalMenu(props: Props) {
           {!!main() && shortcut("following", "关注", "我的关注")}
           {!!main() && shortcut("later", "稍后再看")}
         </View>
+        {!!props.status?.accounts.length && <View style={{ backgroundColor: color.surface, borderRadius: 16, padding: 12, gap: 6 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>
+              {props.status?.temporaryIncognito ? "临时无痕" : props.status?.incognito ? "永久无痕" : "无痕模式"}
+            </Text>
+            {props.status?.incognito
+              ? <Action label={main() ? "退出无痕" : "选择主账号"} disabled={saving()}
+                  run={() => main() ? void setPrivacy("off") : props.tools.profile()} />
+              : <Action label="仅本次开启" accessibilityLabel="进入无痕模式" disabled={saving()} run={() => void setPrivacy("temporary")} />}
+          </View>
+          <Text style={{ color: color.secondary, fontSize: 13 }}>
+            开启后匿名搜索，暂停记录搜索和观看进度。点赞等互动仍使用主账号。
+          </Text>
+          {props.status?.temporaryIncognito &&
+            <Action label="保存为永久" disabled={saving()} run={() => void setPrivacy("permanent")} />}
+          {!!failure() && <Text style={{ color: color.text }}>{failure()}</Text>}
+        </View>}
         <View style={{ backgroundColor: color.surface, borderRadius: 16, padding: 6 }}>
           {!!main() && (["favorites", "subscriptions"] as const).map((page) => (
             <Button accessibilityLabel={page === "favorites" ? "收藏" : "我的订阅"} onPress={() => props.open(page)}

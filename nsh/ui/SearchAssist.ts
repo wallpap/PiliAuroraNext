@@ -3,6 +3,7 @@ import type { Preferences } from "./Profile";
 
 type SearchSettings = {
   revision: number;
+  incognito?: boolean;
   preferences: Partial<Pick<Preferences, "searchSuggestion" | "recordSearchHistory">>;
 };
 
@@ -32,6 +33,7 @@ export function createSearchAssist(
   const busy = signal(false);
   const error = signal("");
   const recording = signal(false);
+  const incognito = signal(false);
   const draft = signal<Draft | null>(null);
   const remote = signal<string[]>([]);
   let profile: SearchSettings | null = null;
@@ -122,11 +124,12 @@ export function createSearchAssist(
   });
 
   return {
-    history, busy, error, recording, load, change, cancel, hints,
+    history, busy, error, recording, incognito, load, change, cancel, hints,
     configure: (next: SearchSettings) => {
       cancel();
       profile = next;
-      recording.set(next.preferences.recordSearchHistory !== false);
+      incognito.set(!!next.incognito);
+      recording.set(!next.incognito && next.preferences.recordSearchHistory !== false);
     },
     remember: (keyword: string) => {
       if (recording() && profile) void edit({ operation: "record", keyword, revision: profile.revision });

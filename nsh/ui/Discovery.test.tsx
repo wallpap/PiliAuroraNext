@@ -10,6 +10,64 @@ const profile = {
   revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [8, 0, 0, 0], preferences: {},
 };
 
+test("phone incognito keeps failed promotion temporary and isolates searches until exit", async () => {
+  const changes: string[] = [];
+  const searches: unknown[] = [];
+  const records: string[] = [];
+  let revision = 1;
+  let mode = "off";
+  const app = await open("./App.tsx", {
+    width: 320, height: 720,
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; mode: string; revision: number; operation: string; keyword: string };
+        if (q.action === "searchHistory") {
+          if (q.operation === "record") records.push(q.keyword);
+          return records;
+        }
+        if (q.action === "setIncognito") {
+          changes.push(q.mode + ":" + q.revision);
+          if (changes.length === 2) throw new Error("disk full");
+          mode = q.mode;
+          revision++;
+        }
+        return { ...profile, revision, incognito: mode !== "off", temporaryIncognito: mode === "temporary",
+          roles: ["1", mode === "off" ? "1" : null, "1", "1"], roleRevisions: [8, revision, revision, 1] };
+      },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; privateRevision?: number; keyword: string };
+        if (q.action === "search") searches.push([q.keyword, q.privateRevision ?? null]);
+        return { items: [video], hasMore: false };
+      },
+    } },
+  });
+  await app.waitFor("label:普通视频");
+  await app.press("label:我的");
+  await app.press("label:进入无痕模式");
+  expect(app.layout("label:保存为永久")?.clipped).toBe(false);
+  await app.press("label:保存为永久");
+  await app.waitFor("text:无痕模式切换失败，请重试");
+  expect(app.count("text:临时无痕")).toBe(1);
+  await app.press("label:保存为永久");
+  await app.waitFor("text:永久无痕");
+  await app.press("id:vod-back");
+  await app.type("id:vod-input", "私人词");
+  await app.press("id:vod-submit");
+  await app.waitFor("label:普通视频");
+  expect(records).toEqual([]);
+  await app.press("id:vod-back");
+  await app.type("id:vod-input", "私人草稿");
+  await app.press("label:我的");
+  await app.press("label:退出无痕");
+  await app.press("id:vod-back");
+  expect(app.value("id:vod-input")).toBe("");
+  await app.type("id:vod-input", "普通词");
+  await app.press("id:vod-submit");
+  expect(records).toEqual(["普通词"]);
+  expect(searches).toEqual([["私人词", 3], ["普通词", null]]);
+  expect(changes).toEqual(["temporary:1", "permanent:2", "permanent:2", "off:3"]);
+});
+
 test("home adapts from the personal menu to a rail without reloading or losing the search draft", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {

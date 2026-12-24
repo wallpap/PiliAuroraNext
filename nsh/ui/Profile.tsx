@@ -21,6 +21,8 @@ export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
 };
 export type AccountStatus = {
   revision: number;
+  incognito?: boolean;
+  temporaryIncognito?: boolean;
   accounts: string[];
   roles: Array<string | null>;
   roleRevisions: number[];

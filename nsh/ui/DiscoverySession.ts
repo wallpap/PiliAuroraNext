@@ -49,6 +49,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const feed = signal<Feed>("recommendations");
   const category = signal(0);
   const search = signal<Search | null>(null);
+  let privateRevision: number | undefined;
   const editing = signal(false);
   const directory = signal<Directory | null>(null);
   const issue = signal<number | null>(null);
@@ -111,10 +112,11 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   const start = (next: Panel) => {
     const selected = search();
+    const privacy = privateRevision === undefined ? {} : { privateRevision };
     if (next.tab !== "video") {
       if (!selected) return;
       const target = next.tab === "user" ? { kind: next.tab, ...selected.users } : { kind: next.tab };
-      void next.list.load((page) => request(next, { action: "search", keyword: selected.keyword, target, page }));
+      void next.list.load((page) => request(next, { action: "search", keyword: selected.keyword, target, page, ...privacy }));
       return;
     }
     if (next.key === "weekly") {
@@ -122,7 +124,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       return;
     }
     const query = selected
-      ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters) }
+      ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters), ...privacy }
       : next.key === "ranking" ? { action: "ranking", category: category() } : { action: next.key };
     void next.list.load((page) => request(next, query.action === "ranking" ? query : { ...query, page }));
   };
@@ -161,6 +163,16 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const hasSearchBack = () => !!search() || !!boards();
   const createBoards = (status: AccountStatus | null) => createSearchBoards(status, (query) => read(query));
   const configure = (status: AccountStatus) => {
+    // A role refresh can replay the active tab. Discard private drafts and
+    // submitted terms before activating a reader with a different identity.
+    if (assist.incognito() !== !!status.incognito) {
+      resetSearch();
+      input.set("");
+      search.set(null);
+      editing.set(false);
+      active.set(panel(feed()));
+    }
+    privateRevision = status.incognito ? status.roleRevisions[2] : undefined;
     assist.configure(status);
     if (boards()) {
       boards()!.dispose();

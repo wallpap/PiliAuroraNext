@@ -813,7 +813,7 @@ export function Vod() {
         : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
           manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
-          <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} />
+          <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} onChange={updateProfile} />
         )
         : !route() && library() === "searchHistory" ? (
           <SearchHistory assist={discovery.assist} setRecording={setRecording}
