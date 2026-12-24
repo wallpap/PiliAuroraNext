@@ -243,6 +243,15 @@ export function Player(props: {
   })));
   const viewport = signal({ width: 0, height: 0 });
   const fitGeneration = computed(() => ready() ? player().generation : undefined);
+  const zoom = signal(1);
+  effect(() => {
+    fitGeneration();
+    props.compact;
+    zoom.set(1);
+  });
+  effect(() => {
+    if (props.settings?.controls().enableShrinkVideoSize === false && zoom() < 1) zoom.set(1);
+  });
   const pictureWidth = computed(() => player().videoWidth ?? 0);
   const pictureHeight = computed(() => player().videoHeight ?? 0);
   const explicit = signal<{ generation: number; mode: number }>();
@@ -256,7 +265,7 @@ export function Player(props: {
     const generation = fitGeneration();
     if (generation === undefined) return;
     const { width, height } = viewport();
-    const bounds = pictureBounds(fit(), pictureWidth(), pictureHeight(), width * pixelRatio(), height * pixelRatio());
+    const bounds = pictureBounds(fit(), pictureWidth(), pictureHeight(), width * pixelRatio(), height * pixelRatio(), zoom());
     if (bounds) surface?.command("fit", { generation, ...bounds });
   });
   const barWidth = signal(props.width);
@@ -411,6 +420,7 @@ export function Player(props: {
           </>
         )}
         {!props.compact && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
+          zoom={zoom()} changeZoom={zoom.set}
           subtitleBounds={() => subtitle() ? subtitleBounds : undefined}
           previewSubtitle={(bottom) => subtitlePreview.set(bottom)}
           width={viewport().width} height={viewport().height} settings={props.settings} speed={props.speed ?? 1} volume={volume()}
@@ -423,6 +433,11 @@ export function Player(props: {
           toggleMute={props.fixture ? undefined : toggleMute} toggleDanmaku={supportsDanmaku() ? toggleDanmaku : undefined}
           step={supportsOrder() ? (direction) => { if (props.order?.canStep(direction)) props.order.step(direction); } : undefined}
           detach={props.detach} />}
+        {zoom() !== 1 && !props.compact && !locked() && !menuOpen() && ready() &&
+          <View style={{ position: "absolute", top: "50%", marginTop: -22, right: 12,
+            marginRight: "env(safe-area-inset-right)", borderRadius: 16, backgroundColor: "#00000099" }}>
+            <PlayerButton label="还原画面" text={`还原 · ${Math.round(zoom() * 100)}%`} run={() => zoom.set(1)} />
+          </View>}
         {showProgress() && <CompactProgress position={position()} duration={duration()} buffered={player().bufferedMs} chapters={marked()} />}
         {canLock() && visible() && !menuOpen() && <View style={{ position: "absolute", top: "50%", marginTop: -22,
           left: 20, marginLeft: "env(safe-area-inset-left)", borderRadius: 12, backgroundColor: "#00000060" }}>
@@ -574,6 +589,7 @@ export function Player(props: {
               {panel() === "sleep" && props.sleep && <SleepMenu timer={props.sleep} live={!!props.live} close={collapse} />}
               {panel() === "fit" && <VideoFitMenu value={fit()} change={(mode) => {
                 if (!ready()) return;
+                zoom.set(1);
                 explicit.set({ generation: player().generation, mode });
                 if (props.settings && props.settings.fit() !== mode) props.settings.change({ cacheVideoFit: mode });
                 collapse();

@@ -154,6 +154,29 @@ test("horizontal swipes preview from a stable origin, clamp and cancel in the up
   expect(app.count("id:player-feedback")).toBe(0);
 });
 
+test("pinches zoom only the current picture, allow restore and honor the shrink preference", async () => {
+  for (const allow of [true, false]) {
+    const { app, down, move, up } = await launch({ enableShrinkVideoSize: allow });
+    await down(140, 82);
+    await down(220, 82, 2);
+    await move(40, 82);
+    expect(app.count("text:画面 200%")).toBe(1);
+    await move(180, 82);
+    expect(app.count("label:还原画面")).toBe(allow ? 1 : 0);
+    expect(app.count(allow ? "text:画面 75%" : "text:画面 100%")).toBe(1);
+    await move(100, 82);
+    await up(2);
+    await up();
+    expect(app.count("text:还原 · 150%")).toBe(1);
+    if (allow) await app.press("label:还原画面");
+    else {
+      await app.press("id:vod-part-2");
+      await app.host.send("preview.player-state", { ...frame, generation: 2, source: `${bvid}:22` });
+    }
+    expect(app.count("label:还原画面")).toBe(0);
+  }
+});
+
 test("relative swipes are retired on cancellation, another finger and media replacement", async () => {
   const { app, down, move, up } = await launch({ sliderOffset: 50, useRelativeSlide: true });
   await app.drag("id:player-surface", { x: 120, y: 0 });

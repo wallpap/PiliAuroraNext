@@ -12,6 +12,8 @@ pub struct ControlPreferences {
     #[serde(rename = "enableSlideFS", skip_serializing_if = "Option::is_none")]
     pub enable_slide_fs: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_shrink_video_size: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub full_screen_gesture_reverse: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_screen_mode: Option<u8>,
@@ -110,6 +112,9 @@ impl ControlPreferences {
         self.enable_slide_volume_brightness = next
             .enable_slide_volume_brightness
             .or(self.enable_slide_volume_brightness);
+        self.enable_shrink_video_size = next
+            .enable_shrink_video_size
+            .or(self.enable_shrink_video_size);
         self.enable_slide_fs = next.enable_slide_fs.or(self.enable_slide_fs);
         self.full_screen_mode = next.full_screen_mode.or(self.full_screen_mode);
         self.full_screen_gesture_reverse = next

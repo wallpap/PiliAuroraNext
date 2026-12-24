@@ -19,6 +19,7 @@ export const controlDefaults = {
   enableQuickDouble: true,
   enableSlideVolumeBrightness: true,
   enableSlideFS: true,
+  enableShrinkVideoSize: true,
   fullScreenGestureReverse: false,
   fullScreenMode: platform.idiom === "pad" ? 1 : 0,
   useRelativeSlide: false,

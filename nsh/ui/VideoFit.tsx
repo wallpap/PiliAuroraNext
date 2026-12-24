@@ -11,9 +11,12 @@ export function initialFit(mode: number, width: number, height: number) {
 
 // Ratios are relative to the viewport, not the previous image. Only the
 // decoder picture changes: controls, subtitles and danmaku keep their bounds.
-export function pictureBounds(mode: number, width: number, height: number, viewWidth: number, viewHeight: number) {
+export function pictureBounds(mode: number, width: number, height: number, viewWidth: number, viewHeight: number, zoom = 1) {
   if (![width, height, viewWidth, viewHeight].every((n) => Number.isFinite(n) && n > 0)) return;
-  if (mode === 0) return { width: 1, height: 1 };
+  if (mode === 0) {
+    width = viewWidth;
+    height = viewHeight;
+  }
   if (mode === 7 || mode === 8) width = height * (mode === 7 ? 4 / 3 : 16 / 9);
   const x = viewWidth / width, y = viewHeight / height;
   let scale = Math.min(x, y);
@@ -25,7 +28,7 @@ export function pictureBounds(mode: number, width: number, height: number, viewW
     case 6: scale = Math.min(1, scale); break;
   }
   // Bound extreme metadata before requesting a native surface allocation.
-  scale = Math.min(scale, 8192 / Math.max(width, height), 16 * Math.min(x, y));
+  scale = Math.min(scale * zoom, 8192 / Math.max(width, height), 16 * Math.min(x, y));
   return { width: scale / x, height: scale / y };
 }
 

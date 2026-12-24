@@ -45,6 +45,7 @@ const groups: Group[] = [
   ] },
   { id: "swipe", title: "滑动手势", items: [
     { name: "enableSlideVolumeBrightness", label: "左右侧滑动调节亮度/音量", hint: "手机上左侧调节当前窗口亮度，右侧调节播放音量。电脑上两侧均调节音量。" },
+    { name: "enableShrinkVideoSize", label: "允许双指缩小画面", hint: "最小缩至 75%，放大上限为 200%。电脑上可按住 Ctrl 滚动滚轮缩放。" },
     { name: "enableSlideFS", label: "中间滑动进入/退出全屏" },
     { name: "fullScreenGestureReverse", label: "全屏手势反向", hint: "开启后在画面中间下滑进入全屏，上滑退出。" },
     { name: "useRelativeSlide", label: "滑动快进/快退使用相对时长", hint: "从一端滑到另一端时，按视频总时长的百分比跳转。" },

@@ -24,6 +24,7 @@ export function PlayerGestures(props: {
   toggleControls: () => void; toggle: () => void; fullscreenToggle?: () => void;
   seek: (generation: number, positionMs: number) => void;
   preview: (positionMs?: number) => void; changeBrightness: (value: number) => void;
+  zoom: number; changeZoom: (scale: number) => void;
   subtitleBounds: () => Bounds | undefined;
   previewSubtitle: (bottom?: number) => void;
   temporarySpeed: (generation: number, speed: number) => void;
@@ -36,6 +37,7 @@ export function PlayerGestures(props: {
   const generation = computed(() => props.ready ? props.frame.generation : undefined);
   const feedback = signal("");
   const holding = signal<number>();
+  let pinch: { distance: number; zoom: number } | undefined;
   let drag: Drag | undefined;
   let suppressTap = false;
   let brightness: number | undefined;
@@ -65,6 +67,7 @@ export function PlayerGestures(props: {
     holding.set(undefined);
   };
   const reset = () => {
+    pinch = undefined;
     if (drag) suppressTap = true;
     drag = undefined;
     props.preview();
@@ -162,11 +165,23 @@ export function PlayerGestures(props: {
     if (props.volume !== value) props.changeVolume(value);
     tell(`音量 ${value}%`);
   };
+  const span = ([a, b]: GestureResponderEvent["touches"]) => Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+  const resize = (scale: number) => {
+    if (!props.ready || props.locked || props.menuOpen || !Number.isFinite(scale)) return;
+    const min = settings().enableShrinkVideoSize ? 0.75 : 1;
+    const value = Math.round(Math.max(min, Math.min(2, scale)) * 100) / 100;
+    props.changeZoom(value);
+    tell(`画面 ${Math.round(value * 100)}%`);
+  };
   const start = (event: GestureResponderEvent) => {
     const { identifier, locationX: x, locationY: y } = event;
     if (event.touches.length > 1) {
       reset();
       suppressTap = true;
+      if (event.touches.length === 2 && props.ready && !props.locked && !props.menuOpen) {
+        const distance = span(event.touches);
+        if (distance > 0) pinch = { distance, zoom: props.zoom };
+      }
       return;
     }
     suppressTap = false;
@@ -197,6 +212,11 @@ export function PlayerGestures(props: {
     return props.changeVolume ? "volume" : "ignore";
   };
   const move = (event: GestureResponderEvent) => {
+    if (pinch) {
+      if (event.touches.length !== 2) return reset();
+      resize(pinch.zoom * span(event.touches) / pinch.distance);
+      return;
+    }
     if (!drag) return;
     if (event.touches.length > 1 || event.identifier !== drag.id || drag.generation !== generation()) return reset();
     const { locationX: x, locationY: y } = event;
@@ -252,6 +272,7 @@ export function PlayerGestures(props: {
     }
   };
   const end = (event: GestureResponderEvent) => {
+    pinch = undefined;
     if (drag?.mode === "subtitle") {
       move(event);
       props.previewSubtitle();
@@ -316,7 +337,12 @@ export function PlayerGestures(props: {
     onMouseUp={({ button }) => {
       if (desktop && !props.locked && !props.menuOpen && (button === "middle" || button === "right")) props.fullscreenToggle?.();
     }}
-    onWheel={({ delta, deltaMode }) => {
+    onPinch={({ delta }) => resize(props.zoom * (1 + delta))}
+    onWheel={({ delta, deltaMode, modifiers }) => {
+      if (modifiers.control && delta.y) {
+        resize(props.zoom * Math.exp(-delta.y * (deltaMode === "lines" ? 0.1 : 0.005)));
+        return;
+      }
       if (!delta.y || !props.changeVolume || !props.ready || props.locked || props.menuOpen) return;
       if (wheelVolume === undefined || Math.round(wheelVolume) !== props.volume) wheelVolume = props.volume;
       wheelVolume = Math.max(0, Math.min(100, wheelVolume - delta.y * (deltaMode === "lines" ? 5 : 1 / 40)));

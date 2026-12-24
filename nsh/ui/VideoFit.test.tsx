@@ -9,6 +9,8 @@ test("Flutter fit indices size the picture relative to the physical viewport", (
     { width: 0.25, height: 1 / 3 }, { width: 0.25, height: 1 / 3 },
     { width: 0.75, height: 1 }, { width: 1, height: 1 },
   ]);
+  expect(pictureBounds(1, 480, 360, 1920, 1080, 2)).toEqual({ width: 1.5, height: 2 });
+  expect(pictureBounds(0, 480, 360, 1920, 1080, 0.75)).toEqual({ width: 0.75, height: 0.75 });
   expect(pictureBounds(6, 1600, 900, 400, 400)).toEqual({ width: 1, height: 0.5625 });
   expect(pictureBounds(2, 0, 900, 400, 400)).toBe(undefined);
   expect(pictureBounds(2, 1, 100000, 256, 256)?.height).toBe(16);
