@@ -228,6 +228,7 @@ pub enum Query {
         cinema: bool,
         page: u32,
     },
+    SeasonTimeline,
     FollowedSeasons {
         cinema: bool,
         page: u32,
@@ -783,6 +784,7 @@ impl Catalog {
                 line,
             } => serde_json::to_value(self.media(bvid, cid, quality, line)?),
             Query::Seasons { cinema, page } => return self.seasons(cinema, page),
+            Query::SeasonTimeline => return self.season_timeline(),
             Query::FollowedSeasons { cinema, page } => return self.followed_seasons(cinema, page),
             Query::SeasonFollow { id } => return self.season_follow(&id),
             Query::SetSeasonFollow {
@@ -1760,6 +1762,35 @@ mod tests {
     fn shared_service_errors_keep_the_code_without_echoing_remote_messages() {
         let error = checked_data(json!({"code": -509, "message": "private"})).unwrap_err();
         assert_eq!(error, "暂未获取内容，请稍后重试（-509）");
+    }
+
+    #[test]
+    fn timeline_merges_both_feeds_and_keeps_partial_results() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            profile: Some(crate::profile::tests::sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            for index in 0..4 {
+                let mut data = json!({"code":0,"result":[{"date":"12-25","is_today":1,
+                    "episodes":[{"season_id":42,"episode_id":index+1,"title":"剧集","follow":1}]}]});
+                if index == 3 {
+                    data = json!({"code":-500});
+                }
+                let path = test_http::serve(&listener, &data.to_string(), || {}).0;
+                let kind = if index % 2 == 0 { 1 } else { 4 };
+                assert!(path.contains(&format!("/pgc/web/timeline?types={kind}&before=6&after=6")));
+            }
+        });
+        let full = catalog.season_timeline().unwrap();
+        assert_eq!(full["items"][0]["episodes"][1]["episode"], "2");
+        assert_eq!(full["partial"], false);
+        let partial = catalog.season_timeline().unwrap();
+        assert_eq!(partial["items"][0]["episodes"][0]["badge"], "已追番");
+        assert_eq!(partial["partial"], true);
+        server.join().unwrap();
     }
 
     #[test]

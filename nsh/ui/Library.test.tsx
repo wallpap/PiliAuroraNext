@@ -373,6 +373,33 @@ test("covered downloads defer progress reads, check the active worker on return 
   }
 });
 
+test("timeline starts today, retries partial results and opens the selected episode", async () => {
+  let reads = 0;
+  const opened: string[] = [];
+  const row = { id: "42", title: "动画", status: "第六集", time: "10:00", badge: "已追番", episode: "123" };
+  const app = await launch((q) => {
+    if (q.action === "seasonTimeline") return { partial: ++reads === 1, items: [
+      { date: "12-24", weekday: 4, episodes: [] },
+      { date: "12-25", today: true, episodes: [row] },
+    ] };
+    if (q.action === "detail") {
+      opened.push(q.input);
+      return detail;
+    }
+  });
+  await app.press("label:番剧与影视");
+  await app.waitFor("label:动画");
+  expect(app.accessibility("label:动画")?.description).toBe("已追番，10:00，第六集");
+  await app.press("label:部分时间表加载失败，点击重试");
+  await app.waitFor("label:动画");
+  await app.press("label:12-24 周四");
+  await app.waitFor("text:当天暂无更新");
+  await app.press("label:12-25 今天");
+  await app.press("label:动画");
+  expect(opened).toEqual(["ep123"]);
+  expect(reads).toBe(2);
+});
+
 test("season catalogs and subscriptions retain independent scroll positions and invalidate only after a write", async () => {
   const reads: string[] = [];
   const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `追剧${i}`, status: "更新中", badge: "会员" }));
@@ -421,7 +448,7 @@ test("season catalogs and subscriptions retain independent scroll positions and 
   await app.press(target);
   await app.press("label:取消追剧");
   await app.waitFor("label:追剧");
-  expect(reads).toEqual(["seasons:false:1", "seasons:true:1", "followedSeasons:true:1", "followedSeasons:false:1"]);
+  expect(reads).toEqual(["seasons:false:1", "followedSeasons:false:1", "seasons:true:1", "followedSeasons:true:1"]);
   await app.press("id:vod-back");
   await app.waitFor("text:暂无追更");
   await app.press("label:返回目录");

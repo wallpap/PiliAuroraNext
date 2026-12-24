@@ -66,6 +66,65 @@ impl Catalog {
         Ok(json!({ "items": items, "hasMore": !list.is_empty() && has_more }))
     }
 
+    pub(super) fn season_timeline(&self) -> Result<Value> {
+        let session = self.role_account(Role::Main);
+        let mut days = std::collections::BTreeMap::new();
+        let mut failure = None;
+        for kind in [1, 4] {
+            let result = self
+                .get_bytes_for(
+                    &format!("/pgc/web/timeline?types={kind}&before=6&after=6"),
+                    credentials(&session),
+                )
+                .and_then(decode_pgc);
+            self.check_role(Role::Main, role_revision(&session))?;
+            let rows = match result {
+                Ok(Value::Array(rows)) => rows,
+                Ok(_) => {
+                    failure = Some("时间表格式无效".to_owned());
+                    continue;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    continue;
+                }
+            };
+            for day in rows {
+                let Some(date) = day["date"].as_str() else {
+                    continue;
+                };
+                let key = (day["date_ts"].as_u64().unwrap_or_default(), date.to_owned());
+                let entry = days.entry(key).or_insert_with(|| {
+                    json!({
+                        "date": date, "today": day["is_today"] == 1,
+                        "weekday": day["day_of_week"], "episodes": []
+                    })
+                });
+                let episodes = entry["episodes"].as_array_mut().unwrap();
+                for episode in day["episodes"].as_array().into_iter().flatten() {
+                    let Some(mut card) = season_card(episode) else {
+                        continue;
+                    };
+                    card["episode"] = json!(number_string(&episode["episode_id"]));
+                    card["time"] = json!(episode["pub_time"].as_str().unwrap_or_default());
+                    card["status"] = json!(episode["pub_index"].as_str().unwrap_or_default());
+                    card["badge"] = json!(if episode["follow"] == 1 {
+                        "已追番"
+                    } else {
+                        ""
+                    });
+                    episodes.push(card);
+                }
+            }
+        }
+        if days.is_empty()
+            && let Some(error) = failure
+        {
+            return Err(error);
+        }
+        Ok(json!({"items": days.into_values().collect::<Vec<_>>(), "partial": failure.is_some()}))
+    }
+
     pub(super) fn followed_seasons(&self, cinema: bool, page: u32) -> Result<Value> {
         let page = valid_page(page)?;
         let (revision, account) = self.main_account()?;
@@ -88,7 +147,7 @@ impl Catalog {
         };
         let items: Vec<_> = list.iter().filter_map(season_card).collect();
         let has_more = has_next_page(page, list.len(), data["total"].as_u64());
-        Ok(json!({ "items": items, "hasMore": has_more }))
+        Ok(json!({ "items": items, "hasMore": has_more, "itemCount": data["total"].as_u64() }))
     }
 
     pub(super) fn season_follow(&self, id: &str) -> Result<Value> {
