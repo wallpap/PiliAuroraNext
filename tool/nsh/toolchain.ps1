@@ -1,7 +1,7 @@
 # Shared by check.ps1 and build.ps1. Keep the CLI and Android AAR on one release.
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $tools = Join-Path $repo 'build/nsh/tools'
-$version = 'v0.8.1'
+$version = 'v0.11.0'
 $nshTools = Join-Path $tools $version
 $nshRelease = "https://github.com/longbridge/nsh/releases/download/$version"
 
@@ -34,15 +34,15 @@ function Get-NshCli {
     if (!(Test-Path -LiteralPath $cli)) {
         $archive = Get-VerifiedArchive (Join-Path $nshTools 'nsh-windows-x86_64.zip') `
             "$nshRelease/nsh-windows-x86_64.zip" `
-            '8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274'
+            '3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6'
         Expand-Archive -LiteralPath $archive -DestinationPath $nshTools -Force
     }
     if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash -ne
-        '16fd5acd1fa68cf2ff355af55ed5c01d8c33a5efb985b1d34f47e8dc9392596c') {
+        '80a705760eea8aec34251ca726e220e38644d10d1994a5b9705598deeb3fede9') {
         throw "Unexpected NSH CLI checksum: $cli"
     }
     $actualVersion = & $cli --version
-    if ($actualVersion -ne 'nsh 0.8.1 (98b97b1)') {
+    if ($actualVersion -ne 'nsh 0.11.0 (02c8f4f)') {
         throw "Unexpected NSH CLI version: $actualVersion"
     }
     return $cli

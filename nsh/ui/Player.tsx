@@ -290,7 +290,7 @@ export function Player(props: {
   }
   effect(() => { if (!canLock()) locked.set(false); });
   effect(() => {
-    const handler = locked() ? toggleLock : sheetOpen() || hit() ? collapse : null;
+    const handler = locked() ? toggleLock : sheetOpen() || panel() === "time" || hit() ? collapse : null;
     props.registerBack?.(handler);
     cleanup(() => props.registerBack?.(null));
   });

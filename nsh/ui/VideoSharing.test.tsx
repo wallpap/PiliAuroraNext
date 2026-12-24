@@ -64,7 +64,7 @@ test("paginates recipients independently and retries only a rejected note", asyn
   await app.press("label:发送分享");
   await app.waitFor("text:卡片已发送，附言未发送：请修改");
   expect(app.value("label:分享附言")).toBe("试试这个");
-  await app.press("id:vod-back");
+  await app.host.send("vod.back");
   await app.press("label:私信分享");
   await app.press("label:更多联系人");
   await app.press("label:分享给收件人");

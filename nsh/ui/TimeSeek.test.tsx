@@ -51,6 +51,7 @@ test("time editor handles stale frames, invalid input and a new part without rep
   expect(plans).toBe(1);
   await app.press("label:跳转到时间");
   await app.type("label:播放时间", "15");
+  await app.host.send("vod.back");
   await app.press("id:vod-part-2");
   await send(1);
   expect(app.count("label:播放时间")).toBe(0);

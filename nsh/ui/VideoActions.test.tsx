@@ -197,7 +197,7 @@ test("requires explicit coin confirmation, resets canceled choices and enforces 
   await app.press("label:投币");
   await app.press("label:2 枚");
   await app.press("label:同时点赞");
-  await app.press("id:vod-back");
+  await app.host.send("vod.back");
   await app.press("label:投币");
   expect(app.count("label:确认投 1 枚")).toBe(1);
   await app.press("label:2 枚");

@@ -221,7 +221,7 @@ test("votes synchronize both orders and deletion is confirmed before invalidatin
   expect(app.count("label:赞 5")).toBe(1);
   await app.press(`id:comment-dislike-${root}`);
   await app.press(`id:comment-delete-${root}`);
-  await app.press("id:vod-back");
+  await app.host.send("vod.back");
   expect(removed).toBe(false);
   await app.press(`id:comment-delete-${root}`);
   await app.press("label:确认删除评论");
