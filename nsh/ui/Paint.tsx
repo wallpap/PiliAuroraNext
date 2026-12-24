@@ -1,4 +1,4 @@
-import { Canvas, signal, type CanvasRenderingContext2D } from "nsh";
+import { Canvas, signal } from "nsh";
 
 export const pureBlack = signal(false);
 
@@ -15,27 +15,6 @@ export const likePath = "M3 10 H7 V21 H3 Z M7 11 Q11 8 12 3 Q16 2 15 9 H20 Q22 9
 
 const overlay = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, pointerEvents: "none" } as const;
 
-function blend(cx: CanvasRenderingContext2D, width: number, height: number, from: string, to: string) {
-  const gradient = cx.createLinearGradient(0, 0, width, height);
-  gradient.addColorStop(0, from);
-  gradient.addColorStop(1, to);
-  return gradient;
-}
-
-export function ProfileBackdrop() {
-  return <Canvas accessible={false} style={overlay} draw={(cx, { width, height }) => {
-    if (width < 2 || height < 2) return;
-    cx.fillStyle = blend(cx, width, height, "#522e46", "#202438");
-    cx.fillRect(0, 0, width, height);
-    for (const radius of [42, 76, 110]) {
-      cx.beginPath();
-      cx.arc(width - 24, 0, radius, 0, Math.PI * 2);
-      cx.fillStyle = "#ffb0cb0c";
-      cx.fill();
-    }
-  }} />;
-}
-
 // Decorative layers only. The parent owns hit testing, focus, text and semantics.
 export function Surface(props: { kind: "primary" | "tonal" | "field" | "selection"; disabled?: boolean }) {
   return <Canvas accessible={false} style={overlay} draw={(cx, { width, height }) => {
@@ -45,12 +24,11 @@ export function Surface(props: { kind: "primary" | "tonal" | "field" | "selectio
     const selected = props.kind === "selection";
     cx.beginPath();
     cx.roundRect(0.5, 0.5, width - 1, height - 1, field || selected ? height / 2 : Math.min(height / 2, 16));
-    cx.fillStyle = props.disabled ? color.surface : primary ? blend(cx, width, height, "#ffb3c1", "#ff87ae")
-      : selected ? blend(cx, width, height, "#42462d", "#393e25")
-      : field ? blend(cx, width, height, "#262732", "#20212b") : blend(cx, width, height, "#30303d", "#262733");
+    cx.fillStyle = props.disabled ? color.surface : primary ? color.accent
+      : selected ? "#41452f" : field ? "#282924" : color.divider;
     cx.fill();
     cx.lineWidth = 1;
-    cx.strokeStyle = props.disabled ? color.divider : primary ? "#ffc3d5" : selected ? "#585d40" : "#ffffff12";
+    cx.strokeStyle = props.disabled ? color.divider : primary ? color.accent : selected ? "#585d40" : "#ffffff12";
     cx.stroke();
   }} />;
 }
@@ -61,23 +39,23 @@ export function SwitchArt(props: { checked: boolean; disabled: boolean }) {
       const on = props.checked;
       cx.beginPath();
       cx.roundRect(1, 1, 44, 26, 13);
-      cx.fillStyle = on ? blend(cx, 46, 28, "#ffb5c7", "#ff83aa") : "#292b35";
+      cx.fillStyle = on ? color.accent : color.divider;
       cx.fill();
       if (!on) {
-        cx.strokeStyle = "#85889b";
+        cx.strokeStyle = color.secondary;
         cx.lineWidth = 1.5;
         cx.stroke();
       }
       cx.beginPath();
       cx.arc(on ? 32 : 14, 14, on ? 10 : 7, 0, 2 * Math.PI);
-      cx.fillStyle = on ? "#4e1931" : color.secondary;
+      cx.fillStyle = on ? "#313817" : color.secondary;
       cx.fill();
       if (on) {
         cx.beginPath();
         cx.moveTo(27.5, 14);
         cx.lineTo(31, 17);
         cx.lineTo(36.5, 11);
-        cx.strokeStyle = "#ffd5e1";
+        cx.strokeStyle = color.accent;
         cx.lineWidth = 1.8;
         cx.lineCap = "round";
         cx.lineJoin = "round";

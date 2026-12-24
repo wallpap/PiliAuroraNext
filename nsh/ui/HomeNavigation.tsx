@@ -12,7 +12,7 @@ export type HomeActions = {
   messages?: Destination;
 };
 
-const toolStyle = { width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 } as const;
+export const toolStyle = { width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 } as const;
 
 export function HomeTools(props: { actions: HomeActions; search?: () => void; mine?: () => void }) {
   return (

@@ -26,8 +26,10 @@ test("personal retries the main card, keeps zero fans and reloads after settings
   expect(app.layout("label:稍后再看")?.clipped).toBe(false);
   await app.press("label:个人资料读取失败，点击重试");
   await app.waitFor("text:夜航笔记");
-  expect(app.count("text:0  粉丝")).toBe(1);
-  expect(app.count("text:42  关注")).toBe(1);
+  expect(app.count("text:0")).toBe(1);
+  expect(app.count("text:42")).toBe(1);
+  expect(app.layout("label:我的订阅")!.y).toBe(app.layout("label:稍后再看")!.y);
+  expect(app.layout("label:设置")!.y < app.layout("label:关注")!.y).toBe(true);
   await app.press("label:设置");
   await app.waitFor("label:管理黑名单");
   await app.press("id:vod-back");
