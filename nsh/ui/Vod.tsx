@@ -106,6 +106,7 @@ export function Vod() {
   const floating = signal(false);
   const profileOpen = signal(false);
   let profileBack: (() => boolean) | undefined;
+  let accountSwitchBack: (() => void) | undefined;
   let playerBack: (() => void) | null = null;
   const settingsQuery = signal("");
   const settingsOpen = signal<false | "settings" | "blacklist" | "rules">(false);
@@ -373,6 +374,7 @@ export function Vod() {
 
   const back = () => {
     if (playerBack) return playerBack();
+    if (accountSwitchBack) return accountSwitchBack();
     if (gallery.selection()) return gallery.close();
     if (profileOpen()) {
       if (profileBack?.()) return;
@@ -813,7 +815,8 @@ export function Vod() {
         : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
           manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
-          <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} onChange={updateProfile} />
+          <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} onChange={updateProfile}
+            registerBack={(handler) => { accountSwitchBack = handler; }} />
         )
         : !route() && library() === "searchHistory" ? (
           <SearchHistory assist={discovery.assist} setRecording={setRecording}

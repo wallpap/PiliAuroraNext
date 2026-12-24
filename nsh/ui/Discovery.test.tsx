@@ -10,6 +10,44 @@ const profile = {
   revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [8, 0, 0, 0], preferences: {},
 };
 
+test("phone role picker cancels drafts and commits quick or detailed switches in one revision", async () => {
+  const edits: unknown[] = [];
+  const other = "9007199254740999";
+  const app = await open("./App.tsx", {
+    width: 320, height: 640,
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; roles: (string | null)[] };
+        if (q.action === "assignRoles") edits.push(q);
+        return { ...profile, accounts: ["1", other], roles: q.roles ?? ["1", "1", "1", "1"],
+          revision: edits.length + 1, roleRevisions: [edits.length, 1, 1, 1] };
+      },
+      "vod.query": () => ({ items: [video], hasMore: false }),
+    } },
+  });
+  await app.waitFor("label:普通视频");
+  await app.press("label:我的");
+  await app.press("label:切换账号");
+  await app.press("label:匿名");
+  await app.host.send("vod.back");
+  expect(app.count("label:确认切换")).toBe(0);
+  expect(edits).toEqual([]);
+  await app.press("label:切换账号");
+  expect(app.layout("label:UID " + other)?.clipped).toBe(false);
+  await app.press("label:UID " + other);
+  await app.press("label:确认切换");
+  await app.waitFor("label:管理主账号 UID " + other);
+  await app.press("label:切换账号");
+  await app.press("label:详细");
+  await app.press("label:视频取流");
+  await app.press("label:UID 1");
+  await app.press("label:确认切换");
+  expect(edits).toEqual([
+    { action: "assignRoles", revision: 1, roles: [other, other, other, other] },
+    { action: "assignRoles", revision: 2, roles: [other, other, other, "1"] },
+  ]);
+});
+
 test("phone incognito keeps failed promotion temporary and isolates searches until exit", async () => {
   const changes: string[] = [];
   const searches: unknown[] = [];

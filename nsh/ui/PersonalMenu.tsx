@@ -1,16 +1,17 @@
-import { cleanup, host, Image, Scroll, signal, Text, View } from "nsh";
+import { cleanup, host, Image, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ProfileBackdrop } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
 import type { HomeActions } from "./HomeNavigation";
 import { icon } from "./IconSource";
-import type { AccountStatus } from "./Profile";
+import { roles, type AccountStatus } from "./Profile";
 
 type Page = "downloads" | "history" | "following" | "later" | "favorites" | "subscriptions" | "searchHistory";
 type Props = {
   status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void;
   onChange: (status: AccountStatus) => void;
+  registerBack: (handler?: () => void) => void;
 };
 type Card = { name: string; avatar: string | null; signature: string; fans: number | null; followingCount: number | null };
 
@@ -68,8 +69,67 @@ function Identity(props: { uid: string; profile: () => void }) {
   );
 }
 
+function AccountSwitch(props: Pick<Props, "onChange" | "registerBack"> & { original: AccountStatus; close: () => void }) {
+  const original = props.original;
+  const draft = signal(original.roles.slice());
+  const detailed = signal(original.roles.some((uid) => uid !== original.roles[0]));
+  const selected = signal(0);
+  const saving = signal(false);
+  const failure = signal("");
+  const current = () => detailed() ? selected() : 0;
+  const selection = () => detailed() ? draft() : roles.map(() => draft()[0]);
+  const cancel = () => { if (!saving()) props.close(); };
+  props.registerBack(cancel);
+  cleanup(() => props.registerBack());
+  const apply = async () => {
+    if (saving()) return;
+    const next = selection();
+    if (next.every((uid, index) => uid === original.roles[index])) return props.close();
+    saving.set(true);
+    failure.set("");
+    try {
+      const saved = await host.call<AccountStatus>("profile.command", {
+        action: "assignRoles", revision: original.revision, roles: next,
+      });
+      props.onChange(saved);
+      props.close();
+    } catch {
+      failure.set("账号切换失败，请重试或重新打开");
+    } finally {
+      saving.set(false);
+    }
+  };
+  return <Overlay onCancel={cancel} style={{ left: 0, right: 0, top: 0, bottom: 0, padding: 16,
+    justifyContent: "center", alignItems: "center", backgroundColor: "#05060aaa" }}>
+    <View style={{ width: "100%", maxWidth: 460, maxHeight: "100%", minHeight: 0,
+      padding: 14, gap: 8, borderRadius: 20, backgroundColor: color.surface }}>
+      <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Text style={{ flex: 1, color: color.text, fontSize: 18, fontWeight: "600" }}>切换账号</Text>
+        <Action quiet label={detailed() ? "快速" : "详细"} disabled={saving()} run={() => detailed.set(!detailed())} />
+      </View>
+      <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 6 }}>
+        {detailed() ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+          {roles.map((role, index) => <Action compact label={role.label} selected={selected() === index}
+            primary={selected() === index} disabled={saving()} run={() => selected.set(index)} />)}
+        </View> : <Text style={{ color: color.secondary }}>主账号、记录观看、推荐和视频取流将一起切换。</Text>}
+        {[null, ...original.accounts].map((uid) => <Action label={uid ? "UID " + uid : "匿名"}
+          disabled={saving()} primary={draft()[current()] === uid} selected={draft()[current()] === uid}
+          run={() => draft.set(draft().map((owner, index) => !detailed() || index === current() ? uid : owner))} />)}
+      </Scroll>
+      {original.incognito && !!selection()[1] &&
+        <Text style={{ color: color.accent }}>确认后将退出无痕模式。</Text>}
+      {!!failure() && <Text style={{ color: color.text }}>{failure()}</Text>}
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <Action label="取消" disabled={saving()} run={cancel} />
+        <Action primary label="确认切换" disabled={saving()} run={() => void apply()} />
+      </View>
+    </View>
+  </Overlay>;
+}
+
 export function PersonalMenu(props: Props) {
   const main = () => props.status?.roles[0];
+  const switching = signal(false);
   const saving = signal(false);
   const failure = signal("");
   const setPrivacy = async (mode: "temporary" | "permanent" | "off") => {
@@ -130,6 +190,9 @@ export function PersonalMenu(props: Props) {
           {!!main() && shortcut("later", "稍后再看")}
         </View>
         {!!props.status?.accounts.length && <View style={{ backgroundColor: color.surface, borderRadius: 16, padding: 12, gap: 6 }}>
+          <Action label="切换账号" disabled={saving()} run={() => switching.set(true)} />
+          {switching() && <AccountSwitch original={props.status!} close={() => switching.set(false)}
+            registerBack={props.registerBack} onChange={props.onChange} />}
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>
               {props.status?.temporaryIncognito ? "临时无痕" : props.status?.incognito ? "永久无痕" : "无痕模式"}

@@ -34,7 +34,7 @@ type Inspection =
   | { alreadyImported: true }
   | { id: number; summary: { imported: number; skipped: number; assigned: number; searchSuggestion?: boolean; recordSearchHistory?: boolean } };
 
-const roles = [
+export const roles = [
   { name: "main", label: "主账号" },
   { name: "heartbeat", label: "记录观看" },
   { name: "recommend", label: "推荐" },

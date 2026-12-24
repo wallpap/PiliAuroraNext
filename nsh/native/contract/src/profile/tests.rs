@@ -129,6 +129,46 @@ fn history(profile: &Profile, edit: Value) -> Result<Value> {
 }
 
 #[test]
+fn role_switch_is_atomic_and_keeps_the_saved_owner_while_temporarily_private() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    profile.command(Command::Commit { id }).unwrap();
+    let original = profile
+        .command(Command::SetIncognito {
+            revision: 1,
+            mode: IncognitoMode::Temporary,
+        })
+        .unwrap();
+    let switch = |revision, roles| profile.command(Command::AssignRoles { revision, roles });
+    let a = Some("10001".to_owned());
+    let b = Some("9007199254740999".to_owned());
+    let mixed = [b.clone(), None, a.clone(), a.clone()];
+    assert!(switch(2, [b.clone(), None, None, Some("999".into())]).is_err());
+    disk.0.lock().unwrap().fail = true;
+    assert!(switch(2, mixed.clone()).is_err());
+    assert_eq!(profile.command(Command::Status).unwrap(), original);
+    disk.0.lock().unwrap().fail = false;
+    let status = switch(2, mixed.clone()).unwrap();
+    assert_eq!(status["roles"], json!(mixed));
+    assert_eq!(status["temporaryIncognito"], true);
+    assert_eq!(status["roleRevisions"][1], original["roleRevisions"][1]);
+    assert_eq!(status["roleRevisions"][2], original["roleRevisions"][2]);
+    assert_ne!(status["roleRevisions"][0], original["roleRevisions"][0]);
+    assert_ne!(status["roleRevisions"][3], original["roleRevisions"][3]);
+    assert_eq!(
+        Profile::new(disk.clone()).command(Command::Status).unwrap()["roles"][1],
+        json!(b)
+    );
+    assert!(switch(2, mixed).is_err());
+    let unified = std::array::from_fn(|_| a.clone());
+    let status = switch(3, unified.clone()).unwrap();
+    assert_eq!(status["roles"], json!(unified));
+    assert_eq!(status["incognito"], false);
+    assert_eq!(Profile::new(disk).command(Command::Status).unwrap(), status);
+}
+
+#[test]
 fn temporary_incognito_survives_edits_but_only_explicit_promotion_survives_restart() {
     let disk = Memory::default();
     let profile = Profile::new(disk.clone());

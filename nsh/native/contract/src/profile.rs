@@ -386,6 +386,10 @@ pub enum Command {
         role: Role,
         uid: Option<String>,
     },
+    AssignRoles {
+        revision: u32,
+        roles: [Option<String>; 4],
+    },
     Remove {
         revision: u32,
         uid: String,
@@ -534,6 +538,32 @@ impl Profile {
                 preferences.validate_speeds()?;
                 let mut next = snapshot.clone();
                 next.preferences.merge(*preferences);
+                self.save(&mut state, next)
+            }
+            Command::AssignRoles {
+                revision,
+                mut roles,
+            } => {
+                if snapshot.revision != revision {
+                    return Err("账号用途已变更，请重新选择".into());
+                }
+                if roles
+                    .iter()
+                    .flatten()
+                    .any(|uid| !snapshot.accounts.contains_key(uid))
+                {
+                    return Err("找不到该账号".into());
+                }
+                let mut next = snapshot.clone();
+                let heartbeat = Role::Heartbeat as usize;
+                // A detailed edit to another role must not promote temporary
+                // incognito just because the picker displays an anonymous owner.
+                if next.temporary_incognito && roles[heartbeat].is_none() {
+                    roles[heartbeat] = next.roles.0[heartbeat].clone();
+                } else {
+                    next.temporary_incognito = false;
+                }
+                next.roles.0 = roles;
                 self.save(&mut state, next)
             }
             Command::Assign {
