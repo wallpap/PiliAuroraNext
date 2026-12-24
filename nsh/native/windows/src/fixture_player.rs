@@ -596,6 +596,66 @@ fn publish_expired(ticket: u32, publish: &PublishState) {
     }));
 }
 
+// Mirrors PlaybackMediaAnchor in lib/plugin/pl_player/playback/media_clock.dart.
+struct MediaAnchor {
+    observed: Instant,
+    seconds: f64,
+    rate: f64,
+}
+
+impl MediaAnchor {
+    // window_screen.dart spreads small time-pos corrections over successive frames.
+    fn frame(&self, now: Instant, previous: &mut Option<(Instant, f64)>) -> f64 {
+        let mut position = self.position(now);
+        if let Some((time, last)) = *previous {
+            let elapsed = now.duration_since(time);
+            if self.rate == 0.0 {
+                position = last;
+            } else if elapsed <= Duration::from_millis(50)
+                && now.duration_since(self.observed) < Duration::from_millis(500)
+            {
+                let advance = elapsed.as_secs_f64() * self.rate;
+                let projected = last + advance;
+                let error = position - projected;
+                if error.abs() <= 0.1 * self.rate {
+                    position = projected + error.clamp(-0.05 * advance, 0.05 * advance);
+                }
+            }
+            position = position.max(last);
+        }
+        *previous = Some((now, position));
+        position
+    }
+
+    fn position(&self, now: Instant) -> f64 {
+        let age = now
+            .duration_since(self.observed)
+            .min(Duration::from_millis(500));
+        self.seconds + age.as_secs_f64() * self.rate
+    }
+
+    fn sample(mpv: &Mpv, playing: bool) -> Option<Self> {
+        let speed = mpv.try_number(c"speed")?;
+        let seconds = mpv.try_number(c"time-pos")?;
+        let observed = Instant::now();
+        if !(speed > 0.0 && speed.is_finite() && seconds.is_finite() && seconds >= 0.0)
+            || mpv.flag(c"seeking")
+            || mpv.try_number(c"speed")? != speed
+        {
+            return None;
+        }
+        let advancing = playing
+            && !mpv.flag(c"pause")
+            && !mpv.flag(c"paused-for-cache")
+            && !mpv.flag(c"eof-reached");
+        Some(Self {
+            observed,
+            seconds,
+            rate: if advancing { speed } else { 0.0 },
+        })
+    }
+}
+
 #[derive(Default)]
 struct DanmakuOverlay {
     generation: u64,
@@ -1058,6 +1118,8 @@ fn playback(
     let mut danmaku = DanmakuOverlay::default();
     let mut next_progress = Instant::now();
     let mut next_danmaku = Instant::now();
+    let mut anchor: Option<MediaAnchor> = None;
+    let mut previous_frame = None;
     loop {
         while let Ok(command) = commands.try_recv() {
             match command {
@@ -1123,6 +1185,7 @@ fn playback(
             controls.pending_reply = true;
             match action {
                 Action::SetPlaying(true) if !load.source.live() && mpv.flag(c"eof-reached") => {
+                    previous_frame = None;
                     load.autoplay = true;
                     mpv.command(generation, &["seek", "0", "absolute+exact"])?;
                 }
@@ -1134,6 +1197,7 @@ fn playback(
                     eprintln!("fixture-playing={play_when_ready}");
                 }
                 Action::Seek(position) => {
+                    previous_frame = None;
                     let start = mpv.number(c"time-pos");
                     let end = position.clamp(0.0, mpv.number(c"duration").max(0.0));
                     mpv.command(generation, &["seek", &end.to_string(), "absolute+exact"])?;
@@ -1167,6 +1231,7 @@ fn playback(
                 }
             }
             next_progress = Instant::now();
+            anchor = None;
             next_danmaku = next_progress;
         }
         while let Some(event) = mpv.event() {
@@ -1222,6 +1287,8 @@ fn playback(
                 {
                     eprintln!("fixture-position-ms={}", mpv.number(c"time-pos") * 1000.0);
                     next_progress = Instant::now();
+                    previous_frame = None;
+                    anchor = None;
                     next_danmaku = next_progress;
                 }
                 EVENT_END_FILE => {
@@ -1272,6 +1339,7 @@ fn playback(
                 }
                 load.phase = LoadPhase::Ready(entry);
                 eprintln!("fixture-first-frame paused={paused}");
+                previous_frame = None;
                 let decoder = mpv.string(c"hwdec-current").unwrap_or_default();
                 eprintln!("fixture-video-decoder={decoder}");
                 let position = mpv.number(c"time-pos") * 1000.0;
@@ -1282,6 +1350,7 @@ fn playback(
                     load.started.elapsed().as_millis(),
                 );
                 next_progress = Instant::now();
+                anchor = None;
                 next_danmaku = next_progress;
             }
         }
@@ -1301,11 +1370,19 @@ fn playback(
             controls.pending_reply = true;
         }
         if load.ready() && (danmaku.collect(load.generation) || Instant::now() >= next_danmaku) {
-            next_danmaku = next_overlay_tick(next_danmaku, Instant::now());
-            if let Some(catalog) = catalog
-                && let Some(position) = mpv.try_number(c"time-pos")
-            {
-                danmaku.update(&mpv, load, catalog, (position * 1000.0) as u64);
+            let now = Instant::now();
+            next_danmaku = next_overlay_tick(next_danmaku, now);
+            if let Some(catalog) = catalog {
+                if anchor.as_ref().is_none_or(|sample| {
+                    now.duration_since(sample.observed) >= Duration::from_millis(100)
+                        || !play_when_ready
+                }) {
+                    anchor = MediaAnchor::sample(&mpv, play_when_ready);
+                }
+                if let Some(sample) = &anchor {
+                    let position = sample.frame(Instant::now(), &mut previous_frame);
+                    danmaku.update(&mpv, load, catalog, (position * 1000.0).round() as u64);
+                }
             }
         }
         if load.ready() && Instant::now() >= next_progress {
@@ -1376,12 +1453,43 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn overlay_smooths_discrete_samples_and_accepts_backward_seeks() {
+        let observed = Instant::now();
+        let sample = super::MediaAnchor {
+            observed,
+            seconds: 4.0,
+            rate: 1.0,
+        };
+        let mut previous = Some((observed - Duration::from_millis(20), 4.01));
+        assert!((sample.frame(observed, &mut previous) - 4.029).abs() < 1e-6);
+        previous = None;
+        assert_eq!(sample.frame(observed, &mut previous), 4.0);
+    }
+
+    #[test]
+    fn overlay_interpolates_between_samples_and_limits_stale_motion() {
+        let observed = Instant::now();
+        let mut sample = super::MediaAnchor {
+            observed,
+            seconds: 12.0,
+            rate: 1.5,
+        };
+        assert_eq!(sample.position(observed + Duration::from_millis(20)), 12.03);
+        assert_eq!(sample.position(observed + Duration::from_secs(3)), 12.75);
+        sample.rate = 0.0;
+        assert_eq!(sample.position(observed + Duration::from_millis(80)), 12.0);
+    }
+
+    #[test]
     fn overlay_keeps_cadence_and_skips_missed_ticks() {
         let start = Instant::now();
         let late = start + Duration::from_millis(4);
         assert_eq!(next_overlay_tick(start, late), start + DANMAKU_INTERVAL);
         let resumed = start + Duration::from_secs(2);
-        assert_eq!(next_overlay_tick(start, resumed), resumed + DANMAKU_INTERVAL);
+        assert_eq!(
+            next_overlay_tick(start, resumed),
+            resumed + DANMAKU_INTERVAL
+        );
     }
 
     #[test]
