@@ -13,11 +13,11 @@ mod live;
 mod messaging;
 mod offline;
 mod pgc;
+mod playback_metadata;
 mod reactions;
 mod replies;
 mod search;
 mod social;
-mod subtitles;
 #[cfg(test)]
 mod test_http;
 
@@ -249,6 +249,13 @@ pub enum Query {
         quality: Option<u64>,
         #[serde(default)]
         line: usize,
+    },
+    #[serde(rename_all = "camelCase")]
+    PlaybackMetadata {
+        bvid: String,
+        cid: String,
+        episode: Option<String>,
+        role_revision: Option<u32>,
     },
     SubtitleTracks {
         bvid: String,
@@ -569,7 +576,7 @@ pub struct Catalog {
     blocked_authors: Mutex<Option<filtering::Blacklist>>,
     coauthors: filtering::Coauthors,
     history_pause: Mutex<Option<(HistoryOwner, bool)>>,
-    subtitle_tracks: Mutex<VecDeque<subtitles::SubtitleSource>>,
+    subtitle_tracks: Mutex<VecDeque<playback_metadata::SubtitleSource>>,
 }
 
 impl Default for Catalog {
@@ -769,9 +776,21 @@ impl Catalog {
                 quality,
                 line,
             } => serde_json::to_value(self.episode_media(&id, cid, quality, line)?),
-            Query::SubtitleTracks { bvid, cid, episode } => {
-                serde_json::to_value(self.subtitle_tracks(&bvid, &cid, episode.as_deref())?)
-            }
+            Query::PlaybackMetadata {
+                bvid,
+                cid,
+                episode,
+                role_revision,
+            } => serde_json::to_value(self.playback_metadata(
+                &bvid,
+                &cid,
+                episode.as_deref(),
+                role_revision,
+            )?),
+            Query::SubtitleTracks { bvid, cid, episode } => serde_json::to_value(
+                self.playback_metadata(&bvid, &cid, episode.as_deref(), None)?
+                    .tracks,
+            ),
             Query::SubtitleCues { token } => serde_json::to_value(self.subtitle_cues(token)?),
             Query::LiveRooms { page } => return self.live_rooms(page),
             Query::FollowedLiveRooms {
