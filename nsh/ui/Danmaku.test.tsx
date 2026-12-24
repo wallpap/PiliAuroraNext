@@ -142,4 +142,17 @@ test("settings search finds danmaku switches and persists slider releases in Flu
   await app.press("label:画中画隐藏弹幕");
   expect(writes[1].preferences).toEqual({ pipNoDanmaku: false });
   expect(writes[1].revision).toBe(4);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "字体粗细");
+  await app.drag("label:字体粗细", { x: 140 });
+  expect(writes[2].preferences).toEqual({ fontWeight: 8 });
+  expect(app.layout("text:9")?.clipped).toBe(false);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "描边粗细");
+  await app.drag("label:描边粗细", { x: -140 });
+  expect(writes[3].preferences).toEqual({ strokeWidth: 0 });
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "海量弹幕");
+  await app.press("label:海量弹幕");
+  expect(writes[4].preferences).toEqual({ danmakuMassiveMode: true });
 });

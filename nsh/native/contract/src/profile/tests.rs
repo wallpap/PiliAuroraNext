@@ -571,6 +571,7 @@ fn playback_order_is_a_checked_flutter_video_index() {
 fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_fields() {
     let profile = Profile::new(Memory::default());
     let setting = json!({"enableShowDanmaku":false, "danmakuOpacity":0.65, "danmakuBlockType":[4,6],
+        "fontWeight":0, "strokeWidth":0.0, "danmakuMassiveMode":true,
         "danmakuShowArea":0.5, "danmakuFontScaleFS":1.7, "danmakuLineHeight":1.6,
         "danmakuStatic2Scroll":true, "danmakuFixedV":true, "danmakuDuration":9.0, "danmakuWeight":4, "mergeDanmaku":true,
         "mergeDanmakuScale":false, "mergeDanmakuThreshold":12, "mergeDanmakuLogBase":3.5, "pipNoDanmaku":true});
@@ -587,6 +588,8 @@ fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_
             .unwrap(),
         )
     };
+    assert!(change(json!({"strokeWidth":5.1})).is_err());
+    assert!(change(json!({"fontWeight":9})).is_err());
     assert!(change(json!({"danmakuFontScale":4.0})).is_err());
     assert!(change(json!({"danmakuBlockType":[3]})).is_err());
     assert!(change(json!({"mergeDanmakuThreshold":51})).is_err());
@@ -596,6 +599,9 @@ fn danmaku_defaults_round_trip_as_flutter_settings_and_partial_edits_keep_other_
     assert!(change(json!({"danmakuLineHeight":3.1})).is_err());
     assert!(change(json!({"danmakuDuration":0.0})).is_err());
     let updated = change(json!({"enableShowDanmaku":true})).unwrap();
+    assert_eq!(updated["preferences"]["fontWeight"], 0);
+    assert_eq!(updated["preferences"]["strokeWidth"], 0.0);
+    assert_eq!(updated["preferences"]["danmakuMassiveMode"], true);
     assert_eq!(updated["preferences"]["danmakuOpacity"], 0.65);
     assert_eq!(updated["preferences"]["enableShowDanmaku"], true);
     let bad = br#"{"setting":{"danmakuOpacity":1.1},"video":{}}"#;

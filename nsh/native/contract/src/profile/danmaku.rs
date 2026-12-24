@@ -18,6 +18,12 @@ pub struct DanmakuPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub danmaku_line_height: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_weight: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub danmaku_massive_mode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub danmaku_fixed_v: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub danmaku_static2_scroll: Option<bool>,
@@ -43,8 +49,12 @@ pub struct DanmakuPreferences {
 
 impl DanmakuPreferences {
     pub fn validate(&self) -> Result<()> {
+        if self.font_weight.is_some_and(|weight| weight > 8) {
+            return Err("弹幕字体粗细超出范围".into());
+        }
         for (value, min, max) in [
             (self.merge_danmaku_log_base, 2.0, 20.0),
+            (self.stroke_width, 0.0, 5.0),
             (self.danmaku_show_area, 0.1, 1.0),
             (self.danmaku_opacity, 0.0, 1.0),
             (self.danmaku_font_scale, 0.5, 2.5),
@@ -84,6 +94,9 @@ impl DanmakuPreferences {
         self.danmaku_font_scale = next.danmaku_font_scale.or(self.danmaku_font_scale);
         self.danmaku_font_scale_fs = next.danmaku_font_scale_fs.or(self.danmaku_font_scale_fs);
         self.danmaku_line_height = next.danmaku_line_height.or(self.danmaku_line_height);
+        self.font_weight = next.font_weight.or(self.font_weight);
+        self.stroke_width = next.stroke_width.or(self.stroke_width);
+        self.danmaku_massive_mode = next.danmaku_massive_mode.or(self.danmaku_massive_mode);
         self.danmaku_fixed_v = next.danmaku_fixed_v.or(self.danmaku_fixed_v);
         self.danmaku_static2_scroll = next.danmaku_static2_scroll.or(self.danmaku_static2_scroll);
         self.danmaku_duration = next.danmaku_duration.or(self.danmaku_duration);

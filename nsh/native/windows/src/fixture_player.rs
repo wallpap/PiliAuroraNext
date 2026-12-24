@@ -293,6 +293,12 @@ impl NativeComponent for FixtureSurface {
         let action = match name {
             "toggle" => return player.send(Command::Toggle(generation)),
             "pause" => Action::Pause,
+            "set-playing" => {
+                let Some(playing) = args["playing"].as_bool() else {
+                    return;
+                };
+                Action::SetPlaying(playing)
+            }
             "switch-source" => Action::SwitchSource,
             "speed" => {
                 let Some(value) = args["speed"]
@@ -649,6 +655,9 @@ impl DanmakuOverlay {
         }
         let mut frame = String::new();
         if self.enabled {
+            let weight = (u16::from(self.options.font_weight.unwrap_or(6)) + 1) * 100;
+            // ASS specifies the outer border, Canvas centers the stroke on the glyph.
+            let border = self.options.stroke_width.unwrap_or(2.5) / 2.0;
             for entry in self.track.frame(position_ms) {
                 let elapsed = position_ms - u64::from(entry.position_ms);
                 let (anchor, x) = if entry.mode == 1 {
@@ -659,7 +668,7 @@ impl DanmakuOverlay {
                 let [alpha, red, green, blue] = entry.argb.to_be_bytes();
                 let _ = write!(
                     frame,
-                    "{{\\an{anchor}\\pos({x},{})\\fs{}\\bord2\\1c&H{blue:02X}{green:02X}{red:02X}&\\alpha&H{:02X}&}}",
+                    "{{\\an{anchor}\\pos({x},{})\\fs{}\\b{weight}\\bord{border}\\1c&H{blue:02X}{green:02X}{red:02X}&\\alpha&H{:02X}&}}",
                     entry.y,
                     entry.font_size,
                     255 - alpha

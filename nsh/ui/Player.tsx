@@ -12,7 +12,7 @@ import { danmakuControl } from "./Danmaku";
 import type { PlayerSettings } from "./PlayerSettings";
 import type { PlaybackOrder } from "./PlaybackOrder";
 import { PlaybackOrderMenu, PlaylistPanel } from "./PlaybackOrderMenu";
-import { DanmakuPanel } from "./DanmakuPanel";
+import { createDanmakuDraft, DanmakuPanel } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { CompactProgress, ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { PlayerGestures } from "./PlayerGestures";
@@ -156,6 +156,36 @@ export function Player(props: {
   };
   const extras = signal(false);
   const collapse = () => { extras.set(false); panel.set(null); };
+  const draftOwner = computed(() => [player().generation, target()?.cid, props.mainRevision].join(":"));
+  let draft: ReturnType<typeof createDanmakuDraft> | undefined;
+  function currentDraft() {
+    const owner = draftOwner();
+    if (draft?.owner !== owner) draft = createDanmakuDraft(owner);
+    return draft;
+  }
+  let resumeOwner: string | undefined;
+  let composePosition = 0;
+  function compose() {
+    if (!ready() || !target()) return;
+    composePosition = player().positionMs;
+    if (playing() && props.mainRevision !== undefined) {
+      resumeOwner = draftOwner();
+      surface?.command("set-playing", { generation: player().generation, playing: false });
+    }
+    panel.set("compose");
+  }
+  effect(() => {
+    const owner = draftOwner();
+    if (!ready() || player().ended || owner !== resumeOwner) resumeOwner = undefined;
+    if (draft && draft.owner !== owner) {
+      draft = undefined;
+      if (panel() === "compose") collapse();
+    }
+    if (panel() !== "compose" && resumeOwner !== undefined) {
+      resumeOwner = undefined;
+      surface?.command("set-playing", { generation: player().generation, playing: true });
+    }
+  });
   const menuOpen = computed(() => extras() || panel() !== null);
   const togglePanel = (next: Panel) =>
     panel.set(panel() === next ? null : next);
@@ -201,6 +231,7 @@ export function Player(props: {
     if (data.generation !== player().generation) collapse();
     player.set(data);
     if (props.sleep?.observe(data, () => surface?.command("pause", { generation: data.generation }))) {
+      resumeOwner = undefined;
       range.clear();
       props.order?.stop();
     } else if (!range.observe(data, (ms) => seek(data.generation, ms))) {
@@ -312,6 +343,8 @@ export function Player(props: {
       {supportsDanmaku() && <PlayerButton label="弹幕设置" icon={narrow() ? undefined : "tune"}
         text="弹幕设置" disabled={!ready()} selected={panel() === "danmaku"}
         run={() => togglePanel("danmaku")} />}
+      {narrow() && supportsDanmaku() && target() &&
+        <PlayerButton label="快捷发弹幕" text="发弹幕" disabled={!ready()} run={compose} />}
       {props.plan?.quality !== undefined &&
         <PlayerButton label="选择画质" text={qualityLabel(props.plan.quality)} disabled={!ready()}
           selected={panel() === "quality"} run={() => togglePanel("quality")} />}
@@ -556,7 +589,7 @@ export function Player(props: {
               {panel() === "danmaku" && supportsDanmaku() && <>
                 {target() && <View style={{ flexDirection: "row", justifyContent: "space-around" }}>
                   <Action label="弹幕列表" run={() => panel.set("messages")} />
-                  <Action label="发弹幕" run={() => panel.set("compose")} />
+                  <Action label="发弹幕" run={compose} />
                 </View>}
                 <DanmakuMenu value={props.settings!.danmaku()} change={props.settings!.change} close={collapse} />
               </>}
@@ -564,7 +597,8 @@ export function Player(props: {
                 <Each of={[`${player().generation}:${target()!.cid}:${props.mainRevision}`]}>{() => {
                   const generation = player().generation;
                   return <DanmakuPanel target={target()!} revision={props.mainRevision} compose={panel() === "compose"}
-                    position={player().positionMs} duration={player().durationMs} close={collapse}
+                    draft={currentDraft()} position={panel() === "compose" ? composePosition : player().positionMs}
+                    duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;
                 }}</Each>}
               {narrow() && extras() && (!panel() || panel() === "quality" || panel() === "speed" || panel() === "volume") && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>

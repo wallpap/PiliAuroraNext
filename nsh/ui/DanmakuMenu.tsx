@@ -12,6 +12,8 @@ const ranges: Range[] = [
   { key: "danmakuOpacity", label: "不透明度", min: 0, max: 100, scale: 100, unit: "%" },
   { key: "danmakuFontScale", label: "弹幕字号", min: 50, max: 250, scale: 100, unit: "%" },
   { key: "danmakuFontScaleFS", label: "全屏字号", min: 50, max: 250, scale: 100, unit: "%" },
+  { key: "fontWeight", label: "字体粗细", min: 0, max: 8, scale: 1, unit: "" },
+  { key: "strokeWidth", label: "描边粗细", min: 0, max: 10, scale: 2, unit: "" },
   { key: "danmakuDuration", label: "滚动时长", min: 1, max: 50, scale: 1, unit: " 秒" },
   { key: "danmakuStaticDuration", label: "静态时长", min: 1, max: 50, scale: 1, unit: " 秒" },
   { key: "danmakuLineHeight", label: "轨道间距", min: 10, max: 30, scale: 10, unit: " 倍" },
@@ -23,7 +25,7 @@ const mergeScale = "合并弹幕字号放大";
 const modes = [{ id: 2, label: "滚动" }, { id: 5, label: "顶部" }, { id: 4, label: "底部" }, { id: 6, label: "彩色" }];
 const blockSearch = "弹幕设置 过滤 屏蔽类型 " + modes.map(({ label }) => `屏蔽${label}弹幕`).join(" ");
 export const danmakuSearch = [blockSearch, "显示弹幕", "画中画隐藏弹幕", ...ranges.map((item) => item.label),
-  "滚动弹幕固定速度", "固定转滚动", weight.label, mergeScale, "合并弹幕" + threshold.label, "合并弹幕" + logBase.label].join(" ");
+  "海量弹幕", "滚动弹幕固定速度", "固定转滚动", weight.label, mergeScale, "合并弹幕" + threshold.label, "合并弹幕" + logBase.label].join(" ");
 
 export function DanmakuMenu(props: {
   value: DanmakuOptions; disabled?: boolean;
@@ -51,7 +53,11 @@ export function DanmakuMenu(props: {
 
   function Scale(p: { item: Range }) {
     const value = () => Math.round(props.value[p.item.key] * p.item.scale);
-    const format = (n: number) => `${p.item.scale === 10 ? (n / 10).toFixed(1) : n}${p.item.unit}`;
+    const format = (n: number) => {
+      if (p.item.key === "fontWeight") return String(n + 1);
+      if (p.item.key === "strokeWidth") return (n / p.item.scale).toFixed(1);
+      return (p.item.scale === 10 ? (n / 10).toFixed(1) : n) + p.item.unit;
+    };
     return <View style={{ flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 6 }}>
       <Text style={{ color: color.text, fontSize: 14, width: 76 }}>{p.item.label}</Text>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -78,6 +84,7 @@ export function DanmakuMenu(props: {
       <Each of={ranges.filter((item) => matches("弹幕设置 " + item.label))} key={(item) => item.key}>
         {(item) => <Scale item={item()} />}
       </Each>
+      {matches("弹幕设置 海量弹幕") && <Toggle label="海量弹幕" name="danmakuMassiveMode" />}
       {matches("弹幕设置 滚动弹幕固定速度") && <Toggle label="滚动弹幕固定速度" name="danmakuFixedV" />}
       {matches("弹幕设置 固定转滚动") && <Toggle label="固定转滚动" name="danmakuStatic2Scroll" />}
       {matches("弹幕设置 画中画隐藏弹幕") && <Toggle label="画中画隐藏弹幕" name="pipNoDanmaku" />}

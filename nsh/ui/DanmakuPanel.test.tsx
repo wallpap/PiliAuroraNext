@@ -48,6 +48,39 @@ test("portrait player sends at current media time and confirms recall using the 
     { kind: "recall", id }]);
 });
 
+test("portrait composer keeps draft and style on reopen and pins the timestamp before typing", async () => {
+  const { app, writes } = await launch(true);
+  await app.setViewport(320, 800);
+  await app.type("label:弹幕内容", "这里");
+  await app.press("label:小字号");
+  await app.press("label:底部");
+  await app.press("label:弹幕颜色");
+  expect(app.layout("label:弹幕颜色灰色")?.clipped).toBe(false);
+  await app.press("label:弹幕颜色天蓝");
+  await app.press("label:收起弹幕互动");
+  await app.press("label:更多播放选项");
+  await app.press("label:快捷发弹幕");
+  expect(app.accessibility("label:小字号")?.selected).toBe(true);
+  expect(app.accessibility("label:底部")?.selected).toBe(true);
+  expect(app.layout("text:#89D5FF")?.clipped).toBe(false);
+  await app.host.send("preview.player-state", { generation: 1, source: bvid + ":11", ready: true, playing: false,
+    failed: false, positionMs: 2345, durationMs: 60000, message: "" });
+  await app.press("label:发送弹幕");
+  await app.waitFor("text:弹幕已发送");
+  expect(writes).toEqual([{ kind: "send", bvid, ms: 2000, text: "这里", size: 18, color: 0x89d5ff, mode: 4 }]);
+});
+
+test("custom danmaku ink accepts a six digit RGB value including black", async () => {
+  const { app, writes } = await launch(true);
+  await app.press("label:弹幕颜色");
+  await app.type("label:自定义弹幕颜色", "#000000");
+  await app.press("label:应用颜色");
+  await app.type("label:弹幕内容", "黑色");
+  await app.press("label:发送弹幕");
+  await app.waitFor("text:弹幕已发送");
+  expect(writes).toEqual([{ kind: "send", bvid, ms: 2000, text: "黑色", size: 25, color: 0, mode: 1 }]);
+});
+
 test("list reads likes before voting, confirms reports and closes on a timestamp jump", async () => {
   const { app, writes } = await launch(false);
   await app.waitFor("label:互动 你好");

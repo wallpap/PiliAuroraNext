@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -577,7 +578,20 @@ final class FixturePlayer implements NshComponent {
             super(context);
             paint.setColor(Color.WHITE);
             paint.setTextSize(32);
-            paint.setShadowLayer(3, 0, 1, Color.BLACK);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            applyStyle("{}");
+        }
+
+        void applyStyle(String options) {
+            JSONObject style;
+            try {
+                style = new JSONObject(options);
+            } catch (JSONException invalid) {
+                style = new JSONObject();
+            }
+            int weight = Math.max(0, Math.min(8, style.optInt("fontWeight", 5)));
+            paint.setTypeface(Typeface.create(Typeface.DEFAULT, (weight + 1) * 100, false));
+            paint.setStrokeWidth((float) Math.max(0, Math.min(5, style.optDouble("strokeWidth", 1.5))));
         }
 
         @Override
@@ -612,11 +626,19 @@ final class FixturePlayer implements NshComponent {
                 String text = entry.optString("content");
                 int font = entry.optInt("font_size");
                 paint.setTextSize(font);
-                paint.setColor((int) entry.optLong("argb"));
+                int argb = (int) entry.optLong("argb");
                 float x = entry.optInt("mode") == 1
                         ? 1280 - (1280 + entry.optInt("width")) * (float) elapsed / duration
                         : (1280 - paint.measureText(text)) / 2;
-                canvas.drawText(text, x, entry.optInt("y") + font, paint);
+                float baseline = entry.optInt("y") + font;
+                if (paint.getStrokeWidth() > 0) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setColor(argb & 0xff000000);
+                    canvas.drawText(text, x, baseline, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                }
+                paint.setColor(argb);
+                canvas.drawText(text, x, baseline, paint);
             }
         }
     }
@@ -742,6 +764,12 @@ final class FixturePlayer implements NshComponent {
                 }
             }
             case "pause" -> player.pause();
+            case "set-playing" -> {
+                if (control.get("playing") instanceof Boolean playing
+                        && player.getPlaybackState() != Player.STATE_ENDED) {
+                    player.setPlayWhenReady(playing);
+                }
+            }
             case "toggle" -> {
                 if (player.getPlaybackState() == Player.STATE_ENDED) {
                     if (live) return;
@@ -760,6 +788,7 @@ final class FixturePlayer implements NshComponent {
             }
             case "danmaku" -> {
                 if (control.get("options") instanceof String options && !options.equals(danmakuOptions)) {
+                    comment.applyStyle(options);
                     danmakuOptions = options;
                     danmakuSegment = 0;
                     comments = null;

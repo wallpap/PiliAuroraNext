@@ -215,6 +215,7 @@ struct Lane {
     entered: u32,
     end: u32,
     rolling: bool,
+    expanded_until: u32,
 }
 
 // Fixed messages reserve the whole lane. For rolling text both the entry
@@ -317,16 +318,30 @@ fn place<'a>(
                         || (slot.rolling && start >= slot.entered && start + traverse >= slot.end)
                 })
             });
+            // Only single-lane scrolling comments may overlap in massive mode.
+            // Prefer the earliest clearing lane for stable placement after seeks.
+            if index.is_none() && span == 1 && options.danmaku_massive_mode == Some(true) {
+                index = lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, lane)| lane.rolling && start >= lane.expanded_until)
+                    .min_by_key(|(_, lane)| (lane.end, lane.entered))
+                    .map(|(index, _)| index);
+            }
             (duration, traverse)
         } else {
             (static_ms, 0)
         };
         let Some(index) = index else { continue };
-        lanes[index..index + span].fill(Lane {
-            entered: start + duration_ms - traverse,
-            end: start + duration_ms,
-            rolling: mode == 1,
-        });
+        let end = start + duration_ms;
+        for lane in &mut lanes[index..index + span] {
+            lane.entered = lane.entered.max(end - traverse);
+            lane.end = lane.end.max(end);
+            lane.rolling = mode == 1;
+            if span > 1 {
+                lane.expanded_until = end;
+            }
+        }
         latest_end_ms = latest_end_ms.max(start + duration_ms);
         result.push(PlacedDanmaku {
             position_ms: start,
@@ -438,6 +453,27 @@ mod tests {
         let filtered = place(lines.iter(), &prefs);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].y, 8);
+    }
+
+    #[test]
+    fn massive_mode_only_overlaps_single_lane_scrolling_comments() {
+        let lines = [line(0, 1, "甲"), line(1, 1, "乙"), line(2, 5, "顶")];
+        let mut prefs = DanmakuPreferences {
+            danmaku_show_area: Some(0.1),
+            danmaku_massive_mode: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(place(lines.iter(), &prefs).len(), 2);
+        let fixed = [line(0, 4, "底"), line(1, 1, "乙")];
+        assert_eq!(place(fixed.iter(), &prefs).len(), 1);
+        prefs.danmaku_line_height = Some(1.0);
+        prefs.danmaku_show_area = Some(0.11);
+        prefs.merge_danmaku = Some(true);
+        let mut merged: Vec<_> = (0..8).map(|ms| line(ms, 1, "赞")).collect();
+        merged.push(line(10, 1, "乙"));
+        let placed = place(merged.iter(), &prefs);
+        assert_eq!(placed[0].font_size, 34);
+        assert_eq!(placed.len(), 1);
     }
 
     #[test]
