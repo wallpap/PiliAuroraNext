@@ -25,6 +25,46 @@ const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
   } },
 });
 
+test("the subscription playlist retries a failed page in place and keeps its folder on return", async () => {
+  const pages: number[] = [];
+  const opened: string[] = [];
+  const app = await launch((q) => {
+    if (q.action === "folderDirectory") return page({ ...folder, kind: "season" });
+    if (q.action === "subscriptionSeason") {
+      pages.push(q.page);
+      if (q.page === 1) return { items: [video], hasMore: true };
+      if (pages.length === 2) throw new Error("分页中断");
+      return page(next);
+    }
+    if (q.action === "detail") {
+      opened.push(q.input);
+      return { ...detail, video: q.input === next.bvid ? next : video };
+    }
+    if (q.action === "media") return { ticket: opened.length };
+  });
+  await app.press("label:我的");
+  await app.press("label:我的订阅");
+  await app.press("label:音乐夹，2 项");
+  await app.press("id:library-" + video.bvid);
+  await app.waitFor("text:正在缓冲…");
+  await app.host.send("preview.player-state", {
+    generation: 1, source: video.bvid + ":66", ready: true, playing: true, failed: false,
+    positionMs: 1000, durationMs: 60000, message: "",
+  });
+  await app.press("label:更多播放选项");
+  await app.press("label:播放顺序");
+  await app.press("label:播放列表");
+  await app.press("label:加载更多视频");
+  await app.press("label:加载失败，重试");
+  expect(app.layout("label:播放第 2 条 第二条")?.clipped).toBe(false);
+  await app.press("label:播放第 2 条 第二条");
+  await app.waitFor("text:正在缓冲…");
+  await app.press("id:vod-back");
+  await app.waitFor("id:library-" + next.bvid);
+  expect(opened).toEqual([video.bvid, next.bvid]);
+  expect(pages).toEqual([1, 2, 2]);
+});
+
 test("subscriptions keep same-id folders and seasons distinct and never offer directory writes", async () => {
   const app = await launch((q) => {
     if (q.action === "detail" && q.input === next.bvid) throw new Error("进入合集视频");

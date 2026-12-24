@@ -1,9 +1,9 @@
-import { Canvas, computed, Image, List, Overlay, Text, View } from "nsh";
+import { Canvas, computed, Image, List, Text, View } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { color, playbackTime } from "./Controls";
 import { SwitchArt } from "./Paint";
 import { chapterAt, type Chapter } from "./PlaybackMetadata";
-import { PlayerButton } from "./PlayerControls";
+import { PlaybackSheet } from "./PlaybackSheet";
 
 export function ChapterButton(props: { open: () => void; visible: boolean; toggle: () => void; compact: boolean }) {
   return <View role="button" focusable accessibilityLabel="分段信息" accessibilityState={{ selected: props.visible }}
@@ -39,27 +39,14 @@ export function ChapterPanel(props: {
 }) {
   const active = computed(() => chapterAt(props.chapters, props.position));
   const initial = Math.max(0, active() - 1);
-  return <Overlay onCancel={props.close} style={{ left: 0, right: 0, top: 0, bottom: 0,
-    alignItems: props.side ? "flex-end" : "center", justifyContent: props.side ? "center" : "flex-end",
-    paddingTop: "calc(env(safe-area-inset-top) + 10px)", paddingRight: "env(safe-area-inset-right)",
-    paddingLeft: "env(safe-area-inset-left)", backgroundColor: "#05060a77" }}>
-    <Button testID="chapter-backdrop" accessible={false} focusable={false} onPress={props.close}
-      style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
-    <View testID="chapter-panel" style={{ width: "100%", maxWidth: props.side ? 360 : 480,
-      height: Math.min(560, 66 + props.chapters.length * 82), maxHeight: props.side ? "100%" : "72%",
-      minHeight: 0, backgroundColor: color.surface, paddingHorizontal: 10,
-      paddingBottom: "calc(env(safe-area-inset-bottom) + 8px)", borderTopLeftRadius: 20,
-      borderTopRightRadius: props.side ? 0 : 20, borderBottomLeftRadius: props.side ? 20 : 0 }}>
-      <View style={{ flexDirection: "row", height: 54, alignItems: "center", gap: 6, paddingLeft: 6,
-        borderBottomWidth: 1, borderBottomColor: color.divider }}>
-        <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>分段信息</Text>
+  return <PlaybackSheet name="chapter" title="分段信息" dismiss="关闭分段信息" close={props.close}
+    height={66 + props.chapters.length * 82} side={props.side} action={
         <Switch checked={props.visible} onChange={props.toggle} accessibilityLabel="进度条分段标记"
           trackStyle={{ display: "none" }} style={{ minHeight: 44, flexDirection: "row", gap: 6, alignItems: "center" }}>
           <Text style={{ color: color.secondary, fontSize: 13 }}>标记</Text>
           <SwitchArt checked={props.visible} disabled={false} />
         </Switch>
-        <PlayerButton label="关闭分段信息" icon="close" run={props.close} />
-      </View>
+    }>
       <List each={props.chapters} estimatedItemSize={82} keyExtractor={(chapter) => String(chapter.startMs)}
         style={{ flex: 1, minHeight: 0 }} initialScrollIndex={initial}>
         {(item, index) => {
@@ -82,6 +69,5 @@ export function ChapterPanel(props: {
           </Button>;
         }}
       </List>
-    </View>
-  </Overlay>;
+  </PlaybackSheet>;
 }

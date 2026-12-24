@@ -11,7 +11,7 @@ import { Action, BackButton, color, playbackTime } from "./Controls";
 import { danmakuControl } from "./Danmaku";
 import type { PlayerSettings } from "./PlayerSettings";
 import type { PlaybackOrder } from "./PlaybackOrder";
-import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
+import { PlaybackOrderMenu, PlaylistPanel } from "./PlaybackOrderMenu";
 import { DanmakuPanel } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { CompactProgress, ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
@@ -73,7 +73,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "chapters" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "chapters" | "playlist" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
 export function Player(props: {
   width: number;
   height?: number;
@@ -111,6 +111,8 @@ export function Player(props: {
   const supportsDanmaku = () => !!props.settings && !props.fixture && !props.offline && !props.live;
   const enabled = () => !!props.settings?.danmaku().enableShowDanmaku;
   const panel = signal<Panel | null>(null);
+  const sheetOpen = () => panel() === "info" || panel() === "chapters" || panel() === "playlist";
+  const playlist = () => props.order?.currentQueue();
   const volume = signal(props.initialVolume ?? 100);
   let lastVolume = volume() || 100;
   const player = signal<PlayerState>({
@@ -250,7 +252,7 @@ export function Player(props: {
   }
   effect(() => { if (!canLock()) locked.set(false); });
   effect(() => {
-    const handler = locked() ? toggleLock : panel() === "info" || panel() === "chapters" ? collapse : null;
+    const handler = locked() ? toggleLock : sheetOpen() ? collapse : null;
     props.registerBack?.(handler);
     cleanup(() => props.registerBack?.(null));
   });
@@ -494,7 +496,9 @@ export function Player(props: {
               collapse();
             }} />;
         }}</Each>}
-      {showControls() && ready() && panel() !== "info" && panel() !== "chapters" && (panel() !== null || (narrow() && extras())) &&
+      {showControls() && ready() && panel() === "playlist" && playlist() &&
+        <PlaylistPanel order={props.order!} side={barWidth() >= 680} close={collapse} />}
+      {showControls() && ready() && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
         <Overlay anchor={bar} placement={fullscreen() || props.fixture ? "top" : "bottom"} margin={6} offset={4}
           onCancel={collapse} onPressOutside={collapse}
           style={{ width: Math.min(624, barWidth() - 12), backgroundColor: color.surface, borderRadius: 16,
@@ -533,9 +537,9 @@ export function Player(props: {
                 collapse();
               }} />}
               {panel() === "order" && supportsOrder() && <>
-                {!!props.order!.queueLabel() && <Text style={{ color: color.text, numberOfLines: 1 }}>
-                  {props.order!.queueLabel()}
-                </Text>}
+                {playlist() && <Action accessibilityLabel="播放列表" label={"播放列表 · " + (props.order!.currentIndex() + 1) +
+                  " / " + playlist()!.videos().length + (playlist()!.hasMore() ? "+" : "")}
+                  run={() => togglePanel("playlist")} />}
                 {(props.order!.canStep(-1) || props.order!.canStep(1)) &&
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <Action label="上一集" disabled={!props.order!.canStep(-1)}
@@ -543,7 +547,7 @@ export function Player(props: {
                     <Action label="下一集" disabled={!props.order!.canStep(1)}
                       run={() => { collapse(); props.order!.step(1); }} />
                   </View>}
-                <PlaybackOrderMenu value={props.settings!.repeat()} queue={!!props.order!.queueLabel()} change={(playRepeat) => {
+                <PlaybackOrderMenu value={props.settings!.repeat()} queue={!!playlist()} change={(playRepeat) => {
                   props.order!.cancel();
                   if (playRepeat !== props.settings!.repeat()) props.settings!.change({ playRepeat });
                   collapse();

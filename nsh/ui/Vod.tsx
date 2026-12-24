@@ -268,7 +268,7 @@ export function Vod() {
       videos,
       current: () => owner === shelf() && position === list.position(),
       hasMore: () => list.more() || list.loading() || !!list.error(),
-      load: list.loadForPlayback,
+      load: list.loadForPlayback, error: list.error,
     });
     void open(address, undefined, undefined, "playlist");
   };

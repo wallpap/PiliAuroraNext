@@ -13,6 +13,7 @@ export type LibraryQueue = {
   title: string;
   videos: () => readonly { bvid: string; title: string }[];
   hasMore: () => boolean;
+  error?: () => string;
   load: () => Promise<void>;
   current: () => boolean;
 };
@@ -178,20 +179,25 @@ export function createPlaybackOrder(options: {
     const next = target(step);
     return !pending() && !!next && typeof next !== "string" && ("part" in next || options.canLeave());
   };
-  const queueLabel = () => {
+  const currentQueue = () => {
     const queue = options.queue?.();
     if (!queue?.current()) return;
+    return queue;
+  };
+  const currentIndex = () => {
     const bvid = media()?.video.bvid;
-    const videos = queue.videos();
-    const index = videos.findIndex((item) => item.bvid === bvid);
-    if (index < 0) return;
-    return queue.title + " · " + (index + 1) + " / " + videos.length + (queue.hasMore() ? "+" : "");
+    return currentQueue()?.videos().findIndex((item) => item.bvid === bvid) ?? -1;
+  };
+  const choose = (queue: LibraryQueue, bvid: string) => {
+    if (currentQueue() !== queue || !options.canLeave() || !queue.videos().some((item) => item.bvid === bvid)) return;
+    cancel();
+    if (media()?.video.bvid !== bvid) options.open(bvid);
   };
   const stop = () => {
     playing = undefined;
     cancel();
   };
-  return { observe, cancel, stop, pending, error, queueLabel, canStep, step: (step: Step) => advance(step) };
+  return { observe, cancel, stop, pending, error, currentQueue, currentIndex, choose, canStep, step: (step: Step) => advance(step) };
 }
 
 export type PlaybackOrder = ReturnType<typeof createPlaybackOrder>;

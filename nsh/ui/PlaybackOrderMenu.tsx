@@ -1,6 +1,45 @@
-import { Text, View } from "nsh";
+import { computed, List, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
-import { repeatLabels } from "./PlaybackOrder";
+import { repeatLabels, type PlaybackOrder } from "./PlaybackOrder";
+import { PlaybackSheet } from "./PlaybackSheet";
+
+export function PlaylistPanel(props: { order: PlaybackOrder; side: boolean; close: () => void }) {
+  const order = props.order;
+  const queue = order.currentQueue()!;
+  const active = computed(order.currentIndex);
+  const initial = Math.max(0, active() - 1);
+  const loading = signal(false);
+  const more = async () => {
+    if (loading() || !queue.current()) return;
+    loading.set(true);
+    try { await queue.load(); }
+    finally { loading.set(false); }
+  };
+  return <PlaybackSheet name="playlist" title={queue.title} dismiss="关闭播放列表" side={props.side}
+    height={70 + queue.videos().length * 62 + (queue.hasMore() ? 48 : 0)} close={props.close}>
+    <List each={queue.videos()} keyExtractor={(item) => item.bvid} estimatedItemSize={62}
+      initialScrollIndex={initial} style={{ flex: 1, minHeight: 0 }}>
+      {(item, index) => {
+        const selected = () => active() === index();
+        return <Button accessibilityLabel={"播放第 " + (index() + 1) + " 条 " + item().title} selected={selected()}
+          onPress={() => { order.choose(queue, item().bvid); props.close(); }}
+          style={{ flexDirection: "row", height: 62, alignItems: "center", gap: 8, paddingHorizontal: 8,
+            borderRadius: 12, backgroundColor: selected() ? "#ff99b818" : "transparent" }}
+          hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+          <Text style={{ color: selected() ? color.accent : color.secondary, fontSize: 13, minWidth: 28 }}>
+            {String(index() + 1)}
+          </Text>
+          <Text style={{ flex: 1, color: selected() ? color.accent : color.text, fontSize: 14, numberOfLines: 2 }}>
+            {item().title}
+          </Text>
+        </Button>;
+      }}
+    </List>
+    {queue.hasMore() && <Action quiet label={loading() ? "加载中…" : queue.error?.() ? "加载失败，重试" : "加载更多视频"}
+      disabled={loading()} run={() => void more()} />}
+  </PlaybackSheet>;
+}
 
 export function PlaybackOrderMenu(props: {
   value: number; disabled?: boolean; queue?: boolean; change: (index: number) => void;
