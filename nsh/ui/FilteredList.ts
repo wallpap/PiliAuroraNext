@@ -54,6 +54,8 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   let committed: Item[] = [];
   let canPrefetch = false;
   let visible = true;
+  let playbackRead: number | undefined;
+  let inFlight: Promise<void> | undefined;
   let pending: (() => void) | undefined;
   const { key, verify } = options;
 
@@ -63,7 +65,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
     wake?.();
   };
 
-  const load = async (replace?: Reader) => {
+  const readPage = async (replace?: Reader) => {
     if (replace) {
       ++generation;
       resume();
@@ -89,7 +91,9 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
       for (let attempt = 0; attempt < 5; ++attempt) {
         // Allow an in-flight page to finish, but defer the next host call
         // while a detail route covers the list. Keep the same read budget.
-        while (!visible && current()) await new Promise<void>((wake) => { pending = wake; });
+        while (!visible && playbackRead !== owner && current()) {
+          await new Promise<void>((wake) => { pending = wake; });
+        }
         if (!current()) return;
         const page = await reader(cursor);
         if (!current()) return;
@@ -145,8 +149,25 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
       if (current()) loading.set(false);
     }
   };
+  const load = (replace?: Reader) => {
+    if (!replace && loading()) return Promise.resolve();
+    inFlight = readPage(replace);
+    return inFlight;
+  };
+  // A player at a page boundary can join the covered list's current read.
+  // Grant only this query one read budget without making the list visible.
+  const loadForPlayback = async () => {
+    const owner = generation;
+    playbackRead = owner;
+    resume();
+    try {
+      await (loading() ? inFlight : load());
+    } finally {
+      if (playbackRead === owner) playbackRead = undefined;
+    }
+  };
   return {
-    items, loading, more, error, load, position,
+    items, loading, more, error, load, loadForPlayback, position,
     // Errors and five pages without growth require an explicit user action.
     prefetch: () => { if (visible && canPrefetch) void load(); },
     setVisible(value: boolean) {

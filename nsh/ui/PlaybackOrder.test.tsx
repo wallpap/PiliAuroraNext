@@ -16,6 +16,49 @@ const frame = (generation = 1, cid = "11", ended = false): PlayerState => ({
   positionMs: ended ? 60000 : 1000, durationMs: 60000, message: "",
 });
 
+test("watch later advances through the covered list and wraps only after its final page", async () => {
+  const reads: number[] = [];
+  const details: string[] = [];
+  let tickets = 0;
+  const app = await open("./App.tsx", { width: 360, height: 800, clock: {}, host: { handlers: {
+    "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null],
+      roleRevisions: [1, 0, 0, 0], preferences: { playRepeat: 3 } },
+    "vod.query": (data: unknown) => {
+      const q = data as { action: string; page: number; input: string };
+      if (q.action === "watchLater") {
+        reads.push(q.page);
+        const video = { ...media.video, bvid: q.page === 1 ? bvid : next };
+        return { items: [{ aid: String(q.page), video }], hasMore: q.page === 1 };
+      }
+      if (q.action === "detail") {
+        details.push(q.input);
+        return { ...media, parts: [parts[0]], video: { ...media.video, bvid: q.input } };
+      }
+      if (q.action === "media") return { ticket: ++tickets };
+      return { items: [], hasMore: false };
+    },
+  } } });
+  await app.press("label:我的");
+  await app.press("label:稍后再看");
+  await app.press("id:later-1");
+  await app.waitFor("text:正在缓冲…");
+  await app.host.send("preview.player-state", frame());
+  await app.press("label:更多播放选项");
+  await app.press("label:播放顺序");
+  expect(app.count("text:稍后再看 · 1 / 1+")).toBe(1);
+  await app.press("label:下一集");
+  await app.waitFor("text:正在缓冲…");
+  expect(reads).toEqual([1, 2]);
+  expect(details).toEqual([bvid, next]);
+  await app.host.send("preview.player-state", { ...frame(2), source: next + ":11" });
+  await app.host.send("preview.player-state", { ...frame(2, "11", true), source: next + ":11" });
+  await app.waitFor("text:正在缓冲…");
+  expect(details).toEqual([bvid, next, bvid]);
+  await app.press("id:vod-back");
+  await app.waitFor("id:later-2");
+  expect(reads).toEqual([1, 2]);
+});
+
 test("Flutter order prefers parts before collection sections and only cycles at real boundaries", () => {
   const section = (id: string) => ({ title: id, entries: [{ address: id, bvid: id, cid: "11", title: id }] });
   const grouped = { ...media, collection: { title: "合集", sections: [section(bvid), section(next)] } };
@@ -113,6 +156,40 @@ test("phone order controls persist one index and manual steps, automatic steps a
   expect(app.accessibility("label:列表循环")?.selected).toBe(true);
   await app.press("label:上一集");
   expect(reads).toEqual(["11", "22", "11", "22"]);
+});
+
+test("manual playlist reads survive playing frames but lose navigation rights on cancel, reload or handoff", async () => {
+  let tickets = 0;
+  let valid = true;
+  let release!: () => void;
+  const opened: string[] = [];
+  const videos = [media.video];
+  const queue = {
+    title: "收藏夹", videos: () => videos, current: () => valid, hasMore: () => true,
+    load: () => new Promise<void>((resolve) => { release = resolve; }),
+  };
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: ++tickets }));
+  const order = createPlaybackOrder({
+    playback, repeat: () => 1, media: () => media, checks: createAuthorChecks(), queue: () => queue,
+    filterKey: () => "", canLeave: () => true, open: (address) => opened.push(address), recommendations: async () => [],
+  });
+  await playback.select(media, parts[1]);
+  for (const reason of ["cancel", "reload", "handoff", "ok"]) {
+    valid = true;
+    videos.length = 1;
+    order.step(1);
+    order.observe(frame(tickets, "22"), () => {});
+    expect(order.pending()).toBe(true);
+    if (reason === "cancel") order.cancel();
+    if (reason === "reload") valid = false;
+    if (reason === "handoff") await playback.handoff();
+    videos.push({ ...media.video, bvid: next });
+    release();
+    await Promise.resolve();
+    expect(order.pending()).toBe(false);
+    expect(opened).toEqual(reason === "ok" ? [next] : []);
+  }
+  playback.close();
 });
 
 test("pending recommendations cannot take over a replay, a changed filter or a new media ticket", async () => {

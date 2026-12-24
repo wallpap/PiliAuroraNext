@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, host, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, host, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { createFullscreen } from "./Fullscreen";
@@ -29,7 +29,7 @@ import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
 import { createPlayerSettings } from "./PlayerSettings";
-import { createPlaybackOrder } from "./PlaybackOrder";
+import { createPlaybackOrder, type LibraryQueue } from "./PlaybackOrder";
 import { Player, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { relatedVideos, RelatedVideos } from "./RelatedVideos";
@@ -256,10 +256,27 @@ export function Vod() {
     detached.set(popout);
   };
 
+  const queue = signal<LibraryQueue>();
+  const fromPlaylist = (address: string) => {
+    const owner = shelf();
+    if (owner?.mode !== "later" && owner?.mode !== "favorites" && owner?.mode !== "subscriptions") return;
+    const list = owner.mode === "later" ? owner.list : owner.active();
+    const position = list.position();
+    const videos = owner.mode === "later" ? computed(() => owner.list.items().map((item) => item.video)) : owner.items;
+    queue.set({
+      title: owner.mode === "later" ? "稍后再看" : owner.folder()?.title ?? libraryTitles[owner.mode],
+      videos,
+      current: () => owner === shelf() && position === list.position(),
+      hasMore: () => list.more() || list.loading() || !!list.error(),
+      load: list.loadForPlayback,
+    });
+    void open(address, undefined, undefined, "playlist");
+  };
   let retryDetail: (() => void) | undefined;
-  const open = async (address: string, restoredCid?: string, restoredPosition?: number, origin?: "library" | "advance") => {
+  const open = async (address: string, restoredCid?: string, restoredPosition?: number, origin?: "library" | "advance" | "playlist") => {
     const keepLibrary = !!origin;
     const continuing = origin === "advance";
+    if (!continuing && origin !== "playlist") queue.set(undefined);
     order.cancel();
     gallery.close();
     retryDetail = undefined;
@@ -440,6 +457,7 @@ export function Vod() {
     }
     order.cancel();
     playback.close();
+    queue.set(undefined);
     relatedOpen.set(false);
     collectionOpen.set(false);
     resetComments();
@@ -677,7 +695,7 @@ export function Vod() {
     return Math.min(limit, playerWidth() * 9 / 16);
   };
   const order = createPlaybackOrder({
-    playback, media: detail, repeat: settings.repeat, checks, recommendations: relatedVideos,
+    playback, media: detail, repeat: settings.repeat, checks, recommendations: relatedVideos, queue,
     open: (address) => void open(address, undefined, undefined, "advance"),
     // Do not discard an active discussion, gallery or draft just because the video ended.
     canLeave: () => alive && !commentsOpen() && !gallery.selection() && !videoPanel() && !allParts(),
@@ -832,10 +850,10 @@ export function Vod() {
               case "following": return <Following session={owner} open={creator.set} />;
               case "live": return <LiveRooms session={owner} open={openFromLibrary} />;
               case "seasons": return <Seasons session={owner} signedIn={mainRevision() !== undefined} open={openFromLibrary} />;
-              case "later": return <WatchLater session={owner} open={openFromLibrary} />;
+              case "later": return <WatchLater session={owner} open={fromPlaylist} />;
               case "history": return <History session={owner} open={openFromLibrary} />;
               case "subscriptions":
-              case "favorites": return <Favorites session={owner} open={openFromLibrary} />;
+              case "favorites": return <Favorites session={owner} open={fromPlaylist} />;
             }
           }}</Each>
         )

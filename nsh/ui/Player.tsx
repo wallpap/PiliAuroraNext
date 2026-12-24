@@ -533,6 +533,9 @@ export function Player(props: {
                 collapse();
               }} />}
               {panel() === "order" && supportsOrder() && <>
+                {!!props.order!.queueLabel() && <Text style={{ color: color.text, numberOfLines: 1 }}>
+                  {props.order!.queueLabel()}
+                </Text>}
                 {(props.order!.canStep(-1) || props.order!.canStep(1)) &&
                   <View style={{ flexDirection: "row", gap: 8 }}>
                     <Action label="上一集" disabled={!props.order!.canStep(-1)}
@@ -540,7 +543,7 @@ export function Player(props: {
                     <Action label="下一集" disabled={!props.order!.canStep(1)}
                       run={() => { collapse(); props.order!.step(1); }} />
                   </View>}
-                <PlaybackOrderMenu value={props.settings!.repeat()} change={(playRepeat) => {
+                <PlaybackOrderMenu value={props.settings!.repeat()} queue={!!props.order!.queueLabel()} change={(playRepeat) => {
                   props.order!.cancel();
                   if (playRepeat !== props.settings!.repeat()) props.settings!.change({ playRepeat });
                   collapse();

@@ -9,9 +9,16 @@ export const repeatLabels = ["播完暂停", "顺序播放", "单个循环", "�
 const pause = 0, single = 2, cycle = 3, related = 4;
 type Media = PlaybackDetail & { aid?: string | null; parts: Part[]; collection?: Collection; isSeason: boolean };
 type Step = -1 | 1;
-type Target = { part: Part } | { address: string } | "replay" | "related";
+export type LibraryQueue = {
+  title: string;
+  videos: () => readonly { bvid: string; title: string }[];
+  hasMore: () => boolean;
+  load: () => Promise<void>;
+  current: () => boolean;
+};
+type Target = { part: Part } | { address: string } | { more: LibraryQueue } | "replay" | "related";
 
-export function playbackTarget(media: Media, part: Part, repeat: number, manual?: Step): Target | undefined {
+export function playbackTarget(media: Media, part: Part, repeat: number, manual?: Step, queue?: LibraryQueue): Target | undefined {
   if (media.live || (!manual && repeat === pause)) return;
   if (!manual && repeat === single) return "replay";
   const step = manual ?? 1;
@@ -19,6 +26,20 @@ export function playbackTarget(media: Media, part: Part, repeat: number, manual?
   if (index < 0) return;
   const adjacent = media.parts[index + step];
   if (adjacent) return { part: adjacent };
+
+  if (queue) {
+    if (!queue.current()) return;
+    const videos = queue.videos();
+    const index = videos.findIndex((video) => video.bvid === media.video.bvid);
+    if (index < 0) return;
+    const neighbor = videos[index + step];
+    if (neighbor) return { address: neighbor.bvid };
+    if (queue.hasMore()) return step > 0 ? { more: queue } : undefined;
+    if (repeat !== cycle) return;
+    if (videos.length > 1) return { address: videos[step > 0 ? 0 : videos.length - 1].bvid };
+    if (media.parts.length > 1) return { part: media.parts[step > 0 ? 0 : media.parts.length - 1] };
+    return manual ? undefined : "replay";
+  }
 
   // A multi-part upload occupies one place in its collection, usually
   // identified by the first CID. Never reopen it as a new video on P2.
@@ -47,6 +68,7 @@ export function createPlaybackOrder(options: {
   playback: ReturnType<typeof createPlaybackSession>;
   media: () => Media | null;
   repeat: () => number;
+  queue?: () => LibraryQueue | undefined;
   open: (address: string) => void;
   canLeave: () => boolean;
   filterKey: () => string;
@@ -57,9 +79,11 @@ export function createPlaybackOrder(options: {
   const pending = signal(false);
   const error = signal("");
   let playing: number | undefined;
+  let manualRead = false;
   let revision = 0;
   const cancel = () => {
     ++revision;
+    manualRead = false;
     pending.set(false);
     error.set("");
   };
@@ -93,43 +117,81 @@ export function createPlaybackOrder(options: {
     const video = media();
     const part = playback.selected();
     return video && part && playback.plan() && !playback.resolving() && !playback.failed()
-      ? playbackTarget(video, part, repeat(), step) : undefined;
+      ? playbackTarget(video, part, repeat(), step, options.queue?.()) : undefined;
+  };
+  const readNext = async (queue: LibraryQueue, step?: Step, replay?: () => void, finish?: () => void) => {
+    const owner = ++revision;
+    const plan = playback.plan();
+    const mode = repeat();
+    const current = () => owner === revision && plan === playback.plan() && mode === repeat() &&
+      options.queue?.() === queue && queue.current() && options.canLeave();
+    manualRead = !!step;
+    pending.set(true);
+    try {
+      await queue.load();
+      if (!current()) return;
+      const next = target(step);
+      if (next && typeof next !== "string" && "more" in next) {
+        error.set("未能加载下一条，请重试");
+        finish?.();
+      } else advance(step, replay, finish);
+    } catch {
+      if (current()) {
+        error.set("播放列表加载失败，请重试");
+        finish?.();
+      }
+    } finally {
+      if (owner === revision) {
+        if (!error()) manualRead = false;
+        pending.set(false);
+      }
+    }
   };
   const advance = (step?: Step, replay?: () => void, finish?: () => void) => {
     cancel();
     const next = target(step);
     if (!next) return finish?.();
     if (next === "replay") return replay?.();
-    if (next !== "related" && "part" in next) {
+    if (typeof next !== "string" && "part" in next) {
       void playback.select(media()!, next.part, 0, true);
     } else if (options.canLeave()) {
       if (next === "related") void recommend(media()!.video.bvid, finish);
+      else if ("more" in next) void readNext(next.more, step, replay, finish);
       else options.open(next.address);
     } else finish?.();
   };
   // Only accepted states reach this point. Paused restore at EOF, a failed
   // ticket and repeated EOF clock events must never initiate a new session.
   const observe = (state: PlayerState, replay: () => void, finish?: () => void) => {
-    if ((!state.ended || state.failed || !state.ready) && (pending() || error())) cancel();
+    if (((!state.ended && !manualRead) || state.failed || !state.ready) && (pending() || error())) cancel();
     if (!state.ready || state.failed || media()?.live) {
       playing = undefined;
     } else if (state.ended) {
       const completed = playing === state.generation;
       playing = undefined;
-      if (completed) advance(undefined, replay, finish);
+      if (completed && !(manualRead && pending())) advance(undefined, replay, finish);
     } else if (state.playing) {
       playing = state.generation;
     }
   };
   const canStep = (step: Step) => {
     const next = target(step);
-    return !!next && typeof next !== "string" && ("part" in next || options.canLeave());
+    return !pending() && !!next && typeof next !== "string" && ("part" in next || options.canLeave());
+  };
+  const queueLabel = () => {
+    const queue = options.queue?.();
+    if (!queue?.current()) return;
+    const bvid = media()?.video.bvid;
+    const videos = queue.videos();
+    const index = videos.findIndex((item) => item.bvid === bvid);
+    if (index < 0) return;
+    return queue.title + " · " + (index + 1) + " / " + videos.length + (queue.hasMore() ? "+" : "");
   };
   const stop = () => {
     playing = undefined;
     cancel();
   };
-  return { observe, cancel, stop, pending, error, canStep, step: (step: Step) => advance(step) };
+  return { observe, cancel, stop, pending, error, queueLabel, canStep, step: (step: Step) => advance(step) };
 }
 
 export type PlaybackOrder = ReturnType<typeof createPlaybackOrder>;

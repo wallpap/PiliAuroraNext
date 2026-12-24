@@ -3,7 +3,7 @@ import { Action, color } from "./Controls";
 import { repeatLabels } from "./PlaybackOrder";
 
 export function PlaybackOrderMenu(props: {
-  value: number; disabled?: boolean; change: (index: number) => void;
+  value: number; disabled?: boolean; queue?: boolean; change: (index: number) => void;
 }) {
   return <View style={{ gap: 4 }}>
     <Text style={{ color: color.text, fontSize: 15 }}>播放顺序</Text>
@@ -14,7 +14,7 @@ export function PlaybackOrderMenu(props: {
       </Each>
     </View>
     {props.value === 4 && <Text style={{ color: color.secondary, fontSize: 12 }}>
-      分集和合集播完后，继续播放相关推荐。番剧和离线视频除外。
+      {props.queue ? "按当前列表顺序连播，播完最后一条后停止。" : "分集和合集播完后，继续播放相关推荐。番剧和离线视频除外。"}
     </Text>}
   </View>;
 }
