@@ -91,7 +91,7 @@ export function TabMark() {
     alignSelf: "center", pointerEvents: "none" }} draw={(cx) => {
     cx.beginPath();
     cx.moveTo(2, 4);
-    cx.quadraticCurveTo(13, 0, 24, 4);
+    cx.lineTo(24, 4);
     cx.strokeStyle = color.accent;
     cx.lineCap = "round";
     cx.lineWidth = 3;

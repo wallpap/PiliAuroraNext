@@ -1,9 +1,10 @@
-import { Image, List, Scroll, signal, Text, View } from "nsh";
+import { List, Scroll, signal, Text, View } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { SearchAssist } from "./SearchAssist";
 
+import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import { Surface, SwitchArt } from "./Paint";
 
@@ -25,7 +26,7 @@ export function SearchHints(props: Props) {
                 style={{ height: 44, paddingHorizontal: 12, borderRadius: 16,
                   flexDirection: "row", alignItems: "center", gap: 10 }}
                 hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-                <Image src={item().source === "历史" ? recent : suggest} style={{ width: 20, height: 20 }} />
+                <SymbolIcon source={item().source === "历史" ? recent : suggest} size={20} />
                 <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, color: color.text }}>{item().word}</Text>
               </Button>
             )}

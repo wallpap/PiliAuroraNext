@@ -1,9 +1,10 @@
-import { computed, Image, List, Overlay, signal, Text, View, type ViewRef } from "nsh";
+import { computed, List, Overlay, signal, Text, View, type ViewRef } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 import type { createDiscoverySession } from "./DiscoverySession";
 
 import { Surface } from "./Paint";
+import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 
 const chevron = icon("M5 9L12 16 19 9", color.accent);
@@ -37,7 +38,7 @@ export function WeeklyPicker(props: { session: Session }) {
           <Text style={{ numberOfLines: 1, color: color.text, fontWeight: "600" }}>{current()}</Text>
           {!!caption() && <Text style={{ numberOfLines: 1, fontSize: 12, color: color.secondary }}>{caption()}</Text>}
         </View>
-        <Image src={chevron} style={{ width: 18, height: 18 }} />
+        <SymbolIcon source={chevron} size={18} />
       </Button>
       <Action quiet label="下期" disabled={index() <= 0} run={() => selectIssue(issues()[index() - 1].number)} />
       {expanded() && (

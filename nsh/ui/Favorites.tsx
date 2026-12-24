@@ -1,6 +1,7 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
+import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import { Action, color, Tab, Loading } from "./Controls";
 import { listViewport } from "./FilteredList";
@@ -150,7 +151,7 @@ function LibraryRows(props: Props) {
             <View style={{ width: 108, height: 66, borderRadius: 9, overflow: "hidden", backgroundColor: "#382737",
               alignItems: "center", justifyContent: "center" }}>
               {row().cover ? <Image src={row().cover!} style={{ width: 108, height: 66 }} />
-                : <Image src={folderIcon} style={{ width: 30, height: 30 }} />}
+                : <SymbolIcon source={folderIcon} size={30} />}
               <Text style={{ position: "absolute", bottom: 4, right: 4, paddingHorizontal: 5, borderRadius: 4,
                 backgroundColor: "#000000aa", color: color.text, fontSize: 12 }}>{`${row().count} 项`}</Text>
             </View>

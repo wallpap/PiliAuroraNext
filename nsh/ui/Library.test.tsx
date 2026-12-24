@@ -164,7 +164,7 @@ test("history groups adjacent dates across pages and preserves rows with missing
   });
   await app.press("label:我的");
   await app.press("label:历史");
-  await app.waitFor("text:2:00");
+  await app.waitFor("text:02:00");
   await app.press("label:加载更多");
   await app.waitFor("id:library-archive:55");
   expect(app.count("text:" + dateLabel(first))).toBe(1);

@@ -57,7 +57,7 @@ export function Cover(props: { video: Video; grid?: boolean; compact?: boolean; 
       {!!props.video.duration && (
         <Text style={{ position: "absolute", bottom: 5, right: 5, paddingHorizontal: 4, paddingVertical: 2,
           borderRadius: 4, backgroundColor: "#000000b3", color: "#ffffff", fontSize: 12 }}>
-          {playbackTime(props.video.duration * 1000)}
+          {playbackTime(props.video.duration * 1000).padStart(5, "0")}
         </Text>
       )}
     </View>

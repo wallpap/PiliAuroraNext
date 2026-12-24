@@ -1,8 +1,6 @@
 import { Canvas, Path2D } from "nsh";
 import { color } from "./Controls";
-function icon(path: string, stroke = color.text) {
-  return { path, stroke };
-}
+import { icon } from "./IconSource";
 
 export function LineIcon(props: { path: string; stroke: string; size: number }) {
   return <Canvas accessible={false} style={{ width: props.size, height: props.size, pointerEvents: "none" }}
@@ -14,6 +12,10 @@ export function LineIcon(props: { path: string; stroke: string; size: number }) 
       cx.lineJoin = "round";
       cx.stroke(new Path2D(props.path));
     }} />;
+}
+
+export function SymbolIcon(props: { source: ReturnType<typeof icon>; size: number }) {
+  return <LineIcon path={props.source.path} stroke={props.source.stroke} size={props.size} />;
 }
 
 export const libraryIcons = {
@@ -37,5 +39,5 @@ const icons = {
 };
 
 export function HomeIcon(props: { name: keyof typeof icons }) {
-  return <LineIcon path={icons[props.name].path} stroke={icons[props.name].stroke} size={21} />;
+  return <SymbolIcon source={icons[props.name]} size={21} />;
 }

@@ -254,7 +254,7 @@ test("cards and rows keep real zero plays, omit unknown stats and announce the e
   await app.press("label:排行榜");
   await app.waitFor("text:1.2亿");
   expect(app.count("text:9999万")).toBe(1);
-  expect(app.count("text:1:01")).toBe(1);
+  expect(app.count("text:01:01")).toBe(1);
   expect(app.accessibility("label:第 1 名 普通视频")?.description).toBe("作者，123456789 次播放，99999999 条弹幕，时长 1:01");
 });
 

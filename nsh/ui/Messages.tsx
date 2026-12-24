@@ -1,5 +1,6 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import { Action, color, Loading } from "./Controls";
 import { badge, DirectMessages, messageTime } from "./DirectMessages";
@@ -93,8 +94,11 @@ function NoticeBody(props: { item: Notice; category: Category }) {
   return (
     <View style={{ width: "100%", flexDirection: "row", gap: 10, paddingVertical: 14, paddingHorizontal: 6,
       borderBottomWidth: 1, borderBottomColor: color.divider }}>
-      <Image src={props.item.avatar || symbols[props.category]} style={{ width: 42, height: 42, borderRadius: 21,
-        backgroundColor: color.surface, padding: props.item.avatar ? 0 : 10 }} />
+      {props.item.avatar ? <Image src={props.item.avatar} style={{ width: 42, height: 42, borderRadius: 21 }} />
+        : <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: color.surface,
+          alignItems: "center", justifyContent: "center" }}>
+          <SymbolIcon source={symbols[props.category]} size={22} />
+        </View>}
       <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
         <Text style={{ fontSize: 15, fontWeight: "600", color: color.text, lineHeight: 22 }}>
           {`${props.item.latest ? "最新 · " : ""}${props.item.title}`}
@@ -210,7 +214,7 @@ function Shortcuts(props: { inbox: Inbox }) {
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
             <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.surface,
               alignItems: "center", justifyContent: "center" }}>
-              <Image src={symbols[category]} style={{ width: 24, height: 24 }} />
+              <SymbolIcon source={symbols[category]} size={24} />
               {!!inbox.counts()[category] && <Text style={{ position: "absolute", right: -9, top: -3,
                 backgroundColor: color.accent, color: color.background, fontSize: 11, minWidth: 18,
                 lineHeight: 18, paddingHorizontal: 4, textAlign: "center", borderRadius: 9 }}>

@@ -1,6 +1,7 @@
-import { Image, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, Surface } from "./Paint";
+import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import type { createDiscoverySession } from "./DiscoverySession";
 
@@ -20,7 +21,7 @@ export function PopularLinks(props: { select: ReturnType<typeof createDiscoveryS
           hoverStyle={{ borderColor: color.divider }} focusVisibleStyle={{ borderColor: color.accent }}
           activeStyle={{ opacity: 0.75 }}>
           <Surface kind="tonal" />
-          <Image src={link.src} style={{ width: 24, height: 24 }} />
+          <SymbolIcon source={link.src} size={24} />
           <Text style={{ fontSize: 13, color: color.text, numberOfLines: 1 }}>{link.label}</Text>
         </Button>
       ))}
