@@ -1,9 +1,9 @@
-import { Canvas, Path2D, Text } from "nsh";
-import { Button } from "nsh/base";
+import { Canvas, Path2D, Text, View } from "nsh";
 import { color, likePath } from "./Paint";
 
 const paths = {
   like: likePath,
+  dislike: "M3 14 H7 V3 H3 Z M7 13 Q11 16 12 21 Q16 22 15 15 H20 Q22 15 21 11 L19 5 Q18 3 16 3 H7",
   coin: "M12 2 C25 2 25 22 12 22 C-1 22 -1 2 12 2 Z M7 8 H17 M12 8 V18 M8 16 V12 H16 V16",
   star: "M12 2 L15 8.5 L22 9.5 L17 14.5 L18 21.5 L12 18 L6 21.5 L7 14.5 L2 9.5 L9 8.5 Z",
   later: "M12 2 C25 2 25 22 12 22 C-1 22 -1 2 12 2 Z M12 6 V12 L16 15",
@@ -15,11 +15,15 @@ const paths = {
 };
 
 export function VideoTool(props: {
+  hold?: () => void;
   compact?: boolean; icon: keyof typeof paths; label: string; caption: string; selected?: boolean; disabled?: boolean; run: () => void;
 }) {
   const ink = () => props.selected ? color.accent : props.compact ? "#ffffff" : color.secondary;
   return (
-    <Button accessibilityLabel={props.label} tooltip={props.label} selected={props.selected}
+    <View role="button" focusable accessibilityLabel={props.label} accessibilityState={{ selected: props.selected }}
+      accessibilityHint={props.hold ? "长按打开三连确认" : undefined}
+      tooltip={props.hold ? props.label + " · 右键三连" : props.label}
+      onLongPress={props.hold} onContextMenu={props.hold}
       disabled={props.disabled} onPress={props.run}
       style={{ flex: 1, minWidth: 44, minHeight: props.compact ? 44 : 56, gap: 5, alignItems: "center", justifyContent: "center",
         borderRadius: 12, borderWidth: 1, borderColor: "transparent" }}
@@ -27,7 +31,7 @@ export function VideoTool(props: {
       focusVisibleStyle={{ borderColor: color.accent }} disabledStyle={{ opacity: props.selected ? 0.85 : 0.5 }}>
       <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
         const path = new Path2D(paths[props.icon]);
-        if (props.selected && (props.icon === "like" || props.icon === "star" || props.icon === "triple")) {
+        if (props.selected && (props.icon === "like" || props.icon === "dislike" || props.icon === "star" || props.icon === "triple")) {
           cx.fillStyle = ink();
           cx.fill(path);
         }
@@ -38,6 +42,6 @@ export function VideoTool(props: {
         cx.stroke(path);
       }} />
       {!props.compact && <Text style={{ color: ink(), fontSize: 12, lineHeight: 16, numberOfLines: 1 }}>{props.caption}</Text>}
-    </Button>
+    </View>
   );
 }

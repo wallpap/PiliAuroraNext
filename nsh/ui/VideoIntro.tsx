@@ -6,6 +6,7 @@ import { compactCount, VideoStats } from "./VideoRow";
 
 export type Intro = {
   avatar: string | null; views: number | null; danmaku: number | null;
+  likes?: number | null; coins?: number | null; favorites?: number | null; shares?: number | null;
   replies: number | null; published: number | null;
 };
 

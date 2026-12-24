@@ -475,6 +475,10 @@ struct VideoIntro {
     views: Option<u64>,
     danmaku: Option<u64>,
     replies: Option<u64>,
+    likes: Option<u64>,
+    coins: Option<u64>,
+    favorites: Option<u64>,
+    shares: Option<u64>,
     published: Option<u64>,
 }
 
@@ -488,6 +492,10 @@ impl VideoIntro {
             views: stat["view"].as_u64(),
             danmaku: stat["danmaku"].as_u64(),
             replies: stat["reply"].as_u64(),
+            likes: stat["like"].as_u64(),
+            coins: stat["coin"].as_u64(),
+            favorites: stat["favorite"].as_u64(),
+            shares: stat["share"].as_u64(),
             published: data["pubdate"].as_u64().filter(|&ts| ts > 0),
         }
     }
@@ -1888,7 +1896,7 @@ mod tests {
                     }
                     "/x/web-interface/wbi/view" => json!({"code":0, "data":{
                         "owner": {"face": "//i0.hdslb.com/face.jpg?secret=1"},
-                        "stat": {"view": 12345, "danmaku": 0, "reply": 48}, "pubdate": 1700000000,
+                        "stat": {"view": 12345, "danmaku": 0, "reply": 48, "like": 31, "coin": 2, "favorite": 0, "share": 9}, "pubdate": 1700000000,
                         "bvid": bvid, "title": "视频", "pages":[
                             {"cid": 24, "page": 1, "part": "第一段"},
                             {"cid": 9007199254740993_u64, "page": 2, "part": "第二段"}
@@ -1988,7 +1996,8 @@ mod tests {
             details["intro"],
             json!({
                 "avatar": "https://i0.hdslb.com/face.jpg@144w_144h_1c.webp",
-                "views": 12345, "danmaku": 0, "replies": 48, "published": 1700000000
+                "views": 12345, "danmaku": 0, "replies": 48,
+                "likes": 31, "coins": 2, "favorites": 0, "shares": 9, "published": 1700000000
             })
         );
         let ticket = catalog

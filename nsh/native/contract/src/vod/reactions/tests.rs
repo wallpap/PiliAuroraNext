@@ -5,6 +5,7 @@ use std::{net::TcpListener, thread};
 
 const EMPTY: Snapshot = Snapshot {
     like: false,
+    dislike: None,
     coin: 0,
     favorite: false,
 };
@@ -16,6 +17,71 @@ fn coin(amount: u8, limit: u8) -> Request {
         limit,
         with_like: true,
     }
+}
+
+#[test]
+fn dislike_uses_the_app_form_and_clears_like_only_on_confirmation() {
+    for disliked in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let revision = profile.role_account(Role::Main).unwrap().revision;
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let catalog = Catalog {
+            profile: Some(profile),
+            app_origin: origin.clone(),
+            origin,
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let relation = json!({"code":0,"data":{"like":disliked,"dislike":!disliked,"coin":0,"favorite":false}});
+            serve(&listener, &relation.to_string(), || {});
+            let (path, form) =
+                super::super::test_http::serve_for(&listener, "", r#"{"code":0}"#, || {});
+            assert!(path.starts_with("POST /x/v2/view/dislike "));
+            assert!(form.starts_with("access_key=sample-app&aid=42&appkey="));
+            assert!(form.contains(if disliked {
+                "&dislike=0&"
+            } else {
+                "&dislike=1&"
+            }));
+            assert!(form.contains("&sign="));
+        });
+        let result = catalog
+            .video_reaction("42", revision, Request::Dislike { disliked })
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(result["snapshot"]["dislike"], disliked);
+        assert_eq!(result["snapshot"]["like"], false);
+    }
+}
+
+#[test]
+fn positive_votes_clear_dislike_including_spending_receipts() {
+    let before = Snapshot {
+        dislike: Some(true),
+        ..EMPTY
+    };
+    for request in [
+        Request::Like { liked: true },
+        Request::Coin {
+            expected: before,
+            limit: 2,
+            amount: 1,
+            with_like: true,
+        },
+        Request::Triple {
+            expected: before,
+            limit: 2,
+        },
+    ] {
+        let result = apply(request, before, |_, _| {
+            Ok(json!({"like":true,"fav":true,"coin":true,"multiply":1}))
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(result["snapshot"]["dislike"], false);
+    }
+    assert!(apply(Request::Dislike { disliked: true }, before, |_, _| panic!()).is_ok());
 }
 
 #[test]
@@ -109,6 +175,7 @@ fn merges_only_confirmed_triple_steps_without_fabricating_a_charge() {
         like: true,
         coin: 1,
         favorite: true,
+        ..EMPTY
     };
     assert!(
         apply(

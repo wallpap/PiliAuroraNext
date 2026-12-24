@@ -7,7 +7,8 @@ import type { Contact } from "./DirectSession";
 import { FavoriteEditor } from "./Favorites";
 import type { Inbox } from "./Messages";
 import { complete, createReactions, type Change, type Reactions, type Receipt } from "./VideoReactions";
-import type { Video } from "./VideoRow";
+import type { Intro } from "./VideoIntro";
+import { compactCount, type Video } from "./VideoRow";
 import { VideoSharing } from "./VideoSharing";
 import { createAddWatchLater } from "./WatchLater";
 import { VideoTool } from "./VideoTool";
@@ -15,6 +16,7 @@ import { VideoTool } from "./VideoTool";
 export type VideoPanel = "favorite" | "share" | "coin" | "triple" | "download" | null;
 
 type Owner = {
+  intro?: Intro; isSeason: boolean;
   aid: string; authorId: string | null; video: Video; coinLimit?: number;
   revision: number; inbox: Inbox; favoritesChanged?: () => void; laterChanged?: () => void;
   openChat: (owner: Inbox, contact: Contact) => void;
@@ -83,7 +85,7 @@ function ConfirmSpend(props: {
 }
 
 function summary(s: Reactions) {
-  return `${s.like ? "已点赞" : "未点赞"} · 已投 ${s.coin} 枚 · ${s.favorite ? "已收藏" : "未收藏"}`;
+  return `${s.like ? "已点赞" : s.dislike ? "已点踩" : "未点赞"} · 已投 ${s.coin} 枚 · ${s.favorite ? "已收藏" : "未收藏"}`;
 }
 
 // Mounted per video and main-account revision, independently of part and quality changes.
@@ -108,41 +110,56 @@ export function VideoActions(props: {
   session: ReturnType<typeof createVideoActions>; compact?: boolean;
   panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
 }) {
-  const { aid, authorId, video, revision, inbox, coinLimit, favoritesChanged, openChat,
+  const { aid, authorId, video, revision, inbox, coinLimit, intro, isSeason, favoritesChanged, openChat,
     reactions, later, savingFavorite } = props.session;
   const { phase, message, snapshot } = reactions;
   const limit = coinLimit === 1 || coinLimit === 2 ? coinLimit : 0;
   const blocked = () => phase() !== "ready" || savingFavorite();
   const toggle = (panel: VideoPanel) => props.setPanel(props.panel === panel ? null : panel);
   const submit = (change: Change) => {
-    if (blocked() || (change.kind !== "like" && props.panel !== change.kind)) return;
+    if (blocked() || ("expected" in change && props.panel !== change.kind)) return;
     props.setPanel(null);
     void reactions.submit(change);
+  };
+  const showDislike = () => !isSeason && snapshot()?.dislike !== undefined;
+  const canTriple = () => !blocked() && !!limit && !!snapshot() && !complete(snapshot()!);
+  const openTriple = () => { if (canTriple()) props.setPanel("triple"); };
+  const caption = (count: number | null | undefined, fallback: string, field?: "like" | "coin" | "favorite") => {
+    if (count == null) return fallback;
+    const initial = reactions.initial();
+    const current = snapshot();
+    const delta = field && initial && current ? Number(current[field]) - Number(initial[field]) : 0;
+    return compactCount(Math.max(0, count + delta));
   };
   const checking = () => phase() === "checking" || phase() === "unchecked" || phase() === "review";
   const feedback = () => phase() !== "ready" || !!message() || !!later.message() || (!props.compact && !limit);
   return (
-    <View style={{ width: props.compact ? (snapshot() ? 220 : 88) : "100%", gap: 8, alignItems: "flex-start" }}>
+    <View style={{ width: props.compact ? (snapshot() ? (showDislike() ? 264 : 220) : 88) : "100%", gap: 8, alignItems: "flex-start" }}>
       <View style={{ width: "100%", flexDirection: "row", flexWrap: "wrap" }}>
         {snapshot() && <>
-          <VideoTool compact={props.compact} icon="like" caption={snapshot()!.like ? "已赞" : "点赞"} label={snapshot()!.like ? "已点赞" : "点赞"}
+          <VideoTool compact={props.compact} icon="like" hold={canTriple() ? openTriple : undefined}
+            caption={caption(intro?.likes, snapshot()!.like ? "已赞" : "点赞", "like")} label={snapshot()!.like ? "已点赞" : "点赞"}
             selected={snapshot()!.like} disabled={blocked()} run={() => submit({ kind: "like", liked: !snapshot()!.like })} />
-          <VideoTool compact={props.compact} icon="coin" caption={snapshot()!.coin ? `已投${snapshot()!.coin}` : "投币"}
+          {showDislike() && <VideoTool compact={props.compact} icon="dislike" caption="点踩"
+            label={snapshot()!.dislike ? "已点踩" : "点踩"} selected={snapshot()!.dislike} disabled={blocked()}
+            run={() => submit({ kind: "dislike", disliked: !snapshot()!.dislike })} />}
+          <VideoTool compact={props.compact} icon="coin"
+            caption={caption(intro?.coins, snapshot()!.coin ? `已投${snapshot()!.coin}` : "投币", "coin")}
             label={snapshot()!.coin ? `已投 ${snapshot()!.coin} 枚` : "投币"} selected={snapshot()!.coin > 0 || props.panel === "coin"}
             disabled={blocked() || snapshot()!.coin >= limit} run={() => toggle("coin")} />
         </>}
-        <VideoTool compact={props.compact} icon="star" caption={snapshot()?.favorite ? "已收藏" : "收藏"}
+        <VideoTool compact={props.compact} icon="star" caption={caption(intro?.favorites, snapshot()?.favorite ? "已收藏" : "收藏", "favorite")}
           label={snapshot()?.favorite ? "已收藏" : "收藏到…"}
           selected={!!snapshot()?.favorite || props.panel === "favorite"}
           disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
           run={() => toggle("favorite")} />
         <VideoTool compact={props.compact} icon="later" caption={later.added() ? "已加入" : "稍后看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
           selected={later.added()} disabled={later.disabled()} run={() => void later.add()} />
-        {!props.compact && authorId && <VideoTool icon="share" caption="分享" label="私信分享"
+        {!props.compact && authorId && <VideoTool icon="share" caption={caption(intro?.shares, "分享")} label="私信分享"
           selected={props.panel === "share"} disabled={savingFavorite()} run={() => toggle("share")} />}
         {snapshot() && <VideoTool compact={props.compact} icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
           label={complete(snapshot()!) ? "已三连" : "一键三连"} selected={complete(snapshot()!) || props.panel === "triple"}
-          disabled={blocked() || !limit || complete(snapshot()!)} run={() => toggle("triple")} />}
+          disabled={!canTriple()} run={() => toggle("triple")} />}
       </View>
       {feedback() && <View style={props.compact ? { position: "absolute", top: 46, right: 0, width: 220, gap: 4, padding: 8,
         backgroundColor: "#101014df", borderRadius: 10, overflow: "hidden" } : { gap: 8 }}>

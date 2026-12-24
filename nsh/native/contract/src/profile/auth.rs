@@ -274,33 +274,7 @@ impl Passport {
     }
 
     fn post<const N: usize>(&self, path: &str, parameters: [(&str, &str); N]) -> Result<Reply> {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| "系统时间无效")?
-            .as_secs()
-            .to_string();
-        let mut parameters = parameters.to_vec();
-        parameters.extend([("appkey", APP_KEY), ("ts", &timestamp)]);
-        parameters.sort_unstable_by_key(|&(key, _)| key);
-        let mut query = Zeroizing::new(String::new());
-        for (key, value) in parameters {
-            if !query.is_empty() {
-                query.push('&');
-            }
-            query.push_str(key);
-            query.push('=');
-            for byte in value.bytes() {
-                if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-                    query.push(char::from(byte));
-                } else {
-                    write!(query, "%{byte:02X}").expect("writing to a string");
-                }
-            }
-        }
-        let mut digest = Md5::new();
-        digest.update(query.as_bytes());
-        digest.update(APP_SALT.as_bytes());
-        write!(query, "&sign={:x}", digest.finalize()).expect("writing to a string");
+        let query = signed_form(&parameters)?;
         let mut response = self
             .0
             .post(format!("{PASSPORT}{path}"))
@@ -318,4 +292,50 @@ impl Passport {
         );
         serde_json::from_slice(&bytes).map_err(|_| "登录服务响应格式无效".into())
     }
+}
+
+impl Credentials {
+    pub(crate) fn app_form<'a>(
+        &'a self,
+        mut fields: Vec<(&'a str, &'a str)>,
+    ) -> Result<Zeroizing<String>> {
+        let key = self
+            .access_key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .ok_or("点踩需要重新登录主账号")?;
+        fields.push(("access_key", key));
+        signed_form(&fields)
+    }
+}
+
+fn signed_form(fields: &[(&str, &str)]) -> Result<Zeroizing<String>> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "系统时间无效")?
+        .as_secs()
+        .to_string();
+    let mut parameters = fields.to_vec();
+    parameters.extend([("appkey", APP_KEY), ("ts", &timestamp)]);
+    parameters.sort_unstable_by_key(|&(key, _)| key);
+    let mut query = Zeroizing::new(String::new());
+    for (key, value) in parameters {
+        if !query.is_empty() {
+            query.push('&');
+        }
+        query.push_str(key);
+        query.push('=');
+        for byte in value.bytes() {
+            if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+                query.push(char::from(byte));
+            } else {
+                write!(query, "%{byte:02X}").expect("writing to a string");
+            }
+        }
+    }
+    let mut digest = Md5::new();
+    digest.update(query.as_bytes());
+    digest.update(APP_SALT.as_bytes());
+    write!(query, "&sign={:x}", digest.finalize()).expect("writing to a string");
+    Ok(query)
 }

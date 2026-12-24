@@ -5,6 +5,7 @@ const aid = "9007199254740993";
 const empty = { like: false, coin: 0, favorite: false };
 const current = { state: "current", snapshot: empty } as const;
 const detail = {
+  intro: { likes: 123, coins: 25, favorites: 12, shares: 11 },
   aid, authorId: "88", description: "", selected: "44",
   video: { bvid: "BV1Kb411W75N", title: "视频互动", author: "作者", cover: null },
   parts: [{ cid: "44", number: 1, title: "开头" }, { cid: "45", number: 2, title: "第二段" }],
@@ -45,6 +46,34 @@ async function launch(handler: (request: ReactionRequest) => Receipt, limit = 2,
 
 const frame = { generation: 1, source: detail.video.bvid + ":44", ready: true, playing: true, failed: false,
   positionMs: 2000, durationMs: 60000, message: "" };
+
+test("long press reviews triple without liking and votes stay exclusive across fullscreen", async () => {
+  const requests: ReactionRequest[] = [];
+  const app = await launch((request) => {
+    requests.push(request);
+    if (request.kind === "read") return { state: "current", snapshot: { ...empty, dislike: false } };
+    return { state: "confirmed", snapshot: { ...empty, like: request.kind === "like", dislike: request.kind === "dislike" } };
+  });
+  await app.waitFor("label:点踩");
+  await app.longPress("label:点赞");
+  await app.waitFor("label:确认三连");
+  await app.press("id:sheet-backdrop");
+  expect(requests).toEqual([{ kind: "read" }]);
+  await app.press("label:点赞");
+  await app.waitFor("text:124");
+  await app.host.send("preview.player-state", frame);
+  await app.setViewport(320, 740);
+  await app.press("label:全屏播放");
+  await app.press("label:显示播放控件");
+  expect(app.layout("label:一键三连")?.clipped).toBe(false);
+  await app.press("label:点踩");
+  await app.waitFor("label:已点踩");
+  await app.host.send("vod.back");
+  expect(app.count("label:点赞")).toBe(1);
+  expect(app.count("text:123")).toBe(1);
+  expect(app.accessibility("label:已点踩")?.selected).toBe(true);
+  expect(requests).toEqual([{ kind: "read" }, { kind: "like", liked: true }, { kind: "dislike", disliked: true }]);
+});
 
 test("fullscreen shares reactions with the intro, keeps confirmations visible and handles back first", async () => {
   const requests: ReactionRequest[] = [];

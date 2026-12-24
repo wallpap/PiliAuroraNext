@@ -16,11 +16,20 @@ pub(super) fn coin_limit(copyright: &Value) -> Option<u8> {
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Snapshot {
     like: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dislike: Option<bool>,
     coin: u8,
     favorite: bool,
 }
 
 impl Snapshot {
+    fn set_like(&mut self, liked: bool) {
+        self.like = liked;
+        if liked && self.dislike.is_some() {
+            self.dislike = Some(false);
+        }
+    }
+
     fn complete(self) -> bool {
         self.like && self.coin > 0 && self.favorite
     }
@@ -34,6 +43,9 @@ impl Snapshot {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Request {
     Read,
+    Dislike {
+        disliked: bool,
+    },
     Like {
         liked: bool,
     },
@@ -107,12 +119,29 @@ impl Catalog {
         if matches!(request, Request::Read) {
             return Ok(before.result("current"));
         }
-        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+        let app_request = matches!(request, Request::Dislike { .. });
         let result = apply(request, before, |path, fields| {
-            let mut params = vec![("aid", aid), ("csrf", csrf)];
+            let mut params = vec![("aid", aid)];
+            if !app_request {
+                let csrf = account
+                    .csrf()
+                    .ok_or_else(|| MutationError::Rejected("主账号缺少操作凭据".into()))?;
+                params.push(("csrf", csrf));
+            }
             params.extend_from_slice(fields);
             self.check_role(Role::Main, Some(revision))
                 .map_err(MutationError::Rejected)?;
+            if app_request {
+                let form = account.app_form(params).map_err(MutationError::Rejected)?;
+                return library::decode_mutation(
+                    self.agent
+                        .post(format!("{}{path}", self.app_origin))
+                        .header("content-type", "application/x-www-form-urlencoded")
+                        .header("app-key", "android_hd")
+                        .header("user-agent", USER_AGENT)
+                        .send(form.as_str()),
+                );
+            }
             self.post_data_for(path, &params, account)
         });
         Ok(match result {
@@ -138,7 +167,23 @@ fn apply(
                     "/x/web-interface/archive/like",
                     &[("like", if liked { "1" } else { "2" })],
                 )?;
-                before.like = liked;
+                before.set_like(liked);
+            }
+            Ok(before.result("confirmed"))
+        }
+        Request::Dislike { disliked } => {
+            let Some(current) = before.dislike else {
+                return Err(MutationError::Rejected("暂未取得点踩状态".into()));
+            };
+            if current != disliked {
+                post(
+                    "/x/v2/view/dislike",
+                    &[("dislike", if disliked { "0" } else { "1" })],
+                )?;
+                before.dislike = Some(disliked);
+                if disliked {
+                    before.like = false;
+                }
             }
             Ok(before.result("confirmed"))
         }
@@ -166,7 +211,7 @@ fn apply(
             )?;
             before.coin += amount;
             if with_like && !before.like {
-                before.like = data["like"].as_bool().unwrap_or(false);
+                before.set_like(data["like"].as_bool().unwrap_or(false));
                 if !before.like {
                     return Ok(before.result("partial"));
                 }
@@ -198,7 +243,7 @@ fn apply(
 
 fn triple_receipt(mut before: Snapshot, limit: u8, data: &Value) -> Option<Value> {
     // Triple reports which steps succeeded, not the user's total membership or coin count.
-    before.like |= data["like"].as_bool()?;
+    before.set_like(before.like | data["like"].as_bool()?);
     before.favorite |= data["fav"].as_bool()?;
     let charged = data["coin"].as_bool()?;
     let amount = match &data["multiply"] {

@@ -611,6 +611,7 @@ export function Vod() {
       const video = detail()!;
       actions.set(createVideoActions({
         aid: video.aid!, authorId: video.authorId, video: video.video, coinLimit: video.coinLimit,
+        intro: video.intro, isSeason: video.isSeason,
         favoritesChanged: owner?.mode === "favorites" ? owner.favoritesChanged : undefined,
         laterChanged: owner?.mode === "later" ? owner.reload : undefined,
         revision: mainRevision()!, inbox: inbox()!, openChat,

@@ -1,8 +1,9 @@
 import { signal } from "nsh";
 
-export type Reactions = { like: boolean; coin: number; favorite: boolean };
+export type Reactions = { like: boolean; dislike?: boolean; coin: number; favorite: boolean };
 type Spending = { expected: Reactions; limit: number };
 export type Change =
+  | { kind: "dislike"; disliked: boolean }
   | { kind: "like"; liked: boolean }
   | ({ kind: "coin"; amount: number; withLike: boolean } & Spending)
   | ({ kind: "triple" } & Spending);
@@ -17,12 +18,14 @@ export const complete = (s: Reactions) => s.like && s.coin > 0 && s.favorite;
 
 function valid(s: Reactions | undefined) {
   return s && typeof s.like === "boolean" && typeof s.favorite === "boolean" &&
+    (s.dislike === undefined || typeof s.dislike === "boolean") && !(s.like && s.dislike) &&
     Number.isInteger(s.coin) && s.coin >= 0 && s.coin <= 2;
 }
 
 function feedback(change: Change, receipt: Extract<Receipt, { snapshot: Reactions }>) {
   if (receipt.state === "changed") return "互动状态已变化，本次没有提交。请重新确认。";
   if (change.kind === "like") return change.liked ? "点赞成功" : "已取消点赞";
+  if (change.kind === "dislike") return change.disliked ? "点踩成功" : "已取消点踩";
   const spent = receipt.snapshot.coin - change.expected.coin;
   if (change.kind === "coin") {
     return `已投 ${spent} 枚硬币${receipt.state === "partial" ? "，点赞未确认" : ""}`;
@@ -34,6 +37,7 @@ function feedback(change: Change, receipt: Extract<Receipt, { snapshot: Reaction
 // after a lost receipt can reopen review, but can never resubmit the mutation.
 export function createReactions(request: (data: ReactionRequest) => Promise<Receipt>) {
   const snapshot = signal<Reactions | null>(null);
+  const initial = signal<Reactions | null>(null);
   const phase = signal<Phase>("loading");
   const message = signal("");
   let alive = true;
@@ -44,6 +48,7 @@ export function createReactions(request: (data: ReactionRequest) => Promise<Rece
       const result = await request({ kind: "read" });
       if (!alive) return;
       if (result?.state !== "current" || !valid(result.snapshot)) throw new Error("互动状态不完整");
+      if (!initial()) initial.set(result.snapshot);
       snapshot.set(result.snapshot);
       phase.set(checking ? "review" : "ready");
     } catch (error) {
@@ -54,7 +59,7 @@ export function createReactions(request: (data: ReactionRequest) => Promise<Rece
   };
   const submit = async (change: Change) => {
     if (!alive || phase() !== "ready" || !snapshot()) return;
-    if (change.kind !== "like" && change.expected !== snapshot()) return;
+    if ("expected" in change && change.expected !== snapshot()) return;
     phase.set("writing");
     message.set("");
     let receipt: Receipt;
@@ -78,7 +83,7 @@ export function createReactions(request: (data: ReactionRequest) => Promise<Rece
   };
   void read(false);
   return {
-    snapshot, phase, message, submit,
+    snapshot, initial, phase, message, submit,
     retry() {
       if (alive && (phase() === "failed" || phase() === "unchecked")) void read(phase() === "unchecked");
     },
