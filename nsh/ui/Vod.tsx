@@ -1,4 +1,4 @@
-import { batch, cleanup, effect, host, lifecycle, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, effect, host, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { createFullscreen } from "./Fullscreen";
@@ -38,7 +38,7 @@ import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
 import { Settings } from "./Settings";
-import type { SubtitleTarget } from "./Subtitles";
+import { createPlaybackMetadata, type MetadataTarget } from "./PlaybackMetadata";
 import { VideoTool } from "./VideoTool";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
@@ -197,11 +197,11 @@ export function Vod() {
   let routeRevision = 0;
   let alive = true;
 
-  const subtitleTarget = (): SubtitleTarget | undefined => {
+  const metadataTarget = (): MetadataTarget | undefined => {
     const video = detail();
     if (!video || video.live || video.offline) return;
     const part = playback.selected();
-    const bvid = part?.episodeBvid ?? video.video.bvid;
+    const bvid = part?.episodeId ? part.episodeBvid : video.video.bvid;
     if (part && bvid) return {
       bvid, cid: part.cid, episode: part.episodeId, roleRevision: accountStatus()?.roleRevisions[3],
     };
@@ -652,6 +652,13 @@ export function Vod() {
   const splitDetail = () => !fullScreen() && !inPip() && !detached() &&
     (viewport().width >= detailSplitWidth || (viewport().width >= 650 && viewport().height < 520));
   const settings = createPlayerSettings(accountStatus, updateProfile);
+  const metadata = createPlaybackMetadata();
+  effect(() => {
+    const source = metadataTarget();
+    const showChapters = settings.controls().showViewPoints;
+    untracked(() => void metadata.select(source, showChapters));
+  });
+  cleanup(() => { void metadata.select(undefined, false); });
   const expandPortrait = () => screen.portrait() && settings.controls().enableVerticalExpand;
   const playerColumn = () => {
     const width = viewport().width;
@@ -686,11 +693,10 @@ export function Vod() {
   });
   cleanup(sleep.cancel);
   const playbackProps = {
-    settings, order, sleep,
+    settings, order, sleep, metadata,
     get plan() { return plan(); },
     get live() { return !!detail()?.live; },
     get offline() { return !!detail()?.offline; },
-    get subtitles() { return subtitleTarget(); },
     get mainRevision() { return mainRevision(); },
     get disabled() { return resolvingMedia(); },
     get message() { return playbackStatus() || qualityError() || (detail()?.offline ? progressError() : ""); },

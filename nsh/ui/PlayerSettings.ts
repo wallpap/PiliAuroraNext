@@ -20,6 +20,7 @@ export const controlDefaults = {
   fastForBackwardDuration: 10,
   sliderOffset: 90,
   btmProgressBehavior: 0,
+  showViewPoints: true,
 };
 type Controls = typeof controlDefaults;
 export type ControlPreferences = { [K in keyof Controls]?: Controls[K] | null };

@@ -16,7 +16,9 @@ import { DanmakuPanel } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { CompactProgress, ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { PlayerGestures } from "./PlayerGestures";
-import { SubtitleMenu, useSubtitles, type SubtitleTarget } from "./Subtitles";
+import { SubtitleMenu } from "./Subtitles";
+import { ChapterButton, ChapterPanel } from "./Chapters";
+import { chapterAt, type PlaybackMetadata } from "./PlaybackMetadata";
 
 export type LoadRequest = {
   ticket: number; positionMs: number; autoplay: boolean; speed: number;
@@ -69,7 +71,7 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
+type Panel = "quality" | "speed" | "volume" | "subtitles" | "chapters" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
 export function Player(props: {
   width: number;
   height?: number;
@@ -90,7 +92,7 @@ export function Player(props: {
   speed?: number;
   onSpeed?: (speed: number) => void;
   onQuality?: (quality: number) => void;
-  subtitles?: SubtitleTarget;
+  metadata?: PlaybackMetadata;
   mainRevision?: number;
   settings?: PlayerSettings;
   order?: PlaybackOrder;
@@ -123,8 +125,16 @@ export function Player(props: {
     (!props.live || !player().ended) &&
     (props.fixture || player().generation === props.plan?.ticket));
   const playing = computed(() => ready() && !player().ended && (player().playWhenReady ?? player().playing));
-  const subtitles = useSubtitles(() => props.subtitles);
-  const subtitle = () => ready() ? subtitles.textAt(player().positionMs) : "";
+  const target = () => props.metadata?.target();
+  const subtitle = computed(() => ready() ? props.metadata?.textAt(player().positionMs) ?? "" : "");
+  const duration = computed(() => ready() ? player().durationMs : 0);
+  const chapters = computed(() => {
+    if (!props.settings?.controls().showViewPoints || !duration()) return [];
+    return (props.metadata?.data()?.chapters ?? []).filter((item) => item.startMs < duration())
+      .map((item) => item.endMs <= duration() ? item : { ...item, endMs: duration() });
+  });
+  const marked = computed(() => props.metadata?.markers() && chapters().length ? chapters() : undefined);
+  const toggleMarks = () => props.metadata?.markers.set(!props.metadata.markers());
   const seekGeneration = computed(() => ready() && player().durationMs > 0 ? player().generation : undefined);
   const seekGenerations = computed(() => {
     const generation = seekGeneration();
@@ -146,6 +156,7 @@ export function Player(props: {
   const range = createPlaybackRange();
   const preview = signal<number>();
   const position = () => preview() ?? player().positionMs;
+  const currentChapter = computed(() => marked()?.[chapterAt(chapters(), position())]?.title);
   const seek = (generation: number, positionMs: number) => {
     if (seekGeneration() !== generation || props.live) return;
     props.order?.cancel();
@@ -210,7 +221,7 @@ export function Player(props: {
   });
   const barWidth = signal(props.width);
   let bar: ViewRef | undefined;
-  const narrow = () => barWidth() < (props.live ? 552 : props.offline ? 536 : 700);
+  const narrow = () => barWidth() < (props.live ? 552 : props.offline ? 536 : chapters().length ? 744 : 700);
   const showSpeed = () => barWidth() >= 356;
   const fullscreen = computed(() => !!props.fullScreen || window.state()?.mode === "fullScreen");
   const toggleFullscreen = () => {
@@ -235,7 +246,7 @@ export function Player(props: {
   }
   effect(() => { if (!canLock()) locked.set(false); });
   effect(() => {
-    const handler = locked() ? toggleLock : panel() === "info" ? collapse : null;
+    const handler = locked() ? toggleLock : panel() === "info" || panel() === "chapters" ? collapse : null;
     props.registerBack?.(handler);
     cleanup(() => props.registerBack?.(null));
   });
@@ -298,10 +309,12 @@ export function Player(props: {
       {props.plan?.quality !== undefined &&
         <PlayerButton label="选择画质" text={qualityLabel(props.plan.quality)} disabled={!ready()}
           selected={panel() === "quality"} run={() => togglePanel("quality")} />}
-      {props.subtitles && <PlayerButton label={subtitles.current()?.track ? "字幕已开" : "字幕"} icon="captions"
-        selected={panel() === "subtitles" || !!subtitles.current()?.track} disabled={!ready()} run={() => {
+      {!!chapters().length && <ChapterButton compact={narrow()} visible={!!marked()} toggle={toggleMarks}
+        open={() => togglePanel("chapters")} />}
+      {target() && <PlayerButton label={props.metadata?.active() ? "字幕已开" : "字幕"} icon="captions"
+        selected={panel() === "subtitles" || !!props.metadata?.active()} disabled={!ready()} run={() => {
           togglePanel("subtitles");
-          if (panel() === "subtitles" && !subtitles.current()?.loaded && !subtitles.current()?.busy) void subtitles.load();
+          if (panel() === "subtitles" && !props.metadata?.data()) void props.metadata?.refresh();
         }} />}
       <PlayerButton label="播放音量" icon={volume() === 0 ? "mute" : "volume"}
         selected={panel() === "volume"} disabled={!ready()} run={() => togglePanel("volume")} />
@@ -365,7 +378,7 @@ export function Player(props: {
           toggleMute={props.fixture ? undefined : toggleMute} toggleDanmaku={supportsDanmaku() ? toggleDanmaku : undefined}
           step={supportsOrder() ? (direction) => { if (props.order?.canStep(direction)) props.order.step(direction); } : undefined}
           detach={props.detach} />}
-        {showProgress() && <CompactProgress position={position()} duration={player().durationMs} buffered={player().bufferedMs} />}
+        {showProgress() && <CompactProgress position={position()} duration={duration()} buffered={player().bufferedMs} chapters={marked()} />}
         {canLock() && visible() && !menuOpen() && <View style={{ position: "absolute", top: "50%", marginTop: -22,
           left: 20, marginLeft: "env(safe-area-inset-left)", borderRadius: 12, backgroundColor: "#00000060" }}>
           <PlayerButton label={locked() ? "解锁" : "锁定"} icon={locked() ? "lock" : "unlock"} run={toggleLock} />
@@ -410,7 +423,7 @@ export function Player(props: {
                 // A new native load must retire even a gesture still held on the old thumb.
                 const generation = item();
                 return <MediaSlider label={props.fixture ? "样片进度" : "视频进度"}
-                  value={position()} max={player().durationMs} buffered={player().bufferedMs}
+                  value={position()} max={duration()} buffered={player().bufferedMs} chapters={marked()}
                   commit={(positionMs) => seek(generation, positionMs)} />;
               }}
             </Each>
@@ -427,6 +440,9 @@ export function Player(props: {
                 hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
                 <Text style={{ color: panel() === "time" ? color.accent : color.text, fontSize: 12, numberOfLines: 1,
                   fontVariant: ["tabular-nums"] }}>{`${playbackTime(position())} / ${playbackTime(player().durationMs)}`}</Text>
+                {!!currentChapter() && <Text style={{ color: color.secondary, fontSize: 11, numberOfLines: 1 }}>
+                  {currentChapter()}
+                </Text>}
               </Button>}
             </View>
             {props.fixture && <PlayerButton label="播放信息" icon="info" disabled={!ready()} run={() => togglePanel("info")} />}
@@ -461,7 +477,17 @@ export function Player(props: {
         quality={props.plan?.quality === undefined ? undefined : qualityLabel(props.plan.quality)}
         close={collapse}
         request={(generation, request) => surface?.command("info", { generation, request })} />}
-      {showControls() && ready() && panel() !== "info" && (panel() !== null || (narrow() && extras())) &&
+      {showControls() && panel() === "chapters" && !!chapters().length &&
+        <Each of={seekGenerations()} key={(generation) => generation}>{(item) => {
+          const generation = item();
+          return <ChapterPanel chapters={chapters()} position={player().positionMs} side={barWidth() >= 680}
+            visible={!!marked()} toggle={toggleMarks} close={collapse} seek={(ms) => {
+              if (generation !== seekGeneration()) return;
+              seek(generation, ms);
+              collapse();
+            }} />;
+        }}</Each>}
+      {showControls() && ready() && panel() !== "info" && panel() !== "chapters" && (panel() !== null || (narrow() && extras())) &&
         <Overlay anchor={bar} placement={fullscreen() || props.fixture ? "top" : "bottom"} margin={6} offset={4}
           onCancel={collapse} onPressOutside={collapse}
           style={{ width: Math.min(624, barWidth() - 12), backgroundColor: color.surface, borderRadius: 16,
@@ -514,20 +540,20 @@ export function Player(props: {
                 }} />
               </>}
               {panel() === "danmaku" && supportsDanmaku() && <>
-                {props.subtitles && <View style={{ flexDirection: "row", justifyContent: "space-around" }}>
+                {target() && <View style={{ flexDirection: "row", justifyContent: "space-around" }}>
                   <Action label="弹幕列表" run={() => panel.set("messages")} />
                   <Action label="发弹幕" run={() => panel.set("compose")} />
                 </View>}
                 <DanmakuMenu value={props.settings!.danmaku()} change={props.settings!.change} close={collapse} />
               </>}
-              {(panel() === "messages" || panel() === "compose") && supportsDanmaku() && props.subtitles &&
-                <Each of={[`${player().generation}:${props.subtitles.cid}:${props.mainRevision}`]}>{() => {
+              {(panel() === "messages" || panel() === "compose") && supportsDanmaku() && target() &&
+                <Each of={[`${player().generation}:${target()!.cid}:${props.mainRevision}`]}>{() => {
                   const generation = player().generation;
-                  return <DanmakuPanel target={props.subtitles!} revision={props.mainRevision} compose={panel() === "compose"}
+                  return <DanmakuPanel target={target()!} revision={props.mainRevision} compose={panel() === "compose"}
                     position={player().positionMs} duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;
                 }}</Each>}
-              {narrow() && extras() && panel() !== "messages" && panel() !== "compose" && panel() !== "danmaku" && panel() !== "order" && panel() !== "fit" && panel() !== "sleep" && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {narrow() && extras() && (!panel() || panel() === "quality" || panel() === "speed" || panel() === "volume") && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
                     run={() => togglePanel("speed")} />}
@@ -544,8 +570,8 @@ export function Player(props: {
                   </Each>
                 </View>
               )}
-              {panel() === "subtitles" && props.subtitles &&
-                <SubtitleMenu subtitles={subtitles} />}
+              {panel() === "subtitles" && target() && props.metadata &&
+                <SubtitleMenu metadata={props.metadata} close={collapse} />}
               {panel() === "speed" && (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                   <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>

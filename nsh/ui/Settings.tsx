@@ -55,6 +55,7 @@ const groups: Group[] = [
     { name: "enableAutoEnter", label: "自动全屏", hint: "视频开始播放时进入全屏。" },
     { name: "enableAutoExit", label: "自动退出全屏", hint: "视频播完且没有下一集时退出全屏。" },
     { name: "enableLongShowControl", label: "延长播放控件显示时间", hint: "控件显示 30 秒，便于使用屏幕阅读器。" },
+    { name: "showViewPoints", label: "显示视频分段信息", hint: "在进度条标记章节，点开分段列表可跳转。" },
   ] },
 ];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];

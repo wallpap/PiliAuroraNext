@@ -1,6 +1,7 @@
 import { Canvas, Path2D, signal, Text, View } from "nsh";
 import { Button, Slider } from "nsh/base";
 import { color, playbackTime } from "./Controls";
+import { chapterAt, type Chapter } from "./PlaybackMetadata";
 
 // 24×24 paths, shared by the inline and fullscreen toolbars.
 const paths = {
@@ -66,8 +67,30 @@ export function ControlShade(props: { top?: boolean }) {
   }} />;
 }
 
-export function CompactProgress(props: { position: number; duration: number; buffered?: number }) {
-  return <Canvas testID="player-compact-progress" accessible={false}
+// Isolate static marks from the changing playhead. Dense chapters share a
+// boundary at phone widths so they cannot obscure the underlying progress.
+function ChapterMarks(props: { chapters: Chapter[]; duration: number; compact?: boolean }) {
+  const inset = props.compact ? 0 : 7;
+  return <Canvas testID="chapter-marks" accessible={false}
+    style={{ position: "absolute", left: inset, right: inset, bottom: props.compact ? 0 : 16,
+      height: props.compact ? 2 : 4, pointerEvents: "none" }}
+    draw={(cx, { width, height }) => {
+      if (!width || !props.duration) return;
+      cx.fillStyle = "#000000df";
+      let last = 0;
+      for (const item of props.chapters) {
+        for (const ms of [item.startMs, item.endMs]) {
+          const x = Math.round(width * ms / props.duration);
+          if (x - last < 5 || x >= width - 3) continue;
+          cx.fillRect(x - 1, 0, 2, height);
+          last = x;
+        }
+      }
+    }} />;
+}
+
+export function CompactProgress(props: { position: number; duration: number; buffered?: number; chapters?: Chapter[] }) {
+  return <><Canvas testID="player-compact-progress" accessible={false}
     style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 2, pointerEvents: "none" }}
     draw={(cx, { width, height }) => {
       if (props.duration <= 0) return;
@@ -78,16 +101,24 @@ export function CompactProgress(props: { position: number; duration: number; buf
       paint(props.duration, "#ffffff40");
       paint(props.buffered ?? 0, "#ffffff55");
       paint(props.position, color.accent);
-    }} />;
+    }} />
+    {!!props.chapters?.length && <ChapterMarks compact chapters={props.chapters!} duration={props.duration} />}
+  </>;
 }
 
 export function MediaSlider(props: {
   label: string; value: number; min?: number; max: number; buffered?: number; disabled?: boolean;
-  format?: (value: number) => string; commit: (value: number) => void;
+  format?: (value: number) => string; commit: (value: number) => void; chapters?: Chapter[];
 }) {
   // Preview belongs to this gesture, never to the media clock or persisted volume.
   const preview = signal<number | null>(null);
   const value = () => preview() ?? props.value;
+  const previewText = () => {
+    const ms = value();
+    const time = (props.format ?? playbackTime)(ms);
+    const chapter = props.chapters?.[chapterAt(props.chapters, ms)];
+    return chapter ? time + " · " + chapter.title : time;
+  };
   return <View style={{ position: "relative", height: 36, justifyContent: "center" }}>
     <Canvas accessible={false} style={{ position: "absolute", left: 7, right: 7, top: 0, bottom: 0,
       pointerEvents: "none" }} draw={(cx, { width, height }) => {
@@ -107,6 +138,7 @@ export function MediaSlider(props: {
       rail(props.buffered ?? 0, "#ff99b866");
       rail(value(), color.accent);
     }} />
+    {!!props.chapters?.length && <ChapterMarks chapters={props.chapters!} duration={props.max} />}
     <Slider accessibilityLabel={props.label} value={value()} min={props.min ?? 0} max={props.max} disabled={props.disabled}
       style={{ width: "100%" }} trackStyle={{ height: 36, paddingHorizontal: 7, justifyContent: "center" }}
       indicatorStyle={{ height: 4 }} thumbStyle={{ width: 28, height: 28, borderRadius: 14 }}
@@ -122,10 +154,10 @@ export function MediaSlider(props: {
         preview.set(null);
         if (typeof value === "number") props.commit(value);
       }} />
-    {preview() !== null && <Text style={{ position: "absolute", bottom: 32, alignSelf: "center",
+    {preview() !== null && <Text style={{ position: "absolute", bottom: 32, alignSelf: "center", maxWidth: "95%", numberOfLines: 1,
       backgroundColor: "#121218ea", color: color.text, fontSize: 14, fontVariant: ["tabular-nums"],
       paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, pointerEvents: "none" }}>
-      {(props.format ?? playbackTime)(preview()!)}
+      {previewText()}
     </Text>}
   </View>;
 }
