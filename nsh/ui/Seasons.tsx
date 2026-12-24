@@ -1,4 +1,4 @@
-import { cleanup, host, Image, List, signal, Text, View } from "nsh";
+import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { catalogGap, catalogGrid } from "./CatalogGrid";
 import { LibraryTool } from "./LibraryRow";
@@ -12,13 +12,57 @@ type Day = { date: string; today: boolean; weekday: number; episodes: Season[]; 
 type Read = (query: { action: "seasons" | "followedSeasons"; cinema: boolean; page: number }) =>
   Promise<{ items: Season[]; hasMore: boolean }>;
 
+const cinemaTabs = [
+  { kind: 102, title: "全部" }, { kind: 2, title: "电影" }, { kind: 5, title: "电视剧" },
+  { kind: 3, title: "纪录片" }, { kind: 7, title: "综艺" },
+];
+
+type Group = { field: string; options: { name: string; value: string }[] };
+
+function createIndex(kind: number) {
+  const groups = signal<Group[]>();
+  const expanded = signal(false);
+  const filters = signal<Record<string, string>>({});
+  let generation = 0;
+  const feed = createRouteList<Season>(item => item.id, async page => {
+    const owner = ++generation;
+    if (!groups()) {
+      const result = await host.call<Group[]>("vod.query", { action: "seasonConditions", kind });
+      if (generation !== owner) return { items: [], hasMore: false };
+      filters.set(Object.fromEntries(result.map(group => [group.field, group.options[0].value])));
+      groups.set(result);
+    }
+    return host.call<{ items: Season[]; hasMore: boolean }>("vod.query",
+      { action: "seasonIndex", kind, page, filters: filters() });
+  });
+  return {
+    ...feed, kind, groups, filters, expanded,
+    choose(field: string, value: string) {
+      if (filters()[field] === value) return;
+      filters.set({ ...filters(), [field]: value });
+      feed.reload();
+    },
+    invalidate() {
+      ++generation;
+      groups.set(undefined);
+      feed.reload();
+    },
+    dispose() {
+      ++generation;
+      feed.dispose();
+    },
+  };
+}
+
 export function createSeasonSession(cinema = signal(false), read: Read = (query) => host.call("vod.query", query)) {
   const seasonList = (action: "seasons" | "followedSeasons", cinema: boolean) =>
     createRouteList<Season>((item) => item.id, (page) => read({ action, cinema, page }));
   const following = signal(false);
   const catalog = [seasonList("seasons", false), seasonList("seasons", true)];
   const subscriptions = [seasonList("followedSeasons", false), seasonList("followedSeasons", true)];
-  const active = () => (following() ? subscriptions : catalog)[cinema() ? 1 : 0];
+  const indexes = [1, ...cinemaTabs.map(tab => tab.kind)].map(createIndex);
+  const index = signal<ReturnType<typeof createIndex>>();
+  const active = () => index() ?? (following() ? subscriptions : catalog)[cinema() ? 1 : 0];
   const timeline = createRouteList<Day>((day) => day.date, async () => {
     const result = await host.call<{ items: Day[]; partial: boolean }>("vod.query", { action: "seasonTimeline" });
     return { items: result.items.map(day => ({ ...day, partial: result.partial })), hasMore: false };
@@ -31,8 +75,16 @@ export function createSeasonSession(cinema = signal(false), read: Read = (query)
     signedIn = authenticated;
     visible = value;
     active().setVisible(value);
-    if (!following()) recent().setVisible(value && signedIn);
-    timeline.setVisible(value && !cinema() && !following());
+    if (!following() && !index()) recent().setVisible(value && signedIn);
+    timeline.setVisible(value && !cinema() && !following() && !index());
+  };
+  const showIndex = (kind?: number) => {
+    const next = indexes.find(item => item.kind === kind);
+    if (next === index()) return;
+    const shown = visible;
+    setVisible(false);
+    index.set(next);
+    setVisible(shown);
   };
   const select = (movies: boolean, mine: boolean) => {
     if (movies === cinema() && mine === following()) return;
@@ -48,15 +100,19 @@ export function createSeasonSession(cinema = signal(false), read: Read = (query)
   };
   return {
     mode: "seasons" as const, cinema, following, active, setVisible, select, subscriptionsChanged,
-    timeline, date, recent,
+    timeline, date, recent, index, showIndex,
     back() {
+      if (index()) {
+        showIndex();
+        return true;
+      }
       if (!following()) return false;
       select(cinema(), false);
       return true;
     },
     refresh() {
       active().reload();
-      if (!following()) {
+      if (!following() && !index()) {
         recent().reload();
         if (!cinema()) timeline.reload();
       }
@@ -67,15 +123,18 @@ export function createSeasonSession(cinema = signal(false), read: Read = (query)
       subscriptionsChanged();
       setVisible(visible);
     },
-    catalogChanged: () => catalog.forEach((feed) => feed.reload()),
-    dispose() { for (const feed of [...catalog, ...subscriptions, timeline]) feed.dispose(); },
+    catalogChanged() {
+      catalog.forEach(feed => feed.reload());
+      indexes.forEach(item => item.invalidate());
+    },
+    dispose() { for (const feed of [...catalog, ...subscriptions, timeline, ...indexes]) feed.dispose(); },
   };
 }
 
 type SeasonProps = { session: ReturnType<typeof createSeasonSession>; open: (id: string) => void };
 
 export function Seasons(props: SeasonProps & { signedIn: boolean }) {
-  const { cinema, following, active, setVisible, select } = props.session;
+  const { cinema, following, active, setVisible, select, index, showIndex } = props.session;
   const width = signal(0);
   setVisible(true, props.signedIn);
   cleanup(() => setVisible(false));
@@ -83,13 +142,22 @@ export function Seasons(props: SeasonProps & { signedIn: boolean }) {
     <View style={{ flex: 1, paddingHorizontal: 12, paddingBottom: 8, gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap" }}
         onLayout={({ bounds }) => width.set(bounds.size.width)}>
+        {index() ? <>
+          <Action label="返回目录" quiet run={props.session.back} />
+          <Text style={heading}>索引</Text>
+        </> : <>
         <Tab label="番剧" selected={!cinema()} run={() => select(false, following())} />
         <Tab label="影视" selected={cinema()} run={() => select(true, following())} />
+        </>}
         <View style={{ flex: 1 }} />
         {following() && <Action label="返回目录" selected
           run={props.session.back} />}
         <LibraryTool name="refresh" label="刷新" disabled={active().list.loading()} run={props.session.refresh} />
       </View>
+      {index() && cinema() && <Scroll horizontal style={{ height: 44, flexGrow: 0 }}>
+        <Each of={cinemaTabs}>{(tab) => <Tab label={tab().title} selected={index()?.kind === tab().kind}
+          run={() => showIndex(tab().kind)} />}</Each>
+      </Scroll>}
       <Each of={width() > 0 ? [active().list.position()] : []}>
         {() => <SeasonGrid session={props.session} signedIn={props.signedIn} open={props.open} width={width()} />}
       </Each>
@@ -100,11 +168,12 @@ export function Seasons(props: SeasonProps & { signedIn: boolean }) {
 
 function SeasonGrid(props: SeasonProps & { width: number; signedIn: boolean }) {
   const { list } = props.session.active();
+  const index = props.session.index();
   const { columns, estimatedHeight } = catalogGrid(() => props.width, 98, 3 / 4, 44);
   const viewport = listViewport(list, columns);
   return (
     <List {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined}
-      header={!props.session.following() && <SeasonHeader session={props.session} open={props.open} signedIn={props.signedIn} />}
+      header={index ? <IndexFilters index={index} /> : !props.session.following() && <SeasonHeader session={props.session} open={props.open} signedIn={props.signedIn} />}
       onRefresh={props.session.refresh} refreshing={list.loading()} each={list.items()} keyExtractor={(item) => item.id} numColumns={columns()}
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }} contentStyle={{ gap: catalogGap }}>
       {(item) => <SeasonCard item={item()} open={props.open} />}
@@ -163,7 +232,30 @@ function SeasonHeader(props: SeasonProps & { signedIn: boolean }) {
         : <Text style={{ color: color.secondary, textAlign: "center" }}>{`还没有${verb()}`}</Text>}
     </>}
     {!cinema() && <Timeline session={props.session} open={props.open} />}
-    <Text style={{ ...heading, paddingVertical: 10 }}>推荐</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      <Text style={heading}>推荐</Text>
+      <Action label="更多 ›" accessibilityLabel={cinema() ? "影视索引" : "番剧索引"} quiet
+        run={() => props.session.showIndex(cinema() ? 102 : 1)} />
+    </View>
+  </View>;
+}
+
+function IndexFilters(props: { index: ReturnType<typeof createIndex> }) {
+  const { groups, expanded, filters, choose } = props.index;
+  const count = () => groups()?.length ?? 0;
+  const visible = () => count() > 5 && !expanded() ? Math.floor(count() / 2) : count();
+  return <View>
+    <Each of={groups()?.slice(0, visible()) ?? []}>{(group) => (
+      <Scroll horizontal style={{ height: 44 }} contentStyle={{ gap: 6 }}>
+        <Each of={group().options}>{(option) => {
+          const selected = () => filters()[group().field] === option().value;
+          return <Action label={option().name} selected={selected()} quiet={!selected()}
+            run={() => choose(group().field, option().value)} />;
+        }}</Each>
+      </Scroll>
+    )}</Each>
+    {count() > 5 && <Action quiet label={expanded() ? "收起筛选" : "展开筛选"}
+      run={() => expanded.set(!expanded())} />}
   </View>;
 }
 

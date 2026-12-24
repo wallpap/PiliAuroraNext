@@ -54,6 +54,84 @@ impl Catalog {
         );
         self.check_role(Role::Recommend, role_revision(&session))?;
         let data = result?;
+        Self::season_page(data)
+    }
+
+    fn index_kind(kind: u32) -> Result<(&'static str, &'static str)> {
+        match kind {
+            1 => Ok(("season_type", "1")),
+            102 => Ok(("index_type", "102")),
+            2 => Ok(("index_type", "2")),
+            5 => Ok(("index_type", "5")),
+            3 => Ok(("index_type", "3")),
+            7 => Ok(("index_type", "7")),
+            _ => Err("索引分区无效".into()),
+        }
+    }
+
+    pub(super) fn season_conditions(&self, kind: u32) -> Result<Value> {
+        let session = self.role_account(Role::Recommend);
+        let result = self.get_data_for(
+            "/pgc/season/index/condition",
+            &[Self::index_kind(kind)?, ("type", "0")],
+            credentials(&session),
+        );
+        self.check_role(Role::Recommend, role_revision(&session))?;
+        let data = result?;
+        let mut groups = Vec::new();
+        let mut add = |field: &str, values: &Value, key: &str| {
+            if !valid_filter(field) {
+                return;
+            }
+            let options: Vec<_> = values
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|option| {
+                    let value = option[key].as_str()?;
+                    Some(json!({"value":value, "name":option["name"].as_str().unwrap_or(value)}))
+                })
+                .collect();
+            if !options.is_empty() {
+                groups.push(json!({"field": field, "options": options}));
+            }
+        };
+        add("order", &data["order"], "field");
+        for filter in data["filter"].as_array().into_iter().flatten() {
+            if let Some(field) = filter["field"].as_str() {
+                add(field, &filter["values"], "keyword");
+            }
+        }
+        Ok(json!(groups))
+    }
+
+    pub(super) fn season_index(
+        &self,
+        kind: u32,
+        page: u32,
+        filters: std::collections::BTreeMap<String, String>,
+    ) -> Result<Value> {
+        let page = valid_page(page)?.to_string();
+        let size = PAGE_SIZE.to_string();
+        let mut params = vec![
+            Self::index_kind(kind)?,
+            ("type", "0"),
+            ("page", &page),
+            ("pagesize", &size),
+        ];
+        for (field, value) in &filters {
+            if !valid_filter(field) || value.len() > 256 {
+                return Err("索引条件无效".into());
+            }
+            params.push((field, value));
+        }
+        let session = self.role_account(Role::Recommend);
+        let result = self.get_data_for("/pgc/season/index/result", &params, credentials(&session));
+        self.check_role(Role::Recommend, role_revision(&session))?;
+        Self::season_page(result?)
+    }
+
+    fn season_page(data: Value) -> Result<Value> {
         let list = match data.get("list") {
             Some(Value::Array(list)) => list.as_slice(),
             Some(Value::Null) => &[][..],
@@ -367,6 +445,18 @@ impl Catalog {
         self.check_role(role, revision)?;
         decode_pgc(bytes?)
     }
+}
+
+fn valid_filter(field: &str) -> bool {
+    !field.is_empty()
+        && field.len() <= 64
+        && field
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        && !matches!(
+            field,
+            "type" | "index_type" | "season_type" | "page" | "pagesize"
+        )
 }
 
 fn season_card(item: &Value) -> Option<Value> {

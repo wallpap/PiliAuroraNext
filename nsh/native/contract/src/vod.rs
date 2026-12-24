@@ -229,6 +229,14 @@ pub enum Query {
         page: u32,
     },
     SeasonTimeline,
+    SeasonConditions {
+        kind: u32,
+    },
+    SeasonIndex {
+        kind: u32,
+        page: u32,
+        filters: std::collections::BTreeMap<String, String>,
+    },
     FollowedSeasons {
         cinema: bool,
         page: u32,
@@ -784,6 +792,12 @@ impl Catalog {
                 line,
             } => serde_json::to_value(self.media(bvid, cid, quality, line)?),
             Query::Seasons { cinema, page } => return self.seasons(cinema, page),
+            Query::SeasonConditions { kind } => return self.season_conditions(kind),
+            Query::SeasonIndex {
+                kind,
+                page,
+                filters,
+            } => return self.season_index(kind, page, filters),
             Query::SeasonTimeline => return self.season_timeline(),
             Query::FollowedSeasons { cinema, page } => return self.followed_seasons(cinema, page),
             Query::SeasonFollow { id } => return self.season_follow(&id),

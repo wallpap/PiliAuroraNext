@@ -373,6 +373,36 @@ test("covered downloads defer progress reads, check the active worker on return 
   }
 });
 
+test("cinema index keeps independent category filters and returns to recommendations", async () => {
+  const reads: unknown[] = [];
+  const app = await launch(q => {
+    if (q.action === "seasonConditions") return [{ field: "area", options: [
+      { name: "所有地区", value: "-1" }, { name: "中国大陆", value: "1" },
+    ] }];
+    if (q.action === "seasonIndex") {
+      reads.push(q);
+      return page({ id: "1", title: "索引结果" });
+    }
+  });
+  await app.press("label:番剧与影视");
+  await app.press("label:影视");
+  await app.press("label:影视索引");
+  await app.waitFor("label:索引结果");
+  await app.press("label:中国大陆");
+  await app.press("label:电影");
+  await app.waitFor("label:索引结果");
+  expect(app.accessibility("label:所有地区")?.selected).toBe(true);
+  await app.press("label:全部");
+  expect(app.accessibility("label:中国大陆")?.selected).toBe(true);
+  expect(reads).toEqual([
+    { action: "seasonIndex", page: 1, kind: 102, filters: { area: "-1" } },
+    { action: "seasonIndex", page: 1, kind: 102, filters: { area: "1" } },
+    { action: "seasonIndex", page: 1, kind: 2, filters: { area: "-1" } },
+  ]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:影视索引");
+});
+
 test("timeline starts today, retries partial results and opens the selected episode", async () => {
   let reads = 0;
   const opened: string[] = [];
