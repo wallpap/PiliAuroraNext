@@ -35,6 +35,7 @@ export const controlDefaults = {
   showViewPoints: true,
   subtitlePreferenceV2: 0,
   inheritSubtitleState: false,
+  enableDragSubtitle: false,
 };
 type Controls = typeof controlDefaults;
 export type ControlPreferences = { [K in keyof Controls]?: Controls[K] | null };

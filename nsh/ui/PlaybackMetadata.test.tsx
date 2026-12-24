@@ -188,6 +188,20 @@ test("subtitle styles respect fullscreen scale, transparent outlines and short v
   expect(large.textShadow.length).toBe(8);
 });
 
+test("dragging a visible subtitle moves it instead of switching fullscreen and saves only on release", async () => {
+  const { app, edits } = await launch(true, 360, { subtitlePreferenceV2: 1, enableDragSubtitle: true });
+  await app.waitFor("id:player-subtitle");
+  const top = app.layout("id:player-subtitle")!.y;
+  const y = top - app.layout("id:player-surface")!.y + 12;
+  await app.touch([{ id: 1, actions: [{ type: "down", target: "id:player-surface", position: { x: 180, y } }] }]);
+  await app.touch([{ id: 1, actions: [{ type: "move", position: { x: 180, y: y - 32 } }] }]);
+  expect(edits).toEqual([]);
+  expect(app.layout("id:player-subtitle")!.y).toBe(top - 32);
+  await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
+  expect(edits).toEqual([{ subtitlePaddingB: 110 }]);
+  expect(app.count("id:fullscreen-surface")).toBe(0);
+});
+
 test("phone subtitle menu saves scale on release without reloading tracks", async () => {
   const { app, edits, requests } = await launch(true, 320, { subtitlePreferenceV2: 1 });
   await app.waitFor("text:正在播放");

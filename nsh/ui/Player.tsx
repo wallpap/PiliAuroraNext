@@ -1,5 +1,5 @@
 import { batch, cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, Scroll, signal, Text, View,
-  type JSX, type NativeComponentRef, type ViewRef } from "nsh";
+  type Bounds, type JSX, type NativeComponentRef, type ViewRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
 import { SleepMenu, type SleepTimer } from "./SleepTimer";
@@ -129,6 +129,8 @@ export function Player(props: {
   const playing = computed(() => ready() && !player().ended && (player().playWhenReady ?? player().playing));
   const target = () => props.metadata?.target();
   const subtitle = computed(() => ready() ? props.metadata?.textAt(player().positionMs) ?? "" : "");
+  const subtitlePreview = signal<number>();
+  let subtitleBounds: Bounds | undefined;
   const duration = computed(() => ready() ? player().durationMs : 0);
   const chapters = computed(() => {
     if (!props.settings?.controls().showViewPoints || !duration()) return [];
@@ -350,8 +352,8 @@ export function Player(props: {
           style={{ width: "100%", height: "100%" }}
         />
         {!!subtitle() && (
-          <Text style={{
-            ...subtitleStyle(props.settings?.controls(), fullscreen(), showControls(), viewport()),
+          <Text testID="player-subtitle" onLayout={({ bounds }) => { subtitleBounds = bounds; }} style={{
+            ...subtitleStyle(props.settings?.controls(), fullscreen(), showControls(), viewport(), subtitlePreview()),
             position: "absolute",
             alignSelf: "center", textAlign: "center", paddingHorizontal: 8,
             color: "#ffffff", pointerEvents: "none",
@@ -371,6 +373,8 @@ export function Player(props: {
           </>
         )}
         {!props.compact && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
+          subtitleBounds={() => subtitle() ? subtitleBounds : undefined}
+          previewSubtitle={(bottom) => subtitlePreview.set(bottom)}
           width={viewport().width} height={viewport().height} settings={props.settings} speed={props.speed ?? 1} volume={volume()}
           fullscreen={fullscreen()} controlsVisible={locked() ? visible() : showControls()} menuOpen={menuOpen()}
           locked={locked()} toggleLock={canLock() ? toggleLock : undefined}

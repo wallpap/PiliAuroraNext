@@ -58,6 +58,7 @@ const groups: Group[] = [
     { name: "showViewPoints", label: "显示视频分段信息", hint: "在进度条标记章节，点开分段列表可跳转。" },
   ] },
   { id: "subtitles", title: "字幕", items: [
+    { name: "enableDragSubtitle", label: "拖动字幕", hint: "在字幕上上下滑动，松手后保存底部距离。" },
     { name: "inheritSubtitleState", label: "分 P 继承字幕状态", hint: "切换同一视频的分 P 时，沿用字幕开关和可用的语言。" },
   ] },
 ];

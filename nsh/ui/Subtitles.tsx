@@ -8,12 +8,12 @@ const directions = [[1, 0], [-1, 0], [0, 1], [0, -1],
   [0.707, 0.707], [-0.707, 0.707], [0.707, -0.707], [-0.707, -0.707]];
 
 export function subtitleStyle(value: SubtitleStyle = subtitleDefaults, fullscreen: boolean,
-  controls: boolean, viewport: { width: number; height: number }) {
+  controls: boolean, viewport: { width: number; height: number }, preview?: number) {
   const fontSize = 16 * (fullscreen ? value.subtitleFontScaleFS : value.subtitleFontScale);
   const lineHeight = fontSize * 1.5;
   const inset = Math.min(value.subtitlePaddingH, viewport.width / 4);
   const toolbar = controls ? (fullscreen ? 100 : 78) : 0;
-  const bottom = Math.max(0, Math.min(Math.max(toolbar, value.subtitlePaddingB), viewport.height - lineHeight));
+  const bottom = Math.max(0, Math.min(preview ?? Math.max(toolbar, value.subtitlePaddingB), viewport.height - lineHeight));
   const alpha = Math.round(value.subtitleBgOpacity * 255).toString(16).padStart(2, "0");
   // NSH text supports layered shadows. Approximate a centered outline with half the stroke outside.
   const radius = value.subtitleBgOpacity === 0 ? value.subtitleStrokeWidth / 2 : 0;

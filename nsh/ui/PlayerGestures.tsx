@@ -1,5 +1,5 @@
 import { cleanup, computed, effect, keymap, lifecycle, signal, Text, View,
-  type GestureResponderEvent, type PressEvent } from "nsh";
+  type Bounds, type GestureResponderEvent, type PressEvent } from "nsh";
 import { currentWindow, isAvailable as desktop } from "nsh/desktop";
 import { playbackTime } from "./Controls";
 import type { PlayerState } from "./Player";
@@ -9,7 +9,8 @@ type Direction = -1 | 1;
 type Drag = {
   id: number; generation: number; x: number; y: number;
   position: number; duration: number; volume: number; brightness?: number;
-  mode?: "seek" | "brightness" | "volume" | "fullscreen" | "ignore";
+  mode?: "seek" | "brightness" | "volume" | "fullscreen" | "subtitle" | "ignore";
+  subtitleBottom?: number;
   target?: number;
 };
 
@@ -23,6 +24,8 @@ export function PlayerGestures(props: {
   toggleControls: () => void; toggle: () => void; fullscreenToggle?: () => void;
   seek: (generation: number, positionMs: number) => void;
   preview: (positionMs?: number) => void; changeBrightness: (value: number) => void;
+  subtitleBounds: () => Bounds | undefined;
+  previewSubtitle: (bottom?: number) => void;
   temporarySpeed: (generation: number, speed: number) => void;
   changeSpeed?: (speed: number) => void; changeVolume?: (volume: number) => void;
   toggleMute?: () => void; toggleDanmaku?: () => void; step?: (direction: Direction) => void;
@@ -65,6 +68,7 @@ export function PlayerGestures(props: {
     if (drag) suppressTap = true;
     drag = undefined;
     props.preview();
+    props.previewSubtitle();
     wheelVolume = undefined;
     clearTap();
     clearJumps();
@@ -172,6 +176,11 @@ export function PlayerGestures(props: {
     if (!desktop && Math.min(x, y, props.width - x, props.height - y) < 25) return;
     drag = { id: identifier, generation: owner, x, y, position: props.frame.positionMs,
       duration: props.frame.durationMs, volume: props.volume, brightness: brightness ?? props.frame.brightness };
+    const bounds = settings().enableDragSubtitle && props.subtitleBounds();
+    if (bounds && x >= bounds.origin.x && x < bounds.origin.x + bounds.size.width &&
+        y >= bounds.origin.y && y < bounds.origin.y + bounds.size.height) {
+      drag.subtitleBottom = props.height - bounds.origin.y - bounds.size.height;
+    }
   };
   const dragMode = (start: Drag, dx: number, dy: number): Drag["mode"] => {
     const options = settings();
@@ -179,6 +188,7 @@ export function PlayerGestures(props: {
       return !props.live && start.duration > 0 && options.sliderOffset ? "seek" : "ignore";
     }
     if (Math.abs(dy) <= 3 * Math.abs(dx)) return;
+    if (start.subtitleBottom !== undefined) return "subtitle";
     if (start.x >= props.width / 3 && start.x < props.width * 2 / 3) {
       return options.enableSlideFS && props.fullscreenToggle ? "fullscreen" : "ignore";
     }
@@ -199,6 +209,14 @@ export function PlayerGestures(props: {
       drag.mode = dragMode(drag, dx, dy);
     }
     switch (drag.mode) {
+      case "subtitle": {
+        const bounds = props.subtitleBounds();
+        if (!bounds) return reset();
+        drag.target = Math.max(0, Math.min(200, Math.floor(props.height - bounds.size.height),
+          Math.round(drag.subtitleBottom! - dy)));
+        props.previewSubtitle(drag.target);
+        break;
+      }
       case "seek": {
         clearTimeout(dismiss);
         if (y <= props.height / 8 && (x <= props.width / 8 || x >= props.width * 7 / 8)) {
@@ -234,6 +252,13 @@ export function PlayerGestures(props: {
     }
   };
   const end = (event: GestureResponderEvent) => {
+    if (drag?.mode === "subtitle") {
+      move(event);
+      props.previewSubtitle();
+      if (drag?.target !== undefined && drag.generation === generation() && settings().enableDragSubtitle) {
+        props.settings?.change({ subtitlePaddingB: drag.target });
+      }
+    }
     if (drag?.mode === "seek") {
       move(event);
       props.preview();
