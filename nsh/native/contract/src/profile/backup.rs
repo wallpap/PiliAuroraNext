@@ -56,7 +56,7 @@ pub(super) enum Backup {
         roles: Roles,
     },
     Settings {
-        preferences: Preferences,
+        preferences: Box<Preferences>,
         skipped: usize,
     },
 }
@@ -211,7 +211,7 @@ impl Backup {
         preferences.validate_speeds()?;
         let skipped = setting.len() + video.len() - preferences.count();
         Ok(Self::Settings {
-            preferences,
+            preferences: Box::new(preferences),
             skipped,
         })
     }
@@ -248,6 +248,10 @@ pub(super) fn export_accounts(
 pub(super) fn export_settings(preferences: &Preferences) -> Value {
     let mut setting = preferences.danmaku.values();
     setting.extend(preferences.controls.values());
+    // Flutter's SettingBoxKey.subtitleBgOpacity uses this spelling on disk.
+    if let Some(opacity) = setting.remove("subtitleBgOpacity") {
+        setting.insert("subtitleBgOpaticy".into(), opacity);
+    }
     let mut video = Map::new();
     for (key, value) in [
         ("isPureBlackTheme", preferences.is_pure_black_theme),

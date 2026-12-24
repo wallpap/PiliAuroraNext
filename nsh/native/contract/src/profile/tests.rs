@@ -277,6 +277,71 @@ fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys
 }
 
 #[test]
+fn chapter_and_subtitle_edits_preserve_sparse_flutter_keys_and_validate_before_writing() {
+    let profile = Profile::new(Memory::default());
+    let mut data = json!({"setting":{
+        "showViewPoints":false, "subtitlePreferenceV2":3, "inheritSubtitleState":true,
+        "enableDragSubtitle":true, "subtitleFontScale":0.5, "subtitleFontScaleFS":2.5,
+        "subtitleFontWeight":8, "subtitleStrokeWidth":5.0, "subtitlePaddingH":100,
+        "subtitlePaddingB":200, "subtitleBgOpaticy":0.0
+    },"video":{}});
+    let summary = profile
+        .inspect(Kind::Settings, data.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(summary["summary"]["imported"], 11);
+    assert_eq!(summary["summary"]["skipped"], 0);
+    let id = summary["id"].as_u64().unwrap().try_into().unwrap();
+    let status = profile.command(Command::Commit { id }).unwrap();
+    let backup =
+        || serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(backup(), data);
+    assert_eq!(status["preferences"]["subtitleBgOpacity"], 0.0);
+    assert!(status["preferences"].get("subtitleBgOpaticy").is_none());
+    let edit = |preferences: Value| {
+        let request = json!({"action":"setPreferences", "revision":status["revision"], "preferences":preferences});
+        serde_json::from_value(request)
+            .map_err(|e| e.to_string())
+            .and_then(|command| profile.command(command))
+    };
+    for invalid in [
+        json!({"subtitlePreferenceV2":4}),
+        json!({"subtitleFontScale":0.49}),
+        json!({"subtitleFontScaleFS":2.51}),
+        json!({"subtitleBgOpacity":1.01}),
+        json!({"subtitleBgOpaticy":-0.01}),
+        json!({"subtitleFontWeight":9}),
+        json!({"subtitleStrokeWidth":5.1}),
+        json!({"subtitlePaddingH":101}),
+        json!({"subtitlePaddingB":201}),
+        json!({"subtitlePaddingB":-1}),
+        json!({"inheritSubtitleState":1}),
+        json!({"showViewPoints":"true"}),
+    ] {
+        assert!(edit(invalid.clone()).is_err());
+        let document = json!({"setting":invalid,"video":{}});
+        assert!(
+            profile
+                .inspect(Kind::Settings, document.to_string().as_bytes())
+                .is_err()
+        );
+    }
+    assert_eq!(backup(), data);
+    edit(json!({"subtitleBgOpacity":0.67,"showViewPoints":true,"subtitlePreferenceV2":0})).unwrap();
+    let id = inspect(
+        &profile,
+        Kind::Settings,
+        br#"{"setting":{"inheritSubtitleState":false,"subtitlePaddingH":0},"video":{}}"#,
+    );
+    profile.command(Command::Commit { id }).unwrap();
+    data["setting"]["subtitleBgOpaticy"] = json!(0.67);
+    data["setting"]["showViewPoints"] = json!(true);
+    data["setting"]["subtitlePreferenceV2"] = json!(0);
+    data["setting"]["inheritSubtitleState"] = json!(false);
+    data["setting"]["subtitlePaddingH"] = json!(0);
+    assert_eq!(backup(), data);
+}
+
+#[test]
 fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let profile = Profile::new(Memory::default());
     let setting = json!({

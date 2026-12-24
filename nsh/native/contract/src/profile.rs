@@ -676,7 +676,7 @@ impl Profile {
                     }
                 }
             }
-            Backup::Settings { preferences, .. } => next.preferences.merge(preferences.clone()),
+            Backup::Settings { preferences, .. } => next.preferences.merge((**preferences).clone()),
         }
         next.receipts.insert(pending.digest.clone());
         let saved = self.save(state, next)?;

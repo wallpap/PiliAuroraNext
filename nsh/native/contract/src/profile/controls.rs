@@ -37,6 +37,31 @@ pub struct ControlPreferences {
     pub slider_offset: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub btm_progress_behavior: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_view_points: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_preference_v2: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inherit_subtitle_state: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_drag_subtitle: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_font_scale: Option<f64>,
+    #[serde(
+        rename = "subtitleFontScaleFS",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub subtitle_font_scale_fs: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_font_weight: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_stroke_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_padding_h: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_padding_b: Option<u8>,
+    #[serde(alias = "subtitleBgOpaticy", skip_serializing_if = "Option::is_none")]
+    pub subtitle_bg_opacity: Option<f64>,
 }
 
 impl ControlPreferences {
@@ -46,6 +71,25 @@ impl ControlPreferences {
         }
         if self.btm_progress_behavior.is_some_and(|mode| mode > 3) {
             return Err("底部进度条显示方式无效".into());
+        }
+        if self.subtitle_preference_v2.is_some_and(|mode| mode > 3) {
+            return Err("字幕选择偏好无效".into());
+        }
+        for (value, min, max) in [
+            (self.subtitle_font_scale, 0.5, 2.5),
+            (self.subtitle_font_scale_fs, 0.5, 2.5),
+            (self.subtitle_bg_opacity, 0.0, 1.0),
+            (self.subtitle_stroke_width, 0.0, 5.0),
+        ] {
+            if value.is_some_and(|n| !(min..=max).contains(&n)) {
+                return Err("字幕显示设置超出范围".into());
+            }
+        }
+        if self.subtitle_font_weight.is_some_and(|n| n > 8)
+            || self.subtitle_padding_h.is_some_and(|n| n > 100)
+            || self.subtitle_padding_b.is_some_and(|n| n > 200)
+        {
+            return Err("字幕字重或边距超出范围".into());
         }
         Ok(())
     }
@@ -84,5 +128,16 @@ impl ControlPreferences {
             .or(self.fast_for_backward_duration);
         self.slider_offset = next.slider_offset.or(self.slider_offset);
         self.btm_progress_behavior = next.btm_progress_behavior.or(self.btm_progress_behavior);
+        self.show_view_points = next.show_view_points.or(self.show_view_points);
+        self.subtitle_preference_v2 = next.subtitle_preference_v2.or(self.subtitle_preference_v2);
+        self.inherit_subtitle_state = next.inherit_subtitle_state.or(self.inherit_subtitle_state);
+        self.enable_drag_subtitle = next.enable_drag_subtitle.or(self.enable_drag_subtitle);
+        self.subtitle_font_scale = next.subtitle_font_scale.or(self.subtitle_font_scale);
+        self.subtitle_font_scale_fs = next.subtitle_font_scale_fs.or(self.subtitle_font_scale_fs);
+        self.subtitle_font_weight = next.subtitle_font_weight.or(self.subtitle_font_weight);
+        self.subtitle_stroke_width = next.subtitle_stroke_width.or(self.subtitle_stroke_width);
+        self.subtitle_padding_h = next.subtitle_padding_h.or(self.subtitle_padding_h);
+        self.subtitle_padding_b = next.subtitle_padding_b.or(self.subtitle_padding_b);
+        self.subtitle_bg_opacity = next.subtitle_bg_opacity.or(self.subtitle_bg_opacity);
     }
 }
