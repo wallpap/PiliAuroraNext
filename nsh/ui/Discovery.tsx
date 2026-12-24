@@ -94,14 +94,12 @@ function Results(props: {
     const available = gridWidth();
     if (curated) return Math.max(1, Math.min(4, Math.floor((available + gridGap) / (360 + gridGap))));
     if (available < 2 * 140 + gridGap) return 1;
-    return Math.max(2, Math.min(6, Math.floor((available + gridGap) / (192 + gridGap))));
+    return Math.max(2, Math.round((available + gridGap) / (264 + gridGap)));
   };
-  const estimatedHeight = () => {
-    const cellWidth = (gridWidth() - (columns() - 1) * gridGap) / columns();
-    return Math.max(150, (cellWidth - 2) * 9 / 16 + cardDetailsHeight);
-  };
-  const viewport = listViewport(panel.list, grid || curated ? columns : undefined);
-  const footer = <DiscoveryFooter session={props.session} inset={props.inset} />;
+  const cellWidth = () => (gridWidth() - (columns() - 1) * gridGap) / columns();
+  const estimatedHeight = () => Math.max(150, (cellWidth() - 2) * 9 / 16 + cardDetailsHeight);
+  const viewport = listViewport(panel.list, grid || curated ? columns : undefined, grid ? 3 : 2);
+  const footer = <DiscoveryFooter session={props.session} inset={props.inset} columns={columns} height={estimatedHeight} />;
   if (panel.tab !== "video") return (
     <List {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       estimatedItemSize={panel.tab === "bangumi" || panel.tab === "cinema" ? 168 : 104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
@@ -114,7 +112,7 @@ function Results(props: {
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, paddingTop: 12, gap: gridGap }}>
       {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
-        : <VideoCard video={item()} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
+        : <VideoCard video={item()} narrow={cellWidth() < 210} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
     </List>
   );
   // An explicit index 0 scrolls past the popular shortcuts to the first video.
@@ -131,7 +129,7 @@ function Results(props: {
   );
 }
 
-function DiscoveryFooter(props: { session: Session; inset: number }) {
+function DiscoveryFooter(props: { session: Session; inset: number; columns: () => number; height: () => number }) {
   const { search, tab, error, loading, more, empty, loadMore, feed } = props.session;
   const label = () => tabs.find((entry) => entry.id === tab())!.label;
   const isWeekly = () => !search() && feed() === "weekly";
@@ -141,6 +139,20 @@ function DiscoveryFooter(props: { session: Session; inset: number }) {
         <View style={{ padding: props.inset, gap: 8 }}>
           <Text style={{ color: color.text }}>{error()}</Text>
           <Action label="重试" run={loadMore} />
+        </View>
+      ) : loading() && empty() && !search() && feed() === "recommendations" ? (
+        <View accessibilityLabel="正在加载视频…" style={{ paddingHorizontal: props.inset, gap: gridGap }}>
+          <Each of={[0, 1, 2]}>{() => (
+            <View style={{ flexDirection: "row", gap: gridGap }}>
+              <Each of={Array.from({ length: props.columns() }, (_, i) => i)}>{() => (
+                <View style={{ flex: 1, gap: 8, height: props.height() }}>
+                  <View style={{ aspectRatio: 16 / 9, width: "100%", backgroundColor: color.surface, borderRadius: 8 }} />
+                  <View style={{ height: 14, width: "92%", backgroundColor: color.surface, borderRadius: 4 }} />
+                  <View style={{ height: 12, width: "55%", backgroundColor: color.surface, borderRadius: 4 }} />
+                </View>
+              )}</Each>
+            </View>
+          )}</Each>
         </View>
       ) : loading() ? (
         <Loading inset={props.inset} label={`正在加载${label()}…`} />

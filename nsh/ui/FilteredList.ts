@@ -12,7 +12,7 @@ export function listViewport(list: {
   position: () => Position;
   items: () => readonly unknown[];
   prefetch?: () => void;
-}, columns?: () => number) {
+}, columns?: () => number, prefetchRows = 1) {
   const position = list.position();
   return {
     initialScrollIndex: Math.min(position.firstVisible, Math.max(0, list.items().length - 1)),
@@ -27,7 +27,8 @@ export function listViewport(list: {
       const advancing = first > position.firstVisible;
       position.firstVisible = first;
       // A short page or a restored list is not a request for another page.
-      if (list.prefetch && advancing && last + (columns?.() ?? 1) >= list.items().length - 1) list.prefetch();
+      const remaining = list.items().length - last - 1;
+      if (advancing && remaining <= prefetchRows * (columns?.() ?? 1)) list.prefetch?.();
     },
   };
 }

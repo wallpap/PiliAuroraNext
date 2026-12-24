@@ -3,12 +3,12 @@ import { Canvas, signal, type CanvasRenderingContext2D } from "nsh";
 export const pureBlack = signal(false);
 
 export const color = {
-  get background() { return pureBlack() ? "#000000" : "#101116"; },
-  get surface() { return pureBlack() ? "#141419" : "#1c1e26"; },
-  divider: "#343642",
-  text: "#f5f4fa",
-  secondary: "#b3b4c3",
-  accent: "#ff99b8",
+  get background() { return pureBlack() ? "#000000" : "#141315"; },
+  get surface() { return pureBlack() ? "#141414" : "#211f22"; },
+  divider: "#3b373c",
+  text: "#f4eff1",
+  secondary: "#c5bcc1",
+  accent: "#ffabc5",
 };
 
 export const likePath = "M3 10 H7 V21 H3 Z M7 11 Q11 8 12 3 Q16 2 15 9 H20 Q22 9 21 13 L19 19 Q18 21 16 21 H7";
