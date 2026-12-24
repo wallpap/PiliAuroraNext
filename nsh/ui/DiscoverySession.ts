@@ -51,6 +51,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const search = signal<Search | null>(null);
   let privateRevision: number | undefined;
   const editing = signal(false);
+  const searchHelp = signal(false);
   const directory = signal<Directory | null>(null);
   const issue = signal<number | null>(null);
   const weeklyInfo = signal<WeeklyInfo>({});
@@ -185,8 +186,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       boards.set(createBoards(status));
     }
   };
-  const browse = (status: AccountStatus | null) => {
-    if (hasSearchBack() || input().trim()) return false;
+  const browse = (status: AccountStatus | null, resumeDraft = false) => {
+    if (hasSearchBack() || (!resumeDraft && input().trim())) return false;
     boards.set(createBoards(status));
     return true;
   };
@@ -218,11 +219,12 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   return {
     input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
-    browse, configure, hasSearchBack, landing, topOrRefresh,
+    browse, configure, hasSearchBack, landing, topOrRefresh, searchHelp,
     bindScroll(handler?: () => void) { scrollToTop = handler; },
     back() {
       const owner = boards();
-      if (editing()) editing.set(false);
+      if (searchHelp()) searchHelp.set(false);
+      else if (editing()) editing.set(false);
       else if (search()) selectFeed(feed());
       else if (owner?.full()) owner.full.set(false);
       else if (owner) {

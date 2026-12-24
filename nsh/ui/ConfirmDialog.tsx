@@ -3,7 +3,7 @@ import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 
 export function ConfirmDialog(props: {
-  title: string; message: string; confirmLabel: string; cancelLabel?: string;
+  title: string; message: string; confirmLabel: string; cancelLabel?: string | null;
   confirm: () => void; cancel: () => void; disabled?: boolean;
 }) {
   return (
@@ -21,7 +21,7 @@ export function ConfirmDialog(props: {
           <Text style={{ color: color.secondary, fontSize: 15, lineHeight: 22 }}>{props.message}</Text>
         </Scroll>
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
-          <Action label={props.cancelLabel ?? "取消"} run={props.cancel} />
+          {props.cancelLabel !== null && <Action label={props.cancelLabel ?? "取消"} run={props.cancel} />}
           <Action label={props.confirmLabel} primary disabled={props.disabled} run={props.confirm} />
         </View>
       </View>

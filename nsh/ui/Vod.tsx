@@ -90,7 +90,7 @@ export function Vod() {
   let searchOrigin: "personal" | "dynamics" | null = null;
   const browseSearch = () => {
     const source = library();
-    if (!discovery.browse(accountStatus())) return;
+    if (!discovery.browse(accountStatus(), source === "personal" || source === "dynamics")) return;
     if (source === "personal" || source === "dynamics") {
       searchOrigin = source;
       selectLibrary(null);

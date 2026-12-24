@@ -51,6 +51,11 @@ test("empty search opens the Flutter boards, ranked words search by keyword and 
   expect(requests).toEqual([]);
   await app.press("id:vod-submit");
   await app.waitFor("label:搜索：热搜词");
+  await app.press("label:视频搜索语法");
+  await app.waitFor("label:知道了");
+  await app.host.send("vod.back");
+  expect(app.count("id:confirm-dialog")).toBe(0);
+  expect(app.count("label:搜索：热搜词")).toBe(1);
   expect(requests).toEqual(["trending", "discover"].map((board) => ({ action: "searchBoard", board, revision: 3 })));
   expect(app.layout("label:完整榜单")?.clipped).toBe(false);
   expect(app.layout("label:刷新大家都在搜")?.clipped).toBe(false);

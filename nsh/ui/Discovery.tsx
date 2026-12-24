@@ -9,7 +9,8 @@ import { RankingTabs, rankingRailWidth } from "./RankingTabs";
 import { PopularLinks } from "./PopularLinks";
 import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
-import { HomeTools, type HomeActions } from "./HomeNavigation";
+import { HomeTools, toolStyle, type HomeActions } from "./HomeNavigation";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { SearchHints } from "./SearchHistory";
 import { SearchHome } from "./SearchHome";
 import { SearchRow } from "./SearchRow";
@@ -206,7 +207,8 @@ export function Discovery(props: {
 }) {
   const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading,
     reload, editing, tab, selectTab } = props.session;
-  const { setVisible, landing } = props.session;
+  const { setVisible, landing, searchHelp } = props.session;
+  const closeHelp = () => searchHelp.set(false);
   effect(() => setVisible(!landing()));
   cleanup(() => {
     setVisible(false);
@@ -249,11 +251,11 @@ export function Discovery(props: {
       if (bounds.size.width !== width()) width.set(bounds.size.width);
       if (bounds.size.height !== height()) height.set(bounds.size.height);
     }}>
-      {!props.desktop && <View style={{ paddingHorizontal: inset(), paddingTop: 12, gap: 8 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {!props.desktop && <View style={{ paddingHorizontal: landing() ? 8 : inset(), paddingTop: landing() ? 0 : 12, gap: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: landing() ? 4 : 8, minHeight: landing() ? 60 : 44 }}>
           {landing() && <BackButton run={props.back} />}
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
-            borderRadius: 22 }}>
+            minHeight: landing() ? 48 : 44, borderRadius: 24 }}>
             <Surface kind="field" />
             <Button accessibilityLabel="搜索或打开" testID="vod-submit" onPress={() => props.submit(input())}
               style={{ width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 }}
@@ -262,7 +264,7 @@ export function Discovery(props: {
             </Button>
             <Input
               testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
-              placeholder={width() < 440 ? "搜索" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
+              autoFocus={!!landing()} placeholder={landing() || width() < 440 ? "搜索" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
               value={input()} onFocus={focus} onBlur={cancelBrowse} onChange={({ value }) => changeInput(value)}
               onSubmit={({ text }) => props.submit(text)}
               style={{
@@ -270,9 +272,19 @@ export function Discovery(props: {
                 color: color.text, backgroundColor: "transparent", placeholderColor: color.secondary,
               }}
             />
-            {!!input() && <Action quiet label="×" accessibilityLabel="清除搜索输入" run={() => changeInput("")} />}
+            {landing() && creatorUid(input()) && <Button accessibilityLabel={`打开 UID ${creatorUid(input())} 的空间`}
+              tooltip="UID搜索用户" style={toolStyle} onPress={() => {
+                const mid = creatorUid(input());
+                if (mid) props.openCreator(mid);
+              }}><HomeIcon name="mine" /></Button>}
+            {!!input() ? <Button accessibilityLabel="清除搜索输入" tooltip="清空" style={toolStyle}
+              onPress={() => changeInput("")}><HomeIcon name="clear" /></Button>
+              : landing() && <Button accessibilityLabel="视频搜索语法" tooltip="视频搜索语法" style={toolStyle}
+                onPress={() => searchHelp.set(true)}><HomeIcon name="help" /></Button>}
           </View>
-          {landing() && <Action quiet label="搜索" run={() => props.submit(input())} />}
+          {landing() && searchHelp() && <ConfirmDialog title="视频搜索语法"
+            message={'用引号要求标题包含连续短语，例如 “编码教程”。\n\n在词前加减号可排除标题包含该词的视频，例如 AV1 -测评。\n\n两种写法可以一起用，例如 AV1 “编码教程” -测评。'}
+            confirmLabel="知道了" cancelLabel={null} confirm={closeHelp} cancel={closeHelp} />}
           {props.tools && <HomeTools actions={props.tools} />}
         </View>
         {landing() && !!input().trim() && <Button accessibilityLabel={`搜索：${input().trim()}`} onPress={() => props.submit(input())}
@@ -283,7 +295,7 @@ export function Discovery(props: {
         </Button>}
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
-        {creatorUid(input()) && (
+        {!landing() && creatorUid(input()) && (
           <View style={{ alignItems: "flex-start" }}>
             <Action label={`打开 UID ${creatorUid(input())} 的空间`} run={() => {
               const mid = creatorUid(input());
