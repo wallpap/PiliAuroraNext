@@ -1,4 +1,5 @@
-import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, host, Image, List, type ListRef, Scroll, signal, Text, View } from "nsh";
+import { LineIcon } from "./HomeIcon";
 import { Button } from "nsh/base";
 import { createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { PictureGrid, type Preview } from "./Gallery";
@@ -280,7 +281,7 @@ function DynamicTimeline(props: CreatorLink & {
   revision: number;
   checks: AuthorChecks;
   setFilter: (mode: Feed) => void;
-  refreshAuthors: () => void;
+  authors: ReturnType<typeof createDynamicAuthors>;
   draft: () => DynamicDraft | null;
   verified: (draft: DynamicDraft) => void;
   compose: () => void;
@@ -331,29 +332,40 @@ function DynamicTimeline(props: CreatorLink & {
   void loadPage(true);
   const refresh = () => {
     if (loading()) return;
-    props.refreshAuthors();
+    void props.authors.refresh();
     void loadPage(true);
   };
+  let timeline: ListRef | undefined;
+  const choose = (next: Feed) => {
+    if (mode !== next) props.setFilter(next);
+    else if (visibleItems().length) timeline?.scrollToIndex({ index: 0, animated: true });
+  };
+  const tabs = [["all", "全部"], ["video", "投稿"], ["pgc", "番剧"], ["article", "专栏"], ["own", "我的动态"]] as const;
+  const selectedMid = typeof mode === "string" ? undefined : mode.mid;
 
   return (
     <>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
-        <Tab label="全部" selected={mode === "all"} run={() => props.setFilter("all")} />
-        <Tab label="投稿" selected={mode === "video"} run={() => props.setFilter("video")} />
-        <Tab label="番剧" selected={mode === "pgc"} run={() => props.setFilter("pgc")} />
-        <Tab label="专栏" selected={mode === "article"} run={() => props.setFilter("article")} />
-        <Tab label="我的动态" selected={mode === "own"} run={() => props.setFilter("own")} />
-        <View style={{ flex: 1 }} />
+      <View style={{ flexDirection: "row", height: 50, alignItems: "center", paddingRight: 6 }}>
+        <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
+          {tabs.map(([id, label]) => <Tab label={label} selected={mode === id} run={() => choose(id)} />)}
+        </Scroll>
         <LibraryTool name="refresh" label="刷新" disabled={loading()} run={refresh} />
-        <Action primary compact label={props.draft() ? "继续草稿" : "写动态"} run={props.compose} />
+        <Button accessibilityLabel={props.draft() ? "继续草稿" : "写动态"} tooltip={props.draft() ? "继续草稿" : "发布动态"}
+          onPress={props.compose} hoverStyle={{ backgroundColor: color.divider }}
+          focusVisibleStyle={{ backgroundColor: color.divider }}
+          style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: "#41452f", alignItems: "center", justifyContent: "center" }}>
+          <LineIcon path={props.draft() ? "M4 20L5 15 16 4 20 8 9 19Z M14 6L18 10" : "M4 12H20 M12 4V20"} stroke={color.text} size={18} />
+        </Button>
       </View>
+      <DynamicAuthors authors={props.authors} selected={selectedMid}
+        select={author => choose(selectedMid === author.mid ? "all" : author)} />
       {typeof mode !== "string" && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ flex: 1, color: color.accent, numberOfLines: 1 }}>{mode.name}的动态</Text>
           <Action compact label="取消筛选" run={() => props.setFilter("all")} />
         </View>
       )}
-      <List each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
+      <List ref={list => { timeline = list; }} each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
         refreshing={refreshing()} onRefresh={refresh} onLoadMore={prefetch}
         contentStyle={{ gap: 10 }}>
         {(post) => <>{post().checkAuthors?.length
@@ -499,14 +511,12 @@ export function Dynamics(props: CreatorLink & Discussion & {
   return (
     <>
       <View accessibilityElementsHidden={!!props.selected || props.composing} style={{
-        flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, padding: 10, gap: 8,
+        flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, paddingHorizontal: 10, gap: 8,
         display: props.selected || props.composing ? "none" : "flex",
       }}>
-        <DynamicAuthors authors={authors} selected={selectedMid()}
-          select={author => feed.set(selectedMid() === author.mid ? "all" : author)} />
         <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
           {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
-            draft={draft} verified={verified} refreshAuthors={authors.refresh} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
+            draft={draft} verified={verified} authors={authors} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
         </Each>
       </View>
       <Each of={props.selected ? [props.selected] : []}>
