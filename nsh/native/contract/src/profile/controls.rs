@@ -8,6 +8,8 @@ pub struct ControlPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_quick_double: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable_tap_dm: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_slide_volume_brightness: Option<bool>,
     #[serde(rename = "enableSlideFS", skip_serializing_if = "Option::is_none")]
     pub enable_slide_fs: Option<bool>,
@@ -108,6 +110,7 @@ impl ControlPreferences {
     }
 
     pub(super) fn merge(&mut self, next: Self) {
+        self.enable_tap_dm = next.enable_tap_dm.or(self.enable_tap_dm);
         self.enable_quick_double = next.enable_quick_double.or(self.enable_quick_double);
         self.enable_slide_volume_brightness = next
             .enable_slide_volume_brightness

@@ -3,13 +3,13 @@ import { expect, open, test } from "nsh/test";
 const id = "9007199254740993";
 const bvid = "BV1Kb411W75N";
 type Query = { action: string; cid: string; roleRevision: number; operation: { kind: string; id: string } };
-async function launch(compose: boolean) {
+async function launch(compose: boolean | null, preferences = {}, guest = false) {
   const writes: Query["operation"][] = [];
   const app = await open("./App.tsx", {
-    width: 360, height: 900,
+    width: 360, height: 900, platform: "android", clock: {},
     host: { params: { startVideo: bvid }, handlers: {
-      "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null],
-        roleRevisions: [8, 0, 0, 0], preferences: {} },
+      "profile.command": { revision: 1, accounts: ["1"], roles: [guest ? null : "1", null, null, null],
+        roleRevisions: [8, 0, 0, 0], preferences },
       "vod.query": (data: unknown) => {
         const q = data as Query;
         switch (q.action) {
@@ -30,11 +30,63 @@ async function launch(compose: boolean) {
   await app.waitFor("label:全屏播放");
   await app.host.send("preview.player-state", { generation: 1, source: bvid + ":11", ready: true, playing: true,
     failed: false, positionMs: 2000, durationMs: 60000, message: "" });
+  if (compose === null) return { app, writes };
   await app.press("label:更多播放选项");
   await app.press("label:弹幕设置");
   await app.press(compose ? "label:发弹幕" : "label:弹幕列表");
   return { app, writes };
 }
+
+const hit = { generation: 1, danmakuRequest: 1, id, ms: 1750, text: "点中的原文", mine: false };
+
+test("Android taps open the exact overlay row and back dismisses only that interaction", async () => {
+  const { app, writes } = await launch(null);
+  await app.press("id:player-surface", { position: { x: 120, y: 82 } });
+  await app.host.send("preview.danmaku-hit", hit);
+  await app.wait(280);
+  await app.waitFor("label:点赞 · 2");
+  await app.press("label:复制弹幕");
+  expect(app.clipboard()).toBe(hit.text);
+  await app.press("label:点赞 · 2");
+  await app.waitFor("label:取消点赞 · 3");
+  expect(writes).toEqual([{ kind: "like", id, liked: true }]);
+  await app.host.send("vod.back");
+  expect(app.count("label:复制弹幕")).toBe(0);
+  expect(app.count("id:player-surface")).toBe(1);
+});
+
+test("a timestamp in the tapped text seeks within the current part and releases the overlay", async () => {
+  const { app } = await launch(null);
+  await app.press("id:player-surface");
+  await app.host.send("preview.danmaku-hit", { ...hit, text: "精彩片段 0：37" });
+  await app.wait(280);
+  await app.press("label:跳转至 0:37");
+  expect(app.count("label:复制弹幕")).toBe(0);
+});
+
+test("guests can copy tapped text without account actions", async () => {
+  const { app, writes } = await launch(null, {}, true);
+  await app.press("id:player-surface");
+  await app.host.send("preview.danmaku-hit", { ...hit, text: "越界 1:00" });
+  await app.wait(280);
+  expect(app.count("label:跳转至 1:00")).toBe(0);
+  await app.press("label:复制弹幕");
+  expect(app.clipboard()).toBe("越界 1:00");
+  expect(app.count("label:举报弹幕")).toBe(0);
+  expect(app.count("label:读取点赞状态")).toBe(0);
+  expect(writes).toEqual([]);
+});
+
+test("disabled taps, stale replies and double taps never open a danmaku panel", async () => {
+  for (const mode of ["disabled", "stale", "double"]) {
+    const { app } = await launch(null, { enableTapDm: mode !== "disabled" });
+    await app.press("id:player-surface");
+    await app.host.send("preview.danmaku-hit", mode === "stale" ? { ...hit, generation: 2 } : hit);
+    if (mode === "double") await app.press("id:player-surface");
+    await app.wait(280);
+    expect(app.count("label:复制弹幕")).toBe(0);
+  }
+});
 
 test("portrait player sends at current media time and confirms recall using the receipt id", async () => {
   const { app, writes } = await launch(true);

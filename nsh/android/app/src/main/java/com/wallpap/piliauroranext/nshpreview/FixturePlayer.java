@@ -388,6 +388,8 @@ final class FixturePlayer implements NshComponent {
         comments = null;
         danmakuSegment = 0;
         danmakuEnabled = false;
+        comment.clearPick();
+        comment.drawn = null;
         comment.setVisibility(View.GONE);
         mainHandler.removeCallbacks(loadTimeout);
         mainHandler.removeCallbacks(progress);
@@ -525,6 +527,8 @@ final class FixturePlayer implements NshComponent {
 
     private void updateDanmaku() {
         if (released || !ready || live || offline || !danmakuEnabled || vodCid == null) {
+            comment.clearPick();
+            comment.drawn = null;
             comment.setVisibility(View.GONE);
             return;
         }
@@ -573,6 +577,41 @@ final class FixturePlayer implements NshComponent {
 
     private final class DanmakuView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private JSONArray drawn;
+        private long drawnAt;
+        private JSONObject picked;
+        private int pickRequest;
+        private float pickedX;
+        private boolean held;
+
+        void clearPick() {
+            if (held) invalidate();
+            held = false;
+            picked = null;
+        }
+
+        void pick(int request, float x, float y) {
+            clearPick();
+            if (!danmakuEnabled || drawn == null || drawn != comments || !isShown()) return;
+            // Replay the last displayed frame, using the same text metrics and z-order.
+            visit(null, drawn, drawnAt, x * 1280, y * 720);
+            if (picked == null) return;
+            pickRequest = request;
+            publish.accept(Map.of(
+                    "danmakuRequest", request, "generation", generation,
+                    "id", picked.optString("id"), "ms", picked.optLong("position_ms"),
+                    "mine", picked.optBoolean("mine"),
+                    "text", picked.optString("original", picked.optString("content"))));
+        }
+
+        void hold(int request) {
+            if (request == 0) {
+                clearPick();
+            } else if (picked != null && request == pickRequest) {
+                held = true;
+                invalidate();
+            }
+        }
 
         DanmakuView(Context context) {
             super(context);
@@ -600,12 +639,15 @@ final class FixturePlayer implements NshComponent {
             long position = player.getCurrentPosition();
             canvas.save();
             canvas.scale(getWidth() / 1280f, getHeight() / 720f);
-            drawEntries(canvas, comments, position);
+            drawn = comments;
+            drawnAt = position;
+            visit(canvas, drawn, position, 0, 0);
+            if (held) drawLine(canvas, picked, pickedX);
             canvas.restore();
             if (player.isPlaying()) postInvalidateOnAnimation();
         }
 
-        private void drawEntries(Canvas canvas, JSONArray entries, long position) {
+        private void visit(Canvas canvas, JSONArray entries, long position, float tapX, float tapY) {
             if (entries == null) return;
             int low = 0;
             int high = entries.length();
@@ -626,20 +668,37 @@ final class FixturePlayer implements NshComponent {
                 String text = entry.optString("content");
                 int font = entry.optInt("font_size");
                 paint.setTextSize(font);
-                int argb = (int) entry.optLong("argb");
+                if (held && picked.optString("id").equals(entry.optString("id"))) continue;
                 float x = entry.optInt("mode") == 1
                         ? 1280 - (1280 + entry.optInt("width")) * (float) elapsed / duration
                         : (1280 - paint.measureText(text)) / 2;
-                float baseline = entry.optInt("y") + font;
-                if (paint.getStrokeWidth() > 0) {
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setColor(argb & 0xff000000);
-                    canvas.drawText(text, x, baseline, paint);
-                    paint.setStyle(Paint.Style.FILL);
+                if (canvas != null) {
+                    drawLine(canvas, entry, x);
+                } else {
+                    float baseline = entry.optInt("y") + font;
+                    if (tapY >= baseline + paint.ascent() && tapY <= baseline + paint.descent()
+                            && tapX >= x && tapX <= x + paint.measureText(text)) {
+                        picked = entry;
+                        pickedX = x;
+                    }
                 }
-                paint.setColor(argb);
-                canvas.drawText(text, x, baseline, paint);
             }
+        }
+
+        private void drawLine(Canvas canvas, JSONObject entry, float x) {
+            String text = entry.optString("content");
+            int font = entry.optInt("font_size");
+            paint.setTextSize(font);
+            float baseline = entry.optInt("y") + font;
+            int argb = (int) entry.optLong("argb");
+            if (paint.getStrokeWidth() > 0) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(argb & 0xff000000);
+                canvas.drawText(text, x, baseline, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            paint.setColor(argb);
+            canvas.drawText(text, x, baseline, paint);
         }
     }
 
@@ -758,6 +817,15 @@ final class FixturePlayer implements NshComponent {
             return;
         }
         switch (name) {
+            case "pick-danmaku" -> {
+                if (control.get("request") instanceof Number id && control.get("x") instanceof Number x
+                        && control.get("y") instanceof Number y && owns(player.getCurrentMediaItem())) {
+                    comment.pick(id.intValue(), x.floatValue(), y.floatValue());
+                }
+            }
+            case "hold-danmaku" -> {
+                if (control.get("request") instanceof Number id) comment.hold(id.intValue());
+            }
             case "info" -> {
                 if (control.get("request") instanceof Number id && owns(player.getCurrentMediaItem())) {
                     publishInfo(id.intValue());

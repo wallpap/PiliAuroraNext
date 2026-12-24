@@ -1,9 +1,10 @@
-import { cleanup, host, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, host, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, color, playbackTime } from "./Controls";
+import { parsePlaybackTime } from "./TimeSeek";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-type Row = { id: string; ms: number; text: string; mine: boolean };
+export type Row = { id: string; ms: number; text: string; mine: boolean };
 type Page = { items: Row[]; hasMore: boolean };
 type Stats = { liked: boolean; likes: number };
 type Receipt = { state: "saved" | "unknown"; id?: string } | { state: "rejected"; message: string };
@@ -90,7 +91,7 @@ function DanmakuComposer(props: { draft: Draft; locked: boolean; send: (text: st
 }
 
 export function DanmakuPanel(props: {
-  draft: Draft;
+  draft: Draft; hit?: Row;
   target: { cid: string; bvid: string }; revision?: number; compose: boolean;
   position: number; duration: number; close: () => void; seek: (ms: number) => void;
 }) {
@@ -98,12 +99,17 @@ export function DanmakuPanel(props: {
   const roleRevision = props.revision;
   const signedIn = roleRevision !== undefined;
   const segmentAt = () => Math.floor(Math.max(0, Math.min(props.position, props.duration - 1)) / 360000) + 1;
-  const segment = signal(segmentAt());
+  const segment = signal(props.hit ? Math.floor(props.hit.ms / 360000) + 1 : segmentAt());
   const page = signal(1);
   const rows = signal<Row[]>([]);
   const more = signal(false);
   const composing = props.compose;
   const selected = composing ? props.draft.receipt : signal<Row | null>(null);
+  const timestamp = computed(() => {
+    const match = selected()?.text.match(/(?:\d+[:：])?\d+[:：][0-5]?\d(?!\d)/);
+    const ms = match && parsePlaybackTime(match[0]);
+    return ms && ms < props.duration ? ms : undefined;
+  });
   const stats = signal<Stats | null>(null);
   const busy = signal(false);
   const notice = composing ? props.draft.notice : signal("");
@@ -149,6 +155,7 @@ export function DanmakuPanel(props: {
     explanation.set("");
     stats.set(null);
     notice.set("");
+    if (!signedIn || row.id === "0") return;
     busy.set(true);
     try {
       const result = await host.call<Stats>("vod.query", { action: "danmakuAction", cid, roleRevision,
@@ -210,11 +217,20 @@ export function DanmakuPanel(props: {
     if (action === "report") void write({ kind: "report", id: row.id, reason: reason(), content: explanation() });
   }
   const locked = () => busy() || uncertain() || (props.compose && draft.sending());
-  if (!props.compose) void load(segment());
+  async function copy(row: Row) {
+    try {
+      await Clipboard.writeText(row.text);
+      if (alive && selected() === row) notice.set("弹幕已复制");
+    } catch {
+      if (alive && selected() === row) notice.set("复制失败，请重试");
+    }
+  }
+  if (props.hit) void inspect(props.hit);
+  else if (!props.compose) void load(segment());
   return <View style={{ gap: 4 }}>
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Text style={{ flex: 1, color: color.text }}>{props.compose ? "发弹幕 · " + playbackTime(props.position)
-        : `第 ${segment()} 段 · 第 ${page()} 页`}</Text>
+        : props.hit ? "弹幕互动 · " + playbackTime(props.hit.ms) : `第 ${segment()} 段 · 第 ${page()} 页`}</Text>
       <Action label="完成" accessibilityLabel="收起弹幕互动" run={props.close} />
     </View>
     {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
@@ -222,14 +238,18 @@ export function DanmakuPanel(props: {
     {selected() ? <View style={{ gap: 4 }}>
       <Text style={{ color: color.text }}>{selected()!.text}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-        <Action label={props.compose ? "继续发送" : "返回列表"} disabled={busy() || (composing && draft.sending())}
-          run={() => { selected.set(null); notice.set(""); }} />
-        {!props.compose && (stats() ?
-          <Action label={`${stats()!.liked ? "取消点赞" : "点赞"} · ${stats()!.likes}`} disabled={locked()}
-            run={() => void write({ kind: "like", id: selected()!.id, liked: !stats()!.liked })} />
-          : <Action label="读取点赞状态" disabled={busy()} run={() => void inspect(selected()!)} />)}
-        {selected()!.mine ? <Action label="撤回弹幕" disabled={locked()} run={() => confirm.set("recall")} />
-          : <Action label="举报弹幕" disabled={locked()} run={() => reason.set(6)} />}
+        {!!timestamp() && <Action label={`跳转至 ${playbackTime(timestamp()!)}`} run={() => props.seek(timestamp()!)} />}
+        <Action label="复制弹幕" run={() => void copy(selected()!)} />
+        {!props.hit && <Action label={props.compose ? "继续发送" : "返回列表"} disabled={busy() || (composing && draft.sending())}
+          run={() => { selected.set(null); notice.set(""); }} />}
+        {signedIn && selected()!.id !== "0" && <>
+          {!props.compose && (stats() ?
+            <Action label={`${stats()!.liked ? "取消点赞" : "点赞"} · ${stats()!.likes}`} disabled={locked()}
+              run={() => void write({ kind: "like", id: selected()!.id, liked: !stats()!.liked })} />
+            : <Action label="读取点赞状态" disabled={busy()} run={() => void inspect(selected()!)} />)}
+          {selected()!.mine ? <Action label="撤回弹幕" disabled={locked()} run={() => confirm.set("recall")} />
+            : <Action label="举报弹幕" disabled={locked()} run={() => reason.set(6)} />}
+        </>}
       </View>
       {reason() > 0 && <>
         <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
@@ -243,7 +263,7 @@ export function DanmakuPanel(props: {
       {confirm() && <ConfirmDialog title={confirm() === "recall" ? "撤回弹幕" : "举报：" + reasons[reason() - 1]}
         message={selected()!.text} confirmLabel={confirm() === "recall" ? "确认撤回" : "确认举报"}
         confirm={submit} cancel={() => confirm.set(null)} />}
-    </View> : props.compose ? signedIn &&
+    </View> : props.hit ? null : props.compose ? signedIn &&
       <DanmakuComposer draft={draft} locked={locked()} send={send} /> : <>
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         <Action compact label="上一段" disabled={busy() || segment() <= 1} run={() => void load(segment() - 1)} />
@@ -257,8 +277,8 @@ export function DanmakuPanel(props: {
         <Action compact label={playbackTime(row().ms)} accessibilityLabel={`跳转弹幕 ${row().text}`}
           disabled={!props.duration || row().ms > props.duration} run={() => props.seek(row().ms)} />
         <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{row().text}</Text>
-        {signedIn && row().id !== "0" && <Action compact label="互动" accessibilityLabel={`互动 ${row().text}`}
-          run={() => void inspect(row())} />}
+        <Action compact label="互动" accessibilityLabel={`互动 ${row().text}`}
+          run={() => void inspect(row())} />
       </View>}</Each>
       <View style={{ flexDirection: "row" }}>
         {page() > 1 && <Action label="上一页" disabled={busy()} run={() => void load(segment(), page() - 1)} />}

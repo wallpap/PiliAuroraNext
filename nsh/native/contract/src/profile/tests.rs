@@ -439,7 +439,7 @@ fn chapter_and_subtitle_edits_preserve_sparse_flutter_keys_and_validate_before_w
 fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let profile = Profile::new(Memory::default());
     let setting = json!({
-        "enableQuickDouble":false, "enableSlideVolumeBrightness":false, "enableSlideFS":true, "enableShrinkVideoSize":false,
+        "enableTapDm":false, "enableQuickDouble":false, "enableSlideVolumeBrightness":false, "enableSlideFS":true, "enableShrinkVideoSize":false,
         "fullScreenGestureReverse":true, "fullScreenMode":5, "useRelativeSlide":true, "keyboardControl":true,
         "enableAutoLongPressSpeed":true, "enableLongShowControl":true, "showFsLockBtn":false,
         "showFSActionItem":false, "enableOnlineTotal":true,
@@ -452,10 +452,11 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let summary = profile
         .inspect(Kind::Settings, data.to_string().as_bytes())
         .unwrap();
-    assert_eq!(summary["summary"]["imported"], 23);
+    assert_eq!(summary["summary"]["imported"], 24);
     assert_eq!(summary["summary"]["skipped"], 0);
     let id = summary["id"].as_u64().unwrap().try_into().unwrap();
     let status = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(status["preferences"]["enableTapDm"], false);
     assert_eq!(status["preferences"]["enableSlideFS"], true);
     assert_eq!(status["preferences"]["enableShrinkVideoSize"], false);
     assert_eq!(status["preferences"]["fullScreenMode"], 5);

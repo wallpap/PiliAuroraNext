@@ -17,6 +17,7 @@ export const controlDefaults = {
   ...subtitleDefaults,
   longPressSpeedDefault: 3,
   enableQuickDouble: true,
+  enableTapDm: true,
   enableSlideVolumeBrightness: true,
   enableSlideFS: true,
   enableShrinkVideoSize: true,

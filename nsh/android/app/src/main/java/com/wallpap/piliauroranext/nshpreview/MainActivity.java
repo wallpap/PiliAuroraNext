@@ -98,7 +98,8 @@ public final class MainActivity extends Activity {
                     hasAlternate,
                     muted,
                     queries,
-                    snapshot -> nsh.send(snapshot.containsKey("request")
+                    snapshot -> nsh.send(snapshot.containsKey("danmakuRequest") ? "preview.danmaku-hit"
+                            : snapshot.containsKey("request")
                             ? "preview.player-info" : "preview.player-state", snapshot),
                     () -> fixturePlayer = null);
             if (!foreground) {

@@ -39,6 +39,7 @@ const groups: Group[] = [
     { name: "enableSearchRcmd", label: "搜索发现", hint: "在搜索页展示推荐搜索词。" },
   ] },
   { id: "controls", title: "手势与键盘", items: [
+    { name: "enableTapDm", label: "启用点击弹幕", hint: "点击弹幕使其悬停，可复制、点赞或举报。" },
     { name: "enableQuickDouble", label: "双击快退/快进", hint: "双击画面左侧快退、右侧快进，中间暂停或播放。关闭后双击任意位置均可暂停或播放。" },
     { name: "enableAutoLongPressSpeed", label: "动态长按倍速", hint: "按住画面时以当前倍速的两倍播放，最高 4×。" },
     { name: "keyboardControl", label: "启用键盘控制", hint: "空格播放或暂停，左右键快退或快进，上下键调节音量，M 静音，F 切换全屏。" },
@@ -126,8 +127,8 @@ export function Settings(props: {
   const showBlacklist = () => matches("内容过滤 管理黑名单");
   const results = () => groups.map((group) => ({
     ...group,
-    items: group.items.filter((item) => matches([group.title, item.label, item.hint].join(" ")) ||
-      (item.name === "enableAutoLongPressSpeed" && showHoldSpeed())),
+    items: group.items.filter((item) => (item.name !== "enableTapDm" || platform.os === "android") && (matches([group.title, item.label, item.hint].join(" ")) ||
+      (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||

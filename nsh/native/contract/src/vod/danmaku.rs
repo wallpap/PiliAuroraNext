@@ -36,6 +36,10 @@ pub(super) struct Danmaku {
 
 #[derive(Serialize)]
 pub struct PlacedDanmaku {
+    id: String,
+    mine: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original: Option<String>,
     pub position_ms: u32,
     pub mode: u32,
     pub y: u32,
@@ -128,7 +132,14 @@ impl Catalog {
             .flat_map(|data| data.iter())
             .chain(current.iter());
         let rules = self.playback_rules(&session)?;
-        let mut result = place(entries.filter(|entry| !rules.blocks(entry)), options);
+        let sender = credentials(&session)
+            .map(|account| danmaku_rules::sender_filter(account.uid()))
+            .transpose()?;
+        let mut result = place(
+            entries.filter(|entry| !rules.blocks(entry)),
+            options,
+            sender.as_deref(),
+        );
         self.check_role(Role::Main, role_revision(&session))?;
         result.retain(|entry| entry.position_ms + entry.duration_ms > start);
         Ok(result)
@@ -223,6 +234,7 @@ struct Lane {
 fn place<'a>(
     entries: impl Iterator<Item = &'a Danmaku>,
     options: &DanmakuPreferences,
+    sender: Option<&str>,
 ) -> Vec<PlacedDanmaku> {
     let base_size = (32.0 * options.danmaku_font_scale.unwrap_or(1.0)).round() as u32;
     let area = (f64::from(HEIGHT) * options.danmaku_show_area.unwrap_or(0.5)) as u32;
@@ -344,6 +356,9 @@ fn place<'a>(
         }
         latest_end_ms = latest_end_ms.max(start + duration_ms);
         result.push(PlacedDanmaku {
+            id: entry.id.to_string(),
+            mine: sender == Some(entry.mid_hash.as_str()),
+            original: (content != entry.content).then(|| entry.content.clone()),
             position_ms: start,
             mode,
             y: 8 + index as u32 * spacing,
@@ -387,6 +402,36 @@ impl DanmakuTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn place<'a>(
+        lines: impl Iterator<Item = &'a Danmaku>,
+        prefs: &DanmakuPreferences,
+    ) -> Vec<PlacedDanmaku> {
+        super::place(lines, prefs, None)
+    }
+
+    #[test]
+    fn hit_target_preserves_identity_and_unabridged_text_for_merged_lines() {
+        let text = "长".repeat(60);
+        let lines = [
+            Danmaku {
+                id: 9007199254740993,
+                mid_hash: "abc".into(),
+                ..line(1, 1, &text)
+            },
+            line(2, 1, &text),
+        ];
+        let prefs = DanmakuPreferences {
+            merge_danmaku: Some(true),
+            ..Default::default()
+        };
+        let rows = super::place(lines.iter(), &prefs, Some("abc"));
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].mine);
+        assert_eq!(rows[0].id, "9007199254740993");
+        assert_eq!(rows[0].original.as_deref(), Some(text.as_str()));
+        assert!(rows[0].content.ends_with(" ×2"));
+    }
 
     fn line(ms: u32, mode: u32, text: &str) -> Danmaku {
         Danmaku {

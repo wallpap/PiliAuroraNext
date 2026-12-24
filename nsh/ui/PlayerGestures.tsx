@@ -1,10 +1,13 @@
-import { cleanup, computed, effect, keymap, lifecycle, signal, Text, View,
+import { cleanup, computed, effect, host, keymap, lifecycle, signal, Text, View,
   type Bounds, type GestureResponderEvent, type PressEvent } from "nsh";
 import { currentWindow, isAvailable as desktop } from "nsh/desktop";
 import { playbackTime } from "./Controls";
 import type { PlayerState } from "./Player";
 import { controlDefaults, type PlayerSettings } from "./PlayerSettings";
+import type { Row } from "./DanmakuPanel";
 
+let nextPick = 0;
+type Hit = Row & { generation: number; danmakuRequest: number };
 type Direction = -1 | 1;
 type Drag = {
   id: number; generation: number; x: number; y: number;
@@ -24,6 +27,9 @@ export function PlayerGestures(props: {
   toggleControls: () => void; toggle: () => void; fullscreenToggle?: () => void;
   seek: (generation: number, positionMs: number) => void;
   preview: (positionMs?: number) => void; changeBrightness: (value: number) => void;
+  pickOwner?: string;
+  pick: (request: number, x: number, y: number) => void;
+  openHit: (hit: Hit, anchor: PressEvent["pagePosition"]) => void;
   zoom: number; changeZoom: (scale: number) => void;
   subtitleBounds: () => Bounds | undefined;
   previewSubtitle: (bottom?: number) => void;
@@ -44,7 +50,14 @@ export function PlayerGestures(props: {
   let wheelVolume: number | undefined;
   let held: { generation: number; speed: number } | undefined;
   let dismiss: ReturnType<typeof setTimeout> | undefined;
-  let first: { position: PressEvent["position"]; timer: ReturnType<typeof setTimeout> } | undefined;
+  let first: { position: PressEvent["position"]; timer: ReturnType<typeof setTimeout>;
+    request?: number; hit?: Hit } | undefined;
+  cleanup(host.on("preview.danmaku-hit", (value) => {
+    const row = value as Hit;
+    if (!first?.request || !row || row.danmakuRequest !== first.request || row.generation !== generation()) return;
+    if (typeof row.id === "string" && /^\d+$/.test(row.id) && typeof row.text === "string" &&
+        typeof row.mine === "boolean" && Number.isFinite(row.ms) && row.ms >= 0) first.hit = row;
+  }));
   let jumps: { direction: Direction; seconds: number; timer: ReturnType<typeof setTimeout> } | undefined;
 
   const tell = (text: string) => {
@@ -90,6 +103,7 @@ export function PlayerGestures(props: {
     lifecycle();
     focused();
     props.menuOpen;
+    props.pickOwner;
     cleanup(reset);
   });
   effect(() => { if (!props.playing) release(); });
@@ -132,7 +146,7 @@ export function PlayerGestures(props: {
     if (!desktop || props.menuOpen) props.toggleControls();
     else if (!props.live) toggle();
   };
-  const press = ({ position, clickCount }: PressEvent) => {
+  const press = ({ position, pagePosition, clickCount }: PressEvent) => {
     if (suppressTap && clickCount !== 0) return;
     if (props.locked) return props.toggleControls();
     if (!props.ready || clickCount === 0 || props.menuOpen || (!desktop && props.live)) {
@@ -148,10 +162,14 @@ export function PlayerGestures(props: {
       // Touch controls respond immediately. A mouse click waits for the second
       // click so entering fullscreen cannot briefly pause playback.
       if (!desktop) single();
-      first = { position, timer: setTimeout(() => {
+      const request = !desktop && props.pickOwner && props.width && props.height ? ++nextPick : undefined;
+      first = { position, request, timer: setTimeout(() => {
+        const hit = first?.hit;
         first = undefined;
         if (desktop) single();
+        else if (hit && props.pickOwner) props.openHit(hit, pagePosition);
       }, 260) };
+      if (request) props.pick(request, position.x / props.width, position.y / props.height);
       return;
     }
     if (desktop) return props.fullscreenToggle?.();

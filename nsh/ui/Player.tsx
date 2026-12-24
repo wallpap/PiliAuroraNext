@@ -1,4 +1,4 @@
-import { batch, cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, Scroll, signal, Text, View,
+import { batch, cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, platform, Scroll, signal, Text, View,
   type Bounds, type JSX, type NativeComponentRef, type ViewRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
@@ -12,7 +12,7 @@ import { danmakuControl } from "./Danmaku";
 import type { PlayerSettings } from "./PlayerSettings";
 import type { PlaybackOrder } from "./PlaybackOrder";
 import { PlaybackOrderMenu, PlaylistPanel } from "./PlaybackOrderMenu";
-import { createDanmakuDraft, DanmakuPanel } from "./DanmakuPanel";
+import { createDanmakuDraft, DanmakuPanel, type Row } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { CompactProgress, ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { PlayerGestures } from "./PlayerGestures";
@@ -114,6 +114,7 @@ export function Player(props: {
   const supportsDanmaku = () => !!props.settings && !props.fixture && !props.offline && !props.live;
   const enabled = () => !!props.settings?.danmaku().enableShowDanmaku;
   const panel = signal<Panel | null>(null);
+  const hit = signal<Row & { owner: string; generation: number; anchor: { x: number; y: number } }>();
   const sheetOpen = () => panel() === "info" || panel() === "chapters" || panel() === "playlist";
   const playlist = () => props.order?.currentQueue();
   const volume = signal(props.initialVolume ?? 100);
@@ -295,7 +296,7 @@ export function Player(props: {
   }
   effect(() => { if (!canLock()) locked.set(false); });
   effect(() => {
-    const handler = locked() ? toggleLock : sheetOpen() ? collapse : null;
+    const handler = locked() ? toggleLock : sheetOpen() || hit() ? collapse : null;
     props.registerBack?.(handler);
     cleanup(() => props.registerBack?.(null));
   });
@@ -342,6 +343,22 @@ export function Player(props: {
     if (generation === undefined || !props.settings) return;
     surface?.command("danmaku", { generation,
       ...danmakuControl(props.settings.danmaku(), fullscreen(), !!props.compact) });
+  });
+
+  const pickOwner = computed(() => platform.os === "android" && overlayGeneration() !== undefined &&
+    enabled() && props.settings?.controls().enableTapDm && target() && !props.compact && !props.actionOpen
+      ? draftOwner() : undefined);
+  effect(() => {
+    const row = hit();
+    if (!row) return;
+    if (panel() !== "messages" || row.owner !== pickOwner()) {
+      if (panel() === "messages") collapse();
+      hit.set(undefined);
+    }
+  });
+  effect(() => {
+    const row = hit();
+    if (row) cleanup(() => surface?.command("hold-danmaku", { generation: row.generation, request: 0 }));
   });
 
   function FitButton() {
@@ -420,6 +437,14 @@ export function Player(props: {
           </>
         )}
         {!props.compact && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
+          pickOwner={pickOwner()}
+          pick={(request, x, y) => surface?.command("pick-danmaku", { generation: player().generation, request, x, y })}
+          openHit={(row, anchor) => batch(() => {
+            surface?.command("hold-danmaku", { generation: row.generation, request: row.danmakuRequest });
+            hit.set({ ...row, anchor, owner: draftOwner() });
+            visible.set(false);
+            panel.set("messages");
+          })}
           zoom={zoom()} changeZoom={zoom.set}
           subtitleBounds={() => subtitle() ? subtitleBounds : undefined}
           previewSubtitle={(bottom) => subtitlePreview.set(bottom)}
@@ -555,10 +580,11 @@ export function Player(props: {
         }}</Each>}
       {showControls() && ready() && panel() === "playlist" && playlist() &&
         <PlaylistPanel order={props.order!} side={barWidth() >= 680} close={collapse} />}
-      {showControls() && ready() && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
-        <Overlay anchor={bar} placement={fullscreen() || props.fixture ? "top" : "bottom"} margin={6} offset={4}
+      {(showControls() || !!hit()) && ready() && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
+        <Overlay anchor={hit()?.anchor ?? bar} placement={!hit() && (fullscreen() || props.fixture) ? "top" : "bottom"}
+          margin={6} offset={hit() ? 16 : 4}
           onCancel={collapse} onPressOutside={collapse}
-          style={{ width: Math.min(624, barWidth() - 12), backgroundColor: color.surface, borderRadius: 16,
+          style={{ width: Math.min(hit() ? 360 : 624, barWidth() - 12), backgroundColor: color.surface, borderRadius: 16,
             borderWidth: 1, borderColor: color.divider }}>
             <Scroll style={{ maxHeight: fullscreen() ? Math.max(88, viewport().height - 112) : 236 }}
               contentStyle={{ padding: 8, gap: 4 }}>
@@ -621,7 +647,7 @@ export function Player(props: {
               {(panel() === "messages" || panel() === "compose") && supportsDanmaku() && target() &&
                 <Each of={[`${player().generation}:${target()!.cid}:${props.mainRevision}`]}>{() => {
                   const generation = player().generation;
-                  return <DanmakuPanel target={target()!} revision={props.mainRevision} compose={panel() === "compose"}
+                  return <DanmakuPanel hit={hit()} target={target()!} revision={props.mainRevision} compose={panel() === "compose"}
                     draft={currentDraft()} position={panel() === "compose" ? composePosition : player().positionMs}
                     duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;
