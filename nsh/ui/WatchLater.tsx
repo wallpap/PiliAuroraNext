@@ -135,5 +135,5 @@ export function createAddWatchLater(props: { aid: string; revision: number; onAd
       if (alive) busy.set(false);
     }
   };
-  return { added, message, disabled: () => busy() || added() || review(), add };
+  return { added, busy, message, disabled: () => busy() || added() || review(), add };
 }

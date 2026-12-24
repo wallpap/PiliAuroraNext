@@ -35,9 +35,12 @@ export function Cover(props: { video: Video; compact?: boolean; rank?: number; r
   return (
     <View style={{
       width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: 16 / 9,
-      borderRadius: props.related ? 9 : props.compact ? 6 : 0, overflow: "hidden", backgroundColor: color.surface,
+      borderRadius: props.compact || props.related ? 9 : 0, overflow: "hidden", backgroundColor: color.divider,
+      alignItems: "center", justifyContent: "center",
     }}>
-      {props.video.cover && <Image src={props.video.cover} style={{ width: "100%", height: "100%" }} />}
+      <Image accessible={false} src={playIcon} style={{ width: 26, height: 26, opacity: 0.6 }} />
+      {props.video.cover && <Image src={props.video.cover} style={{ position: "absolute", top: 0, left: 0,
+        width: "100%", height: "100%", objectFit: "cover" }} />}
       {props.rank !== undefined && (
         <Text style={{
           position: "absolute", top: 4, left: 4, minWidth: 22, textAlign: "center",
@@ -84,14 +87,14 @@ export function VideoStats(props: { views?: number | null; danmaku?: number | nu
   );
 }
 
-function Byline(props: { video: Video }) {
+function Byline(props: { video: Video; more?: boolean }) {
   return (
     <>
       {(props.video.views !== undefined || props.video.danmaku !== undefined) && (
         <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
       )}
       {(!!props.video.author || !!props.video.badge) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingRight: props.more ? 28 : 0 }}>
           {!!props.video.badge && <Text style={{ maxWidth: props.video.author ? "45%" : "100%",
             color: color.accent, backgroundColor: color.divider, paddingHorizontal: 3, borderRadius: 3,
             fontSize: 10, lineHeight: 15, numberOfLines: 1 }}>{props.video.badge}</Text>}
@@ -112,48 +115,59 @@ function CardDetails(props: { video: Video }) {
       <Text style={{ minHeight: 38, numberOfLines: 2, lineHeight: 19, fontSize: 14, fontWeight: "500", color: color.text }}>
         {props.video.title}
       </Text>
-      <Byline video={props.video} />
+      <Byline video={props.video} more />
     </View>
   );
 }
 
-export function VideoCard(props: { video: Video; open: () => void }) {
-  return (
-    <Button
-      testID={`vod-card-${props.video.bvid}`} accessibilityLabel={props.video.title}
-      accessibilityDescription={description(props.video)} onPress={props.open}
-      style={{
-        width: "100%", minWidth: 0, alignItems: "stretch", borderRadius: 12, overflow: "hidden",
-        backgroundColor: color.surface,
-        borderWidth: 1, borderColor: "transparent",
-      }}
-      hoverStyle={{ borderColor: color.secondary }} activeStyle={{ backgroundColor: color.divider }}
-      focusVisibleStyle={{ borderColor: color.accent }}
-    >
-      <Cover video={props.video} />
-      <CardDetails video={props.video} />
-    </Button>
-  );
+const dots = icon("M12 5v.5 M12 11.75v.5 M12 18.5v.5", color.secondary);
+
+function MoreButton(props: { video: Video; run: () => void }) {
+  return <Button accessibilityLabel={`更多操作 · ${props.video.title}`} tooltip="更多操作" onPress={props.run}
+    style={{ position: "absolute", right: 0, bottom: 0, width: 44, height: 44, borderRadius: 12,
+      alignItems: "flex-end", justifyContent: "flex-end", paddingRight: 4, paddingBottom: 3 }}
+    hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+    <Image accessible={false} src={dots} style={{ width: 22, height: 22 }} />
+  </Button>;
 }
 
-export function VideoRow(props: { video: Video; open: () => void; rank?: number; responsive?: boolean; note?: string; testID?: string }) {
-  return (
-    <Button
-      testID={props.testID ?? `vod-card-${props.video.bvid}`}
+export function VideoCard(props: { video: Video; open: () => void; more: () => void }) {
+  return <View style={{ width: "100%", minWidth: 0 }}>
+    <View role="button" focusable testID={`vod-card-${props.video.bvid}`} accessibilityLabel={props.video.title}
+      accessibilityDescription={description(props.video)} onPress={props.open}
+      onLongPress={props.more} onContextMenu={props.more}
+      style={{ width: "100%", minWidth: 0, borderRadius: 12, overflow: "hidden",
+        backgroundColor: color.surface, borderWidth: 1, borderColor: "transparent" }}
+      hoverStyle={{ borderColor: color.secondary }} activeStyle={{ backgroundColor: color.divider }}
+      focusVisibleStyle={{ borderColor: color.accent }}>
+      <Cover video={props.video} />
+      <CardDetails video={props.video} />
+    </View>
+    <MoreButton video={props.video} run={props.more} />
+  </View>;
+}
+
+export const rowTitle = { numberOfLines: 2, color: color.text, fontSize: 15, lineHeight: 20, fontWeight: "500" } as const;
+
+export function VideoRow(props: {
+  video: Video; open: () => void; more?: () => void; rank?: number; responsive?: boolean; note?: string; testID?: string;
+}) {
+  return <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+    <View role="button" focusable testID={props.testID ?? `vod-card-${props.video.bvid}`}
       accessibilityLabel={[props.rank ? `第 ${props.rank} 名 ${props.video.title}` : props.video.title, props.note].filter(Boolean).join("，")}
       accessibilityDescription={description(props.video)} onPress={props.open}
+      onLongPress={props.more} onContextMenu={props.more}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}
-      style={{
-        flexGrow: 1, flexShrink: 1, minWidth: 0, height: 101, flexDirection: "row", justifyContent: "flex-start",
-        alignItems: "center", gap: 12, borderBottomColor: color.divider, borderBottomWidth: 1,
-      }}
-    >
+      activeStyle={{ opacity: 0.75 }}
+      style={{ minWidth: 0, height: 101, flexDirection: "row", alignItems: "center", gap: 10,
+        borderBottomColor: color.divider, borderBottomWidth: 1 }}>
       <Cover video={props.video} compact related={props.responsive} rank={props.rank} />
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text style={{ numberOfLines: 2, color: color.text, fontSize: 16, fontWeight: "600" }}>{props.video.title}</Text>
-        <Byline video={props.video} />
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text style={rowTitle}>{props.video.title}</Text>
+        <Byline video={props.video} more={!!props.more} />
         {!!props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12 }}>{props.note}</Text>}
       </View>
-    </Button>
-  );
+    </View>
+    {props.more && <MoreButton video={props.video} run={props.more} />}
+  </View>;
 }

@@ -119,6 +119,31 @@ test("painted controls expose confirmed switch and speed states at phone width",
   await app.waitFor("id:home-bar");
 });
 
+test("default quality choices are searchable, fit narrow screens and preserve separate preferences", async () => {
+  const edits: unknown[] = [];
+  let preferences = { defaultVideoQa: 127 };
+  const app = await open("./App.tsx", { width: 320, height: 680, platform: "android", host: { handlers: {
+    "profile.command": (data: unknown) => {
+      const q = data as { preferences?: object };
+      if (q.preferences) {
+        preferences = { ...preferences, ...q.preferences };
+        edits.push(q.preferences);
+      }
+      return { revision: 1 + edits.length, accounts: [], roles: [], roleRevisions: [], preferences };
+    },
+    "vod.query": () => ({ items: [], hasMore: false }),
+  } } });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "画质");
+  expect(app.accessibility("label:默认画质 8K")?.selected).toBe(true);
+  expect(app.layout("label:默认画质 1080P 高码率")?.clipped).toBe(false);
+  await app.press("label:默认画质 1080P");
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "音质");
+  await app.press("label:默认音质 132K");
+  expect(edits).toEqual([{ defaultVideoQa: 80 }, { defaultAudioQa: 30232 }]);
+});
+
 test("gesture settings preserve imported custom values and only replace confirmed fields", async () => {
   let preferences = { longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false, sliderOffset: 85 };
   const edits: unknown[] = [];

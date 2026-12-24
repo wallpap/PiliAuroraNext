@@ -11,6 +11,10 @@ pub(super) struct DiscoveryCard {
     pub(super) video: VideoCard,
     pub(super) position: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    aid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    author_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     duration: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     views: Option<u64>,
@@ -38,6 +42,17 @@ fn card_badge(entry: &Value) -> Option<String> {
         "新关注" => Some("已关注".into()),
         _ => Some(text.to_owned()),
     }
+}
+
+#[test]
+fn discovery_actions_preserve_numeric_and_string_identifiers() {
+    let entry = serde_json::json!({"aid":9007199254740993_u64,"mid":"123","bvid":"BV1Kb411W75N","title":"示例"});
+    let cards = Catalog::default().filtered_cards([&entry], &None).unwrap();
+    assert_eq!(cards[0].aid.as_deref(), Some("9007199254740993"));
+    assert_eq!(cards[0].author_id.as_deref(), Some("123"));
+    let feed = serde_json::json!({"goto":"av","id":42,"bvid":"BV1Kb411W75N","title":"推荐"});
+    let cards = Catalog::default().filtered_cards([&feed], &None).unwrap();
+    assert_eq!(cards[0].aid.as_deref(), Some("42"));
 }
 
 #[test]
@@ -183,6 +198,23 @@ impl Catalog {
                 items.push(DiscoveryCard {
                     video,
                     position: index + 1,
+                    aid: blacklist::uid(&entry["aid"])
+                        .or_else(|| {
+                            if entry["goto"] == "av" {
+                                blacklist::uid(&entry["id"])
+                            } else {
+                                None
+                            }
+                        })
+                        .map(|id| id.to_string()),
+                    author_id: [
+                        &entry["owner"]["mid"],
+                        &entry["upper"]["mid"],
+                        &entry["mid"],
+                    ]
+                    .into_iter()
+                    .find_map(blacklist::uid)
+                    .map(|id| id.to_string()),
                     badge: card_badge(entry),
                     duration: duration(&entry["duration"]),
                     views: count(&entry["stat"]["view"], &entry["play"]),

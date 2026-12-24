@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color } from "./Controls";
+import { rowTitle } from "./VideoRow";
 import type { SearchEntry } from "./DiscoverySession";
 
 const prefix = { season: "ss", live: "live", article: "cv" } as const;
@@ -44,17 +45,17 @@ export function SearchRow(props: {
     <Button testID={`search-${props.item.kind}-${props.item.id}`} onPress={open}
       accessibilityLabel={user() ? `${props.item.title}，UID ${props.item.id}` : props.item.title}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}
-      style={{ height: poster() ? 168 : 104, flexDirection: "row", alignItems: "center", gap: 12, minWidth: 0,
+      style={{ height: poster() ? 168 : 104, flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0,
         borderBottomColor: color.divider, borderBottomWidth: 1 }}>
       <View style={{ width: user() ? 60 : poster() ? 111 : 116, height: user() ? 60 : poster() ? 148 : 65,
         borderRadius: user() ? 30 : 9, overflow: "hidden", backgroundColor: color.surface }}>
-        {props.item.cover && <Image src={props.item.cover} style={{ width: "100%", height: "100%" }} />}
+        {props.item.cover && <Image src={props.item.cover} style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
         {!!badge(props.item) && <Text style={{ position: "absolute", top: 5, left: 5, maxWidth: "90%",
           numberOfLines: 1, fontSize: 11, lineHeight: 18, paddingHorizontal: 5, borderRadius: 5,
           color: color.text, backgroundColor: "#15121ace" }}>{badge(props.item)}</Text>}
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-        <Text style={{ numberOfLines: user() ? 1 : 2, color: color.text, fontSize: 16, fontWeight: "600" }}>
+        <Text style={{ ...rowTitle, numberOfLines: user() ? 1 : 2 }}>
           {props.item.title}
         </Text>
         {!!subtitle(props.item) && <Text style={{ numberOfLines: 1, fontSize: 13,

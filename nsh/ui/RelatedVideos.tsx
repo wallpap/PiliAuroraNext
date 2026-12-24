@@ -3,7 +3,7 @@ import { Button } from "nsh/base";
 import { Action, color, Loading } from "./Controls";
 import { PendingAuthors } from "./Discovery";
 import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
-import { Cover, description as videoDescription, VideoStats } from "./VideoRow";
+import { Cover, description as videoDescription, rowTitle, VideoStats } from "./VideoRow";
 
 function RelatedCard(props: { video: DiscoveryVideo; open: () => void }) {
   return (
@@ -14,7 +14,7 @@ function RelatedCard(props: { video: DiscoveryVideo; open: () => void }) {
       activeStyle={{ opacity: 0.75 }}>
       <Cover video={props.video} related />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={{ color: color.text, numberOfLines: 2, fontSize: 14, lineHeight: 19, fontWeight: "600" }}>
+        <Text style={rowTitle}>
           {props.video.title}
         </Text>
         {!!props.video.author && <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>

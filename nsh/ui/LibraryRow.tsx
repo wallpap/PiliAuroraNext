@@ -2,7 +2,7 @@ import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, playbackTime } from "./Controls";
 import { icon } from "./IconSource";
-import { Cover, description, type Video } from "./VideoRow";
+import { Cover, description, rowTitle, type Video } from "./VideoRow";
 
 const tools = {
   edit: icon("M4 16L16 4 20 8 8 20H4Z M13 7L17 11", color.secondary),
@@ -38,7 +38,7 @@ export function LibraryVideo(props: {
       style={{ flex: 1, minWidth: 0, height: 101, flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 10 }}>
       <Cover video={props.video} related progress={progress()} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={{ numberOfLines: 2, fontSize: 15, lineHeight: 20, fontWeight: "500", color: color.text }}>{props.video.title}</Text>
+        <Text style={rowTitle}>{props.video.title}</Text>
         {!!props.video.author && <Text style={{ numberOfLines: 1, fontSize: 12, color: color.secondary }}>{props.video.author}</Text>}
         {(!!note() || !!props.time) && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {!!props.time && <Text style={{ fontSize: 12, color: color.secondary }}>{props.time}</Text>}

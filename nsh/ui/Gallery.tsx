@@ -16,7 +16,7 @@ export function createGallery() {
 function Photo(props: { url: string }) {
   // The host only projects normalized CDN thumbnails. Upgrade the requested
   // size for the active photo, never download every full-size image in a feed.
-  const source = props.url.replace(/@(320|640|720|1280)w\.webp$/, "@1600w.webp");
+  const source = props.url.replace(/@(320w|480w_270h_1c|640w|720w|1280w)\.webp$/, "@1600w.webp");
   const ready = signal(false);
   const failed = signal(false);
   const attempt = signal(0);

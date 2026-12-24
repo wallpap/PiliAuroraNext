@@ -5,7 +5,7 @@ import { LibraryTool } from "./LibraryRow";
 import { Action, color, Tab } from "./Controls";
 import { addDownload, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { listViewport } from "./FilteredList";
-import { qualityLabel } from "./Player";
+import { qualityLabel } from "./PlayerSettings";
 import { SheetChoice, VideoSheet } from "./VideoSheet";
 import { LegacyDownloads } from "./LegacyDownloads";
 

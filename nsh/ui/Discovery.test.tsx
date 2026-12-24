@@ -106,6 +106,37 @@ test("phone incognito keeps failed promotion temporary and isolates searches unt
   expect(changes).toEqual(["temporary:1", "permanent:2", "permanent:2", "off:3"]);
 });
 
+test("video card shortcuts use the selected entry and close before home on Android back", async () => {
+  const aid = "9007199254740993";
+  const writes: unknown[] = [];
+  const app = await open("./App.tsx", { width: 320, height: 680, platform: "android", host: { handlers: {
+    "profile.command": profile,
+    "vod.query": (data: unknown) => {
+      const q = data as { action: string };
+      if (q.action === "manageWatchLater") { writes.push(data); return { state: "saved" }; }
+      return { items: [{ ...video, aid, authorId: "123" }], hasMore: false };
+    },
+  } } });
+  await app.waitFor("label:普通视频");
+  expect(app.layout("label:更多操作 · 普通视频")?.clipped).toBe(false);
+  await app.longPress("label:普通视频");
+  await app.press("label:复制 BV 号");
+  expect(app.clipboard()).toBe(video.bvid);
+  await app.press("label:复制链接");
+  expect(app.clipboard()).toBe(`https://www.bilibili.com/video/${video.bvid}`);
+  await app.press("label:加入稍后再看");
+  await app.waitFor("label:已加入稍后再看");
+  expect(app.enabled("label:已加入稍后再看")).toBe(false);
+  expect(writes).toEqual([{ action: "manageWatchLater", roleRevision: 8, change: { kind: "add", aid } }]);
+  await app.host.send("vod.back");
+  expect(app.count("id:video-sheet")).toBe(0);
+  await app.press("label:热门");
+  await app.press("label:更多操作 · 普通视频");
+  expect(app.count("label:访问 UP 主空间")).toBe(1);
+  await app.press("label:关闭视频操作");
+  expect(app.count("label:普通视频")).toBe(1);
+});
+
 test("home adapts from the personal menu to a rail without reloading or losing the search draft", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {

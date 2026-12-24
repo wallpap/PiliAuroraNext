@@ -10,9 +10,9 @@ import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
 import { Action, BackButton, color, Loading } from "./Controls";
 import { pureBlack } from "./Paint";
-import { Discovery } from "./Discovery";
+import { Discovery, DiscoveryMenu } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
-import { createAuthorChecks } from "./DiscoveryList";
+import { createAuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
 import { Dynamics, GuestDynamics } from "./Dynamics";
 import { createFollowingSession, Creator, Following } from "./Following";
 import { History } from "./History";
@@ -105,6 +105,12 @@ export function Vod() {
   const detached = signal(false);
   const floating = signal(false);
   const profileOpen = signal(false);
+  const menuVideo = signal<DiscoveryVideo>();
+  let cardBack: (() => void) | undefined;
+  const closeCard = () => {
+    menuVideo.set(undefined);
+    host.post("vod.has-back", hasSearchBack());
+  };
   let profileBack: (() => boolean) | undefined;
   let accountSwitchBack: (() => void) | undefined;
   let playerBack: (() => void) | null = null;
@@ -279,6 +285,7 @@ export function Vod() {
     if (!continuing && origin !== "playlist") queue.set(undefined);
     order.cancel();
     gallery.close();
+    menuVideo.set(undefined);
     retryDetail = undefined;
     playback.close();
     // Cover the library before replacing it so the destination list never
@@ -397,6 +404,7 @@ export function Vod() {
     if (playerBack) return playerBack();
     if (accountSwitchBack) return accountSwitchBack();
     if (gallery.selection()) return gallery.close();
+    if (cardBack) return cardBack();
     if (profileOpen()) {
       if (profileBack?.()) return;
       profileOpen.set(false);
@@ -515,6 +523,7 @@ export function Vod() {
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
       gallery.close();
+      if (menuVideo()) closeCard();
       resetComments();
       videoPanel.set(null);
       inbox()?.dispose();
@@ -915,7 +924,7 @@ export function Vod() {
         : route() === null ? (
           <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
             {!hasSearchBack() && rail() && <HomeRail nav={navigation()} personal={personal()} />}
-            <Discovery session={discovery} submit={submit} tools={home() && !landing() ? homeTools() : undefined}
+            <Discovery more={(video) => { menuVideo.set(video); host.post("vod.has-back", true); }} session={discovery} submit={submit} tools={home() && !landing() ? homeTools() : undefined}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               live={() => openLibrary("live")} seasons={() => openLibrary("seasons")}
               openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
@@ -1035,6 +1044,9 @@ export function Vod() {
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}
+      {menuVideo() && <DiscoveryMenu video={menuVideo()!} revision={mainRevision()} close={closeCard}
+        registerBack={(handler) => { cardBack = handler; }} preview={(url) => gallery.preview([url], 0)}
+        openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }} />}
       <Gallery gallery={gallery} />
     </View>
   );

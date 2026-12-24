@@ -1123,11 +1123,13 @@ impl Catalog {
         line: usize,
     ) -> Result<MediaTicket> {
         let dash = &data["dash"];
-        let (quality, qualities, video) = video_quality(&dash["video"], requested)?;
-        let audio = select_track(&dash["audio"], "mp4a", |track| {
-            track["bandwidth"].as_u64().or_else(|| track["id"].as_u64())
-        })
-        .ok_or("此视频没有可用的 AAC 音频轨")?;
+        let (preferred, audio_id) = self
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.playback_quality().ok())
+            .unwrap_or((64, None));
+        let (quality, qualities, video) = video_quality(&dash["video"], requested, preferred)?;
+        let audio = audio_quality(&dash["audio"], audio_id).ok_or("此视频没有可用的 AAC 音频轨")?;
         // The two tracks can have different mirror counts. Keep each signed
         // URL verbatim and reuse a single-source track across all lines.
         let lines = video.len().max(audio.len());
@@ -1638,7 +1640,28 @@ fn image_source(path: &str) -> Option<String> {
     (host.ends_with(".hdslb.com") && !path.contains('@')).then(|| format!("https://{host}{path}"))
 }
 
-fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64>, Vec<&str>)> {
+fn audio_quality(tracks: &Value, preferred: Option<u32>) -> Option<Vec<&str>> {
+    // AAC quality IDs are ordered by bitrate. Lossless and Dolby IDs are
+    // separate formats, so an imported preference for either uses the best AAC.
+    if let Some(limit @ (30216 | 30232 | 30280)) = preferred {
+        let matched = select_track(tracks, "mp4a", |track| {
+            let id = track["id"].as_u64()?;
+            (matches!(id, 30216 | 30232 | 30280) && id <= u64::from(limit)).then_some(id)
+        });
+        if matched.is_some() {
+            return matched;
+        }
+    }
+    select_track(tracks, "mp4a", |track| {
+        track["bandwidth"].as_u64().or_else(|| track["id"].as_u64())
+    })
+}
+
+fn video_quality(
+    tracks: &Value,
+    requested: Option<u64>,
+    preferred: u8,
+) -> Result<(u64, Vec<u64>, Vec<&str>)> {
     let mut qualities: Vec<u64> = tracks
         .as_array()
         .into_iter()
@@ -1658,7 +1681,7 @@ fn video_quality(tracks: &Value, requested: Option<u64>) -> Result<(u64, Vec<u64
         None => *qualities
             .iter()
             .rev()
-            .find(|quality| **quality <= 64)
+            .find(|quality| **quality <= u64::from(preferred))
             .or(qualities.first())
             .ok_or("此视频没有可用的 H.264 视频轨")?,
     };
@@ -1771,13 +1794,28 @@ mod tests {
                 "backupUrl":["https://media.example/1080.m4s"],"bandwidth":20},
             {"id":120,"codecs":"hev1","baseUrl":"https://media.example/4k.m4s"}
         ]);
-        let (default, available, _) = video_quality(&tracks, None).unwrap();
+        let (default, available, _) = video_quality(&tracks, None, 64).unwrap();
         assert_eq!(default, 64);
         assert_eq!(available, [32, 64, 80]);
-        let (quality, _, url) = video_quality(&tracks, Some(80)).unwrap();
+        let (quality, _, url) = video_quality(&tracks, Some(80), 64).unwrap();
         assert_eq!(quality, 80);
         assert_eq!(url, ["https://media.example/1080.m4s"]);
-        assert!(video_quality(&tracks, Some(120)).is_err());
+        assert!(video_quality(&tracks, Some(120), 64).is_err());
+        assert_eq!(video_quality(&tracks, None, 16).unwrap().0, 32);
+        assert_eq!(video_quality(&tracks, None, 74).unwrap().0, 64);
+        assert_eq!(video_quality(&tracks, None, 127).unwrap().0, 80);
+        let audio = json!([
+            {"id":30216,"codecs":"mp4a","baseUrl":"https://media.example/64.m4s"},
+            {"id":30280,"codecs":"mp4a","baseUrl":"https://media.example/192.m4s"}
+        ]);
+        assert_eq!(
+            audio_quality(&audio, Some(30232)).unwrap(),
+            ["https://media.example/64.m4s"]
+        );
+        assert_eq!(
+            audio_quality(&audio, Some(30251)).unwrap(),
+            ["https://media.example/192.m4s"]
+        );
     }
 
     #[test]

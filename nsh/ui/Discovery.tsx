@@ -1,4 +1,4 @@
-import { cleanup, effect, List, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, effect, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
@@ -14,12 +14,52 @@ import { SearchHints } from "./SearchHistory";
 import { SearchHome } from "./SearchHome";
 import { SearchRow } from "./SearchRow";
 import { cardDetailsHeight, VideoCard, VideoRow } from "./VideoRow";
+import { VideoSheet } from "./VideoSheet";
+import { createAddWatchLater } from "./WatchLater";
 import { WeeklyPicker } from "./WeeklyPicker";
 
 const channels = [
   { id: "live", label: "直播" }, ...feeds.slice(0, 3),
   { id: "seasons", label: "番剧与影视" }, ...feeds.slice(3),
 ] as const;
+
+export function DiscoveryMenu(props: {
+  video: DiscoveryVideo; revision?: number; close: () => void; openCreator: (mid: string) => void;
+  preview: (url: string) => void; registerBack: (handler?: () => void) => void;
+}) {
+  const { video, revision } = props;
+  const later = video.aid && revision !== undefined ? createAddWatchLater({ aid: video.aid, revision }) : undefined;
+  const notice = signal("");
+  let alive = true;
+  props.registerBack(() => { if (!later?.busy()) props.close(); });
+  cleanup(() => { alive = false; props.registerBack(); });
+  async function copy(value: string) {
+    try {
+      await Clipboard.writeText(value);
+      if (alive) notice.set(value === video.bvid ? "已复制 BV 号" : "已复制视频链接");
+    } catch {
+      if (alive) notice.set("复制失败，请重试");
+    }
+  }
+  return <VideoSheet title="视频操作" dismiss="关闭视频操作" close={props.close} locked={later?.busy()}>
+    <View style={{ gap: 8 }}>
+      <Text style={{ color: color.text, fontSize: 15, lineHeight: 21, numberOfLines: 2 }}>{video.title}</Text>
+      {!!video.authorId && <Action label="访问 UP 主空间" disabled={later?.busy()} run={() => {
+        props.close();
+        props.openCreator(video.authorId!);
+      }} />}
+      {later && <Action primary label={later.added() ? "已加入稍后再看" : later.busy() ? "正在加入…" : "加入稍后再看"}
+        disabled={later.disabled()} run={() => void later.add()} />}
+      {!!later?.message() && <Text style={{ color: color.secondary }}>{later.message()}</Text>}
+      {!!video.cover && <Action label="查看封面" disabled={later?.busy()} run={() => props.preview(video.cover!)} />}
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <View style={{ flex: 1 }}><Action label="复制 BV 号" run={() => void copy(video.bvid)} /></View>
+        <View style={{ flex: 1 }}><Action label="复制链接" run={() => void copy(`https://www.bilibili.com/video/${video.bvid}`)} /></View>
+      </View>
+      {!!notice() && <Text style={{ color: color.secondary, textAlign: "center" }}>{notice()}</Text>}
+    </View>
+  </VideoSheet>;
+}
 
 const gridGap = 12;
 const videoKey = (video: DiscoveryVideo) => video.bvid;
@@ -40,6 +80,7 @@ type Session = ReturnType<typeof createDiscoverySession>;
 function Results(props: {
   session: Session;
   panel: ReturnType<Session["active"]>;
+  more: (video: DiscoveryVideo) => void;
   width: number;
   inset: number;
   open: (bvid: string) => void;
@@ -73,7 +114,7 @@ function Results(props: {
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, paddingTop: 12, gap: gridGap }}>
       {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
-        : <VideoCard video={item()} open={() => props.open(item().bvid)} />}</>}
+        : <VideoCard video={item()} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
     </List>
   );
   // An explicit index 0 scrolls past the popular shortcuts to the first video.
@@ -84,7 +125,7 @@ function Results(props: {
       numColumns={curated ? columns() : 1} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, gap: curated && columns() > 1 ? gridGap : 0 }}>
       {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
-        : <VideoRow video={item()} responsive={curated} open={() => props.open(item().bvid)}
+        : <VideoRow video={item()} more={() => props.more(item())} responsive={curated} open={() => props.open(item().bvid)}
           rank={panel.key === "ranking" ? item().position ?? index() + 1 : undefined} />}</>}
     </List>
   );
@@ -121,6 +162,7 @@ function DiscoveryFooter(props: { session: Session; inset: number }) {
 
 export function Discovery(props: {
   tools?: HomeActions;
+  more: (video: DiscoveryVideo) => void;
   browse: () => void;
   history: () => void;
   back: () => void;
@@ -255,7 +297,7 @@ export function Discovery(props: {
             {(vertical) => <RankingTabs rail={vertical()} selected={category()} select={selectCategory} />}
           </Each>
           <Each of={width() > 0 ? [active()] : []}>
-            {(panel) => <Results session={props.session} panel={panel()}
+            {(panel) => <Results session={props.session} more={props.more} panel={panel()}
               width={width() - (rail() ? rankingRailWidth : 0)} inset={inset()}
               open={props.open} openCreator={props.openCreator} />}
           </Each>

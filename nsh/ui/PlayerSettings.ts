@@ -2,6 +2,12 @@ import { batch, computed, host, platform, signal } from "nsh";
 import { danmakuValues, type DanmakuOptions } from "./Danmaku";
 import type { AccountStatus } from "./Profile";
 
+const qualityLabels: Record<number, string> = {
+  6: "240P", 16: "360P", 32: "480P", 64: "720P", 74: "720P60", 80: "1080P", 112: "1080P 高码率",
+  116: "1080P60", 120: "4K", 125: "HDR", 126: "杜比视界", 127: "8K", 129: "HDR Vivid",
+};
+export const qualityLabel = (quality: number) => qualityLabels[quality] ?? `画质 ${quality}`;
+
 export const subtitleDefaults = {
   subtitleFontScale: 1,
   subtitleFontScaleFS: 1.5,
@@ -16,6 +22,8 @@ export type SubtitleStyle = typeof subtitleDefaults;
 export const controlDefaults = {
   ...subtitleDefaults,
   longPressSpeedDefault: 3,
+  defaultVideoQa: 64,
+  defaultAudioQa: 30280,
   enableQuickDouble: true,
   enableTapDm: true,
   enableSlideVolumeBrightness: true,

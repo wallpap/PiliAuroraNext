@@ -36,6 +36,7 @@ async function launch(preferences = {}, platform: "android" | "windows" = "andro
 test("Android auto fullscreen uses the accepted first frame and preserves orientation through PiP", async () => {
   const portrait = { ...frame, videoWidth: 720, videoHeight: 1280 };
   const { app, plans, directions } = await launch({ enableAutoEnter: true, enableVerticalExpand: true }, "android", portrait);
+  await app.waitUntil(() => directions.length > 0);
   expect(directions).toEqual(["portrait"]);
   await app.host.send("preview.player-state", { ...frame, generation: 5 });
   await app.host.send("preview.player-state", { ...frame, videoWidth: 0, videoHeight: 0 });
@@ -47,6 +48,7 @@ test("Android auto fullscreen uses the accepted first frame and preserves orient
   await app.setViewport(1280, 800);
   await app.host.send("vod.pip-state", false);
   await app.host.send("vod.back");
+  await app.waitUntil(() => directions.length >= 3);
   expect(directions).toEqual(["portrait", "portrait", false]);
   expect(app.layout("id:player-viewport")).toMatchObject({ width: 450, height: 800 });
   await app.host.send("preview.player-state", frame);
@@ -60,10 +62,12 @@ test("Android fullscreen follows Flutter mode indices and rechecks the screen ra
     const { app, directions } = await launch({ fullScreenMode });
     await app.press("label:全屏播放");
     await app.waitFor("id:fullscreen-surface");
+    await app.waitUntil(() => directions.length > 0);
     expect(directions).toEqual([direction]);
     await app.setViewport(900, 800);
     await app.setViewport(960, 800);
     await app.host.send("vod.back");
+    await app.waitUntil(() => directions.includes(false));
     expect(directions).toEqual(fullScreenMode === 4 ? [direction, "portrait", "landscape", false] : [direction, false]);
   }
 });

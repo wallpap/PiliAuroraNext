@@ -729,6 +729,15 @@ impl Profile {
         Ok(snapshot.search_credentials())
     }
 
+    pub(crate) fn playback_quality(&self) -> Result<(u8, Option<u32>)> {
+        let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
+        let controls = &self.load(&mut state)?.preferences.controls;
+        Ok((
+            controls.default_video_qa.unwrap_or(64),
+            controls.default_audio_qa,
+        ))
+    }
+
     pub(crate) fn discovery_account(&self) -> Result<DiscoveryAccount> {
         let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
         let snapshot = self.load(&mut state)?;

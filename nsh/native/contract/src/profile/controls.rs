@@ -6,6 +6,10 @@ use super::*;
 #[serde(rename_all = "camelCase")]
 pub struct ControlPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_video_qa: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_audio_qa: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_quick_double: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enable_tap_dm: Option<bool>,
@@ -74,6 +78,22 @@ pub struct ControlPreferences {
 
 impl ControlPreferences {
     pub(super) fn validate(&self) -> Result<()> {
+        if self.default_video_qa.is_some_and(|id| {
+            !matches!(
+                id,
+                6 | 16 | 32 | 64 | 74 | 80 | 112 | 116 | 120 | 125 | 126 | 127 | 129
+            )
+        }) {
+            return Err("默认画质无效".into());
+        }
+        if self.default_audio_qa.is_some_and(|id| {
+            !matches!(
+                id,
+                30216 | 30232 | 30280 | 30250 | 30251 | 30255 | 100008..=100010
+            )
+        }) {
+            return Err("默认音质无效".into());
+        }
         if self.full_screen_mode.is_some_and(|mode| mode > 5) {
             return Err("全屏方向无效".into());
         }
@@ -110,6 +130,8 @@ impl ControlPreferences {
     }
 
     pub(super) fn merge(&mut self, next: Self) {
+        self.default_video_qa = next.default_video_qa.or(self.default_video_qa);
+        self.default_audio_qa = next.default_audio_qa.or(self.default_audio_qa);
         self.enable_tap_dm = next.enable_tap_dm.or(self.enable_tap_dm);
         self.enable_quick_double = next.enable_quick_double.or(self.enable_quick_double);
         self.enable_slide_volume_brightness = next

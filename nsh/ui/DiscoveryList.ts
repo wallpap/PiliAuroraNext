@@ -2,7 +2,7 @@ import { host } from "nsh";
 import { createNumberedList } from "./FilteredList";
 import type { Video } from "./VideoRow";
 
-export type DiscoveryVideo = Video & { position?: number; checkAuthors?: number };
+export type DiscoveryVideo = Video & { aid?: string; authorId?: string; position?: number; checkAuthors?: number };
 type Lookup = (bvid: string, roleRevision: number) => Promise<boolean>;
 
 // Shared by discovery, related videos and dynamics. A discarded reader relinquishes its place

@@ -6,7 +6,7 @@ import { SwitchArt } from "./Paint";
 import { fullscreenModes } from "./Fullscreen";
 import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
-import { controlDefaults, controlValues } from "./PlayerSettings";
+import { controlDefaults, controlValues, qualityLabel } from "./PlayerSettings";
 import { fitLabels, VideoFitMenu } from "./VideoFit";
 import { Action, color, Loading } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
@@ -85,7 +85,7 @@ function DisplayChoices(props: {
 }
 
 function Presets(props: {
-  title: string; values: number[]; value: number; suffix: string; disabled: boolean; shortLabel?: boolean;
+  title: string; values: number[]; value: number; suffix?: string; format?: (value: number) => string; disabled: boolean; shortLabel?: boolean;
   change: (value: number) => void;
 }) {
   // Custom values from a Flutter backup stay visible until another preset is selected.
@@ -96,8 +96,8 @@ function Presets(props: {
     <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
       <Each of={values()}>{(item) => {
         const selected = () => props.value === item();
-        const label = () => `${item()}${props.suffix}`;
-        return <View style={{ width: "25%" }}>
+        const label = () => props.format?.(item()) ?? `${item()}${props.suffix ?? ""}`;
+        return <View style={{ width: props.format ? "50%" : "25%" }}>
           <Action compact label={label()} selected={selected()} primary={selected()}
             accessibilityLabel={props.shortLabel ? label() : `${props.title} ${label()}`}
             disabled={props.disabled} run={() => props.change(item())} />
@@ -113,6 +113,8 @@ export function Settings(props: {
 }) {
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
   const showProfile = () => matches("账号与备份 扫码登录 用途 导入 导出");
+  const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
+  const showAudioQuality = () => matches("播放 默认音质 音频 AAC");
   const showSpeed = () => matches("播放 默认播放倍速 速度");
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
@@ -134,7 +136,7 @@ export function Settings(props: {
     (group.id === "swipe" && showSlide()) ||
     (group.id === "subtitles" && showSubtitles()) ||
     (group.id === "fullscreen" && (showProgress() || showOrientation())) ||
-    (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
+    (group.id === "playback" && (showSpeed() || showVideoQuality() || showAudioQuality() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
   const controls = computed(() => controlValues(status()?.preferences));
   const busy = signal(false);
@@ -246,6 +248,15 @@ export function Settings(props: {
                       {group().id === "playback" && showSpeed() && (
                         <Presets shortLabel title="默认播放倍速" values={speeds} suffix="×" value={status()?.preferences.speed ?? 1}
                           disabled={busy()} change={(speed) => void run({ speed })} />
+                      )}
+                      {group().id === "playback" && showVideoQuality() && (
+                        <Presets title="默认画质" values={[16, 32, 64, 74, 80, 112, 116, 120]} format={qualityLabel}
+                          value={controls().defaultVideoQa} disabled={busy()} change={(defaultVideoQa) => void run({ defaultVideoQa })} />
+                      )}
+                      {group().id === "playback" && showAudioQuality() && (
+                        <Presets title="默认音质" values={[30216, 30232, 30280]}
+                          format={(id) => id === 30216 ? "64K" : id === 30232 ? "132K" : id === 30280 ? "192K" : "最高可用 AAC"}
+                          value={controls().defaultAudioQa} disabled={busy()} change={(defaultAudioQa) => void run({ defaultAudioQa })} />
                       )}
                       {group().id === "controls" && showFastSeek() && (
                         <Presets title="双击快进/快退时长" values={[5, 10, 15]} suffix=" 秒" value={controls().fastForBackwardDuration}
