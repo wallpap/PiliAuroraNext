@@ -1,3 +1,4 @@
+import { SeasonIntro, SeasonTabs, type SeasonInfo } from "./SeasonIntro";
 import { batch, cleanup, computed, effect, host, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
@@ -58,7 +59,7 @@ const libraryTitles: Record<LibraryPage, string> = {
 type Detail = PlaybackDetail & {
   aid: string | null; authorId: string | null; video: Video; description: string; coinLimit?: number;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
-  collection?: Collection; intro?: Intro;
+  collection?: Collection; intro?: Intro; season?: SeasonInfo;
 };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
@@ -200,8 +201,18 @@ export function Vod() {
     comments()?.dispose();
     comments.set(null);
   };
+  const currentAid = computed(() => detail()?.isSeason ? playback.selected()?.episodeAid : detail()?.aid);
+  effect(() => {
+    if (!detail()?.isSeason) return;
+    // Automatic advances can replace the episode while its discussion is mounted.
+    playback.selected();
+    untracked(() => {
+      resetComments();
+      videoPanel.set(null);
+    });
+  });
   const openComments = () => {
-    const aid = detail()?.aid;
+    const aid = currentAid();
     const cv = article()?.id;
     const subject = cv ? { article: cv } : aid ? { video: aid } : null;
     if (!subject) return;
@@ -213,7 +224,7 @@ export function Vod() {
   let initialPartIndex = 0;
   const allParts = signal(false);
   const hideIntro = () => readingComments() || allParts();
-  const interactiveVideo = () => !!detail()?.aid && !detail()?.offline;
+  const interactiveVideo = () => !!currentAid() && !detail()?.offline;
   const selectPart = (part: Part) => {
     const video = detail();
     if (video && partKey(part) !== selectedPart()) {
@@ -637,7 +648,7 @@ export function Vod() {
     owner.direct.selected.set(contact);
   };
   const actionOwner = computed(() => interactiveVideo() && inbox() && mainRevision() !== undefined
-    ? [detail()!.aid, mainRevision()].join(":") : undefined);
+    ? [currentAid(), mainRevision()].join(":") : undefined);
   const actions = signal<ReturnType<typeof createVideoActions>>();
   effect(() => {
     const key = actionOwner();
@@ -649,7 +660,8 @@ export function Vod() {
       const owner = shelf();
       const video = detail()!;
       actions.set(createVideoActions({
-        aid: video.aid!, authorId: video.authorId, video: video.video, coinLimit: video.coinLimit,
+        aid: currentAid()!, authorId: video.authorId, coinLimit: video.coinLimit,
+        video: video.isSeason ? { ...video.video, bvid: playback.selected()?.episodeBvid ?? "" } : video.video,
         intro: video.intro, isSeason: video.isSeason,
         favoritesChanged: owner?.mode === "favorites" ? owner.favoritesChanged : undefined,
         laterChanged: owner?.mode === "later" ? owner.reload : undefined,
@@ -739,7 +751,7 @@ export function Vod() {
       <Scroll testID="vod-intro" accessibilityElementsHidden={hidden()}
         style={{ flex: 1, minHeight: 0, flexDirection: "column", display: hidden() ? "none" : "flex" }}
         contentStyle={{ padding: detailInset, gap: 12 }}>
-        <View style={{ flexDirection: desktopVideo() ? "row" : "column", gap: 12 }}>
+        {!detail()?.season && <View style={{ flexDirection: desktopVideo() ? "row" : "column", gap: 12 }}>
           <View style={{ flex: desktopVideo() ? 1 : undefined, minWidth: 0 }}>
             {detail()?.authorId && !detail()?.offline ? (
               <Each of={[`${detail()!.authorId}:${mainRevision()}`]}>
@@ -751,17 +763,14 @@ export function Vod() {
             ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
           </View>
           {desktopVideo() && <View style={{ flex: 1, minWidth: 0 }}><ActionBar /></View>}
-        </View>
-        {interactiveVideo() ? <VideoTitle title={detail()!.video.title} description={detail()!.description}
+        </View>}
+        {detail()?.season ? <SeasonIntro season={detail()!.season!} video={detail()!.video}
+          intro={detail()!.intro} description={detail()!.description} /> : interactiveVideo() ? <VideoTitle title={detail()!.video.title} description={detail()!.description}
           online={online()} intro={detail()!.intro} bvid={detail()!.video.bvid} /> : <>
           <Text style={{ color: color.text, fontSize: 18, fontWeight: "600" }}>{detail()?.video.title}</Text>
           {!!online() && <Text style={{ color: color.secondary, fontSize: 12 }}>{online()}人正在看</Text>}
           {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
         </>}
-        {!desktopVideo() && !fullScreen() && <ActionBar />}
-        {!allParts() && (detail()?.parts.length ?? 0) > 1 &&
-          <VideoParts parts={detail()!.parts} current={playback.selected() ?? detail()!.parts[initialPartIndex]} all={false}
-            select={selectPart} toggle={() => allParts.set(true)} />}
         {detail()?.season && mainRevision() !== undefined && (
           <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
             {() => {
@@ -771,6 +780,12 @@ export function Vod() {
             }}
           </Each>
         )}
+        {!desktopVideo() && !fullScreen() && <ActionBar />}
+        {(detail()?.season?.editions?.length ?? 0) > 1 &&
+          <SeasonTabs season={detail()!.season!} open={openFromLibrary} />}
+        {!allParts() && (detail()?.parts.length ?? 0) > 1 &&
+          <VideoParts parts={detail()!.parts} current={playback.selected() ?? detail()!.parts[initialPartIndex]} all={false}
+            select={selectPart} toggle={() => allParts.set(true)} />}
         {!detail()?.live && !detail()?.offline && <VideoExtras />}
         <View style={{ alignItems: "flex-start", gap: 8 }}>
           {detail()?.live && <LivePanel room={detail()!.live!} expanded={chatOpen()} visible={!fullScreen()}

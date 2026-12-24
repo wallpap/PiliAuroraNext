@@ -476,6 +476,8 @@ struct Part {
     episode_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     episode_bvid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode_aid: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1082,6 +1084,7 @@ impl Catalog {
                     title: value["part"].as_str().unwrap_or_default().to_owned(),
                     episode_id: None,
                     episode_bvid: None,
+                    episode_aid: None,
                 })
             })
             .collect();
@@ -1776,6 +1779,33 @@ mod tests {
     fn shared_service_errors_keep_the_code_without_echoing_remote_messages() {
         let error = checked_data(json!({"code": -509, "message": "private"})).unwrap_err();
         assert_eq!(error, "暂未获取内容，请稍后重试（-509）");
+    }
+
+    #[test]
+    fn season_detail_projects_editions_and_episode_subjects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            profile: Some(crate::profile::tests::sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let data = json!({"code":0,"result":{
+                "title":"剧集","season_id":"42","rating":{"score":9.5},
+                "stat":{"views":1200,"danmakus":4},"cover":"https://invalid.example/test.jpg",
+                "seasons":[{"season_id":"42","season_title":"第一季"},{"season_id":43,"title":"第二季"},
+                    {"season_id":43,"title":"重复"},{"season_id":"other","title":"无效"}],
+                "episodes":[{"aid":9007199254740993_u64,"cid":1,"id":22,"title":"第一集"}]
+            }});
+            test_http::serve(&listener, &data.to_string(), || {}).0
+        });
+        let detail = serde_json::to_value(catalog.season_detail("ep22").unwrap()).unwrap();
+        assert_eq!(detail["parts"][0]["episodeAid"], "9007199254740993");
+        assert_eq!(detail["season"]["score"], 9.5);
+        assert_eq!(detail["season"]["editions"].as_array().unwrap().len(), 2);
+        assert_eq!(detail["intro"]["danmaku"], 4);
+        assert!(detail["video"]["cover"].is_null());
+        assert!(server.join().unwrap().contains("ep_id=22"));
     }
 
     #[test]

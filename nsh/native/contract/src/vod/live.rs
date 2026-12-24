@@ -84,6 +84,7 @@ impl Catalog {
                 title: title.to_owned(),
                 episode_id: None,
                 episode_bvid: None,
+                episode_aid: None,
             }],
             selected: id,
             explicit_part: true,

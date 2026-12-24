@@ -11,7 +11,54 @@ pub(super) struct Season {
     id: String,
     kind: u64,
     last_episode: Option<String>,
+    status: Option<String>,
+    area: Option<String>,
+    published: Option<String>,
+    original: Option<String>,
+    alias: Option<String>,
+    styles: Vec<String>,
+    score: Option<f64>,
+    ratings: Option<u64>,
+    editions: Vec<Edition>,
     role_revision: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct Edition {
+    id: String,
+    title: String,
+}
+
+fn season_id_text(value: &Value) -> Option<String> {
+    number_string(value).or_else(|| {
+        value
+            .as_str()
+            .filter(|id| positive_id(id))
+            .map(str::to_owned)
+    })
+}
+
+fn editions(data: &Value) -> Vec<Edition> {
+    let mut seen = HashSet::new();
+    data["seasons"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let id = season_id_text(&row["season_id"])?;
+            let title = row["season_title"]
+                .as_str()
+                .or_else(|| row["title"].as_str())?
+                .trim();
+            if title.is_empty() || !seen.insert(id.clone()) {
+                return None;
+            }
+            Some(Edition {
+                id,
+                title: title.to_owned(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -336,15 +383,16 @@ impl Catalog {
                     .as_str()
                     .filter(|id| valid_bvid(id))
                     .map(str::to_owned);
-                Some((id, cid, title, bvid))
+                Some((id, cid, title, bvid, number_string(&episode["aid"])))
             })
             .enumerate()
-            .map(|(index, (id, cid, title, bvid))| Part {
+            .map(|(index, (id, cid, title, bvid, aid))| Part {
                 cid,
                 number: index as u32 + 1,
                 title,
                 episode_id: Some(id),
                 episode_bvid: bvid,
+                episode_aid: aid,
             })
             .collect();
         let selected = parts
@@ -354,28 +402,63 @@ impl Catalog {
             .and_then(|part| part.episode_id.clone())
             .ok_or("此番剧没有可播放的指定剧集")?;
         let title = data["title"].as_str().ok_or("番剧详情缺少标题")?;
+        let stat = &data["stat"];
+        let publish = &data["publish"];
         Ok(Detail {
             aid: None,
-            coin_limit: None,
+            coin_limit: reactions::coin_limit(&data["copyright"]),
             author_id: None,
             is_season: true,
-            season: number_string(&data["season_id"])
+            season: season_id_text(&data["season_id"])
                 .or_else(|| requested.is_none().then(|| value.to_owned()))
                 .map(|id| Season {
                     id,
                     kind: data["type"].as_u64().unwrap_or(1),
+                    status: data["new_ep"]["desc"].as_str().map(str::to_owned),
+                    area: data["areas"][0]["name"].as_str().map(str::to_owned),
+                    published: publish["release_date_show"]
+                        .as_str()
+                        .or_else(|| publish["pub_time_show"].as_str())
+                        .or_else(|| publish["pub_date_show"].as_str())
+                        .map(str::to_owned),
+                    original: data["origin_name"].as_str().map(str::to_owned),
+                    alias: data["alias"].as_str().map(str::to_owned),
+                    styles: data["styles"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                    score: data["rating"]["score"]
+                        .as_f64()
+                        .filter(|score| (0.0..=10.0).contains(score)),
+                    ratings: data["rating"]["count"].as_u64(),
+                    editions: editions(&data),
                     last_episode: number_string(&data["user_status"]["progress"]["last_ep_id"]),
                     role_revision: role_revision(&session),
                 }),
             live: None,
             offline: None,
-            intro: None,
+            intro: Some(VideoIntro {
+                avatar: None,
+                views: stat["views"].as_u64(),
+                danmaku: stat["danmakus"].as_u64(),
+                replies: None,
+                likes: stat["likes"].as_u64(),
+                coins: stat["coins"].as_u64(),
+                favorites: stat["favorite"].as_u64(),
+                shares: stat["share"].as_u64(),
+                published: None,
+            }),
             collection: None,
             video: VideoCard {
                 bvid: String::new(),
                 title: title.to_owned(),
                 author: String::new(),
-                cover: None,
+                cover: data["cover"]
+                    .as_str()
+                    .and_then(|path| thumbnail(path, "224w_300h_1c")),
             },
             description: data["evaluate"].as_str().unwrap_or_default().to_owned(),
             parts,
@@ -460,7 +543,7 @@ fn valid_filter(field: &str) -> bool {
 }
 
 fn season_card(item: &Value) -> Option<Value> {
-    let id = number_string(&item["season_id"])?;
+    let id = season_id_text(&item["season_id"])?;
     let title = item["title"].as_str()?;
     let cover = item["cover"]
         .as_str()

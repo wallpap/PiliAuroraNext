@@ -430,6 +430,45 @@ test("timeline starts today, retries partial results and opens the selected epis
   expect(reads).toBe(2);
 });
 
+test("season intro and discussion follow the active episode and edition", async () => {
+  const subjects: unknown[] = [];
+  const actions: unknown[] = [];
+  const opened: string[] = [];
+  const app = await launch(q => {
+    if (q.action === "seasons") return page({ id: "11", title: "系列" });
+    if (q.action === "detail") {
+      opened.push(q.input);
+      return { ...detail, aid: null, authorId: null, isSeason: true, selected: "1",
+        season: { id: "11", kind: 1, score: 9.5, ratings: 200, styles: ["奇幻"],
+          editions: [{ id: "11", title: "第一季" }, { id: "12", title: "第二季" }] },
+        parts: [1, 2].map(n => ({ number: n, cid: String(10 + n), episodeId: String(n),
+          episodeAid: String(100 + n), episodeBvid: video.bvid, title: "第" + n + "集" })) };
+    }
+    if (q.action === "episodeMedia") return { ticket: 1 };
+    if (q.action === "videoReaction") {
+      actions.push(q.aid);
+      return { state: "current", snapshot: { like: false, coin: 0, favorite: false } };
+    }
+    if (q.action === "comments") subjects.push((q as Request & { subject: unknown }).subject);
+    if (q.action === "seasonFollow") return false;
+  });
+  await app.press("label:番剧与影视");
+  await app.press("label:系列");
+  await app.waitFor("text:9.5");
+  await app.press("label:展开剧集简介");
+  await app.waitFor("text:奇幻");
+  await app.press("label:收起剧集简介");
+  await app.press("label:评论");
+  await app.press("label:简介");
+  await app.press("id:vod-part-2");
+  await app.press("label:评论");
+  expect(subjects).toEqual([{ video: "101" }, { video: "102" }]);
+  expect(actions).toEqual(["101", "102"]);
+  await app.press("label:简介");
+  await app.press("label:第二季");
+  expect(opened).toEqual(["ss11", "ss12"]);
+});
+
 test("season catalogs and subscriptions retain independent scroll positions and invalidate only after a write", async () => {
   const reads: string[] = [];
   const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i + 1), title: `追剧${i}`, status: "更新中", badge: "会员" }));

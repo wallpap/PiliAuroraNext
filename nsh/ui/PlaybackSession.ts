@@ -3,7 +3,7 @@ import { createHistoryProgress, createOfflineProgress, createProgressWatch, rest
 import type { LoadRequest, PlayerState } from "./Player";
 import type { AccountStatus } from "./Profile";
 
-export type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string };
+export type Part = { cid: string; number: number; title: string; episodeId?: string; episodeBvid?: string; episodeAid?: string };
 export const partKey = (part: Part) => part.episodeId ?? part.cid;
 export const partTitle = (part: Part) => part.episodeId ? part.title : `P${part.number} ${part.title}`;
 export type PlaybackDetail = {
