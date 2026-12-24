@@ -2,31 +2,28 @@ import { cleanup, host, Image, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ProfileBackdrop } from "./Paint";
-import { HomeIcon } from "./HomeIcon";
+import { HomeIcon, libraryIcons as icons } from "./HomeIcon";
+import { UserAvatar } from "./UserAvatar";
 import type { HomeActions } from "./HomeNavigation";
-import { icon } from "./IconSource";
 import { roles, type AccountStatus } from "./Profile";
 
 type Page = "downloads" | "history" | "following" | "later" | "favorites" | "subscriptions" | "searchHistory";
 type Props = {
   status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void;
+  readCard: () => Promise<Card>;
   onChange: (status: AccountStatus) => void;
   registerBack: (handler?: () => void) => void;
 };
 type Card = { name: string; avatar: string | null; signature: string; fans: number | null; followingCount: number | null };
 
-const icons = {
-  downloads: icon("M3 19H21V14 M3 19V14 M12 3V15 M7 10L12 15 17 10", color.accent),
-  history: icon("M3 10a9 9 0 1 1 1 7 M3 4V10H9 M12 7V12L16 15", color.accent),
-  later: icon("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 6V12L16 15", color.accent),
-  subscriptions: icon("M5 3H19V21L12 16L5 21Z M9 8H15 M12 5V11", color.accent),
-  favorites: icon("M12 3L15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z", color.accent),
-  following: icon("M3 8H21V21H3Z M6 4H18 M10 12L15 15 10 18Z", color.accent),
-};
 const banner = { borderRadius: 20, overflow: "hidden", padding: 8, backgroundColor: color.surface } as const;
 const hover = { backgroundColor: color.divider };
 
-function Identity(props: { uid: string; profile: () => void }) {
+export function readIdentity(mid: string) {
+  return host.call<Card>("vod.query", { action: "creator", mid });
+}
+
+function Identity(props: { uid: string; profile: () => void; readCard: () => Promise<Card> }) {
   const card = signal<Card | null>(null);
   const failed = signal(false);
   let alive = true;
@@ -34,7 +31,7 @@ function Identity(props: { uid: string; profile: () => void }) {
   const load = async () => {
     failed.set(false);
     try {
-      const data = await host.call<Card>("vod.query", { action: "creator", mid: props.uid });
+      const data = await props.readCard();
       if (alive) card.set(data);
     } catch {
       if (alive) failed.set(true);
@@ -49,7 +46,7 @@ function Identity(props: { uid: string; profile: () => void }) {
         style={{ flexDirection: "row", alignItems: "center", gap: 14, padding: 8, borderRadius: 14 }}>
         <View style={{ width: 68, height: 68, borderRadius: 34, borderWidth: 2, borderColor: "#ffdae7", overflow: "hidden", backgroundColor: color.divider,
           alignItems: "center", justifyContent: "center" }}>
-          {card()?.avatar ? <Image src={card()!.avatar!} style={{ width: 64, height: 64 }} /> : <HomeIcon name="mine" />}
+          <UserAvatar src={card()?.avatar} size={64} />
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={{ color: color.text, fontSize: 19, fontWeight: "600", numberOfLines: 1 }}>{card()?.name || "主账号"}</Text>
@@ -170,7 +167,7 @@ export function PersonalMenu(props: Props) {
     <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, alignItems: "center" }}>
       <View style={{ width: "100%", maxWidth: 620, gap: 16 }}>
         <Each of={main() ? [props.status!.roleRevisions[0]] : []}>
-          {() => <Identity uid={main()!} profile={props.tools.profile} />}
+          {() => <Identity uid={main()!} profile={props.tools.profile} readCard={props.readCard} />}
         </Each>
         {!main() && <View style={banner}>
           <ProfileBackdrop />

@@ -2,7 +2,17 @@ import { Image } from "nsh";
 import { color } from "./Controls";
 import { icon } from "./IconSource";
 
+export const libraryIcons = {
+  downloads: icon("M3 19H21V14 M3 19V14 M12 3V15 M7 10L12 15 17 10", color.accent),
+  history: icon("M3 10a9 9 0 1 1 1 7 M3 4V10H9 M12 7V12L16 15", color.accent),
+  later: icon("M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 6V12L16 15", color.accent),
+  subscriptions: icon("M5 3H19V21L12 16L5 21Z M9 8H15 M12 5V11", color.accent),
+  favorites: icon("M12 3L15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z", color.accent),
+  following: icon("M3 8H21V21H3Z M6 4H18 M10 12L15 15 10 18Z", color.accent),
+};
+
 const icons = {
+  ...libraryIcons,
   home: icon("M3 10 12 3 21 10V20H15V14H9V20H3Z", color.accent),
   dynamics: icon("M3 5H21V18H13L8 21V18H3Z M7 10H17 M7 14H13"),
   mine: icon("M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M4 21a8 6 0 0 1 16 0"),

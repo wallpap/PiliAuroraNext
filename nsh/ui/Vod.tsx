@@ -23,7 +23,7 @@ import { Downloads, DownloadSheet, createVideoDownload } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LivePanel, LiveRooms } from "./Live";
 import { HomeBar, HomeRail, HomeTools, type Destination } from "./HomeNavigation";
-import { PersonalMenu } from "./PersonalMenu";
+import { PersonalMenu, readIdentity } from "./PersonalMenu";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
@@ -128,6 +128,20 @@ export function Vod() {
   };
   const cinema = signal(false);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
+  const avatar = signal<string | null>(null);
+  let initialCard: ReturnType<typeof readIdentity> | undefined;
+  const fetchCard = (mid: string, revision: number) => {
+    const request = readIdentity(mid);
+    void request.then(card => {
+      if (alive && mainRevision() === revision && accountStatus()?.roles[0] === mid) avatar.set(card.avatar);
+    }, () => {});
+    return request;
+  };
+  const readCard = () => {
+    const request = initialCard ?? fetchCard(accountStatus()!.roles[0]!, mainRevision()!);
+    initialCard = undefined;
+    return request;
+  };
   const followingChanged = () => {
     const owner = shelf();
     if (owner?.mode === "live") return owner.followingChanged;
@@ -522,6 +536,10 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      avatar.set(null);
+      const mid = status.roles[0];
+      const revision = status.roleRevisions[0];
+      initialCard = mid ? fetchCard(mid, revision) : undefined;
       gallery.close();
       if (menuVideo()) closeCard();
       resetComments();
@@ -650,8 +668,11 @@ export function Vod() {
       host.post("vod.has-back", true);
     },
   };
-  const link = (page: LibraryPage, label = libraryTitles[page]): Destination =>
-    ({ label, run: () => openLibrary(page) });
+  const link = (page: "history" | "favorites" | "subscriptions" | "later" | "following" | "downloads" | "searchHistory" | "messages",
+    label = libraryTitles[page]): Destination => ({
+    icon: page === "searchHistory" ? "search" : page === "messages" ? undefined : page,
+    label, run: () => openLibrary(page),
+  });
   const navigation = () => ({
     home: () => discovery.selectFeed("recommendations"),
     dynamics: () => openLibrary("dynamics"),
@@ -659,7 +680,8 @@ export function Vod() {
   });
   const homeTools = () => {
     const unread = inbox()?.total();
-    return { ...tools, messages: accountStatus()?.roles[0]
+    return { ...tools, avatar: avatar(),
+      messages: accountStatus()?.roles[0]
       ? { ...link("messages", badge("消息", unread)), unread } : undefined };
   };
   const personal = () => {
@@ -890,7 +912,7 @@ export function Vod() {
         : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
           manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
-          <PersonalMenu status={accountStatus()} tools={tools} open={openLibrary} onChange={updateProfile}
+          <PersonalMenu status={accountStatus()} tools={tools} readCard={readCard} open={openLibrary} onChange={updateProfile}
             registerBack={(handler) => { accountSwitchBack = handler; }} />
         )
         : !route() && library() === "searchHistory" ? (

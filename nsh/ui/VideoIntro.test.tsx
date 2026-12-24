@@ -13,7 +13,7 @@ async function launch(entries = parts, selected = "11", withCollection = false) 
     host: { params: { startVideo: video.bvid }, handlers: {
       "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [9, 0, 0, 0], preferences: {} },
       "vod.query": (data: unknown) => {
-        const q = data as { action: string; cid: string; job: unknown; request: { kind: string } };
+        const q = data as { action: string; mid: string; cid: string; job: unknown; request: { kind: string } };
         switch (q.action) {
           case "detail": return { aid: "12", authorId: "42", video, parts: entries, selected, explicitPart: true, coinLimit: 2,
             collection: withCollection ? { title: "系列课程", sections: ["基础", "进阶"].map((title, i) => ({
@@ -21,7 +21,10 @@ async function launch(entries = parts, selected = "11", withCollection = false) 
             })) } : undefined,
             intro: { views: 123456, danmaku: 0, replies: 15000 }, description: "展开后的正文" };
           case "related": return [{ ...video, title: "推荐视频", bvid: "BV1xx411c7mD", duration: 81, views: 300, danmaku: 7 }];
-          case "creator": reads.push(q.action); return { name: video.author, fans: 0, following: false, blocked: false };
+          case "creator":
+            if (q.mid === "1") return { name: "主账号", avatar: null };
+            reads.push(q.action);
+            return { name: video.author, fans: 0, following: false, blocked: false };
           case "setFollowing": relations.push(q); return true;
           case "media": return { ticket: media.push(q.cid), quality: 64, qualities: [32, 64, 80] };
           case "createDownload": downloads.push(q.job); return "job";

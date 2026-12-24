@@ -2,9 +2,15 @@ import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color } from "./Controls";
 import { Surface } from "./Paint";
-import { HomeIcon } from "./HomeIcon";
+import { HomeIcon, type libraryIcons } from "./HomeIcon";
+import { UserAvatar } from "./UserAvatar";
 
-export type HomeActions = { settings: () => void; profile: () => void; messages?: Destination };
+export type HomeActions = {
+  settings: () => void;
+  profile: () => void;
+  avatar?: string | null;
+  messages?: Destination;
+};
 
 const toolStyle = { width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 } as const;
 
@@ -23,13 +29,14 @@ export function HomeTools(props: { actions: HomeActions }) {
         </Text>}
       </Button>}
       <Button accessibilityLabel="账号与备份" tooltip="账号与备份" testID="profile-open" onPress={props.actions.profile} style={toolStyle}>
-        <View style={{ backgroundColor: color.divider, borderRadius: 17, padding: 5 }}><HomeIcon name="mine" /></View>
+        <UserAvatar src={props.actions.avatar} size={34} />
       </Button>
     </View>
   );
 }
 
 export type Destination = {
+  icon?: keyof typeof libraryIcons | "search";
   label: string;
   unread?: number | null;
   run: () => void;
@@ -40,7 +47,8 @@ function Links(props: { items: Destination[] }) {
     <Button accessibilityLabel={item().label} onPress={item().run}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       activeStyle={{ backgroundColor: color.divider }}
-      style={{ borderRadius: 10, minHeight: 46, paddingHorizontal: 14, justifyContent: "center" }}>
+      style={{ borderRadius: 10, minHeight: 46, paddingHorizontal: 8, flexDirection: "row", gap: 8, alignItems: "center" }}>
+      {item().icon && <HomeIcon name={item().icon!} />}
       <Text style={{ color: color.text, fontSize: 15 }}>{item().label}</Text>
     </Button>
   )}</Each>;
@@ -73,7 +81,7 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
 
 export function HomeRail(props: { nav: Navigation; personal: Destination[] }) {
   return (
-    <Scroll testID="home-rail" style={{ width: 130, borderRightWidth: 1, borderRightColor: color.divider }}
+    <Scroll testID="home-rail" style={{ width: 144, borderRightWidth: 1, borderRightColor: color.divider }}
       contentStyle={{ padding: 8, gap: 2 }}>
       <Destinations nav={props.nav} rail />
       <View style={{ height: 1, marginVertical: 8, backgroundColor: color.divider }} />

@@ -61,7 +61,7 @@ test("user and video filters are independent drafts, and space navigation keeps 
   await app.waitFor("text:视频甲");
   await app.press("label:用户");
   await app.waitFor("text:认证用户 · 粉丝从少到多");
-  expect(spaces).toEqual([user.id]);
+  expect(spaces).toEqual(["1", user.id]);
   expect(reads.slice(2)).toEqual([
     { action: "search", keyword, page: 1, target: { kind: "user", group: "all", order: "default" } },
     { action: "search", keyword, page: 1, target: { kind: "user", group: "verified", order: "fansAsc" } },
