@@ -10,10 +10,10 @@ export type Intro = {
   replies: number | null; published: number | null;
 };
 
-export function VideoTabs(props: { comments: boolean; count?: number | null; select: (comments: boolean) => void }) {
+export function VideoTabs(props: { related?: boolean; comments: boolean; count?: number | null; select: (comments: boolean) => void }) {
   return (
     <View style={{ flexDirection: "row", paddingHorizontal: 8, gap: 14, borderBottomWidth: 1, borderBottomColor: color.divider }}>
-      <Tab label="简介" selected={!props.comments} run={() => props.select(false)} />
+      <Tab label={props.related ? "相关视频" : "简介"} selected={!props.comments} run={() => props.select(false)} />
       <Tab label="评论" selected={props.comments} run={() => props.select(true)}
         caption={props.count == null ? "评论" : `评论 ${compactCount(props.count)}`}
         hint={props.count == null ? undefined : `${props.count} 条评论`} />

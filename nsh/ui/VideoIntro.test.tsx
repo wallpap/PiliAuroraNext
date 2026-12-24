@@ -42,6 +42,19 @@ async function launch(entries = parts, selected = "11", withCollection = false) 
   return { app, media, reads, relations, downloads };
 }
 
+test("desktop keeps video information below the player while browsing comments", async () => {
+  const { app } = await launch();
+  await app.setViewport(1706, 890);
+  await app.waitFor("label:相关视频");
+  const info = app.layout("id:vod-intro")!;
+  expect(info.width > 1250 && info.y > 680 && info.height >= 145).toBe(true);
+  expect(app.layout("id:vod-related")!.x >= info.width).toBe(true);
+  await app.press("label:评论");
+  await app.waitFor("id:comment-list");
+  expect(app.layout("id:vod-intro")!.y).toBe(info.y);
+  expect(app.layout("id:comment-list")!.x >= info.width).toBe(true);
+});
+
 test("collection follows the current cid and recommendation cards expose the original video", async () => {
   const { app, media } = await launch(parts, "22", true);
   await app.setViewport(320, 690);
