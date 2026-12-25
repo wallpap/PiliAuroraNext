@@ -2,6 +2,13 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.4.6 — 2026-12-25
+
+### 播放
+
+- 修复空降助手默认服务器失效导致无法获取片段的问题。升级后，使用旧默认地址的用户会自动连接新主站，自定义服务器设置保留。
+- 修复服务器以数字返回运行时间时，空降助手误报连接失败的问题。
+
 ## 1.4.5 — 2026-12-23
 
 ### 播放
