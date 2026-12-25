@@ -87,7 +87,11 @@ abstract final class SponsorBlock {
         SponsorBlockApi.uptimeStatus,
         kind: ApiCallKind.query,
         decode: (body) {
-          final value = body is String ? double.tryParse(body) : null;
+          final value = switch (body) {
+            num seconds => seconds,
+            String text => double.tryParse(text),
+            _ => null,
+          };
           if (value == null || !value.isFinite || value < 0) {
             throw const FormatException('空降助手运行状态无效');
           }

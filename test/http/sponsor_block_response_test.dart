@@ -135,6 +135,31 @@ void main() {
   });
   tearDownAll(() => Request.dio.close(force: true));
 
+  test('默认和已保存的旧地址使用新主站，自定义路径保留', () async {
+    expect(SponsorBlock.server, 'https://bsb.prts.cc');
+    await GStorage.setting.put(
+      SettingBoxKey.blockServer,
+      'https://www.bsbsb.top/',
+    );
+    body = segments;
+    await SponsorBlock.getSkipSegments(bvid: 'video', cid: 1);
+    expect(requests.single.uri.host, 'bsb.prts.cc');
+    const custom = 'https://block.test/path';
+    await GStorage.setting.put(SettingBoxKey.blockServer, custom);
+    expect(SponsorBlock.server, custom);
+  });
+
+  test('运行时间支持 JSON 数字并拒绝负值和非有限值', () async {
+    for (final seconds in [0, 123.5]) {
+      body = seconds;
+      expect(await SponsorBlock.uptimeStatus(), isA<Success>());
+    }
+    for (final seconds in [-1, double.infinity, double.nan]) {
+      body = seconds;
+      expect(await SponsorBlock.uptimeStatus(), isA<Error>());
+    }
+  });
+
   for (final query in queries) {
     test('${query.name}：合法响应可消费，格式错误交付原因和堆栈', () async {
       body = query.valid;

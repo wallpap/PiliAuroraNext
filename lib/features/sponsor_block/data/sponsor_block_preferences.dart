@@ -40,10 +40,18 @@ abstract final class SponsorBlockPreferences {
     'music_offtopic',
   ];
 
-  static String get server => GStorage.setting.get(
-    SettingBoxKey.blockServer,
-    defaultValue: defaultServer,
-  );
+  static String get server {
+    final String stored = GStorage.setting.get(
+      SettingBoxKey.blockServer,
+      defaultValue: defaultServer,
+    );
+    // 恢复默认设置也会把当时的服务器地址写入本地。
+    if (stored.trim().replaceFirst(RegExp(r'/+$'), '') ==
+        'https://www.bsbsb.top') {
+      return defaultServer;
+    }
+    return stored;
+  }
 
   static String get userId {
     final stored = GStorage.setting.get(SettingBoxKey.blockUserID);
