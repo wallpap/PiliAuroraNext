@@ -176,12 +176,12 @@ pub enum Query {
     Dynamics {
         feed: dynamics::Feed,
         offset: Option<String>,
-        role_revision: u32,
+        role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
     DynamicDetail {
         id: String,
-        role_revision: u32,
+        role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
     SetDynamicLike {
@@ -998,6 +998,20 @@ impl Catalog {
 
     fn role_account(&self, role: Role) -> Option<RoleAccount> {
         self.profile.as_ref()?.role_account(role).ok()
+    }
+
+    // Public space reads can be anonymous. A guest request must never inherit
+    // an account assigned while it was waiting for the host.
+    fn main_reader(&self, expected: Option<u32>) -> Result<Option<RoleAccount>> {
+        let session = self
+            .profile
+            .as_ref()
+            .map(|profile| profile.role_account(Role::Main))
+            .transpose()?;
+        if credentials(&session).and(role_revision(&session)) != expected {
+            return Err("主账号已变更，请刷新页面".into());
+        }
+        Ok(session)
     }
 
     fn check_role(&self, role: Role, expected: Option<u32>) -> Result<()> {

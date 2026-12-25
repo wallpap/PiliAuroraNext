@@ -18,6 +18,7 @@ pub enum Feed {
     Pgc,
     Article,
     Up(String),
+    Space(String),
     Own,
 }
 
@@ -129,47 +130,60 @@ impl Catalog {
         &self,
         feed: Feed,
         offset: Option<&str>,
-        revision: u32,
+        revision: Option<u32>,
     ) -> Result<DynamicPage> {
         if offset.is_some_and(|offset| !valid_offset(offset)) {
             return Err("动态分页位置无效".into());
         }
-        let account = self.dynamics_account(revision)?;
-        let category = match &feed {
-            Feed::All => ("type", "all"),
-            Feed::Video => ("type", "video"),
-            Feed::Pgc => ("type", "pgc"),
-            Feed::Article => ("type", "article"),
-            Feed::Up(mid) if crate::profile::valid_uid(mid) => ("host_mid", mid.as_str()),
-            Feed::Up(_) => return Err("动态作者 UID 无效".into()),
-            Feed::Own => return self.own_dynamics(offset, revision, &account),
-        };
+        let session = self.main_reader(revision)?;
+        let account = credentials(&session);
         let scope = self.discovery_account();
-        let mut query = vec![category, ("features", FEATURES)];
-        if let Some(offset) = offset {
-            query.push(("offset", offset));
-        }
-        let result =
-            self.get_data_for("/x/polymer/web-dynamic/v1/feed/all", &query, Some(&account));
-        self.check_role(Role::Main, Some(revision))?;
-        let data = result?;
+        let timeline = |category: (&str, &str)| {
+            let account = account.ok_or("请先设置主账号")?;
+            let mut query = vec![category, ("features", FEATURES)];
+            if let Some(offset) = offset {
+                query.push(("offset", offset));
+            }
+            let result =
+                self.get_data_for("/x/polymer/web-dynamic/v1/feed/all", &query, Some(account));
+            self.check_role(Role::Main, role_revision(&session))?;
+            result
+        };
+        let data = match &feed {
+            Feed::All => timeline(("type", "all"))?,
+            Feed::Video => timeline(("type", "video"))?,
+            Feed::Pgc => timeline(("type", "pgc"))?,
+            Feed::Article => timeline(("type", "article"))?,
+            Feed::Up(mid) if crate::profile::valid_uid(mid) => timeline(("host_mid", mid))?,
+            Feed::Up(_) => return Err("动态作者 UID 无效".into()),
+            Feed::Space(mid) => self.space_feed(mid, offset, &session)?,
+            Feed::Own => {
+                // Publishing receipts are reconciled against the complete own feed.
+                let mid = account.ok_or("请先设置主账号")?.uid();
+                let data = self.space_feed(mid, offset, &session)?;
+                return dynamic_page(&data, offset, None);
+            }
+        };
         let filter = self.author_filter(&scope)?;
         let page = dynamic_page(&data, offset, Some(&filter))?;
         self.check_discovery_account(&scope)?;
-        self.check_role(Role::Main, Some(revision))?;
+        self.check_role(Role::Main, role_revision(&session))?;
         Ok(page)
     }
 
-    fn own_dynamics(
+    fn space_feed(
         &self,
+        mid: &str,
         offset: Option<&str>,
-        revision: u32,
-        account: &Credentials,
-    ) -> Result<DynamicPage> {
-        let path = self.signed_path(
+        session: &Option<RoleAccount>,
+    ) -> Result<Value> {
+        if !crate::profile::valid_uid(mid) {
+            return Err("动态作者 UID 无效".into());
+        }
+        self.signed_role_from(
             "/x/polymer/web-dynamic/v1/feed/space",
-            [
-                ("host_mid", account.uid()),
+            &[
+                ("host_mid", mid),
                 ("offset", offset.unwrap_or_default()),
                 ("timezone_offset", "-480"),
                 ("features", FEATURES),
@@ -180,25 +194,18 @@ impl Catalog {
                     r#"{"platform":"web","device":"pc","spmid":"333.1387"}"#,
                 ),
             ],
-        )?;
-        let referer = format!("https://space.bilibili.com/{}/dynamic", account.uid());
-        self.check_role(Role::Main, Some(revision))?;
-        let result = self.get_url(
-            &format!("{}{path}", self.origin),
-            &referer,
-            Some(account),
-            REQUEST_TIMEOUT,
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        // Publishing receipts are reconciled against the complete own feed.
-        dynamic_page(&Self::decode_data(result?)?, offset, None)
+            Role::Main,
+            session,
+            &format!("https://space.bilibili.com/{mid}/dynamic"),
+        )
     }
 
-    pub(super) fn dynamic_detail(&self, id: &str, revision: u32) -> Result<DynamicPost> {
+    pub(super) fn dynamic_detail(&self, id: &str, revision: Option<u32>) -> Result<DynamicPost> {
         if !positive_id(id) {
             return Err("动态标识无效".into());
         }
-        let account = self.dynamics_account(revision)?;
+        let session = self.main_reader(revision)?;
+        let account = credentials(&session);
         let mut query = vec![
             ("id", id),
             ("timezone_offset", "-480"),
@@ -210,11 +217,11 @@ impl Catalog {
                 r#"{"platform":"web","device":"pc","spmid":"333.1330"}"#,
             ),
         ];
-        if let Some(csrf) = account.csrf() {
+        if let Some(csrf) = account.and_then(Credentials::csrf) {
             query.push(("csrf", csrf));
         }
-        let result = self.get_data_for("/x/polymer/web-dynamic/v1/detail", &query, Some(&account));
-        self.check_role(Role::Main, Some(revision))?;
+        let result = self.get_data_for("/x/polymer/web-dynamic/v1/detail", &query, account);
+        self.check_role(Role::Main, role_revision(&session))?;
         dynamic_post(&result?["item"], true)
             .filter(|item| item.id == id)
             .ok_or_else(|| "动态详情与请求目标不符".into())
@@ -256,7 +263,7 @@ impl Catalog {
             Err(MutationError::Rejected(message)) => Err(message),
             Err(MutationError::Unknown) => {
                 let observed = self
-                    .dynamic_detail(id, revision)
+                    .dynamic_detail(id, Some(revision))
                     .ok()
                     .and_then(|post| post.like);
                 self.check_role(Role::Main, Some(revision))?;
@@ -560,6 +567,96 @@ fn nonempty_text(value: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::{Command, tests::sample_profile};
+    use crate::vod::test_http::{serve, serve_for};
+    use std::{net::TcpListener, thread};
+
+    #[test]
+    fn guest_space_and_detail_use_public_requests_with_exact_ids_and_cursors() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+        let mid = "9007199254740993";
+        let id = "9007199254740995";
+        let server = thread::spawn(move || {
+            let post = json!({"id_str":id,"modules":{"module_author":{"name":"甲","mid":mid}}});
+            let feed = json!({"code":0,"data":{"items":[post],"has_more":true,"offset":"next"}});
+            let (path, _) = serve_for(&listener, "", &feed.to_string(), || {});
+            assert!(path.starts_with("GET /x/polymer/web-dynamic/v1/feed/space?"));
+            assert!(path.contains(&format!("host_mid={mid}&")));
+            assert!(path.contains("offset=page%2B%2F&") && path.contains("w_rid="));
+            let detail = json!({"code":0,"data":{"item":post}});
+            let (path, _) = serve_for(&listener, "", &detail.to_string(), || {});
+            assert!(path.starts_with("GET /x/polymer/web-dynamic/v1/detail?"));
+            assert!(path.contains(&format!("id={id}&")) && !path.contains("csrf="));
+        });
+        let read = |query| catalog.query(serde_json::from_value(query).unwrap());
+        for feed in [
+            json!("own"),
+            json!("all"),
+            json!({"space":"0"}),
+            json!({"up":mid}),
+        ] {
+            assert!(read(json!({"action":"dynamics","feed":feed})).is_err());
+        }
+        let page = read(
+            json!({"action":"dynamics","feed":{"space":mid},"offset":"page+/","roleRevision":null}),
+        )
+        .unwrap();
+        assert_eq!(page["items"][0]["id"], id);
+        assert_eq!(page["offset"], "next");
+        let detail = read(json!({"action":"dynamicDetail","id":id,"roleRevision":null})).unwrap();
+        assert_eq!(detail["mid"], mid);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn space_filters_reposted_authors_and_rejects_queued_or_late_account_reads() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let revision = profile.role_account(Role::Main).unwrap().revision;
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{"has_more":false,"items":[
+                {"id_str":"1","orig":{"modules":{"module_author":{"mid":41}}}},
+                {"id_str":"2","modules":{"module_author":{"mid":42}}}
+            ]}})
+            .to_string();
+            let (path, _) = serve(&listener, &response, || {});
+            assert!(path.contains("host_mid=42&"));
+            serve(
+                &listener,
+                r#"{"code":0,"data":{"list":[{"mid":41}]}}"#,
+                || {},
+            );
+            serve(&listener, &response, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+        });
+        let read = |role| catalog.dynamics(Feed::Space("42".into()), None, role);
+        assert!(read(None).is_err());
+        assert!(catalog.dynamic_detail("2", None).is_err());
+        let page = read(Some(revision)).unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id, "2");
+        assert!(read(Some(revision)).is_err());
+        assert!(read(Some(revision)).is_err());
+        server.join().unwrap();
+    }
 
     #[test]
     fn encodes_text_and_repost_as_distinct_publish_scenes() {
