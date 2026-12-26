@@ -97,7 +97,7 @@ function PostBody(props: CreatorLink & { post: Post; open: (address: string) => 
           }} />
         </Button>}
       </Each>
-      {props.post.video && <VideoRow video={props.post.video} open={() => props.open(props.post.video!.bvid)} />}
+      {props.post.video && <VideoRow responsive video={props.post.video} open={() => props.open(props.post.video!.bvid)} />}
       {props.post.articleId && <Action label="阅读专栏全文" run={() => props.open(`cv${props.post.articleId}`)} />}
     </>
   );
@@ -119,6 +119,7 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
   const savingLike = signal(false);
   const likeNeedsRefresh = signal(false);
   const discussion = signal<CommentSession | null>(null);
+  const width = signal(0);
   const activity = createDynamicActivity(props.id, props.revision);
   const panel = signal<ActivityTab | null>(null);
   const child = signal<string | null>(null);
@@ -236,8 +237,10 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
   };
   return (
     <>
-    <Scroll accessibilityElementsHidden={!!panel()} style={{ flex: 1, display: panel() ? "none" : "flex" }} contentStyle={{ alignItems: "center", padding: 16 }}>
-      <View style={{ width: "100%", maxWidth: 720, gap: 14 }}>
+    <Scroll accessibilityElementsHidden={!!panel()} contentStyle={{ padding: 16 }}
+      onLayout={({ bounds }) => { if (bounds.size.width > 32) width.set(bounds.size.width - 32); }}
+      style={{ flex: 1, display: panel() ? "none" : "flex", width: "100%", maxWidth: 752, alignSelf: "center" }}>
+      <View style={{ width: width() || undefined, gap: 14 }}>
         {post() ? (
           <>
             <PostBody preview={props.preview} post={post()!} openCreator={props.openCreator} open={props.open} />

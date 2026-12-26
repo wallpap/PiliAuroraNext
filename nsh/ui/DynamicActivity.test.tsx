@@ -23,7 +23,7 @@ async function enter(reply: (q: Query) => unknown, guest = false) {
         const q = data as Query;
         if (q.action === "creator") return { name: "空间 " + q.mid };
         if (q.action === "dynamics") return { items: [post], offset: null };
-        if (q.action === "dynamicDetail") return { ...post, id: q.id, text: "动态 " + q.id };
+        if (q.action === "dynamicDetail") return reply(q) ?? { ...post, id: q.id, text: "动态 " + q.id };
         return reply(q) ?? { items: [], hasMore: false, offset: null };
       },
     } },
@@ -39,6 +39,21 @@ async function enter(reply: (q: Query) => unknown, guest = false) {
   await app.waitFor("text:动态 " + id);
   return app;
 }
+
+test("long originals and attached videos stay inside a narrow dynamic detail", async () => {
+  const paragraph = "这是一段在竖屏下需要跨多行才能显示完整的原始动态，点击视频标题可以进入播放器。";
+  const title = "测试视频的长标题需要保留两行，较窄的屏幕也要留出封面的位置";
+  const video = { bvid: "BV1xx411c7mD", title, author: "乙", cover: null };
+  const app = await enter(q => q.action === "dynamicDetail" ? {
+    ...post, text: "动态 " + id, original: { ...post, id: "44", author: "乙", text: paragraph, video },
+  } : undefined);
+  const text = app.layout("text:" + paragraph)!;
+  const card = app.layout("id:vod-card-" + video.bvid)!;
+  expect(text.x + text.width <= 320 - 16).toBe(true);
+  expect(text.height >= 2 * 23).toBe(true);
+  expect(card.x + card.width <= 320 - 16).toBe(true);
+  expect(app.layout("text:" + title)?.clipped).toBe(false);
+});
 
 test("activity tabs load lazily, retry with the same UID and page, and preserve the comment draft", async () => {
   const reads: unknown[] = [];
