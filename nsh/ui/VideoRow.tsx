@@ -34,7 +34,7 @@ const medals = ["#ffda80", "#d6e2ef", "#f6b791"];
 
 export function Cover(props: {
   video: Pick<Video, "cover" | "duration">; grid?: boolean; compact?: boolean; rank?: number; related?: boolean;
-  progress?: number; badge?: string;
+  progress?: number; badge?: string; marker?: string;
 }) {
   return (
     <View style={{
@@ -53,6 +53,10 @@ export function Cover(props: {
           color: props.rank <= medals.length ? color.background : "#ffffff",
         }}>{props.rank}</Text>
       )}
+      {!!props.marker && <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+        alignItems: "center", justifyContent: "center", backgroundColor: "#0000008a" }}>
+        <Text style={{ color: "#ffffff", fontWeight: "600", fontSize: 14 }}>{props.marker}</Text>
+      </View>}
       {!!props.progress && (
         <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 3, backgroundColor: "#00000080" }}>
           <View style={{ height: 3, width: `${props.progress}%`, backgroundColor: color.accent }} />
@@ -152,17 +156,25 @@ export const rowTitle = { numberOfLines: 2, color: color.text, fontSize: 15, lin
 
 export function VideoRow(props: {
   video: Video; open: () => void; more?: () => void; rank?: number; responsive?: boolean; note?: string; testID?: string;
+  history?: { progress: number; duration: number }; marker?: string;
 }) {
+  const watched = () => {
+    const history = props.history;
+    if (!history) return "";
+    if (history.progress === history.duration) return "已看完";
+    return playbackTime(history.progress * 1000) + "/" + playbackTime(history.duration * 1000);
+  };
   return <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
     <View role="button" focusable testID={props.testID ?? `vod-card-${props.video.bvid}`}
       accessibilityLabel={[props.rank ? `第 ${props.rank} 名 ${props.video.title}` : props.video.title, props.note].filter(Boolean).join("，")}
-      accessibilityDescription={description(props.video)} onPress={props.open}
+      accessibilityDescription={[props.marker, description(props.video), watched()].filter(Boolean).join("，")} onPress={props.open}
       onLongPress={props.more} onContextMenu={props.more}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}
       activeStyle={{ opacity: 0.75 }}
       style={{ minWidth: 0, height: 101, flexDirection: "row", alignItems: "center", gap: 10,
         borderBottomColor: color.divider, borderBottomWidth: 1 }}>
-      <Cover video={props.video} compact related={props.responsive} rank={props.rank} />
+      <Cover video={props.video} compact related={props.responsive} rank={props.rank} marker={props.marker}
+        progress={props.history ? props.history.progress / props.history.duration * 100 : undefined} badge={watched()} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text style={rowTitle}>{props.video.title}</Text>
         <Byline video={props.video} more={!!props.more} />

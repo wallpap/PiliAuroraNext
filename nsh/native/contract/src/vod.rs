@@ -172,7 +172,7 @@ pub enum Query {
     CreatorVideos {
         mid: String,
         page: u32,
-        cursor: Option<String>,
+        cursor: Option<social::ArchiveCursor>,
         #[serde(default)]
         keyword: String,
         order: Option<String>,
@@ -845,7 +845,7 @@ impl Catalog {
                 return self.creator_videos(
                     &mid,
                     page,
-                    cursor.as_deref(),
+                    cursor.as_ref(),
                     &keyword,
                     order.as_deref().unwrap_or("pubdate"),
                     role_revision,

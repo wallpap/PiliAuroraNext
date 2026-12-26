@@ -1,6 +1,7 @@
 import { cleanup, effect, Scroll, signal, untracked, View, type ScrollRef } from "nsh";
 import type { ChangeBlock } from "./Blacklist";
 import { Action, Tab } from "./Controls";
+import { createArchive, CreatorVideos, type WatchedUpload } from "./CreatorArchive";
 import { createCreatorCollections, createCreatorPlaylist, CreatorCollections, CreatorPlaylist } from "./CreatorCollections";
 import { createCreatorFavorites, CreatorFavorites } from "./CreatorFavorites";
 import { createCreatorListings, CreatorArticles, CreatorBangumi } from "./CreatorListings";
@@ -9,7 +10,7 @@ import { createCreatorOverview, CreatorOverview, CreatorRecent, type RecentKind 
 import type { AuthorChecks } from "./DiscoveryList";
 import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor } from "./Dynamics";
 import type { Folder } from "./FavoritesSession";
-import { createArchive, createFollowingSession, CreatorProfile, CreatorVideos, Following } from "./Following";
+import { createFollowingSession, CreatorProfile, Following } from "./Following";
 import type { Preview } from "./Gallery";
 import { LibraryTool } from "./LibraryRow";
 import type { OpenQueue } from "./PlaybackOrder";
@@ -18,6 +19,7 @@ import type { SubscriptionChanged } from "./Subscription";
 export type SpaceNavigation = {
   back: () => boolean;
   title: () => string;
+  watched: (mid: string, video: WatchedUpload) => void;
   changed: (section: "favorites" | "subscriptions" | "bangumi" | RecentKind) => void;
 };
 
@@ -102,7 +104,7 @@ export function CreatorSpace(props: SpaceProps) {
     bangumi.setVisible(visible && tab() === "bangumi");
     articles.setVisible(visible && tab() === "articles");
     opus.setVisible(visible && tab() === "opus");
-    archive.page.setVisible(visible && tab() === "archive");
+    archive.setVisible(visible && tab() === "archive");
     timeline.setVisible(visible && tab() === "posts");
     directory.setVisible(visible && tab() === "collections");
     favorites.setVisible(visible && tab() === "favorites");
@@ -138,7 +140,10 @@ export function CreatorSpace(props: SpaceProps) {
     const folder = playlist()?.folder;
     return !!folder && !!props.viewer && (folder.authorId ?? (folder.kind ? undefined : props.mid)) === props.viewer;
   };
-  props.register({ back, title, changed(section) {
+  props.register({ back, title, watched(mid, video) {
+    if (mid === props.mid) archive.watched.set(video);
+    nested()?.watched(mid, video);
+  }, changed(section) {
     nested()?.changed(section);
     if (props.viewer === props.mid) {
       if (section !== "subscriptions") overview.refresh();

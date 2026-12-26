@@ -37,6 +37,12 @@ export function listQueue(title: string, list: QueuePages, videos: LibraryQueue[
 
 type Target = { part: Part } | { address: string } | { more: LibraryQueue } | "replay" | "related";
 
+// An archive can identify a video only by its AV address. Detail always
+// exposes the canonical BV id, so compare both identifiers across the queue.
+function sameVideo(media: Media | null, address: string) {
+  return media?.video.bvid === address || (!!media?.aid && address === "av" + media.aid);
+}
+
 export function playbackTarget(media: Media, part: Part, repeat: number, manual?: Step, queue?: LibraryQueue): Target | undefined {
   if (media.live || (!manual && repeat === pause)) return;
   if (!manual && repeat === single) return "replay";
@@ -49,7 +55,7 @@ export function playbackTarget(media: Media, part: Part, repeat: number, manual?
   if (queue) {
     if (!queue.current()) return;
     const videos = queue.videos();
-    const index = videos.findIndex((video) => video.bvid === media.video.bvid);
+    const index = videos.findIndex((video) => sameVideo(media, video.bvid));
     if (index < 0) return;
     const neighbor = videos[index + step];
     if (neighbor) return { address: neighbor.bvid };
@@ -208,13 +214,13 @@ export function createPlaybackOrder(options: {
     currentQueue()?.playAll?.set(false);
   };
   const currentIndex = () => {
-    const bvid = media()?.video.bvid;
-    return currentQueue()?.videos().findIndex((item) => item.bvid === bvid) ?? -1;
+    const current = media();
+    return currentQueue()?.videos().findIndex((item) => sameVideo(current, item.bvid)) ?? -1;
   };
   const choose = (queue: LibraryQueue, bvid: string) => {
     if (currentQueue() !== queue || !options.canLeave() || !queue.videos().some((item) => item.bvid === bvid)) return;
     cancel();
-    if (media()?.video.bvid !== bvid) options.open(bvid);
+    if (!sameVideo(media(), bvid)) options.open(bvid);
   };
   const stop = () => {
     playing = undefined;

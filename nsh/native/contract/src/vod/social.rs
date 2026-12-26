@@ -6,6 +6,7 @@ mod archive;
 mod collections;
 mod listings;
 mod overview;
+pub use archive::ArchiveCursor;
 pub use collections::CollectionKind;
 pub use listings::Listing;
 
@@ -166,7 +167,7 @@ impl Catalog {
         &self,
         mid: &str,
         page: u32,
-        cursor: Option<&str>,
+        cursor: Option<&ArchiveCursor>,
         keyword: &str,
         order: &str,
         reader: SpaceReader,

@@ -319,6 +319,7 @@ export function Vod() {
     openQueue(address, listQueue(title, list, videos));
   };
   let retryDetail: (() => void) | undefined;
+  let markWatched: (() => void) | undefined;
   const open = async (address: string, restoredCid?: string, restoredPosition?: number, origin?: "library" | "advance" | "playlist") => {
     const keepLibrary = !!origin;
     const continuing = origin === "advance";
@@ -327,6 +328,7 @@ export function Vod() {
     gallery.close();
     menuVideo.set(undefined);
     retryDetail = undefined;
+    markWatched = undefined;
     playback.close();
     // Cover the library before replacing it so the destination list never
     // mounts or requests a snapshot underneath a direct detail launch.
@@ -421,6 +423,15 @@ export function Vod() {
       }
       initialPartIndex = result.parts.findIndex((part) => partKey(part) === selected);
       if (initialPartIndex < 0) throw new Error("所选分集暂不可用");
+      const { aid, authorId } = result;
+      const space = spaceNavigation();
+      if (space && aid && authorId && !result.isSeason && !result.live && !result.offline) {
+        markWatched = () => {
+          if (main === mainRevision() && space === spaceNavigation()) {
+            space.watched(authorId, { aid, bvid: result.video.bvid });
+          }
+        };
+      }
       awaitingFirstPlay = !continuing && !restore && !result.live;
       content.set(result);
       void playback.select(result, result.parts[initialPartIndex], position,
@@ -530,6 +541,7 @@ export function Vod() {
     chatOpen.set(false);
     ++routeRevision;
     retryDetail = undefined;
+    markWatched = undefined;
     route.set(null);
     detached.set(false);
     content.set(null);
@@ -793,7 +805,8 @@ export function Vod() {
                 {() => <InlineCreator mid={detail()!.authorId!} revision={mainRevision()} changeBlock={changeBlock}
                   owner={{ name: detail()!.video.author, avatar: detail()!.intro?.avatar, expanded: creatorOpen(),
                     toggle: () => creatorOpen.set(!creatorOpen()) }}
-                  followingChanged={followingChanged()} open={openFromLibrary} currentVideo={detail()!.video.bvid} />}
+                  followingChanged={followingChanged()} open={openFromLibrary}
+                  currentVideo={detail()!.aid ? { aid: detail()!.aid!, bvid: detail()!.video.bvid } : undefined} />}
               </Each>
             ) : !!detail()?.video.author && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.video.author}</Text>}
           </View>
@@ -953,7 +966,10 @@ export function Vod() {
     onState: (state: PlayerState) => {
       if (!playback.observe(state)) return false;
       if (state.ready && !state.failed) void metadata.firstFrame(volume() === 0 || !!state.systemMuted);
-      if (awaitingFirstPlay && state.ready && state.playing && !state.failed && !state.ended) {
+      if (state.ready && state.playing && !state.failed && !state.ended) {
+        markWatched?.();
+        markWatched = undefined;
+        if (!awaitingFirstPlay) return true;
         awaitingFirstPlay = false;
         if (settings.controls().enableAutoEnter && !detached() && !inPip()) setFullScreen(true);
       }
