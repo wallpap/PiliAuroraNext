@@ -1,7 +1,7 @@
 import { cleanup, host, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
-import { Action, color } from "./Controls";
+import { Action, BackButton, color } from "./Controls";
 import { CreatorVideos, type WatchedUpload } from "./CreatorArchive";
 import { CreatorHeader, type CreatorCard, type SpaceActions } from "./CreatorHeader";
 import { createRouteList, listViewport } from "./FilteredList";
@@ -194,6 +194,7 @@ export function CreatorProfile(props: CreatorIdentity & {
         </View>
       )}
       {(!props.owner || props.owner.expanded) && <>
+        {!card() && props.space?.goBack && <BackButton run={props.space.goBack} />}
         {card() && props.space && <CreatorHeader mid={props.mid} card={card()!} {...props.space} />}
         {card() && props.owner && (
           <View style={{ gap: 10 }}>

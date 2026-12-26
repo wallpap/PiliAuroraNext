@@ -9,7 +9,7 @@ import { createCommentSession, type CommentSession, type Subject } from "./Comme
 import { Comments } from "./Comments";
 import { LibraryEmpty } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
-import { Action, color, Tab, Loading } from "./Controls";
+import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createFilteredList } from "./FilteredList";
@@ -83,10 +83,10 @@ function PostText(props: { post: Post; short?: boolean }) {
   );
 }
 
-function PostBody(props: CreatorLink & { post: Post; open: (address: string) => void }) {
+function PostBody(props: CreatorLink & { original?: boolean; post: Post; open: (address: string) => void }) {
   return (
     <>
-      <PostHeading post={props.post} openCreator={props.openCreator} />
+      {props.original && <PostHeading post={props.post} openCreator={props.openCreator} />}
       <PostText post={props.post} />
       <Each of={props.post.pictures.map((_, index) => index)}>
         {(index) => <Button accessibilityLabel={`${props.post.author}的动态第 ${index() + 1} 张图片`}
@@ -103,8 +103,8 @@ function PostBody(props: CreatorLink & { post: Post; open: (address: string) => 
   );
 }
 
-export type DynamicNavigation = { title: () => string; back: () => boolean };
-type DetailNavigation = { registerDetail: (navigation: DynamicNavigation | null) => void };
+export type DynamicNavigation = { back: () => boolean };
+type DetailNavigation = { goBack: () => void; registerDetail: (navigation: DynamicNavigation | null) => void };
 
 export function DynamicDetail(props: CreatorLink & DetailNavigation & {
   id: string;
@@ -132,16 +132,7 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
     else if (panel() !== "comments" || !discussion()?.back()) panel.set(null);
     return true;
   };
-  const title = () => {
-    if (child()) return nested()?.title() ?? "动态详情";
-    switch (panel()) {
-      case "likes": return "点赞列表";
-      case "reposts": return "转发列表";
-      case "comments": return "动态评论";
-      default: return "动态详情";
-    }
-  };
-  props.registerDetail({ back, title });
+  props.registerDetail({ back });
   const select = (tab: ActivityTab) => {
     if (tab === "comments" && !discussion()) {
       const subject = post()?.commentSubject;
@@ -237,7 +228,12 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
   };
   return (
     <>
-    <Scroll accessibilityElementsHidden={!!panel()} contentStyle={{ padding: 16 }}
+    {!panel() && <View style={{ width: "100%", maxWidth: 752, alignSelf: "center", paddingHorizontal: 8,
+      height: 56, flexDirection: "row", alignItems: "center", gap: 6 }}>
+      {!props.hidden && <BackButton run={props.goBack} />}
+      {post() && <View style={{ flex: 1, minWidth: 0 }}><PostHeading post={post()!} openCreator={props.openCreator} /></View>}
+    </View>}
+    <Scroll accessibilityElementsHidden={!!panel()} contentStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}
       onLayout={({ bounds }) => { if (bounds.size.width > 32) width.set(bounds.size.width - 32); }}
       style={{ flex: 1, display: panel() ? "none" : "flex", width: "100%", maxWidth: 752, alignSelf: "center" }}>
       <View style={{ width: width() || undefined, gap: 14 }}>
@@ -246,7 +242,7 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
             <PostBody preview={props.preview} post={post()!} openCreator={props.openCreator} open={props.open} />
             {post()?.original && (
               <View style={{ padding: 12, gap: 10, borderRadius: 12, backgroundColor: color.surface }}>
-                <PostBody preview={props.preview} post={post()!.original!} openCreator={props.openCreator} open={props.open} />
+                <PostBody original preview={props.preview} post={post()!.original!} openCreator={props.openCreator} open={props.open} />
               </View>
             )}
             {props.editor && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -276,8 +272,11 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
       </View>
     </Scroll>
     {panel() && !child() && (
-      <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 760, paddingHorizontal: 14 }}>
-        <Tabs />
+      <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 760, paddingHorizontal: 8 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {!props.hidden && <BackButton run={props.goBack} />}
+          <View style={{ flex: 1, minWidth: 0 }}><Tabs /></View>
+        </View>
         {panel() === "comments" && discussion() && <Comments session={discussion()!} preview={props.preview} />}
         <Each of={listTabs()}>
           {(kind) => <ActivityRows activity={activity} kind={kind()} preview={props.preview}
@@ -662,7 +661,7 @@ export function Dynamics(props: CreatorLink & DetailNavigation & {
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
           <View accessibilityElementsHidden={composing()} style={{ flex: 1, flexDirection: "column", display: composing() ? "none" : "flex" }}>
-            <DynamicDetail registerDetail={props.registerDetail} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
+            <DynamicDetail goBack={props.goBack} registerDetail={props.registerDetail} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
               editor={props.editor} hidden={props.covered || composing()} />
           </View>
         )}

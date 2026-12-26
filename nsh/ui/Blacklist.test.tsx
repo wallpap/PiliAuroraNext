@@ -53,6 +53,8 @@ test("confirms creator blocks and refreshes discovery without restoring follow o
   expect(feeds).toBe(1);
   await app.press("id:vod-back");
   await app.press("id:vod-back");
+  expect(app.accessibility("label:我的")?.selected).toBe(true);
+  await app.press("label:首页");
   await app.waitFor("label:推荐");
   expect(feeds).toBe(2);
 });

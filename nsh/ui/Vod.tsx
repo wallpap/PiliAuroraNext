@@ -25,7 +25,7 @@ import { createFavoritesSession, type FavoritesSession } from "./FavoritesSessio
 import { Downloads, DownloadSheet, createVideoDownload } from "./Downloads";
 import { createDownloadSession, type DownloadJob, type DownloadSession } from "./DownloadSession";
 import { createLiveSession, LivePanel, LiveRooms } from "./Live";
-import { HomeBar, HomeRail, HomeTools, type Destination } from "./HomeNavigation";
+import { HomeBar, HomeRail, type Destination } from "./HomeNavigation";
 import { PersonalMenu, readIdentity } from "./PersonalMenu";
 import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
@@ -89,7 +89,7 @@ export function Vod() {
   };
   const detailError = signal("");
   const accountStatus = signal<AccountStatus | null>(null);
-  const { hasSearchBack, landing } = discovery;
+  const { hasSearchBack } = discovery;
   let searchOrigin: "personal" | "dynamics" | null = null;
   const browseSearch = () => {
     const source = library();
@@ -175,9 +175,12 @@ export function Vod() {
     }
     return page;
   };
+  let fromPersonal = false;
   const selectLibrary = (page: LibraryPage | null) => {
     shelf()?.dispose();
-    currentLibrary.set(libraryRoute(page));
+    const next = libraryRoute(page);
+    currentLibrary.set(next ?? (page && fromPersonal ? "personal" : null));
+    if (!next || next === "personal") fromPersonal = false;
   };
   const inbox = signal<Inbox | null>(null);
   effect(() => {
@@ -511,6 +514,7 @@ export function Vod() {
         if (!dynamicNavigation()?.back()) selectedDynamic.set(null);
         return;
       }
+      if (fromPersonal) return openLibrary("personal");
       selectLibrary(null);
       host.post("vod.has-back", hasSearchBack());
       return;
@@ -611,7 +615,9 @@ export function Vod() {
       resetComments();
       videoPanel.set(null);
       inbox()?.dispose();
-      inbox.set(status.roles[0] ? createInbox(status.roleRevisions[0]) : null);
+      inbox.set(mid ? createInbox(revision) : null);
+      if (!mid && library() === "messages") selectLibrary(fromPersonal ? "personal" : null);
+      if (!mid && (settingsOpen() === "blacklist" || settingsOpen() === "rules")) settingsOpen.set("settings");
       dynamicsVisited.set(library() === "dynamics");
       selectedDynamic.set(null);
       editor()?.dispose();
@@ -636,7 +642,7 @@ export function Vod() {
       } else if (owner.mode === "history") {
         if (previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged)) selectLibrary(owner.mode);
       } else if (mainChanged && owner.mode !== "downloads") {
-        if (owner.mode === "following" || owner.mode === "fans") creator.set(null);
+        creator.set(null);
         selectLibrary(owner.mode);
       }
     }
@@ -663,6 +669,12 @@ export function Vod() {
       if (alive) savingRecording.set(false);
     }
   };
+  let foreground = lifecycle() === "active";
+  effect(() => {
+    const active = lifecycle() === "active";
+    if (active && !foreground) void profileStatus().then(updateProfile, () => {});
+    foreground = active;
+  });
   const { startVideo, startCid, startPositionMs } = host.params;
   void profileStatus().then(updateProfile, () => {}).then(() => {
     if (!alive || routeRevision !== 0 || discovery.started()) return;
@@ -677,6 +689,7 @@ export function Vod() {
     }
   });
   const openLibrary = (mode: LibraryPage) => {
+    fromPersonal = library() === "personal" && mode !== "dynamics" && mode !== "personal";
     settingsOpen.set(false);
     creator.set(null);
     selectLibrary(mode);
@@ -734,12 +747,12 @@ export function Vod() {
     void open(address, cid, positionMs, "library");
   };
   const desktopHome = () => rail() && !hasSearchBack() && !discovery.input();
-  const desktopTab = () => rail() && !route() && !creator() && !settingsOpen() && !profileOpen() &&
-    (library() === "personal" || (library() === "dynamics" && !selectedDynamic() && !composingDynamic()));
-  const showRail = () => desktopTab() || (rail() && home() && !hasSearchBack());
   const rail = () => viewport().width >= 760;
-  const showTools = () => !route() && !profileOpen() && !settingsOpen() && !library() && !discovery.editing();
-  const home = () => showTools() && !discovery.search();
+  const rootTab = () => {
+    if (route() || creator() || settingsOpen() || profileOpen()) return false;
+    if (library() === "dynamics") return !selectedDynamic() && !composingDynamic();
+    return library() === "personal" || (!library() && !hasSearchBack());
+  };
   const tools = {
     settings: () => {
       settingsQuery.set("");
@@ -785,22 +798,15 @@ export function Vod() {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
     if (route()) {
-      if (article() && readingComments()) return "专栏评论";
-      if (article() || /^cv[0-9]+$/i.test(route()!)) return "专栏详情";
-      if (detail()?.live) return "直播间";
-      if (detail()?.course) return "课堂详情";
-      if (detail()?.isSeason) return "剧集详情";
-      if (detail()?.offline) return "离线播放";
-      return "视频详情";
+      if (article()) return readingComments() ? "专栏评论" : "专栏详情";
+      return detached() ? detail()?.video.title : undefined;
     }
-    if (creator()) return spaceNavigation()?.title() || (library() === "personal" ? "我的空间" : "作者空间");
+    if (creator()) return spaceNavigation()?.title();
     if (composingDynamic()) return "动态编辑";
-    if (selectedDynamic()) return dynamicNavigation()?.title() ?? "动态详情";
     const page = library();
     if (page === "messages") return inbox()?.title() ?? "消息";
-    if (page) return libraryTitles[page];
+    if (page && page !== "personal" && page !== "dynamics") return libraryTitles[page];
     if (discovery.editing()) return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
-    return discovery.search() ? "搜索" : "PiliAurora";
   };
   function VideoInfo() {
     const hidden = () => !desktopVideo() && hideIntro();
@@ -1011,16 +1017,15 @@ export function Vod() {
         </>} />
       </Window>}
       <View style={{ flex: 1, flexDirection: "row" }}>
-      {showRail() && <HomeRail nav={navigation()} personal={personal()} search={browseSearch}
-        tools={desktopTab() || desktopHome() ? homeTools() : undefined} />}
+      {rail() && rootTab() && <HomeRail nav={navigation()} personal={personal()} search={browseSearch}
+        tools={library() || desktopHome() ? homeTools() : undefined} />}
       <View style={{ flex: 1, minWidth: 0 }}>
-      {!home() && !desktopTab() && (!detail() || detached()) && <View accessibilityElementsHidden={fullScreen() || inPip()} style={{
+      {!!pageTitle() && <View testID="page-heading" accessibilityElementsHidden={fullScreen() || inPip()} style={{
         flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
         gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
         display: fullScreen() || inPip() ? "none" : "flex",
       }}>
-        {(route() || profileOpen() || settingsOpen() || library() || discovery.search()) &&
-          <BackButton run={back} />}
+        <BackButton run={back} />
         <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
           {pageTitle()}
         </Text>
@@ -1028,11 +1033,6 @@ export function Vod() {
           <View style={{ flexGrow: 1, alignItems: "flex-end" }}>
             <Action label={readingComments() ? "收起评论" : "评论"}
               run={() => readingComments() ? commentsOpen.set(false) : openComments()} />
-          </View>
-        )}
-        {showTools() && (
-          <View style={{ flexGrow: 1, alignItems: "flex-end" }}>
-            <HomeTools actions={tools} />
           </View>
         )}
       </View>}
@@ -1050,7 +1050,7 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
+            {(revision) => <Dynamics goBack={back} registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
               select={selectedDynamic.set} editor={editor()!} covered={!!creator() || !!route() || profileOpen() || library() !== "dynamics"}
               open={openFromLibrary} openCreator={creator.set} />}
           </Each>
@@ -1062,7 +1062,7 @@ export function Vod() {
       {creator() && (
         <View accessibilityElementsHidden={!!route()} style={{ flex: 1, flexDirection: "column", display: route() ? "none" : "flex" }}>
             <Each of={[`${creator()}:${mainRevision()}`]} key={(key) => key}>
-              {() => <CreatorSpace mid={creator()!} revision={mainRevision()} hidden={!!route()} openQueue={openQueue}
+              {() => <CreatorSpace goBack={back} mid={creator()!} revision={mainRevision()} hidden={!!route()} openQueue={openQueue}
                 viewer={accountStatus()?.roles[0] ?? undefined}
                 checks={checks} filterRevision={filterRevision()} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
                 register={spaceNavigation.set} editor={editor()} viewOwn={() => {
@@ -1131,7 +1131,7 @@ export function Vod() {
         )
         : route() === null ? (
           <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
-            <Discovery desktop={desktopHome()} more={(video) => { menuVideo.set(video); host.post("vod.has-back", true); }} session={discovery} submit={submit} tools={home() && !landing() ? homeTools() : undefined}
+            <Discovery desktop={desktopHome()} more={(video) => { menuVideo.set(video); host.post("vod.has-back", true); }} session={discovery} submit={submit} tools={rootTab() ? homeTools() : undefined}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               live={() => openLibrary("live")} seasons={(movies) => {
                 if (movies !== undefined) cinema.set(movies);
@@ -1139,7 +1139,6 @@ export function Vod() {
               }}
               openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
               open={(bvid) => void open(bvid)} />
-            {!hasSearchBack() && !rail() && <HomeBar nav={navigation()} />}
           </View>
         )
         : article() ? (
@@ -1207,10 +1206,12 @@ export function Vod() {
           </View>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>
+            <BackButton run={back} />
             {detailError() ? <Text style={{ color: color.secondary }}>{detailError()}</Text> : <Loading label="正在加载详情…" />}
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}
+      {rootTab() && !rail() && <HomeBar nav={navigation()} />}
       </View>
       </View>
       {menuVideo() && <DiscoveryMenu video={menuVideo()!} revision={mainRevision()} close={closeCard}

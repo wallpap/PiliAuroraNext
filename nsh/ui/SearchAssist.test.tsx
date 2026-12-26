@@ -268,6 +268,8 @@ test("editing clears visible hints immediately and leaving cancels debounce with
   await app.press("label:搜索历史");
   await wait(300);
   await app.press("id:vod-back");
+  expect(app.accessibility("label:我的")?.selected).toBe(true);
+  await app.press("label:首页");
   await wait(300);
   expect(app.value("id:vod-input")).toBe("当前词");
   expect(suggestions.length).toBe(1);

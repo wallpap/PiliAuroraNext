@@ -22,7 +22,8 @@ test("my space sorts the submitted search and returns to the dashboard", async (
   });
   await app.press("label:我的");
   await app.press("label:我的空间 UID 11");
-  await app.waitFor("text:我的空间");
+  await app.waitFor("id:creator-identity");
+  expect(app.count("id:page-heading")).toBe(0);
   expect(app.layout("label:最多收藏")?.clipped).toBe(false);
   await app.type("label:作者投稿关键词", "星河");
   await app.press("label:搜投稿");
@@ -75,12 +76,14 @@ test("space keeps the archive, nested fans and dynamic detail on their own back 
   await app.press("label:动态");
   await app.waitFor("label:夜航的动态，近况");
   await app.press("label:夜航的动态，近况");
-  await app.waitFor("text:动态详情");
+  await app.waitFor("text:近况");
+  expect(app.count("id:page-heading")).toBe(0);
   await app.waitFor("label:转发");
   await app.press("label:转发");
   await app.waitFor("text:动态编辑");
   await app.press("id:vod-back");
-  await app.waitFor("text:动态详情");
+  await app.waitFor("text:近况");
+  expect(app.count("id:page-heading")).toBe(0);
   await app.press("id:vod-back");
   await app.press("label:投稿");
   expect(app.value("label:作者投稿关键词")).toBe("待提交");
@@ -166,7 +169,7 @@ test("personal retries the main card, keeps zero fans and reloads after settings
   await app.press("id:vod-back");
   await app.waitFor("text:夜航笔记");
   expect(reads).toEqual(["11", "11", "11"]);
-  await app.press("id:vod-back");
+  await app.press("label:首页");
   await app.waitFor("id:home-bar");
 });
 

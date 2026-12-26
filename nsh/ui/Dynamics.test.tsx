@@ -298,14 +298,16 @@ test("dynamic comments use the explicit subject, preserve drafts and consume thr
   await app.waitFor("label:评论");
   expect(reads.length).toBe(0);
   await app.press("label:评论");
-  await app.waitFor("text:动态评论");
+  await app.waitFor("text:主楼");
+  expect(app.accessibility("label:评论")?.selected).toBe(true);
   await app.type("label:评论内容", "主楼草稿");
   await app.press("label:1 条回复");
   await app.waitFor("text:楼中楼");
   await app.press("id:vod-back");
   await app.waitFor("text:主楼");
   await app.press("id:vod-back");
-  await app.waitFor("text:动态详情");
+  await app.waitFor("label:查看点赞列表");
+  expect(app.accessibility("label:评论")?.selected).toBe(false);
   await app.press("label:评论");
   expect(app.value("label:评论内容")).toBe("主楼草稿");
   await app.press("id:vod-back");
@@ -487,7 +489,7 @@ test("refreshes the discovery feed on filter changes without dropping an uncerta
   await app.press("label:发布动态");
   await app.waitFor("label:查看我的动态");
   await app.press("id:vod-back");
-  await app.press("id:vod-back");
+  await app.press("label:首页");
   ++revision;
   await app.press("label:设置");
   await app.press("id:vod-back");
@@ -499,7 +501,7 @@ test("refreshes the discovery feed on filter changes without dropping an uncerta
   await app.waitFor("text:核对中断");
   await app.press("label:重试");
   await app.waitFor("text:第 2 版");
-  await app.press("id:vod-back");
+  await app.press("label:首页");
   ++revision;
   await app.press("label:设置");
   await app.press("id:vod-back");
@@ -614,7 +616,7 @@ test("keeps a draft and waits for an own-feed read before resubmission", async (
   await app.type("label:动态正文", message);
   expect(app.value("label:动态正文")).toBe(message);
   await app.press("id:vod-back");
-  await app.press("id:vod-back");
+  await app.press("label:首页");
   await app.press("label:动态");
   await app.press("label:继续草稿");
   expect(app.value("label:动态正文")).toBe(message);

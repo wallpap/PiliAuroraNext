@@ -88,7 +88,7 @@ test("phone incognito keeps failed promotion temporary and isolates searches unt
   expect(app.count("text:临时无痕")).toBe(1);
   await app.press("label:保存为永久");
   await app.waitFor("text:永久无痕");
-  await app.press("id:vod-back");
+  await app.press("label:首页");
   await app.type("id:vod-input", "私人词");
   await app.press("id:vod-submit");
   await app.waitFor("label:普通视频");
@@ -97,7 +97,7 @@ test("phone incognito keeps failed promotion temporary and isolates searches unt
   await app.type("id:vod-input", "私人草稿");
   await app.press("label:我的");
   await app.press("label:退出无痕");
-  await app.press("id:vod-back");
+  await app.press("label:首页");
   expect(app.value("id:vod-input")).toBe("");
   await app.type("id:vod-input", "普通词");
   await app.press("id:vod-submit");
@@ -162,7 +162,12 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   expect(app.accessibility("label:首页")?.selected).toBe(true);
   await app.press("label:我的");
   await app.waitFor("label:稍后再看");
-  await app.press("id:vod-back");
+  expect(app.count("id:page-heading")).toBe(0);
+  expect(app.accessibility("label:我的")?.selected).toBe(true);
+  await app.press("label:动态");
+  expect(app.accessibility("label:动态")?.selected).toBe(true);
+  expect(app.count("id:page-heading")).toBe(0);
+  await app.press("label:首页");
   await app.setViewport(760, 800);
   await app.waitFor("id:home-rail");
   expect(app.count("id:home-bar")).toBe(0);
@@ -174,8 +179,9 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   expect(reads).toBe(1);
   await app.press("id:vod-submit");
   expect(app.count("id:home-rail")).toBe(0);
-  expect(app.count("id:profile-open")).toBe(1);
-  expect(app.layout("id:profile-open")!.y < app.layout("id:vod-submit")!.y).toBe(true);
+  expect(app.count("id:profile-open")).toBe(0);
+  expect(app.count("id:page-heading")).toBe(0);
+  expect(app.layout("id:vod-back")!.y).toBe(app.layout("id:vod-submit")!.y);
   await app.press("id:vod-back");
   await app.waitFor("label:普通视频");
   expect(reads).toBe(1);

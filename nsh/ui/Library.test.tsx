@@ -714,6 +714,8 @@ test("history search has a separate page number, draft, episode route and back s
   await app.waitFor("text:第一条");
   expect(app.value("label:搜索观看历史")).toBe("");
   await app.press("id:vod-back");
+  expect(app.accessibility("label:我的")?.selected).toBe(true);
+  await app.press("label:首页");
   await app.waitFor("label:推荐");
 });
 
@@ -759,6 +761,8 @@ test("folder sort and retries freeze the submitted term, and back unwinds search
   await app.press("id:vod-back");
   await app.waitFor("label:音乐夹，2 项");
   await app.press("id:vod-back");
+  expect(app.accessibility("label:我的")?.selected).toBe(true);
+  await app.press("label:首页");
   await app.waitFor("label:推荐");
 });
 

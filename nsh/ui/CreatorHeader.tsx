@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, Image, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Controls";
+import { BackButton, color } from "./Controls";
 import type { Preview } from "./Gallery";
 import { Hint } from "./Hint";
 import { LineIcon } from "./HomeIcon";
@@ -15,6 +15,7 @@ export type CreatorCard = {
 };
 
 export type SpaceActions = {
+  goBack?: () => void;
   preview: Preview;
   search: () => void;
   relations: (mode: "fans" | "following") => void;
@@ -94,7 +95,12 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
       style={{ marginHorizontal: -16, marginTop: -16, marginBottom: -24, aspectRatio: 3.2, maxHeight: 148 }}>
       <Image src={props.card.banner} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
     </Button>}
+    {!wide() && props.card.banner && props.goBack &&
+      <View style={{ position: "absolute", left: -8, top: -8, backgroundColor: color.background, borderRadius: 22 }}>
+        <BackButton run={props.goBack} />
+      </View>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: wide() ? 16 : 8 }}>
+      {(wide() || !props.card.banner) && props.goBack && <BackButton run={props.goBack} />}
       <View style={{ backgroundColor: color.background, padding: 3, borderRadius: 48 }}>
         {props.card.avatar ? <Button accessibilityLabel="查看头像" tooltip={<Hint label="查看头像" />}
           onPress={() => props.preview([props.card.avatar!], 0)} activeStyle={{ opacity: 0.75 }}>

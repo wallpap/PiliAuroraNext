@@ -179,9 +179,9 @@ test("account changes discard hidden tabs, whereas a manual reload only resets t
   await app.press("label:刷新");
   await app.press("label:视频");
   await app.press("label:用户");
+  await app.setLifecycle("background");
   ++revision;
-  await app.press("label:设置");
-  await app.press("id:vod-back");
+  await app.setLifecycle("active");
   await app.waitFor("text:第 2 代");
   await app.press("label:视频");
   await app.waitFor("text:第 2 代");

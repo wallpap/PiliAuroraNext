@@ -1,6 +1,8 @@
 import { effect, List, signal, untracked, View, type InputRef, type ListRef, type Signal } from "nsh";
-import { Input } from "nsh/base";
-import { Action, color, Tab } from "./Controls";
+import { Button, Input } from "nsh/base";
+import { BackButton, color, Tab } from "./Controls";
+import { HomeIcon } from "./HomeIcon";
+import { toolStyle } from "./HomeNavigation";
 import { createArchive } from "./CreatorArchive";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createTimeline, TimelineRows } from "./Dynamics";
@@ -38,14 +40,17 @@ export function CreatorSearch(props: SearchProps) {
     submitted.set({ keyword, id: ++serial });
   };
   return <View accessibilityElementsHidden={props.hidden} style={{ display: props.hidden ? "none" : "flex",
-    flex: 1, flexDirection: "column", width: "100%", maxWidth: 792, alignSelf: "center", padding: 16, gap: 8 }}>
-    <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
-      <Input ref={(node) => { field = node; }} autoFocus accessibilityLabel="空间搜索关键词" placeholder="搜索视频和动态"
-        value={input()} maxLength={120} returnKeyType="search" onChange={({ value }) => edit(value)}
-        onSubmit={({ text }) => submit(text)}
-        style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 16, borderRadius: 22,
-          color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
-      <Action quiet label="清空" run={clear} />
+    flex: 1, flexDirection: "column", width: "100%", maxWidth: 792, alignSelf: "center", paddingHorizontal: 8, gap: 8 }}>
+    <View style={{ flexDirection: "row", height: 60, gap: 4, alignItems: "center" }}>
+      {!props.hidden && <BackButton run={props.close} />}
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", borderRadius: 24, backgroundColor: color.surface }}>
+        <Input ref={(node) => { field = node; }} autoFocus accessibilityLabel="空间搜索关键词" placeholder="搜索"
+          value={input()} maxLength={120} returnKeyType="search" onChange={({ value }) => edit(value)}
+          onSubmit={({ text }) => submit(text)}
+          style={{ flex: 1, minWidth: 0, minHeight: 48, paddingLeft: 16,
+            color: color.text, backgroundColor: "transparent", placeholderColor: color.secondary }} />
+        <Button accessibilityLabel="清空" onPress={clear} style={toolStyle}><HomeIcon name="clear" /></Button>
+      </View>
       <LibraryTool name="search" label="搜索" disabled={!input().trim()} run={() => submit(input())} />
     </View>
     {!submitted() && <LibraryEmpty message={"搜索「" + (props.name || "UID " + props.mid) + "」的动态、视频"} />}

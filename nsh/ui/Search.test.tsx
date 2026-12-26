@@ -322,9 +322,9 @@ test("changing the recommendation role replaces a filtered page, not the unsubmi
   await app.waitFor("text:账号 1");
   await app.type("id:vod-input", "修改中");
   const draft = app.value("id:vod-input");
+  await app.setLifecycle("background");
   ++revision;
-  await app.press("label:设置");
-  await app.press("id:vod-back");
+  await app.setLifecycle("active");
   await app.waitFor("text:账号 2");
   expect(app.count("text:账号 1")).toBe(0);
   expect(requests.length).toBe(3);

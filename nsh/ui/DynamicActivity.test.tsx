@@ -115,14 +115,14 @@ test("guest space reposts open pictures, participants and a nested dynamic while
   await app.press("label:进入乙的空间");
   await app.waitFor("text:空间 " + person.mid);
   await app.press("id:vod-back");
-  await app.waitFor("text:转发列表");
+  expect(app.accessibility("label:查看转发列表")?.selected).toBe(true);
   await app.press("label:加载更多");
   await app.waitFor("text:旧记录");
   expect(app.count("label:乙的转发，旧记录")).toBe(0);
   await app.press("label:乙的转发，照片");
   await app.waitFor("text:动态 " + repost.id);
   await app.press("label:查看点赞列表");
-  await app.waitFor("text:点赞列表");
+  expect(app.accessibility("label:查看点赞列表")?.selected).toBe(true);
   await app.waitFor("text:记录飞行");
   await app.host.send("vod.back");
   await app.waitFor("text:动态 " + repost.id);

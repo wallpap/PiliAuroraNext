@@ -254,7 +254,7 @@ export function Discovery(props: {
     }}>
       {!props.desktop && <View style={{ paddingHorizontal: landing() ? 8 : inset(), paddingTop: landing() ? 0 : 12, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: landing() ? 4 : 8, minHeight: landing() ? 60 : 44 }}>
-          {landing() && <BackButton run={props.back} />}
+          {(landing() || search()) && <BackButton run={props.back} />}
           <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
             minHeight: landing() ? 48 : 44, borderRadius: 24 }}>
             <Surface kind="field" />
