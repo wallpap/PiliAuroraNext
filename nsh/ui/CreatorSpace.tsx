@@ -1,10 +1,14 @@
-import { cleanup, effect, Scroll, signal, untracked, View } from "nsh";
+import { cleanup, effect, Scroll, signal, untracked, View, type ScrollRef } from "nsh";
 import type { ChangeBlock } from "./Blacklist";
-import { Tab } from "./Controls";
+import { Action, Tab } from "./Controls";
 import { createCreatorCollections, createCreatorPlaylist, CreatorCollections, CreatorPlaylist } from "./CreatorCollections";
 import { createCreatorFavorites, CreatorFavorites } from "./CreatorFavorites";
+import { createCreatorListings, CreatorArticles, CreatorBangumi } from "./CreatorListings";
+import { createCreatorOpus, CreatorOpus } from "./CreatorOpus";
+import { createCreatorOverview, CreatorOverview, CreatorRecent, type RecentKind } from "./CreatorOverview";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor } from "./Dynamics";
+import type { Folder } from "./FavoritesSession";
 import { createArchive, createFollowingSession, CreatorProfile, CreatorVideos, Following } from "./Following";
 import type { Preview } from "./Gallery";
 import { LibraryTool } from "./LibraryRow";
@@ -14,7 +18,7 @@ import type { SubscriptionChanged } from "./Subscription";
 export type SpaceNavigation = {
   back: () => boolean;
   title: () => string;
-  changed: (section: "favorites" | "subscriptions") => void;
+  changed: (section: "favorites" | "subscriptions" | "bangumi" | RecentKind) => void;
 };
 
 type SpaceProps = {
@@ -36,26 +40,47 @@ type SpaceProps = {
   searchPublic: (keyword: string, mid: string) => void;
 };
 
+function listingTab(label: string, feed: { reload: () => void; list: { loading: () => boolean } }) {
+  return { label, refresh: feed.reload, loading: feed.list.loading, refreshing: feed.list.loading };
+}
+
 export function CreatorSpace(props: SpaceProps) {
   const name = signal("");
   const width = signal(0);
   const archive = createArchive(props.mid, props.revision);
-  const tab = signal<"archive" | "collections" | "posts" | "favorites">("archive");
+  const overview = createCreatorOverview(props.mid, props.revision);
+  const recent = signal<RecentKind | null>(null);
+  const { bangumi, articles } = createCreatorListings(props.mid, props.revision);
+  const opus = createCreatorOpus(props.mid, props.revision);
   const directory = createCreatorCollections(props.mid, props.revision);
   const favorites = createCreatorFavorites(props.mid, props.revision);
   const playlist = signal<ReturnType<typeof createCreatorPlaylist> | null>(null);
+  const openFolder = (folder: Folder) => playlist.set(createCreatorPlaylist(props.mid, props.revision, { folder }));
   const timeline = createTimeline({ space: props.mid }, props.revision, props.checks, props.editor);
   const tabs = {
-    favorites,
+    overview, favorites,
     archive: { label: "刷新投稿", refresh: archive.refresh, loading: archive.page.loading,
       refreshing: () => archive.page.loading() && !!archive.visibleItems().length },
-    collections: { label: "刷新合集和列表", refresh: directory.reload, loading: directory.list.loading,
-      refreshing: directory.list.loading },
+    collections: listingTab("刷新合集和列表", directory),
+    bangumi: listingTab("刷新追番", bangumi),
+    articles: listingTab("刷新专栏", articles),
+    opus: listingTab("刷新图文", opus),
     posts: { label: "刷新空间动态", refresh: () => void timeline.loadPage(true), loading: timeline.loading,
       refreshing: timeline.refreshing },
   };
+  const tab = signal<keyof typeof tabs>("archive");
+  const contributions = () => tab() === "archive" || tab() === "opus" || tab() === "articles";
+  const compact = () => width() < 356;
+  let scroll: ScrollRef | undefined;
+  const show = (section: keyof typeof tabs) => {
+    tab.set(section);
+    scroll?.scrollTo({ y: 0, animated: false });
+  };
   const current = () => tabs[tab()];
-  const refresh = () => current().refresh();
+  const refresh = () => {
+    if (tab() === "opus" && overview.error()) overview.refresh();
+    current().refresh();
+  };
   let filter: number | undefined;
   effect(() => {
     if (tab() !== "posts" || filter === props.filterRevision) return;
@@ -68,9 +93,15 @@ export function CreatorSpace(props: SpaceProps) {
   const nested = signal<SpaceNavigation | null>(null);
   const relations = signal<ReturnType<typeof createFollowingSession> | null>(null);
   const composing = () => props.editor?.composing();
-  const covered = () => !!child() || !!relations() || !!selected() || !!playlist() || composing();
+  const covered = () => !!child() || !!relations() || !!selected() || !!playlist() || !!recent() || composing();
   effect(() => {
     const visible = !props.hidden && !covered();
+    overview.setVisible(visible && (tab() === "overview" || tab() === "opus"));
+    overview.coins.setVisible(!props.hidden && recent() === "coins");
+    overview.likes.setVisible(!props.hidden && recent() === "likes");
+    bangumi.setVisible(visible && tab() === "bangumi");
+    articles.setVisible(visible && tab() === "articles");
+    opus.setVisible(visible && tab() === "opus");
     archive.page.setVisible(visible && tab() === "archive");
     timeline.setVisible(visible && tab() === "posts");
     directory.setVisible(visible && tab() === "collections");
@@ -87,10 +118,11 @@ export function CreatorSpace(props: SpaceProps) {
     else if (selected()) selected.set(null);
     else if (playlist()) {
       if (!playlist()!.back()) playlist.set(null);
-    } else if (relations()) {
+    } else if (recent()) recent.set(null);
+    else if (relations()) {
       relations()?.dispose();
       relations.set(null);
-    } else return false;
+    } else return opus.back();
     return true;
   };
   const title = () => {
@@ -98,6 +130,7 @@ export function CreatorSpace(props: SpaceProps) {
     if (composing()) return "动态编辑";
     if (selected()) return discussion() ? "动态评论" : "动态详情";
     if (playlist()) return playlist()!.row.title;
+    if (recent()) return (props.viewer === props.mid ? "我" : name() || "作者") + (recent() === "coins" ? "的最近投币" : "的推荐");
     if (relations()) return name() + (relations()?.mode === "fans" ? "的粉丝" : "的关注");
     return "";
   };
@@ -107,7 +140,12 @@ export function CreatorSpace(props: SpaceProps) {
   };
   props.register({ back, title, changed(section) {
     nested()?.changed(section);
-    if (props.viewer === props.mid) favorites.changed(section);
+    if (props.viewer === props.mid) {
+      if (section !== "subscriptions") overview.refresh();
+      if (section === "favorites" || section === "subscriptions") favorites.changed(section);
+      else if (section === "bangumi") bangumi.reload();
+      else overview[section].reload();
+    }
     if (section === "favorites" && ownFolder()) playlist()?.feed.reload();
   } });
   cleanup(() => {
@@ -118,7 +156,7 @@ export function CreatorSpace(props: SpaceProps) {
   return <View style={{ flex: 1, flexDirection: "column" }} onLayout={({ bounds }) => {
     if (bounds.size.width > 32) width.set(Math.min(760, bounds.size.width - 32));
   }}>
-    <Scroll testID="creator-scroll" accessibilityElementsHidden={!!covered()}
+    <Scroll ref={(ref) => { scroll = ref; }} testID="creator-scroll" accessibilityElementsHidden={!!covered()}
       style={{ flex: 1, width: "100%", maxWidth: 792, alignSelf: "center", display: covered() ? "none" : "flex" }}
       onRefresh={refresh} refreshing={current().refreshing()}
       contentStyle={{ padding: 16 }}>
@@ -131,22 +169,39 @@ export function CreatorSpace(props: SpaceProps) {
             } }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
-            <Tab label="投稿" selected={tab() === "archive"} run={() => tab.set("archive")} />
-            <Tab label="全部合集/列表" caption="合集/列表" selected={tab() === "collections"} run={() => tab.set("collections")} />
-            <Tab label="动态" selected={tab() === "posts"} run={() => tab.set("posts")} />
-            <Tab label="收藏" selected={tab() === "favorites"} run={() => tab.set("favorites")} />
+            <Tab label="主页" compact={compact()} selected={tab() === "overview"} run={() => show("overview")} />
+            <Tab label="投稿" compact={compact()} selected={contributions()} run={() => show("archive")} />
+            <Tab label="全部合集/列表" compact={compact()} caption={compact() ? "合集" : "合集/列表"}
+              selected={tab() === "collections"} run={() => show("collections")} />
+            <Tab label="动态" compact={compact()} selected={tab() === "posts"} run={() => show("posts")} />
+            <Tab label="收藏" compact={compact()} selected={tab() === "favorites"} run={() => show("favorites")} />
+            <Tab label="追番" compact={compact()} selected={tab() === "bangumi"} run={() => show("bangumi")} />
           </Scroll>
           <LibraryTool name="refresh" label={current().label} disabled={current().loading()} run={refresh} />
         </View>
-        {tab() === "posts" ? <TimelineRows embedded timeline={timeline} preview={props.preview} openCreator={openCreator} select={selected.set} />
+        {contributions() && <View style={{ flexDirection: "row", gap: 6 }}>
+          <Action label="视频" selected={tab() === "archive"} quiet={tab() !== "archive"} run={() => show("archive")} />
+          <Action label="图文" selected={tab() === "opus"} quiet={tab() !== "opus"} run={() => show("opus")} />
+          <Action label="专栏" selected={tab() === "articles"} quiet={tab() !== "articles"} run={() => show("articles")} />
+        </View>}
+        {tab() === "opus" && !!overview.error() &&
+          <Action label="重试图文筛选" quiet run={overview.refresh} />}
+        {tab() === "overview" ? <CreatorOverview session={overview} own={props.viewer === props.mid}
+            select={selected.set} folder={openFolder} recent={recent.set} show={show} open={props.open} width={width()} preview={props.preview} />
+          : tab() === "bangumi" ? <CreatorBangumi feed={bangumi} open={props.open} width={width()} preview={props.preview} />
+          : tab() === "articles" ? <CreatorArticles feed={articles} open={props.open} select={selected.set} width={width()} preview={props.preview} />
+          : tab() === "opus" ? <CreatorOpus session={opus} width={width()} preview={props.preview}
+              filters={overview.data()?.filters ?? []} select={selected.set} />
+          : tab() === "posts" ? <TimelineRows embedded timeline={timeline} preview={props.preview} openCreator={openCreator} select={selected.set} />
           : tab() === "collections" ? <CreatorCollections directory={directory} width={width()} preview={props.preview}
               select={(collection) => playlist.set(createCreatorPlaylist(props.mid, props.revision, { collection }))} />
-          : tab() === "favorites" ? <CreatorFavorites session={favorites} width={width()} preview={props.preview}
-              select={(folder) => playlist.set(createCreatorPlaylist(props.mid, props.revision, { folder }))} />
+          : tab() === "favorites" ? <CreatorFavorites session={favorites} width={width()} preview={props.preview} select={openFolder} />
           : <CreatorVideos mid={props.mid} archive={archive} width={width()} name={name()}
-              open={props.open} searchPublic={props.searchPublic} />}
+              open={props.open} openQueue={props.openQueue} searchPublic={props.searchPublic} />}
       </View>
     </Scroll>
+    {recent() && <CreatorRecent session={overview} kind={recent()!} hidden={props.hidden}
+      width={width()} open={props.open} preview={props.preview} />}
     {playlist() && <CreatorPlaylist session={playlist()!} openCreator={openCreator}
       ownFolder={ownFolder()}
       hidden={props.hidden || !!child()} openQueue={props.openQueue} subscriptionsChanged={props.subscriptionsChanged} />}
@@ -158,7 +213,7 @@ export function CreatorSpace(props: SpaceProps) {
           registerDiscussion={discussion.set} preview={props.preview} openCreator={openCreator} />
       </View>}
     </Each>
-    {props.editor && !child() && !relations() && !playlist() && <DynamicEditorPanel editor={props.editor}
+    {props.editor && !child() && !relations() && !playlist() && !recent() && <DynamicEditorPanel editor={props.editor}
       select={selected.set} viewOwn={props.viewOwn} />}
     {child() && <CreatorSpace {...props} mid={child()!} register={nested.set} />}
   </View>;

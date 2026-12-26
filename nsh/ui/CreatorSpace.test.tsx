@@ -8,10 +8,19 @@ const second = { ...first, bvid: "BV1xx411c7mD", title: "第二集" };
 const folder = { id, title: "旅途", count: 3, public: true, selected: false };
 const subscription = { ...season, author: "星河", authorId: "81", views: 42 };
 const page = (...items: unknown[]) => ({ items, hasMore: false });
+const clip = { address: first.bvid, title: first.title, cover: null, views: 42, danmaku: 8,
+  published: null, badge: null, duration: 60 };
+const nextClip = { ...clip, address: second.bvid, title: second.title };
+const emptySection = { items: [], count: 0 };
+const overview = {
+  filters: [], videos: emptySection, favorites: emptySection, articles: emptySection, bangumi: emptySection,
+  coins: emptySection, likes: emptySection,
+};
 type Query = {
   action: string; mid: string; roleRevision: number | null; page: number;
   kind: string; id: string; reverse: boolean; input: string;
-  collected: boolean; order: string; keyword: string; target: unknown;
+  collected: boolean; order: string; keyword: string; cursor?: string; target: unknown;
+  request: { kind: string; liked: boolean };
 };
 
 async function space(query: (request: Query) => unknown, guest = false, mid = "42") {
@@ -39,6 +48,127 @@ async function space(query: (request: Query) => unknown, guest = false, mid = "4
   await app.waitFor("label:作者投稿关键词");
   return app;
 }
+
+test("submission retries reuse the cursor, sort resets it and web queries omit it", async () => {
+  const reads: unknown[] = [];
+  const cursor = id + ":456";
+  const app = await space((q) => {
+    if (q.action !== "creatorVideos") return;
+    reads.push([q.mid, q.roleRevision, q.order ?? "pubdate", q.keyword, q.page, "cursor" in q ? q.cursor : "web"]);
+    if (q.keyword || q.order === "stow") return page(first);
+    if (q.order === "click") return { ...page(nextClip), cursor: null, count: 1, playAll: true };
+    if (q.page === 1) return { items: [clip], hasMore: true, cursor, count: 2, playAll: true };
+    if (reads.length === 2) throw new Error("投稿分页中断");
+    return { ...page(clip, nextClip), cursor: null, count: null, playAll: true };
+  });
+  await app.press("label:加载更多");
+  await app.waitFor("text:投稿分页中断");
+  expect(app.count("text:第一集")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("text:第二集");
+  expect(app.count("text:第一集")).toBe(1);
+  await app.press("label:最多播放");
+  expect(app.count("text:第一集")).toBe(0);
+  await app.press("label:最多收藏");
+  await app.waitFor("text:第一集");
+  await app.press("label:最新发布");
+  await app.type("label:作者投稿关键词", "山川");
+  await app.press("label:搜投稿");
+  await app.waitFor("text:投稿搜索 · 山川");
+  expect(reads).toEqual([
+    ["42", 7, "pubdate", "", 1, ""], ["42", 7, "pubdate", "", 2, cursor],
+    ["42", 7, "pubdate", "", 2, cursor], ["42", 7, "click", "", 1, ""],
+    ["42", 7, "stow", "", 1, "web"], ["42", 7, "pubdate", "", 1, ""],
+    ["42", 7, "pubdate", "山川", 1, "web"],
+  ]);
+});
+
+test("guest overview loads on demand and keeps the retried coin list across tab changes", async () => {
+  const reads: unknown[] = [];
+  const app = await space((q) => {
+    if (q.action === "creatorOverview") {
+      reads.push([q.mid, q.roleRevision]);
+      return { ...overview, coins: { items: [clip], count: 2 } };
+    }
+    if (q.action === "creatorListing") {
+      reads.push([q.mid, q.roleRevision, q.kind, q.page]);
+      if (q.page === 1) return { items: [clip], hasMore: true };
+      if (reads.length === 3) throw new Error("投币列表中断");
+      return page(clip, nextClip);
+    }
+  }, true, "81");
+  expect(reads).toEqual([]);
+  await app.press("label:主页");
+  await app.waitFor("label:查看更多最近投币的视频");
+  expect(reads).toEqual([["81", null]]);
+  await app.press("label:查看更多最近投币的视频");
+  await app.press("label:加载更多");
+  await app.waitFor("text:投币列表中断");
+  expect(app.count("label:第一集")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("label:第二集");
+  expect(app.count("label:第一集")).toBe(1);
+  await app.host.send("vod.back");
+  await app.press("label:投稿");
+  await app.waitFor("label:作者投稿关键词");
+  await app.press("label:主页");
+  await app.press("label:查看更多最近投币的视频");
+  await app.waitFor("label:第二集");
+  expect(reads).toEqual([["81", null], ["81", null, "coins", 1], ["81", null, "coins", 2], ["81", null, "coins", 2]]);
+});
+
+test("my likes fit below the toolbar and refresh each covered view only on return after unliking", async () => {
+  const third = { ...clip, address: "av123", title: "第三集" };
+  let liked = true;
+  const reads: unknown[] = [];
+  const opened: string[] = [];
+  const app = await space((q) => {
+    if (q.action === "creatorOverview") {
+      reads.push([q.mid, q.roleRevision]);
+      return { ...overview, likes: { items: [liked ? clip : nextClip], count: liked ? 3 : 2, visible: false } };
+    }
+    if (q.action === "creatorListing") {
+      reads.push([q.kind, q.page, q.roleRevision]);
+      return liked ? page(clip, nextClip, third) : page(nextClip, third);
+    }
+    if (q.action === "detail") {
+      opened.push(q.input);
+      return { aid: "33", video: first, selected: "11", coinLimit: 1, parts: [{ cid: "11", number: 1, title: "首集" }] };
+    }
+    if (q.action === "media") return { ticket: 1 };
+    if (q.action === "videoReaction") {
+      if (q.request.kind === "like") liked = q.request.liked;
+      return { state: q.request.kind === "read" ? "current" : "confirmed", snapshot: { favorite: false, like: liked, coin: 0 } };
+    }
+  });
+  await app.press("label:主页");
+  await app.waitFor("text:仅自己可见");
+  await app.press("label:查看更多最近点赞的视频");
+  await app.waitFor("label:第三集");
+  const toolbar = app.layout("label:刷新最近点赞的视频")!;
+  const left = app.layout("label:第一集")!;
+  const right = app.layout("label:第二集")!;
+  expect(toolbar.y + toolbar.height <= left.y).toBe(true);
+  expect(left.width >= 138 && right.width >= 138).toBe(true);
+  expect(left.y).toBe(right.y);
+  expect(left.x + left.width < right.x).toBe(true);
+  expect(app.layout("label:第三集")!.y > left.y).toBe(true);
+  await app.press("label:第一集");
+  await app.press("label:已点赞");
+  await app.waitFor("text:已取消点赞");
+  expect(opened).toEqual([first.bvid]);
+  const home = ["42", 7];
+  const likes = ["likes", 1, 7];
+  expect(reads).toEqual([home, likes]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:第二集");
+  expect(app.count("label:第一集")).toBe(0);
+  expect(reads).toEqual([home, likes, likes]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:查看更多最近点赞的视频");
+  await app.waitFor("label:第二集");
+  expect(reads).toEqual([home, likes, likes, home]);
+});
 
 test("guest collections keep mixed IDs separate and retain the archive and directory across back", async () => {
   const reads: unknown[] = [];
@@ -87,6 +217,43 @@ test("guest collections keep mixed IDs separate and retain the archive and direc
   expect(reads).toEqual([["42", 1, null], ["42", 2, null], ["42", 2, null], ["series", id, null]]);
 });
 
+const frame = { generation: 1, source: second.bvid + ":11", ready: true, playing: true,
+  failed: false, positionMs: 1000, durationMs: 60000, message: "" };
+
+function playback(q: Query, opened: string[]) {
+  if (q.action === "detail") {
+    opened.push(q.input);
+    return { video: q.input === first.bvid ? first : second, selected: "11", isSeason: false,
+      parts: [{ cid: "11", number: 1, title: "正片" }] };
+  }
+  if (q.action === "media") return { ticket: opened.length };
+}
+
+test("play all advances through the submission cursor and keeps the most played order on return", async () => {
+  const pages: unknown[] = [];
+  const opened: string[] = [];
+  const app = await space((q) => {
+    if (q.action !== "creatorVideos") return playback(q, opened);
+    if (q.order !== "click") return page(first);
+    pages.push([q.page, q.cursor]);
+    if (q.page === 1) return { items: [nextClip], hasMore: true, cursor: "123", count: 3, playAll: true };
+    return { ...page({ ...clip, address: "ep123", title: "番剧" }, clip), cursor: null, count: null, playAll: false };
+  });
+  await app.press("label:最多播放");
+  await app.waitFor("text:第二集");
+  await app.press("label:播放全部");
+  await app.waitFor("text:正在缓冲…");
+  await app.host.send("preview.player-state", frame);
+  await app.host.send("preview.player-state", { ...frame, playing: false, ended: true, positionMs: 60000 });
+  await app.waitFor("text:正在缓冲…");
+  expect(opened).toEqual([second.bvid, first.bvid]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:第一集");
+  expect(app.accessibility("label:最多播放")?.selected).toBe(true);
+  expect(app.layout("text:第二集")!.y < app.layout("text:第一集")!.y).toBe(true);
+  expect(pages).toEqual([[1, ""], [2, "123"]]);
+});
+
 test("play all follows the displayed collection order across a page boundary and back", async () => {
   const pages: unknown[] = [];
   const opened: string[] = [];
@@ -97,12 +264,7 @@ test("play all follows the displayed collection order across a page boundary and
       if (q.page === 1) return { items: [q.reverse ? second : first], hasMore: true };
       return page(first);
     }
-    if (q.action === "detail") {
-      opened.push(q.input);
-      return { video: q.input === first.bvid ? first : second, selected: "11", isSeason: false,
-        parts: [{ cid: "11", number: 1, title: "正片" }] };
-    }
-    if (q.action === "media") return { ticket: opened.length };
+    return playback(q, opened);
   });
   await app.press("label:全部合集/列表");
   await app.press("label:合集 · 山川");
@@ -112,8 +274,6 @@ test("play all follows the displayed collection order across a page boundary and
   await app.waitFor("label:第二集");
   await app.press("label:播放全部");
   await app.waitFor("text:正在缓冲…");
-  const frame = { generation: 1, source: second.bvid + ":11", ready: true, playing: true,
-    failed: false, positionMs: 1000, durationMs: 60000, message: "" };
   await app.host.send("preview.player-state", frame);
   await app.press("label:更多播放选项");
   await app.press("label:播放顺序");

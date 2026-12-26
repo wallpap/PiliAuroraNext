@@ -279,6 +279,44 @@ test("a lost receipt and failed readback allow only reads until manual review", 
   expect(requests).toEqual(["read", "coin", "read", "read"]);
 });
 
+test("a lost unlike receipt refreshes my space on return even after readback", async () => {
+  let liked = true;
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    platform: "android", width: 380, height: 840, clock: {},
+    host: { handlers: {
+      "profile.command": { revision: 1, accounts: ["42"], roles: ["42", null, null, null],
+        roleRevisions: [9, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; mid: string; roleRevision: number; request: ReactionRequest };
+        if (q.action === "creator") return { name: "作者" };
+        if (q.action === "creatorOverview") {
+          reads.push([q.mid, q.roleRevision]);
+          return { filters: [], likes: { items: liked ? [{ address: detail.video.bvid, title: "我的点赞" }] : [] } };
+        }
+        if (q.action === "detail") return detail;
+        if (q.action === "media") return { ticket: 1 };
+        if (q.action === "videoReaction") {
+          if (q.request.kind === "read") return { state: "current", snapshot: { ...empty, like: liked } };
+          liked = false;
+          throw new Error("断开连接");
+        }
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:我的空间 UID 42");
+  await app.press("label:主页");
+  await app.press("label:我的点赞");
+  await app.press("label:已点赞");
+  await app.waitFor("label:已核对，继续操作");
+  expect(reads).toEqual([["42", 9]]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:空间主页暂无内容");
+  expect(reads).toEqual([["42", 9], ["42", 9]]);
+});
+
 test("a disposed owner drops late writes and does not schedule readback", async () => {
   let reply!: (result: Receipt) => void;
   const requests: string[] = [];

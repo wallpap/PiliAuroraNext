@@ -30,7 +30,7 @@ function Photo(props: Selection & { close: () => void; preview: Preview }) {
   // The host only projects normalized CDN thumbnails. Upgrade the requested
   // size for the active photo, never download every full-size image in a feed.
   const url = props.pictures[props.index];
-  const source = url.replace(/@(144w_144h_1c|320w|480w_270h_1c|640w|720w|1280w)\.webp$/, "@1600w.webp");
+  const source = url.replace(/@(144w_144h_1c|320w|360w_480h_1c|480w_270h_1c|640w|720w|1280w)\.webp$/, "@1600w.webp");
   const ready = signal(false);
   const failed = signal(false);
   const attempt = signal(0);

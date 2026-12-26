@@ -70,7 +70,7 @@ export function Cover(props: {
 
 const playPath = "M3 4H21V20H3Z M10 9L15 12 10 15Z";
 const danmakuPath = "M3 4H21V20H3Z M7 9H11 M15 9H17 M10 15H17";
-function Stat(props: { path: string; count: number }) {
+export function Stat(props: { path: string; count: number }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
       <LineIcon path={props.path} stroke={color.secondary} size={13} />

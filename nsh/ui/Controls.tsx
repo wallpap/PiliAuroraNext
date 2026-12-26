@@ -29,11 +29,11 @@ export function Loading(props: { label: string; inset?: number }) {
   );
 }
 
-export function Tab(props: { label: string; caption?: string; hint?: string; disabled?: boolean; selected: boolean; run: () => void }) {
+export function Tab(props: { label: string; caption?: string; hint?: string; disabled?: boolean; compact?: boolean; selected: boolean; run: () => void }) {
   return (
     <Button accessibilityLabel={props.label} accessibilityHint={props.hint} disabled={props.disabled}
       selected={props.selected} onPress={props.run}
-      style={{ minHeight: 44, paddingHorizontal: 8, justifyContent: "center", borderRadius: 12 }}
+      style={{ minHeight: 44, paddingHorizontal: props.compact ? 5 : 8, justifyContent: "center", borderRadius: 12 }}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
       <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14, fontWeight: props.selected ? "600" : "400" }}>{props.caption ?? props.label}</Text>
       {props.selected && <TabMark />}

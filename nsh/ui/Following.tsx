@@ -1,16 +1,17 @@
 import { cleanup, effect, host, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, dateLabel, Tab } from "./Controls";
 import { CreatorHeader, type CreatorCard, type SpaceActions } from "./CreatorHeader";
-import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
+import type { SpaceVideo } from "./CreatorOverview";
+import { createFilteredList, createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter, LibrarySearch } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
+import { listQueue, type OpenQueue } from "./PlaybackOrder";
 import { UserAvatar } from "./UserAvatar";
 import { compactCount, VideoRow, type Video } from "./VideoRow";
 
 type Followed = { mid: string; name: string; avatar?: string | null; signature: string };
-type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
 export function createFollowingSession(mode: "following" | "fans", roleRevision?: number, mid?: string) {
@@ -241,41 +242,82 @@ const archiveOrders = [
   { id: "stow", label: "最多收藏" },
 ];
 
+type ArchivePage = {
+  items: (Video | SpaceVideo)[]; hasMore: boolean; cursor?: string | null; count?: number | null; playAll?: boolean;
+};
+const address = (item: Video | SpaceVideo) => "address" in item ? item.address : item.bvid;
+
+function archiveRow(item: Video | SpaceVideo): Video {
+  if (!("address" in item)) return item;
+  return {
+    bvid: item.address, title: item.title, cover: item.cover, author: item.published ? dateLabel(item.published) : "",
+    views: item.views ?? undefined, danmaku: item.danmaku ?? undefined, duration: item.duration ?? undefined,
+    badge: item.badge ?? undefined,
+  };
+}
+
 export function createArchive(mid: string, revision?: number, currentVideo?: string) {
   const order = signal("pubdate");
   const input = signal("");
   const submitted = signal("");
-  const page = createNumberedList<Video>((item) => item.bvid);
-  const previous = signal<Video[]>([]);
+  const count = signal<number | null>(null);
+  const playAll = signal(false);
+  let index = 1;
+  const page = createFilteredList<Video | SpaceVideo, string | number, ArchivePage>({
+    first: 1, key: address,
+    next(result) {
+      if (index === 1) {
+        count.set(result.count ?? null);
+        playAll.set(!!result.playAll);
+      }
+      if (!result.hasMore || index >= 100 || result.cursor === null) return null;
+      ++index;
+      return result.cursor ?? index;
+    },
+  });
+  const previous = signal<(Video | SpaceVideo)[]>([]);
   const visibleItems = () => page.items().length ? page.items() : previous();
   cleanup(page.dispose);
   const search = (text: string, refresh = false) => {
     const keyword = text.trim();
     const sort = order();
+    const useCursor = !keyword && sort !== "stow";
     previous.set(refresh ? visibleItems() : []);
+    index = 1;
+    count.set(null);
+    playAll.set(false);
     submitted.set(keyword);
-    void page.load(async (index) => {
-      const result = await host.call<Page<Video>>("vod.query", {
-        action: "creatorVideos", mid, roleRevision: revision ?? null, page: index, keyword, ...(sort === "pubdate" ? {} : { order: sort }),
+    void page.load(async (cursor) => {
+      const result = await host.call<ArchivePage>("vod.query", {
+        action: "creatorVideos", mid, roleRevision: revision ?? null, page: index, keyword,
+        ...(sort === "pubdate" ? {} : { order: sort }),
+        ...(useCursor ? { cursor: typeof cursor === "string" ? cursor : "" } : {}),
       });
-      return { ...result, items: result.items.filter((item) => item.bvid !== currentVideo) };
+      return { ...result, items: result.items.filter((item) => address(item) !== currentVideo) };
     });
   };
   effect(() => {
     if (!page.loading() && !page.error()) previous.set([]);
   });
   const refresh = () => { if (!page.loading()) search(submitted(), true); };
-  return { page, input, submitted, order, search, refresh, visibleItems };
+  return { page, input, submitted, order, search, refresh, visibleItems, count, playAll };
 }
 
 export function CreatorVideos(props: ArchiveTarget & {
   archive?: ReturnType<typeof createArchive>;
   name?: string; width?: number;
+  openQueue?: OpenQueue;
   searchPublic?: (keyword: string, mid: string) => void;
 }) {
-  const { page, input, submitted, order, search, visibleItems } = props.archive ?? createArchive(props.mid, props.revision, props.currentVideo);
+  const { page, input, submitted, order, search, visibleItems, count, playAll } =
+    props.archive ?? createArchive(props.mid, props.revision, props.currentVideo);
   const publicKeyword = () => submitted() || props.name?.trim() || "";
   const columns = () => (props.width ?? 0) >= 660 ? 2 : 1;
+  const videos = () => page.items().filter((item) => address(item).startsWith("BV")).map(archiveRow);
+  const play = () => {
+    const first = videos()[0];
+    if (first) props.openQueue?.(first.bvid, listQueue((props.name || "作者") + "的投稿", page, videos, true));
+  };
   if (!page.started()) search("");
 
   return (
@@ -306,12 +348,17 @@ export function CreatorVideos(props: ArchiveTarget & {
           <Action label="全部投稿" run={() => { input.set(""); search(""); }} />
         </View>
       )}
+      {props.openQueue && (count() != null || playAll()) && !!page.items().length &&
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {count() != null && <Text style={{ color: color.secondary, fontSize: 13 }}>{"共" + count() + "个视频"}</Text>}
+          {playAll() && <Action quiet label="播放全部" disabled={!videos().length} run={play} />}
+        </View>}
       <Each of={[page.position()]}>{() => {
         const viewport = listViewport(page, columns);
-        return <List each={visibleItems()} keyExtractor={(item) => item.bvid}
+        return <List each={visibleItems()} keyExtractor={address}
           onViewableItemsChange={viewport.onViewableItemsChange}
           numColumns={columns()} contentStyle={{ columnGap: 16 }} estimatedItemSize={101} viewport="parent">
-          {(item) => <VideoRow responsive video={item()} open={() => props.open(item().bvid)} />}
+          {(item) => <VideoRow responsive video={archiveRow(item())} open={() => props.open(address(item()))} />}
         </List>;
       }}</Each>
       <LibraryFooter list={page} empty={submitted() ? "没有找到匹配的投稿" : "暂无投稿"} />

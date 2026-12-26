@@ -1,12 +1,11 @@
 import { cleanup, host, Image, List, Scroll, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { catalogGap, catalogGrid } from "./CatalogGrid";
 import { LibraryTool } from "./LibraryRow";
 import { Action, color, Loading, Tab } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 
-type Season = { id: string; title: string; cover: string | null; status: string; badge: string;
+type Season = { id: string; title: string; cover: string | null; status?: string; badge?: string;
   time?: string; episode?: string | null };
 type Day = { date: string; today: boolean; weekday: number; episodes: Season[]; partial?: boolean };
 type Read = (query: { action: "seasons" | "followedSeasons"; cinema: boolean; page: number }) =>
@@ -181,11 +180,11 @@ function SeasonGrid(props: SeasonProps & { width: number; signedIn: boolean }) {
   );
 }
 
-function SeasonCard(props: { item: Season; open: SeasonProps["open"]; small?: boolean }) {
+export function SeasonCard(props: { item: Season; open: SeasonProps["open"]; small?: boolean; preview?: () => void }) {
   const item = () => props.item;
   return (
-    <Button onPress={() => props.open(item().episode ? `ep${item().episode}` : `ss${item().id}`)}
-      accessibilityLabel={item().title}
+    <View role="button" focusable onPress={() => props.open(item().episode ? `ep${item().episode}` : `ss${item().id}`)}
+      accessibilityLabel={item().title} onLongPress={props.preview} onContextMenu={props.preview}
       accessibilityDescription={[item().badge, item().time, item().status].filter(Boolean).join("，")}
       style={{ width: props.small ? 108 : "100%", minWidth: 0, borderRadius: 10, overflow: "hidden",
         backgroundColor: color.surface }}
@@ -203,7 +202,7 @@ function SeasonCard(props: { item: Season; open: SeasonProps["open"]; small?: bo
         <Text style={{ color: color.text, fontSize: 14, numberOfLines: item().status ? 1 : 2, lineHeight: 19 }}>{item().title}</Text>
         {!!item().status && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>{item().status}</Text>}
       </View>
-    </Button>
+    </View>
   );
 }
 

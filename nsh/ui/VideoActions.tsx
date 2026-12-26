@@ -19,6 +19,7 @@ type Owner = {
   intro?: Intro; isSeason: boolean;
   aid: string; authorId: string | null; video: Video; coinLimit?: number;
   revision: number; inbox: Inbox; favoritesChanged?: () => void; laterChanged?: () => void;
+  activityChanged?: (change: Change) => void;
   openChat: (owner: Inbox, contact: Contact) => void;
 };
 
@@ -93,12 +94,22 @@ export function createVideoActions(owner: Owner) {
   const { aid, revision, favoritesChanged, laterChanged } = owner;
   const later = createAddWatchLater({ aid, revision, onAdded: laterChanged });
   const reactions = createReactions(async (request) => {
-    const receipt = await host.call<Receipt>("vod.query", {
-      action: "videoReaction", aid, roleRevision: revision, request,
-    });
-    if (request.kind === "triple" && !request.expected.favorite &&
-        (receipt.state === "confirmed" || receipt.state === "partial") && receipt.snapshot.favorite) {
-      favoritesChanged?.();
+    let receipt: Receipt;
+    try {
+      receipt = await host.call<Receipt>("vod.query", {
+        action: "videoReaction", aid, roleRevision: revision, request,
+      });
+    } catch (error) {
+      if (request.kind === "read") throw error;
+      receipt = { state: "unknown" };
+    }
+    if (request.kind !== "read" &&
+        (receipt.state === "confirmed" || receipt.state === "partial" || receipt.state === "unknown")) {
+      owner.activityChanged?.(request);
+      if (request.kind === "triple" && !request.expected.favorite &&
+          (receipt.state === "unknown" || receipt.snapshot.favorite)) {
+        favoritesChanged?.();
+      }
     }
     return receipt;
   });

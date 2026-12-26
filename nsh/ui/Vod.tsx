@@ -692,6 +692,12 @@ export function Vod() {
           spaceNavigation()?.changed("favorites");
           if (owner?.mode === "favorites") owner.favoritesChanged();
         },
+        activityChanged: (change) => {
+          if (!alive || revision !== mainRevision()) return;
+          const space = spaceNavigation();
+          if (change.kind === "coin" || change.kind === "triple") space?.changed("coins");
+          if (change.kind !== "coin" || change.withLike) space?.changed("likes");
+        },
         laterChanged: owner?.mode === "later" ? owner.reload : undefined,
         revision, inbox: inbox()!, openChat,
       }));
@@ -804,8 +810,13 @@ export function Vod() {
           <Each of={[`${detail()!.season!.id}:${mainRevision()}`]}>
             {() => {
               const owner = shelf();
-              return <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind} revision={mainRevision()!}
-                changed={owner?.mode === "seasons" ? owner.subscriptionsChanged : undefined} />;
+              const revision = mainRevision()!;
+              return <FollowSeason id={detail()!.season!.id} kind={detail()!.season!.kind} revision={revision}
+                changed={() => {
+                  if (!alive || revision !== mainRevision()) return;
+                  spaceNavigation()?.changed("bangumi");
+                  if (owner?.mode === "seasons") owner.subscriptionsChanged();
+                }} />;
             }}
           </Each>
         )}
