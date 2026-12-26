@@ -3,6 +3,19 @@ import { Button, Input } from "nsh/base";
 import { Action, color, playbackTime } from "./Controls";
 import { parsePlaybackTime } from "./TimeSeek";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { LibraryTool } from "./LibraryRow";
+import { HomeIcon, SymbolIcon } from "./HomeIcon";
+import { icon } from "./IconSource";
+import { likePath } from "./Paint";
+import { Hint } from "./Hint";
+
+const likeIcon = icon(likePath, color.secondary);
+const likedIcon = icon(likePath, color.accent);
+const reportIcon = icon("M5 21V4L12 3L19 5V15L12 13L5 14", color.secondary);
+const recallIcon = icon("M10 4L4 10L10 16 M4 10H14A6 6 0 0 1 20 16V20", color.secondary);
+const formatIcon = icon("M5 16L10 4H14L19 16 M7 12H17 M3 20H21", color.text);
+const sendIcon = icon("M3 3L22 12L3 21L6 12Z M6 12H21", color.accent);
+const toolStyle = { width: 44, height: 44, alignItems: "center", justifyContent: "center" } as const;
 
 export type Row = { id: string; ms: number; text: string; mine: boolean };
 type Page = { items: Row[]; hasMore: boolean };
@@ -34,8 +47,31 @@ export function createDanmakuDraft(owner: string) {
 }
 type Draft = ReturnType<typeof createDanmakuDraft>;
 
+const fontSizes = [{ id: 18, label: "小", name: "小字号" }, { id: 25, label: "标准", name: "标准字号" }];
+const positions = [{ id: 1, label: "滚动" }, { id: 5, label: "顶部" }, { id: 4, label: "底部" }];
+
+function StyleOptions(props: {
+  label: string; options: { id: number; label: string; name?: string }[];
+  value: number; change: (id: number) => void; disabled: boolean;
+}) {
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+    <Text style={{ width: 69, fontSize: 15, color: color.text }}>{props.label}</Text>
+    <Each of={props.options}>{(item) =>
+      <Button accessibilityLabel={item().name ?? item().label} selected={props.value === item().id}
+        onPress={() => props.change(item().id)} disabled={props.disabled}
+        style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>
+        <View style={{ backgroundColor: props.value === item().id ? color.divider : color.background,
+          borderRadius: 8, paddingVertical: 6, alignItems: "center" }}>
+          <Text style={{ color: props.value === item().id ? color.accent : color.secondary }}>{item().label}</Text>
+        </View>
+      </Button>}
+    </Each>
+  </View>;
+}
+
 function DanmakuComposer(props: { draft: Draft; locked: boolean; send: (text: string) => void }) {
   const { text, mode, size, ink } = props.draft;
+  const expanded = signal(true);
   const choosing = signal(false);
   const custom = signal("");
   const valid = (hex: string) => /^#?[0-9a-f]{6}$/i.test(hex);
@@ -44,50 +80,67 @@ function DanmakuComposer(props: { draft: Draft; locked: boolean; send: (text: st
     choosing.set(false);
   }
   function apply(hex: string) {
-    if (valid(hex)) choose("#" + hex.slice(-6).toLowerCase());
+    if (!props.locked && valid(hex)) choose("#" + hex.slice(-6).toLowerCase());
   }
-  return <>{choosing() ? <View style={{ gap: 4 }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center" }}>
-      <Each of={palette}>{(item) =>
-        <Button accessibilityLabel={"弹幕颜色" + item()[0]} selected={ink() === item()[1]}
-          onPress={() => choose(item()[1])} focusVisibleStyle={{ borderColor: color.accent }}
-          style={{ width: 40, height: 40, padding: 3, borderRadius: 12, borderWidth: 2,
-            borderColor: ink() === item()[1] ? color.accent : "transparent" }}>
-          <View style={{ flex: 1, backgroundColor: item()[1], borderRadius: 8, borderWidth: 1, borderColor: color.divider }} />
+  return <>
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <Button accessibilityLabel="弹幕样式设置" expanded={expanded()} tooltip={<Hint label="弹幕样式" />}
+        style={toolStyle} onPress={() => expanded.set(!expanded())}>
+        <SymbolIcon source={formatIcon} size={22} />
+        <View style={{ width: 20, height: 3, backgroundColor: ink(), borderRadius: 2 }} />
+      </Button>
+      <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center",
+        borderRadius: 16, backgroundColor: color.background }}>
+        <Input accessibilityLabel="弹幕内容" placeholder="输入弹幕内容" maxLength={100} value={text()}
+          onChange={({ value }) => { if (!props.locked) text.set(value); }} onSubmit={({ text }) => props.send(text)}
+          returnKeyType="go" style={field} />
+        {!!text() && <Button accessibilityLabel="清空弹幕内容" tooltip={<Hint label="清空" />}
+          disabled={props.locked} style={toolStyle} onPress={() => text.set("")}>
+          <HomeIcon name="clear" />
         </Button>}
-      </Each>
-    </View>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Input accessibilityLabel="自定义弹幕颜色" placeholder="#RRGGBB" maxLength={7} value={custom()}
-        onChange={({ value }) => custom.set(value)} onSubmit={({ text }) => apply(text)} style={field} />
-      <Action compact label="应用颜色" disabled={!valid(custom())} run={() => apply(custom())} />
-      <Action compact label="返回" accessibilityLabel="返回弹幕输入" run={() => choosing.set(false)} />
-    </View>
-  </View> : <View style={{ gap: 4 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Input accessibilityLabel="弹幕内容" placeholder="发一条弹幕" maxLength={100} value={text()}
-        onChange={({ value }) => { if (!props.locked) text.set(value); }} onSubmit={({ text }) => props.send(text)}
-        returnKeyType="go" style={field} />
-      <Action label="发送弹幕" primary disabled={props.locked || !text().trim()} run={() => props.send(text())} />
-    </View>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Text style={{ color: color.secondary }}>弹幕字号</Text>
-      <Each of={[18, 25]}>{(n) => <Action compact label={n() === 18 ? "小" : "标准"}
-        accessibilityLabel={n() === 18 ? "小字号" : "标准字号"} disabled={props.locked}
-        selected={size() === n()} primary={size() === n()} run={() => size.set(n())} />}</Each>
-      <View style={{ flex: 1 }} />
-      <Button accessibilityLabel="弹幕颜色" disabled={props.locked} onPress={() => choosing.set(true)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 6 }}>
-        <View style={{ width: 22, height: 22, borderRadius: 6, backgroundColor: ink(), borderWidth: 1, borderColor: color.divider }} />
-        <Text style={{ color: color.text }}>{ink().toUpperCase()}</Text>
+      </View>
+      <Button accessibilityLabel="发送弹幕" tooltip={<Hint label={props.draft.sending() ? "发送中" : "发送"} />}
+        disabled={props.locked || !text().trim()} disabledStyle={{ opacity: 0.4 }} style={toolStyle}
+        onPress={() => props.send(text())}>
+        <SymbolIcon source={sendIcon} size={23} />
       </Button>
     </View>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Text style={{ color: color.secondary }}>弹幕样式</Text>
-      <Each of={[1, 5, 4]}>{(id) => <Action compact label={id() === 1 ? "滚动" : id() === 5 ? "顶部" : "底部"}
-        disabled={props.locked} selected={mode() === id()} primary={mode() === id()} run={() => mode.set(id())} />}</Each>
-    </View>
-  </View>}</>;
+    {expanded() && <View style={{ borderTopWidth: 1, borderColor: color.divider, paddingTop: 4 }}>
+      {choosing() ? <View style={{ gap: 4 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center" }}>
+          <Each of={palette}>{(item) =>
+            <Button accessibilityLabel={"弹幕颜色" + item()[0]} selected={ink() === item()[1]} disabled={props.locked}
+              tooltip={<Hint label={item()[0]} />}
+              onPress={() => choose(item()[1])} focusVisibleStyle={{ borderColor: color.accent }}
+              style={{ width: 40, height: 40, padding: 3, borderRadius: 12, borderWidth: 2,
+                borderColor: ink() === item()[1] ? color.accent : "transparent" }}>
+              <View style={{ flex: 1, backgroundColor: item()[1], borderRadius: 8, borderWidth: 1, borderColor: color.divider }} />
+            </Button>}
+          </Each>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View style={{ width: 20, height: 20, borderRadius: 5, borderWidth: 1, borderColor: color.divider,
+            backgroundColor: valid(custom()) ? "#" + custom().slice(-6) : ink() }} />
+          <View style={{ width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: color.divider,
+            backgroundColor: valid(custom()) ? "#" + custom().slice(-6) : ink() }} />
+          <Input accessibilityLabel="自定义弹幕颜色" placeholder="#RRGGBB" maxLength={7} value={custom()}
+            onChange={({ value }) => custom.set(value)} onSubmit={({ text }) => apply(text)} style={field} />
+          <Action compact label="应用颜色" disabled={props.locked || !valid(custom())} run={() => apply(custom())} />
+          <Action compact label="返回" accessibilityLabel="返回弹幕输入" run={() => choosing.set(false)} />
+        </View>
+      </View> : <>
+        <StyleOptions label="弹幕字号" options={fontSizes} value={size()} change={size.set} disabled={props.locked} />
+        <StyleOptions label="弹幕样式" options={positions} value={mode()} change={mode.set} disabled={props.locked} />
+        <Button accessibilityLabel="弹幕颜色" disabled={props.locked} onPress={() => choosing.set(true)}
+          style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 }}>
+          <Text style={{ width: 64, fontSize: 15, color: color.text }}>弹幕颜色</Text>
+          <View style={{ width: 22, height: 22, borderRadius: 6, backgroundColor: ink(), borderWidth: 1, borderColor: color.divider }} />
+          <Text style={{ flex: 1, color: color.text }}>{ink().toUpperCase()}</Text>
+          <Text style={{ color: color.secondary, fontSize: 20 }}>›</Text>
+        </Button>
+      </>}
+    </View>}
+  </>;
 }
 
 export function DanmakuPanel(props: {
@@ -110,7 +163,11 @@ export function DanmakuPanel(props: {
     const ms = match && parsePlaybackTime(match[0]);
     return ms && ms < props.duration ? ms : undefined;
   });
-  const stats = signal<Stats | null>(null);
+  const rowStats = signal<Record<string, Stats>>({});
+  const stats = () => rowStats()[selected()?.id ?? ""];
+  function publishStats(id: string, value: Stats) {
+    rowStats.set({ ...rowStats(), [id]: value });
+  }
   const busy = signal(false);
   const notice = composing ? props.draft.notice : signal("");
   const failed = signal(false);
@@ -133,13 +190,16 @@ export function DanmakuPanel(props: {
     notice.set("");
     failed.set(false);
     selected.set(null);
+    if (next !== segment() || number !== page()) {
+      rows.set([]);
+      more.set(false);
+    }
     segment.set(next);
     page.set(number);
-    rows.set([]);
-    more.set(false);
     try {
       const result = await host.call<Page>("vod.query", { action: "danmakuPage", cid, roleRevision, segment: next, page: number });
       if (!alive) return;
+      rowStats.set({});
       rows.set(result.items);
       more.set(result.hasMore);
     } catch {
@@ -148,24 +208,42 @@ export function DanmakuPanel(props: {
       if (alive) busy.set(false);
     }
   }
-  async function inspect(row: Row) {
-    if (busy() || !alive) return;
-    selected.set(row);
-    reason.set(0);
-    explanation.set("");
-    stats.set(null);
-    notice.set("");
-    if (!signedIn || row.id === "0") return;
+  async function readStats(row: Row) {
     busy.set(true);
+    notice.set("");
     try {
       const result = await host.call<Stats>("vod.query", { action: "danmakuAction", cid, roleRevision,
         operation: { kind: "stats", id: row.id } });
-      if (alive) stats.set(result);
+      if (!alive) return;
+      publishStats(row.id, result);
+      return result;
     } catch {
       if (alive) notice.set("未能读取点赞状态");
     } finally {
       if (alive) busy.set(false);
     }
+  }
+  function inspect(row: Row, shortcut = false) {
+    if (busy() || !alive) return;
+    selected.set(row);
+    reason.set(0);
+    explanation.set("");
+    notice.set("");
+    if (shortcut) {
+      if (row.mine) confirm.set("recall");
+      else reason.set(6);
+      return;
+    }
+    if (signedIn && row.id !== "0" && !stats()) void readStats(row);
+  }
+  async function toggleLike(row: Row) {
+    if (!alive || locked() || !signedIn || row.id === "0") return;
+    const known = rowStats()[row.id];
+    if (!known) {
+      const current = await readStats(row);
+      if (!current || current.liked) return;
+    }
+    await write({ kind: "like", id: row.id, liked: !known?.liked });
   }
   async function write(operation: Operation) {
     if (!alive || !signedIn || locked()) return;
@@ -204,7 +282,8 @@ export function DanmakuPanel(props: {
         notice.set("举报已提交");
         break;
       case "like":
-        stats.set({ liked: operation.liked, likes: Math.max(0, stats()!.likes + (operation.liked ? 1 : -1)) });
+        const likes = rowStats()[operation.id].likes;
+        publishStats(operation.id, { liked: operation.liked, likes: Math.max(0, likes + (operation.liked ? 1 : -1)) });
         notice.set(operation.liked ? "已点赞" : "已取消点赞");
     }
   }
@@ -218,11 +297,12 @@ export function DanmakuPanel(props: {
   }
   const locked = () => busy() || uncertain() || (props.compose && draft.sending());
   async function copy(row: Row) {
+    const current = () => alive && !busy() && (selected() === row || (!selected() && rows().includes(row)));
     try {
       await Clipboard.writeText(row.text);
-      if (alive && selected() === row) notice.set("弹幕已复制");
+      if (current()) notice.set("弹幕已复制");
     } catch {
-      if (alive && selected() === row) notice.set("复制失败，请重试");
+      if (current()) notice.set("复制失败，请重试");
     }
   }
   if (props.hit) void inspect(props.hit);
@@ -230,7 +310,9 @@ export function DanmakuPanel(props: {
   return <View style={{ gap: 4 }}>
     <View style={{ flexDirection: "row", alignItems: "center" }}>
       <Text style={{ flex: 1, color: color.text }}>{props.compose ? "发弹幕 · " + playbackTime(props.position)
-        : props.hit ? "弹幕互动 · " + playbackTime(props.hit.ms) : `第 ${segment()} 段 · 第 ${page()} 页`}</Text>
+        : props.hit ? "弹幕互动 · " + playbackTime(props.hit.ms) : `弹幕列表 · 第 ${segment()} 段 · 第 ${page()} 页`}</Text>
+      {!composing && !props.hit && !selected() && <LibraryTool name="refresh" label="刷新弹幕列表"
+        disabled={busy()} run={() => void load(segment(), page())} />}
       <Action label="完成" accessibilityLabel="收起弹幕互动" run={props.close} />
     </View>
     {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
@@ -276,9 +358,27 @@ export function DanmakuPanel(props: {
       <Each of={rows()}>{(row) => <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Action compact label={playbackTime(row().ms)} accessibilityLabel={`跳转弹幕 ${row().text}`}
           disabled={!props.duration || row().ms > props.duration} run={() => props.seek(row().ms)} />
-        <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{row().text}</Text>
-        <Action compact label="互动" accessibilityLabel={`互动 ${row().text}`}
-          run={() => void inspect(row())} />
+        <View role="button" focusable accessibilityLabel={`互动 ${row().text}`} accessibilityHint="长按复制弹幕"
+          onPress={() => void inspect(row())} onLongPress={() => void copy(row())} onContextMenu={() => void copy(row())}
+          style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center" }}
+          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+          <Text style={{ color: color.text, numberOfLines: 2 }}>{row().text}</Text>
+        </View>
+        {signedIn && row().id !== "0" && <>
+          <Button style={toolStyle} disabled={locked()} selected={!!rowStats()[row().id]?.liked}
+            accessibilityLabel={`${rowStats()[row().id]?.liked ? "取消点赞" : "点赞"}弹幕 ${row().text}`}
+            tooltip={<Hint label={rowStats()[row().id]?.liked ? "取消点赞" : "点赞"} />}
+            onPress={() => void toggleLike(row())}>
+            <SymbolIcon source={rowStats()[row().id]?.liked ? likedIcon : likeIcon} size={19} />
+            {rowStats()[row().id]?.likes > 0 && <Text style={{ fontSize: 11, color: color.secondary }}>
+              {rowStats()[row().id].likes}
+            </Text>}
+          </Button>
+          <Button style={toolStyle} disabled={locked()} accessibilityLabel={`${row().mine ? "撤回" : "举报"}弹幕 ${row().text}`}
+            tooltip={<Hint label={row().mine ? "撤回弹幕" : "举报弹幕"} />} onPress={() => void inspect(row(), true)}>
+            <SymbolIcon source={row().mine ? recallIcon : reportIcon} size={19} />
+          </Button>
+        </>}
       </View>}</Each>
       <View style={{ flexDirection: "row" }}>
         {page() > 1 && <Action label="上一页" disabled={busy()} run={() => void load(segment(), page() - 1)} />}
