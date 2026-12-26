@@ -6,6 +6,24 @@ const profile = {
 };
 const empty = { items: [], hasMore: false };
 
+
+test("desktop toolbar hints follow the hovered button", async () => {
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 1100, height: 760, clock: {},
+    host: { handlers: { "profile.command": profile, "vod.query": empty } },
+  });
+  await app.press("label:我的");
+  await app.waitFor("label:切换账号");
+  expect(app.count("text:切换账号")).toBe(0);
+  await app.hover("label:切换账号");
+  await app.clock!.runFor(1000);
+  expect(app.count("text:切换账号")).toBe(1);
+  await app.hover("label:设置");
+  await app.clock!.runFor(1000);
+  expect(app.count("text:切换账号")).toBe(0);
+  expect(app.count("text:设置")).toBe(1);
+});
+
 test("personal retries the main card, keeps zero fans and reloads after settings", async () => {
   const reads: string[] = [];
   const app = await open("./App.tsx", {

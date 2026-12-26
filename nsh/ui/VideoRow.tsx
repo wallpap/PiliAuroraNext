@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, playbackTime } from "./Controls";
@@ -120,7 +121,7 @@ function CardDetails(props: { video: Video }) {
 }
 
 function MoreButton(props: { video: Video; run: () => void }) {
-  return <Button accessibilityLabel={`更多操作 · ${props.video.title}`} tooltip="更多操作" onPress={props.run}
+  return <Button accessibilityLabel={`更多操作 · ${props.video.title}`} tooltip={<Hint label="更多操作" />} onPress={props.run}
     style={{ position: "absolute", right: 0, bottom: 0, width: 44, height: 44, borderRadius: 12,
       alignItems: "flex-end", justifyContent: "flex-end", paddingRight: 4, paddingBottom: 3 }}
     hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>

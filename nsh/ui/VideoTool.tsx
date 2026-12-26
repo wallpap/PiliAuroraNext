@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Canvas, Path2D, Text, View } from "nsh";
 import { color, likePath } from "./Paint";
 
@@ -22,7 +23,7 @@ export function VideoTool(props: {
   return (
     <View role="button" focusable accessibilityLabel={props.label} accessibilityState={{ selected: props.selected }}
       accessibilityHint={props.hold ? "长按打开三连确认" : undefined}
-      tooltip={props.hold ? props.label + " · 右键三连" : props.label}
+      tooltip={<Hint label={props.hold ? props.label + " · 右键三连" : props.label} />}
       onLongPress={props.hold} onContextMenu={props.hold}
       disabled={props.disabled} onPress={props.run}
       style={{ flex: 1, minWidth: 44, minHeight: props.compact ? 44 : 56, gap: 5, alignItems: "center", justifyContent: "center",

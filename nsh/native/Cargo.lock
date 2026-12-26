@@ -1848,6 +1848,7 @@ name = "piliaurora-nsh-preview"
 version = "0.1.0"
 dependencies = [
  "libloading",
+ "nsh-base",
  "nsh-platform-windows",
  "preview-contract",
  "serde_json",

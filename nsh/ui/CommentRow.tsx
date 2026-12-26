@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Canvas, Image, Path2D, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { PictureGrid, type Preview } from "./Gallery";
@@ -38,7 +39,7 @@ function Tool(props: {
   const style = { flexDirection: "row", gap: 4, paddingHorizontal: 6, minWidth: 44, minHeight: 44,
     alignItems: "center", justifyContent: "center", borderRadius: 12 } as const;
   return props.run ? (
-    <Button testID={props.testID} accessibilityLabel={props.label} tooltip={props.label} selected={props.selected}
+    <Button testID={props.testID} accessibilityLabel={props.label} tooltip={<Hint label={props.label} />} selected={props.selected}
       disabled={props.disabled} onPress={props.run} style={style} hoverStyle={{ backgroundColor: color.surface }}
       activeStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
       {content()}

@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color } from "./Controls";
@@ -17,13 +18,13 @@ export const toolStyle = { width: 44, height: 44, justifyContent: "center", alig
 export function HomeTools(props: { actions: HomeActions; search?: () => void; mine?: () => void }) {
   return (
     <View style={{ flexDirection: props.search ? "column-reverse" : "row", alignItems: "center" }}>
-      {!props.search && <Button accessibilityLabel="设置" tooltip="设置" onPress={props.actions.settings} style={toolStyle}>
+      {!props.search && <Button accessibilityLabel="设置" tooltip={<Hint label="设置" />} onPress={props.actions.settings} style={toolStyle}>
         <HomeIcon name="settings" />
       </Button>}
-      {props.search && <Button accessibilityLabel="搜索" tooltip="搜索" onPress={props.search} style={toolStyle}>
+      {props.search && <Button accessibilityLabel="搜索" tooltip={<Hint label="搜索" />} onPress={props.search} style={toolStyle}>
         <HomeIcon name="search" />
       </Button>}
-      {props.actions.messages && <Button accessibilityLabel={props.actions.messages.label} tooltip={props.actions.messages.label}
+      {props.actions.messages && <Button accessibilityLabel={props.actions.messages.label} tooltip={<Hint label={props.actions.messages.label} />}
         onPress={props.actions.messages.run} style={toolStyle}>
         <HomeIcon name={props.search ? "notifications" : "mail"} />
         {!!props.actions.messages.unread && <Text style={{ position: "absolute", top: 0, right: 0,
@@ -31,7 +32,7 @@ export function HomeTools(props: { actions: HomeActions; search?: () => void; mi
           {props.actions.messages.unread > 99 ? "99+" : props.actions.messages.unread}
         </Text>}
       </Button>}
-      <Button accessibilityLabel={props.mine ? "个人中心" : "账号与备份"} tooltip={props.mine ? "个人中心" : "账号与备份"}
+      <Button accessibilityLabel={props.mine ? "个人中心" : "账号与备份"} tooltip={<Hint label={props.mine ? "个人中心" : "账号与备份"} />}
         testID="profile-open" onPress={props.mine ?? props.actions.profile} style={toolStyle}>
         <UserAvatar src={props.actions.avatar} size={34} />
       </Button>

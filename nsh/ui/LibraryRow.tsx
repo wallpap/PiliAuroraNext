@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, playbackTime } from "./Controls";
@@ -17,7 +18,7 @@ const tools = {
 
 export function LibraryTool(props: { name: keyof typeof tools; label: string; run: () => void; disabled?: boolean }) {
   return (
-    <Button accessibilityLabel={props.label} tooltip={props.label} disabled={props.disabled} onPress={props.run}
+    <Button accessibilityLabel={props.label} tooltip={<Hint label={props.label} />} disabled={props.disabled} onPress={props.run}
       selected={props.name === "checked"} disabledStyle={{ opacity: 0.45 }}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}>

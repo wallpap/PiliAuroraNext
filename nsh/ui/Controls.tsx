@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Canvas, reduceMotion, Text, View } from "nsh";
 import { Button } from "nsh/base";
 
@@ -42,7 +43,7 @@ export function Tab(props: { label: string; caption?: string; hint?: string; dis
 
 export function BackButton(props: { run: () => void }) {
   return (
-    <Button testID="vod-back" accessibilityLabel="返回" tooltip="返回" onPress={props.run}
+    <Button testID="vod-back" accessibilityLabel="返回" tooltip={<Hint label="返回" />} onPress={props.run}
       style={{ width: 44, height: 44, borderRadius: 22, justifyContent: "center", alignItems: "center" }}
       hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ backgroundColor: color.divider }}
       focusVisibleStyle={{ backgroundColor: color.divider }}>

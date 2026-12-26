@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Canvas, Path2D, signal, Text, View } from "nsh";
 import { Button, Slider } from "nsh/base";
 import { color, playbackTime } from "./Controls";
@@ -31,7 +32,7 @@ export function PlayerButton(props: {
   label: string; icon?: keyof typeof paths; text?: string; disabled?: boolean; selected?: boolean; run: () => void;
 }) {
   const ink = () => props.selected ? color.accent : color.text;
-  return <Button accessibilityLabel={props.label} tooltip={props.label} selected={props.selected}
+  return <Button accessibilityLabel={props.label} tooltip={<Hint label={props.label} />} selected={props.selected}
     disabled={props.disabled} onPress={props.run}
     style={{ minWidth: 44, height: 44, paddingHorizontal: 6, borderRadius: 16,
       justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: "transparent" }}

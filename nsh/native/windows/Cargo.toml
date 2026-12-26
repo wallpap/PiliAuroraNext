@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 libloading = "=0.8.9"
 preview-contract.workspace = true
+nsh-base = { version = "=0.11.0", default-features = false }
 nsh-platform-windows = { version = "=0.11.0", default-features = false, features = ["js", "net", "webp"] }
 serde_json = "1"
 url = "=2.5.9"

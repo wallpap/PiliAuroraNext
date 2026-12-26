@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { batch, cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, platform, Scroll, signal, Text, View,
   type Bounds, type JSX, type NativeComponentRef, type ViewRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
@@ -518,7 +519,7 @@ export function Player(props: {
               label={props.fixture ? (playing() ? "暂停样片" : "播放样片")
                 : props.live ? (playing() ? "暂停直播" : "播放直播") : (playing() ? "暂停视频" : "播放视频")} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              {!props.live && ready() && <Button accessibilityLabel="跳转到时间" tooltip="跳转到时间"
+              {!props.live && ready() && <Button accessibilityLabel="跳转到时间" tooltip={<Hint label="跳转到时间" />}
                 disabled={seekGeneration() === undefined} selected={panel() === "time"}
                 onPress={() => { extras.set(false); togglePanel("time"); }}
                 style={{ minHeight: 44, justifyContent: "center", borderRadius: 10 }}

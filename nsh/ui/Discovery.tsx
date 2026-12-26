@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { type ListRef, cleanup, Clipboard, effect, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
@@ -273,13 +274,13 @@ export function Discovery(props: {
               }}
             />
             {landing() && creatorUid(input()) && <Button accessibilityLabel={`打开 UID ${creatorUid(input())} 的空间`}
-              tooltip="UID搜索用户" style={toolStyle} onPress={() => {
+              tooltip={<Hint label="UID搜索用户" />} style={toolStyle} onPress={() => {
                 const mid = creatorUid(input());
                 if (mid) props.openCreator(mid);
               }}><HomeIcon name="mine" /></Button>}
-            {!!input() ? <Button accessibilityLabel="清除搜索输入" tooltip="清空" style={toolStyle}
+            {!!input() ? <Button accessibilityLabel="清除搜索输入" tooltip={<Hint label="清空" />} style={toolStyle}
               onPress={() => changeInput("")}><HomeIcon name="clear" /></Button>
-              : landing() && <Button accessibilityLabel="视频搜索语法" tooltip="视频搜索语法" style={toolStyle}
+              : landing() && <Button accessibilityLabel="视频搜索语法" tooltip={<Hint label="视频搜索语法" />} style={toolStyle}
                 onPress={() => searchHelp.set(true)}><HomeIcon name="help" /></Button>}
           </View>
           {landing() && searchHelp() && <ConfirmDialog title="视频搜索语法"
@@ -342,7 +343,7 @@ export function Discovery(props: {
             keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
             {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => openChannel(item().id)} />}
           </List>}
-          <Button accessibilityLabel="刷新" tooltip="刷新" disabled={loading()} onPress={reload}
+          <Button accessibilityLabel="刷新" tooltip={<Hint label="刷新" />} disabled={loading()} onPress={reload}
             style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
             <HomeIcon name="refresh" />

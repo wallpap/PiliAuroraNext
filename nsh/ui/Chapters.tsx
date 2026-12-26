@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { Canvas, computed, Image, List, Text, View } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { color, playbackTime } from "./Controls";
@@ -7,7 +8,7 @@ import { PlaybackSheet } from "./PlaybackSheet";
 
 export function ChapterButton(props: { open: () => void; visible: boolean; toggle: () => void; compact: boolean }) {
   return <View role="button" focusable accessibilityLabel="分段信息" accessibilityState={{ selected: props.visible }}
-    accessibilityHint="长按切换进度条分段标记" tooltip="分段信息 · 右键切换标记"
+    accessibilityHint="长按切换进度条分段标记" tooltip={<Hint label="分段信息 · 右键切换标记" />}
     onPress={props.open} onLongPress={props.toggle} onContextMenu={props.toggle}
     style={{ minWidth: 44, height: 44, borderRadius: 16, alignItems: "center", justifyContent: "center",
       borderWidth: 1, borderColor: "transparent", paddingHorizontal: 6 }}

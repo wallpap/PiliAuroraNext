@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { cleanup, host, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
@@ -163,11 +164,11 @@ export function PersonalMenu(props: Props) {
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingHorizontal: 16, paddingVertical: 10 }}>
-        {!!props.status?.accounts.length && <Button accessibilityLabel="切换账号" tooltip="切换账号" disabled={saving()}
+        {!!props.status?.accounts.length && <Button accessibilityLabel="切换账号" tooltip={<Hint label="切换账号" />} disabled={saving()}
           onPress={() => switching.set(true)} hoverStyle={hover} focusVisibleStyle={hover} style={toolStyle}>
           <HomeIcon name="switchAccount" />
         </Button>}
-        <Button accessibilityLabel="设置" tooltip="设置" onPress={props.tools.settings}
+        <Button accessibilityLabel="设置" tooltip={<Hint label="设置" />} onPress={props.tools.settings}
           hoverStyle={hover} focusVisibleStyle={hover} style={toolStyle}><HomeIcon name="settings" /></Button>
       </View>
       <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingBottom: 100, alignItems: "center" }}>

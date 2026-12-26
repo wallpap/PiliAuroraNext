@@ -216,6 +216,10 @@ fn main() -> std::process::ExitCode {
         .with_application(application.as_deref())
         .with_capabilities_json(Some(CAPABILITIES))
         .expect("capabilities emitted by the NSH compiler");
+    nsh_platform_windows::set_ui_sets(vec![nsh_base::registry_of([
+        nsh_base::parts::core as nsh_base::parts::Part,
+        nsh_base::parts::overlays,
+    ])]);
     run_app(AppSource::Bundle(bundle), options)
 }
 
