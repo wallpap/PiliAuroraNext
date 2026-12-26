@@ -32,7 +32,10 @@ export function description(video: Video) {
 
 const medals = ["#ffda80", "#d6e2ef", "#f6b791"];
 
-export function Cover(props: { video: Video; grid?: boolean; compact?: boolean; rank?: number; related?: boolean; progress?: number }) {
+export function Cover(props: {
+  video: Pick<Video, "cover" | "duration">; grid?: boolean; compact?: boolean; rank?: number; related?: boolean;
+  progress?: number; badge?: string;
+}) {
   return (
     <View style={{
       width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: props.grid ? 1.6 : 16 / 9,
@@ -55,10 +58,10 @@ export function Cover(props: { video: Video; grid?: boolean; compact?: boolean; 
           <View style={{ height: 3, width: `${props.progress}%`, backgroundColor: color.accent }} />
         </View>
       )}
-      {!!props.video.duration && (
+      {(!!props.badge || !!props.video.duration) && (
         <Text style={{ position: "absolute", bottom: 5, right: 5, paddingHorizontal: 4, paddingVertical: 2,
           borderRadius: 4, backgroundColor: "#000000b3", color: "#ffffff", fontSize: 12 }}>
-          {playbackTime(props.video.duration * 1000).padStart(5, "0")}
+          {props.badge || playbackTime(props.video.duration! * 1000).padStart(5, "0")}
         </Text>
       )}
     </View>

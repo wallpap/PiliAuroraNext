@@ -627,8 +627,8 @@ export function Player(props: {
                     <Action label="下一集" disabled={!props.order!.canStep(1)}
                       run={() => { collapse(); props.order!.step(1); }} />
                   </View>}
-                <PlaybackOrderMenu value={props.settings!.repeat()} queue={!!playlist()} change={(playRepeat) => {
-                  props.order!.cancel();
+                <PlaybackOrderMenu value={props.order!.repeat()} queue={!!playlist()} change={(playRepeat) => {
+                  props.order!.selectRepeat();
                   if (playRepeat !== props.settings!.repeat()) props.settings!.change({ playRepeat });
                   collapse();
                 }} />

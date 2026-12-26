@@ -31,7 +31,7 @@ import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
 import { createPlayerSettings } from "./PlayerSettings";
-import { createPlaybackOrder, type LibraryQueue } from "./PlaybackOrder";
+import { createPlaybackOrder, listQueue, type LibraryQueue, type OpenQueue } from "./PlaybackOrder";
 import { Player, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { relatedVideos, RelatedVideos } from "./RelatedVideos";
@@ -301,23 +301,22 @@ export function Vod() {
   const queue = signal<LibraryQueue>();
   const subscriptionsChanged = (revision: number) => {
     if (!alive || revision !== mainRevision()) return;
+    spaceNavigation()?.changed("subscriptions");
     const owner = shelf();
     if (owner?.mode === "subscriptions") owner.subscriptionsChanged();
+  };
+  const openQueue: OpenQueue = (address, source) => {
+    if (!source.current()) return;
+    queue.set(source);
+    void open(address, undefined, undefined, "playlist");
   };
   const fromPlaylist = (address: string) => {
     const owner = shelf();
     if (owner?.mode !== "later" && owner?.mode !== "favorites" && owner?.mode !== "subscriptions") return;
     const list = owner.mode === "later" ? owner.list : owner.active();
-    const position = list.position();
     const videos = owner.mode === "later" ? computed(() => owner.list.items().map((item) => item.video)) : owner.items;
-    queue.set({
-      title: owner.mode === "later" ? "稍后再看" : owner.folder()?.title ?? libraryTitles[owner.mode],
-      videos,
-      current: () => owner === shelf() && position === list.position(),
-      hasMore: () => list.more() || list.loading() || !!list.error(),
-      load: list.loadForPlayback, error: list.error,
-    });
-    void open(address, undefined, undefined, "playlist");
+    const title = owner.mode === "later" ? "稍后再看" : owner.folder()?.title ?? libraryTitles[owner.mode];
+    openQueue(address, listQueue(title, list, videos));
   };
   let retryDetail: (() => void) | undefined;
   const open = async (address: string, restoredCid?: string, restoredPosition?: number, origin?: "library" | "advance" | "playlist") => {
@@ -425,7 +424,7 @@ export function Vod() {
       awaitingFirstPlay = !continuing && !restore && !result.live;
       content.set(result);
       void playback.select(result, result.parts[initialPartIndex], position,
-        restore ? false : continuing || !!result.live || (accountStatus()?.preferences.autoplay ?? true));
+        !restore && (continuing || !!result.live || !!queue()?.playAll?.() || (accountStatus()?.preferences.autoplay ?? true)));
     } catch (error) {
       if (revision !== routeRevision) return;
       if (continuing) {
@@ -578,6 +577,10 @@ export function Vod() {
     const previous = accountStatus();
     if (previous && status.revision <= previous.revision) return;
     if (previous?.roleRevisions[0] !== status.roleRevisions[0]) {
+      if (queue()) {
+        order.stop();
+        queue.set(undefined);
+      }
       avatar.set(null);
       const mid = status.roles[0];
       const revision = status.roleRevisions[0];
@@ -679,13 +682,18 @@ export function Vod() {
     untracked(() => {
       const owner = shelf();
       const video = detail()!;
+      const revision = mainRevision()!;
       actions.set(createVideoActions({
         aid: currentAid()!, authorId: video.authorId, coinLimit: video.coinLimit,
         video: video.isSeason ? { ...video.video, bvid: playback.selected()?.episodeBvid ?? "" } : video.video,
         intro: video.intro, isSeason: video.isSeason,
-        favoritesChanged: owner?.mode === "favorites" ? owner.favoritesChanged : undefined,
+        favoritesChanged: () => {
+          if (!alive || revision !== mainRevision()) return;
+          spaceNavigation()?.changed("favorites");
+          if (owner?.mode === "favorites") owner.favoritesChanged();
+        },
         laterChanged: owner?.mode === "later" ? owner.reload : undefined,
-        revision: mainRevision()!, inbox: inbox()!, openChat,
+        revision, inbox: inbox()!, openChat,
       }));
     });
   });
@@ -1014,8 +1022,9 @@ export function Vod() {
       {creator() && (
         <View accessibilityElementsHidden={!!route()} style={{ flex: 1, flexDirection: "column", display: route() ? "none" : "flex" }}>
             <Each of={[`${creator()}:${mainRevision()}`]} key={(key) => key}>
-              {() => <CreatorSpace mid={creator()!} revision={mainRevision()} hidden={!!route()}
-                checks={checks} filterRevision={filterRevision()} preview={gallery.preview}
+              {() => <CreatorSpace mid={creator()!} revision={mainRevision()} hidden={!!route()} openQueue={openQueue}
+                viewer={accountStatus()?.roles[0] ?? undefined}
+                checks={checks} filterRevision={filterRevision()} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
                 register={spaceNavigation.set} editor={editor()} viewOwn={() => {
                   const current = editor();
                   if (!current) return;

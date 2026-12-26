@@ -1,22 +1,40 @@
 import { signal } from "nsh";
 import type { AuthorChecks, DiscoveryVideo } from "./DiscoveryList";
+import type { createNumberedList } from "./FilteredList";
 import { partKey, type Part, type PlaybackDetail, type createPlaybackSession } from "./PlaybackSession";
 import type { PlayerState } from "./Player";
 import type { Collection } from "./VideoCollection";
 
 // Order is part of the Flutter video.playRepeat backup format.
 export const repeatLabels = ["播完暂停", "顺序播放", "单个循环", "列表循环", "自动连播"];
-const pause = 0, single = 2, cycle = 3, related = 4;
+const pause = 0, sequential = 1, single = 2, cycle = 3, related = 4;
 type Media = PlaybackDetail & { aid?: string | null; parts: Part[]; collection?: Collection; isSeason: boolean };
 type Step = -1 | 1;
 export type LibraryQueue = {
   title: string;
+  playAll?: ReturnType<typeof signal<boolean>>;
   videos: () => readonly { bvid: string; title: string }[];
   hasMore: () => boolean;
   error?: () => string;
   load: () => Promise<void>;
   current: () => boolean;
 };
+export type OpenQueue = (address: string, queue: LibraryQueue) => void;
+
+type QueuePages = Pick<ReturnType<typeof createNumberedList>,
+  "position" | "started" | "more" | "loading" | "error" | "loadForPlayback">;
+
+export function listQueue(title: string, list: QueuePages, videos: LibraryQueue["videos"], playAll = false): LibraryQueue {
+  const position = list.position();
+  return {
+    title, videos,
+    playAll: playAll ? signal(true) : undefined,
+    current: () => list.started() && position === list.position(),
+    hasMore: () => list.more() || list.loading() || !!list.error(),
+    load: list.loadForPlayback, error: list.error,
+  };
+}
+
 type Target = { part: Part } | { address: string } | { more: LibraryQueue } | "replay" | "related";
 
 export function playbackTarget(media: Media, part: Part, repeat: number, manual?: Step, queue?: LibraryQueue): Target | undefined {
@@ -76,7 +94,13 @@ export function createPlaybackOrder(options: {
   checks: AuthorChecks;
   recommendations: (bvid: string) => Promise<DiscoveryVideo[]>;
 }) {
-  const { playback, media, repeat } = options;
+  const { playback, media } = options;
+  const currentQueue = () => {
+    const queue = options.queue?.();
+    if (queue?.current()) return queue;
+  };
+  // Explicit play-all starts a sequential queue without changing the saved mode.
+  const repeat = () => currentQueue()?.playAll?.() ? sequential : options.repeat();
   const pending = signal(false);
   const error = signal("");
   let playing: number | undefined;
@@ -179,10 +203,9 @@ export function createPlaybackOrder(options: {
     const next = target(step);
     return !pending() && !!next && typeof next !== "string" && ("part" in next || options.canLeave());
   };
-  const currentQueue = () => {
-    const queue = options.queue?.();
-    if (!queue?.current()) return;
-    return queue;
+  const selectRepeat = () => {
+    cancel();
+    currentQueue()?.playAll?.set(false);
   };
   const currentIndex = () => {
     const bvid = media()?.video.bvid;
@@ -197,7 +220,8 @@ export function createPlaybackOrder(options: {
     playing = undefined;
     cancel();
   };
-  return { observe, cancel, stop, pending, error, currentQueue, currentIndex, choose, canStep, step: (step: Step) => advance(step) };
+  return { observe, cancel, stop, pending, error, currentQueue, currentIndex, repeat, selectRepeat, choose, canStep,
+    step: (step: Step) => advance(step) };
 }
 
 export type PlaybackOrder = ReturnType<typeof createPlaybackOrder>;
