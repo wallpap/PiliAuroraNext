@@ -26,11 +26,36 @@ export function subtitleStyle(value: SubtitleStyle = subtitleDefaults, fullscree
   };
 }
 
-function SubtitleOptions(props: { settings: PlayerSettings }) {
-  const settings = props.settings;
+type SubtitleOptionsProps = {
+  value: SubtitleStyle;
+  disabled?: boolean;
+  change: (patch: Partial<SubtitleStyle>) => void;
+};
+
+export function SubtitleSettings(props: SubtitleOptionsProps) {
+  const fullscreen = signal(false);
+  const viewport = signal({ width: 280, height: 144 });
+  return <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 6 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Text style={{ flex: 1, fontSize: 15, color: color.text }}>字幕样式</Text>
+      <Action compact label="普通" accessibilityLabel="普通字幕预览" selected={!fullscreen()}
+        primary={!fullscreen()} run={() => fullscreen.set(false)} />
+      <Action compact label="全屏" accessibilityLabel="全屏字幕预览" selected={fullscreen()}
+        primary={fullscreen()} run={() => fullscreen.set(true)} />
+    </View>
+    <View style={{ height: 144, borderRadius: 8, overflow: "hidden", backgroundColor: "#526573" }}
+      onLayout={({ bounds }) => viewport.set(bounds.size)}>
+      <Text testID="subtitle-preview" style={{ position: "absolute", color: "#ffffff", textAlign: "center",
+        ...subtitleStyle(props.value, fullscreen(), false, viewport()) }}>字幕预览</Text>
+    </View>
+    <SubtitleOptions {...props} />
+  </View>;
+}
+
+function SubtitleOptions(props: SubtitleOptionsProps) {
   function Scale(p: { name: keyof SubtitleStyle; label: string; min?: number; max: number; scale?: number; unit?: string }) {
     const scale = p.scale ?? 1;
-    const value = () => Math.round(settings.controls()[p.name] * scale);
+    const value = () => Math.round(props.value[p.name] * scale);
     const format = (n: number) => {
       if (p.name === "subtitleFontWeight") return String((n + 1) * 100);
       return String(p.unit === "%" ? n : n / scale) + (p.unit ?? "");
@@ -39,7 +64,7 @@ function SubtitleOptions(props: { settings: PlayerSettings }) {
       <Text style={{ color: color.text, fontSize: 14, width: 76 }}>{p.label}</Text>
       <View style={{ flex: 1, minWidth: 0 }}>
         <MediaSlider label={p.label} value={value()} min={p.min} max={p.max} format={format}
-          commit={(n) => settings.change({ [p.name]: n / scale })} />
+          disabled={props.disabled} commit={(n) => props.change({ [p.name]: n / scale })} />
       </View>
       <Text style={{ color: color.secondary, fontSize: 13, width: 48, textAlign: "right" }}>{format(value())}</Text>
     </View>;
@@ -49,11 +74,11 @@ function SubtitleOptions(props: { settings: PlayerSettings }) {
     <Scale name="subtitleFontScaleFS" label="全屏大小" scale={100} min={50} max={250} unit="%" />
     <Scale name="subtitleFontWeight" label="字幕字重" max={8} />
     <Scale name="subtitleBgOpacity" label="背景浓度" scale={100} max={100} unit="%" />
-    {settings.controls().subtitleBgOpacity === 0 &&
+    {props.value.subtitleBgOpacity === 0 &&
       <Scale name="subtitleStrokeWidth" label="描边宽度" scale={10} max={50} />}
     <Scale name="subtitlePaddingH" label="左右边距" max={100} />
     <Scale name="subtitlePaddingB" label="底部距离" max={200} />
-    <Action quiet label="恢复默认字幕样式" run={() => settings.change(subtitleDefaults)} />
+    <Action quiet label="恢复默认字幕样式" disabled={props.disabled} run={() => props.change(subtitleDefaults)} />
   </View>;
 }
 
@@ -68,7 +93,7 @@ export function SubtitleMenu(props: { metadata: PlaybackMetadata; settings?: Pla
           run={() => expanded.set(!expanded())} />}
         <Action quiet label="收起" accessibilityLabel="收起字幕" run={props.close} />
       </View>
-      {expanded() && props.settings && <SubtitleOptions settings={props.settings} />}
+      {expanded() && props.settings && <SubtitleOptions value={props.settings.controls()} change={props.settings.change} />}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
         <Action label="关闭字幕" run={session.off} selected={!session.active()} primary={!session.active()} />
         <Each of={session.data()?.tracks ?? []} key={(track) => track.token}>

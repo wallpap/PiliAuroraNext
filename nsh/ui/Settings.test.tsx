@@ -1,5 +1,75 @@
 import { expect, open, test } from "nsh/test";
 
+test("settings keep the selected category across search, nested pages and resize", async () => {
+  const app = await open("./App.tsx", {
+    platform: "windows", width: 1280, height: 800,
+    host: { handlers: {
+      "profile.command": { revision: 1, accounts: ["11"], roles: ["11", null, null, null], roleRevisions: [1, 0, 0, 0], preferences: {} },
+      "vod.query": { items: [], hasMore: false },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:设置");
+  await app.press("label:设置分类 内容过滤");
+  expect(app.count("label:打开视频时自动播放")).toBe(0);
+  expect(app.layout("label:设置分类 内容过滤")!.x < app.layout("label:管理黑名单")!.x).toBe(true);
+  await app.press("label:管理黑名单");
+  await app.waitFor("label:刷新黑名单");
+  await app.press("id:vod-back");
+  expect(app.accessibility("label:设置分类 内容过滤")?.selected).toBe(true);
+  await app.type("label:搜索设置", "自动播放");
+  await app.waitFor("label:打开视频时自动播放");
+  await app.press("id:vod-back");
+  await app.setViewport(320, 720);
+  await app.waitFor("label:管理黑名单");
+  expect(app.layout("label:设置分类 内容过滤")?.clipped).toBe(false);
+  expect(app.count("label:打开视频时自动播放")).toBe(0);
+  await app.press("id:vod-back");
+  await app.waitFor("label:打开视频时自动播放");
+  expect(app.accessibility("label:设置分类 全部")?.selected).toBe(true);
+});
+
+test("subtitle settings preview both sizes and persist only the changed slider", async () => {
+  const writes: unknown[] = [];
+  const status = { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0],
+    preferences: { subtitleBgOpacity: 0 } };
+  const app = await open("./App.tsx", {
+    width: 320, height: 760, platform: "android",
+    host: { handlers: {
+      "profile.command": (request: unknown) => {
+        const q = request as { action: string; preferences: object };
+        if (q.action === "setPreferences") {
+          writes.push(q.preferences);
+          if (writes.length === 1) throw new Error("字幕设置保存失败");
+          Object.assign(status.preferences, q.preferences);
+          status.revision++;
+        }
+        return status;
+      },
+      "vod.query": { items: [], hasMore: false },
+    } },
+  });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "描边宽度");
+  await app.waitFor("label:描边宽度");
+  const height = app.layout("id:subtitle-preview")!.height;
+  await app.press("label:全屏字幕预览");
+  expect(app.layout("id:subtitle-preview")!.height > height).toBe(true);
+  await app.press("label:普通字幕预览");
+  expect(app.layout("label:字幕大小")?.clipped).toBe(false);
+  await app.drag("label:字幕大小", { x: 150 });
+  await app.waitFor("text:字幕设置保存失败");
+  expect(app.layout("id:subtitle-preview")!.height).toBe(height);
+  expect(app.layout("label:刷新设置")?.clipped).toBe(false);
+  await app.press("label:刷新设置");
+  await app.drag("label:字幕大小", { x: 150 });
+  expect(writes).toEqual([{ subtitleFontScale: 2.5 }, { subtitleFontScale: 2.5 }]);
+  expect(app.layout("id:subtitle-preview")!.height > height).toBe(true);
+  await app.press("label:恢复默认字幕样式");
+  await app.waitFor("text:100%");
+  expect(app.count("label:描边宽度")).toBe(0);
+});
+
 test("chapter and subtitle search applies sparse Flutter defaults and preserves explicit zero values", async () => {
   const edits: unknown[] = [];
   let preferences = { subtitlePreferenceV2: 3 };

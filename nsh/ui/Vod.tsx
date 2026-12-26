@@ -38,7 +38,7 @@ import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
 import { SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
-import { Settings } from "./Settings";
+import { Settings, type SettingsSection } from "./Settings";
 import { createPlaybackMetadata, watchOnlineTotal, type MetadataTarget } from "./PlaybackMetadata";
 import { VideoTool } from "./VideoTool";
 import { VideoCollection, type Collection } from "./VideoCollection";
@@ -123,6 +123,7 @@ export function Vod() {
   let accountSwitchBack: (() => void) | undefined;
   let playerBack: (() => void) | null = null;
   const settingsQuery = signal("");
+  const settingsSection = signal<SettingsSection>("all");
   const settingsOpen = signal<false | "settings" | "blacklist" | "rules">(false);
   const filterRevision = signal(0);
   const currentLibrary = signal<Shelf | StaticPage | null>(null);
@@ -453,6 +454,10 @@ export function Vod() {
         settingsQuery.set("");
         return;
       }
+      if (settingsSection() !== "all") {
+        settingsSection.set("all");
+        return;
+      }
       settingsOpen.set(false);
       host.post("vod.has-back", !!library() || hasSearchBack());
       return;
@@ -688,6 +693,7 @@ export function Vod() {
   const tools = {
     settings: () => {
       settingsQuery.set("");
+      settingsSection.set("all");
       settingsOpen.set("settings");
       host.post("vod.has-back", true);
     },
@@ -1018,7 +1024,7 @@ export function Vod() {
         : !route() && settingsOpen() === "rules" && mainRevision() !== undefined ?
           <Each of={[mainRevision()!]}>{(revision) => <DanmakuRules revision={revision()} />}</Each>
         : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
-          manageBlacklist={() => settingsOpen.set("blacklist")} />
+          section={settingsSection} manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" ? (
           <PersonalMenu status={accountStatus()} tools={tools} readCard={readCard} open={openLibrary} onChange={updateProfile}
             registerBack={(handler) => { accountSwitchBack = handler; }} />

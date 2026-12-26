@@ -1,8 +1,11 @@
-import { cleanup, computed, host, platform, Scroll, signal, Text, View } from "nsh";
-import { Input, Switch } from "nsh/base";
+import { cleanup, computed, host, List, platform, Scroll, signal, Text, View } from "nsh";
+import { Button, Input, Switch } from "nsh/base";
+import { HomeIcon } from "./HomeIcon";
+import { Hint } from "./Hint";
 import { danmakuValues } from "./Danmaku";
 import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
+import { SubtitleSettings } from "./Subtitles";
 import { fullscreenModes } from "./Fullscreen";
 import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
@@ -66,6 +69,13 @@ const groups: Group[] = [
     { name: "inheritSubtitleState", label: "分 P 继承字幕状态", hint: "切换同一视频的分 P 时，沿用字幕开关和可用的语言。" },
   ] },
 ];
+export type SettingsSection = Group["id"] | "all" | "account" | "danmaku";
+const sections: { id: SettingsSection; title: string }[] = [
+  { id: "all", title: "全部" },
+  { id: "account", title: "账号与备份" },
+  ...groups,
+  { id: "danmaku", title: "弹幕设置" },
+];
 const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
 const subtitleModes = ["默认关闭", "优先人工字幕", "仅人工字幕", "静音时允许 AI 字幕"];
@@ -110,9 +120,13 @@ function Presets(props: {
 export function Settings(props: {
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
   query: { (): string; set: (value: string) => void };
+  section: { (): SettingsSection; set: (value: SettingsSection) => void };
 }) {
+  const wide = signal(false);
+  const searching = () => !!props.query().trim();
+  const includes = (id: SettingsSection) => searching() || props.section() === "all" || props.section() === id;
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
-  const showProfile = () => matches("账号与备份 扫码登录 用途 导入 导出");
+  const showProfile = () => includes("account") && matches("账号与备份 扫码登录 用途 导入 导出");
   const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
   const showAudioQuality = () => matches("播放 默认音质 音频 AAC");
   const showSpeed = () => matches("播放 默认播放倍速 速度");
@@ -121,20 +135,21 @@ export function Settings(props: {
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
   const showProgress = () => matches("全屏与播放控件 底部进度条展示 " + progressModes.join(" "));
   const showSubtitles = () => matches("自动启用字幕 字幕选择偏好 自动生成 " + subtitleModes.join(" "));
+  const showSubtitleStyle = () => matches("字幕样式 字幕预览 字幕大小 全屏大小 字幕字重 背景浓度 背景透明度 描边宽度 左右边距 底部距离 恢复默认字幕样式");
   const showOrientation = () => platform.os === "android" && matches("全屏与播放控件 全屏方向 " + fullscreenModes.join(" "));
   const showFit = () => matches("播放 画面比例 " + fitLabels.join(" "));
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
-  const showDanmaku = () => matches(danmakuSearch) || showRules();
+  const showDanmaku = () => includes("danmaku") && (matches(danmakuSearch) || showRules());
   const showBlacklist = () => matches("内容过滤 管理黑名单");
-  const results = () => groups.map((group) => ({
+  const results = () => groups.filter((group) => includes(group.id)).map((group) => ({
     ...group,
     items: group.items.filter((item) => (item.name !== "enableTapDm" || platform.os === "android") && (matches([group.title, item.label, item.hint].join(" ")) ||
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
-    (group.id === "subtitles" && showSubtitles()) ||
+    (group.id === "subtitles" && (showSubtitles() || showSubtitleStyle())) ||
     (group.id === "fullscreen" && (showProgress() || showOrientation())) ||
     (group.id === "playback" && (showSpeed() || showVideoQuality() || showAudioQuality() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
@@ -164,23 +179,48 @@ export function Settings(props: {
   void run();
 
   return (
-    <View style={{ flex: 1, flexDirection: "column" }}>
-      <View style={{ width: "100%", maxWidth: 712, alignSelf: "center", paddingHorizontal: 16,
-        paddingTop: 12, flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <View style={{ flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", flexDirection: "column" }}
+      onLayout={({ bounds }) => wide.set(bounds.size.width >= 800)}>
+      <View style={{ marginHorizontal: 16, marginVertical: 10, paddingLeft: 14, backgroundColor: color.surface,
+        borderRadius: 24, flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <HomeIcon name="search" />
         <Input accessibilityLabel="搜索设置" placeholder="搜索设置" value={props.query()}
           onChange={({ value }) => props.query.set(value)}
-          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 16, borderRadius: 22,
+          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingRight: 8, borderRadius: 22,
             color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
-        {!!props.query() && <Action quiet label="清除" accessibilityLabel="清除设置搜索" run={() => props.query.set("")} />}
+        {!!props.query() && <Button accessibilityLabel="清除设置搜索" tooltip={<Hint label="清空" />}
+          onPress={() => props.query.set("")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+          <HomeIcon name="clear" />
+        </Button>}
       </View>
-      <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
+      {!!error() && (
+        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
+          <Text style={{ flex: 1, color: color.text }}>{error()}</Text>
+          <Action label="刷新设置" disabled={busy()} run={() => void run()} />
+        </View>
+      )}
+      <View style={{ flex: 1, flexDirection: wide() ? "row" : "column" }}>
+      <Each of={searching() ? [] : [wide()]} key={(desktop) => String(desktop)}>{() =>
+        <List each={sections} keyExtractor={(item) => item.id} horizontal={!wide()}
+          initialScrollIndex={Math.max(0, sections.findIndex((item) => item.id === props.section()) - 1)}
+          estimatedItemSize={wide() ? 48 : 96}
+          style={wide() ? { width: 204, flexGrow: 0 } : { height: 44, flexGrow: 0 }}
+          contentStyle={{ gap: 4, paddingHorizontal: 12 }}>
+          {(section) =>
+          <Button accessibilityLabel={`设置分类 ${section().title}`} selected={props.section() === section().id}
+            onPress={() => props.section.set(section().id)}
+            style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: "center", borderRadius: 14,
+              backgroundColor: props.section() === section().id ? color.divider : "transparent" }}
+            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+            <Text style={{ fontSize: 15, color: props.section() === section().id ? color.accent : color.secondary }}>
+              {section().title}
+            </Text>
+          </Button>}
+        </List>}
+      </Each>
+      <Each of={[searching() ? "results" : props.section()]} key={(id) => id}>{() =>
+      <Scroll style={{ flex: 1, minWidth: 0 }} contentStyle={{ alignItems: "center", padding: 16 }}>
         <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
-          {!!error() && (
-            <View style={{ alignItems: "flex-start", gap: 8 }}>
-              <Text style={{ color: color.text }}>{error()}</Text>
-              <Action label="刷新设置" disabled={busy()} run={() => void run()} />
-            </View>
-          )}
           {status() ? (
             <>
               {showProfile() && (
@@ -278,6 +318,9 @@ export function Settings(props: {
                         <DisplayChoices title="自动启用字幕" labels={subtitleModes} value={controls().subtitlePreferenceV2}
                           disabled={busy()} change={(subtitlePreferenceV2) => void run({ subtitlePreferenceV2 })} />
                       )}
+                      {group().id === "subtitles" && showSubtitleStyle() && (
+                        <SubtitleSettings value={controls()} disabled={busy()} change={(patch) => void run(patch)} />
+                      )}
                       {group().id === "fullscreen" && showOrientation() && (
                         <DisplayChoices title="全屏方向" labels={fullscreenModes} value={controls().fullScreenMode}
                           disabled={busy()} change={(fullScreenMode) => void run({ fullScreenMode })} />
@@ -300,6 +343,8 @@ export function Settings(props: {
           ) : busy() && <Loading label="正在读取设置…" />}
         </View>
       </Scroll>
+      }</Each>
+      </View>
     </View>
   );
 }
