@@ -23,6 +23,7 @@ pub enum Subject {
     Article(String),
     Draw(String),
     Dynamic(String),
+    Course(String),
 }
 
 impl Subject {
@@ -32,6 +33,7 @@ impl Subject {
             Self::Article(id) => (id, "12"),
             Self::Draw(id) => (id, "11"),
             Self::Dynamic(id) => (id, "17"),
+            Self::Course(id) => (id, "33"),
         };
         // Require a canonical ID so aliases cannot bypass the pending write.
         if !crate::profile::valid_uid(oid) {

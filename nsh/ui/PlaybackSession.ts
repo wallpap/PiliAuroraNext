@@ -11,12 +11,14 @@ export type PlaybackDetail = {
   live?: { id: string; status: number | null };
   offline?: string;
   season?: { id: string; kind: number; lastEpisode: string | null; roleRevision: number | null };
+  course?: { id: string };
 };
 type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number; resumeMs?: number };
 type MediaQuery =
   | { action: "liveMedia"; room: string; line: number }
   | { action: "offlineMedia"; id: string }
   | { action: "episodeMedia"; id: string; cid: string; quality?: number; line: number }
+  | { action: "courseMedia"; seasonId: string; id: string; cid: string; quality?: number; line: number }
   | { action: "media"; bvid: string; cid: string; quality?: number; line: number };
 type Selection = {
   video: PlaybackDetail; part: Part; source: string;
@@ -27,6 +29,9 @@ type Selection = {
 function mediaQuery({ video, part }: Selection, line: number, quality?: number): MediaQuery {
   if (video.live) return { action: "liveMedia", room: video.live.id, line };
   if (video.offline) return { action: "offlineMedia", id: video.offline };
+  if (video.course && part.episodeId) {
+    return { action: "courseMedia", seasonId: video.course.id, id: part.episodeId, cid: part.cid, quality, line };
+  }
   if (part.episodeId) return { action: "episodeMedia", id: part.episodeId, cid: part.cid, quality, line };
   return { action: "media", bvid: video.video.bvid, cid: part.cid, quality, line };
 }
@@ -163,9 +168,10 @@ export function createPlaybackSession(
         season: episodeId && video.season ? { id: video.season.id, kind: video.season.kind, episode: episodeId } : undefined,
       });
     }
+    const episode = video.course ? "pugvep" : "ep";
     const current = {
       video, part, positionMs, autoplay, recovered: false,
-      source: `${episodeId ? `ep${episodeId}` : video.video.bvid}:${cid}`,
+      source: `${episodeId ? episode + episodeId : video.video.bvid}:${cid}`,
     };
     selection.set(current);
     return load(current);

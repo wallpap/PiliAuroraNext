@@ -1,4 +1,5 @@
 import { SeasonIntro, SeasonTabs, type SeasonInfo } from "./SeasonIntro";
+import { CourseIntro, type CourseInfo } from "./CourseIntro";
 import { batch, cleanup, computed, effect, host, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
@@ -60,7 +61,7 @@ const libraryTitles: Record<LibraryPage, string> = {
 type Detail = PlaybackDetail & {
   aid: string | null; authorId: string | null; video: Video; description: string; coinLimit?: number;
   parts: Part[]; selected: string; explicitPart: boolean; isSeason: boolean;
-  collection?: Collection; intro?: Intro; season?: SeasonInfo;
+  collection?: Collection; intro?: Intro; season?: SeasonInfo; course?: CourseInfo;
 };
 type Resume = { cid: string | null; positionMs: number };
 type Query =
@@ -206,6 +207,7 @@ export function Vod() {
     comments.set(null);
   };
   const currentAid = computed(() => detail()?.isSeason ? playback.selected()?.episodeAid : detail()?.aid);
+  const courseLesson = () => detail()?.course && playback.selected()?.episodeId;
   effect(() => {
     if (!detail()?.isSeason) return;
     // Automatic advances can replace the episode while its discussion is mounted.
@@ -218,7 +220,8 @@ export function Vod() {
   const openComments = () => {
     const aid = currentAid();
     const cv = article()?.id;
-    const subject = cv ? { article: cv } : aid ? { video: aid } : null;
+    const lesson = courseLesson();
+    const subject = cv ? { article: cv } : lesson ? { course: lesson } : aid ? { video: aid } : null;
     if (!subject) return;
     if (!comments()) comments.set(createCommentSession(subject, mainRevision()));
     commentsOpen.set(true);
@@ -252,7 +255,7 @@ export function Vod() {
   const downloadTarget = (): DownloadJob | undefined => {
     const video = detail();
     const quality = plan()?.quality;
-    if (!video || video.live || video.offline || !quality || resolvingMedia() || playbackFailed()) return;
+    if (!video || video.live || video.offline || video.course || !quality || resolvingMedia() || playbackFailed()) return;
     const part = playback.selected();
     if (part) return {
       source: part.episodeId ? `ep${part.episodeId}` : video.video.bvid,
@@ -373,6 +376,13 @@ export function Vod() {
         if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开专栏");
         content.set(result);
         return;
+      }
+      if (result.course) {
+        if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开课堂");
+        if (!result.selected) {
+          content.set(result);
+          return;
+        }
       }
       const restored = restoredCid && result.parts.find((part) =>
         part.cid === restoredCid && (!result.isSeason || !result.explicitPart || partKey(part) === result.selected));
@@ -778,6 +788,7 @@ export function Vod() {
       if (article() && readingComments()) return "专栏评论";
       if (article() || /^cv[0-9]+$/i.test(route()!)) return "专栏详情";
       if (detail()?.live) return "直播间";
+      if (detail()?.course) return "课堂详情";
       if (detail()?.isSeason) return "剧集详情";
       if (detail()?.offline) return "离线播放";
       return "视频详情";
@@ -811,7 +822,10 @@ export function Vod() {
           </View>
           {desktopVideo() && <View style={{ flex: 1, minWidth: 0 }}><ActionBar /></View>}
         </View>}
-        {detail()?.season ? <SeasonIntro season={detail()!.season!} video={detail()!.video}
+        {detail()?.course ? <CourseIntro course={detail()!.course!} video={detail()!.video}
+          description={detail()!.description} views={detail()!.intro?.views}
+          parts={detail()!.parts} current={playback.selected()} select={selectPart} />
+          : detail()?.season ? <SeasonIntro season={detail()!.season!} video={detail()!.video}
           intro={detail()!.intro} description={detail()!.description} /> : interactiveVideo() ? <VideoTitle title={detail()!.video.title} description={detail()!.description}
           online={online()} intro={detail()!.intro} bvid={detail()!.video.bvid} /> : <>
           <Text style={{ color: color.text, fontSize: 18, fontWeight: "600" }}>{detail()?.video.title}</Text>
@@ -835,10 +849,10 @@ export function Vod() {
         {!desktopVideo() && !fullScreen() && <ActionBar />}
         {(detail()?.season?.editions?.length ?? 0) > 1 &&
           <SeasonTabs season={detail()!.season!} open={openFromLibrary} />}
-        {!allParts() && (detail()?.parts.length ?? 0) > 1 &&
+        {!detail()?.course && !allParts() && (detail()?.parts.length ?? 0) > 1 &&
           <VideoParts parts={detail()!.parts} current={playback.selected() ?? detail()!.parts[initialPartIndex]} all={false}
             select={selectPart} toggle={() => allParts.set(true)} />}
-        {!detail()?.live && !detail()?.offline && <VideoExtras />}
+        {!detail()?.live && !detail()?.offline && !detail()?.course && <VideoExtras />}
         <View style={{ alignItems: "flex-start", gap: 8 }}>
           {detail()?.live && <LivePanel room={detail()!.live!} expanded={chatOpen()} visible={!fullScreen()}
             toggle={() => chatOpen.set(!chatOpen())} />}
@@ -1143,7 +1157,11 @@ export function Vod() {
             )}
           </View>
         )
-        : detail() ? (
+        : detail()?.course && !detail()?.selected && !playback.selected() ? (
+          <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 792 }}>
+            <VideoInfo />
+          </View>
+        ) : detail() ? (
           <View onLayout={({ bounds }) => detailSize.set(bounds.size)}
             style={{ flex: 1, minHeight: 0, flexDirection: splitDetail() ? "row" : "column" }}>
             <View testID="vod-player-column" style={{ minWidth: 0, minHeight: 0, width: playerWidth() }}>
@@ -1172,7 +1190,7 @@ export function Vod() {
               display: fullScreen() ? "none" : "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0,
               borderLeftWidth: splitDetail() ? 1 : 0, borderLeftColor: color.divider,
             }}>
-              {!allParts() && interactiveVideo() && <VideoTabs related={desktopVideo()} comments={readingComments()}
+              {!allParts() && (interactiveVideo() || !!courseLesson()) && <VideoTabs related={desktopVideo()} comments={readingComments()}
                 count={comments()?.total() ?? detail()?.intro?.replies}
                 select={(show) => show ? openComments() : commentsOpen.set(false)} />}
               {desktopVideo() ? (

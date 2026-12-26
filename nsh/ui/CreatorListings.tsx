@@ -5,9 +5,10 @@ import { createRouteList, listViewport } from "./FilteredList";
 import type { Preview } from "./Gallery";
 import { LibraryFooter } from "./LibraryControls";
 import { SeasonCard } from "./Seasons";
-import { Cover, rowTitle, Stat } from "./VideoRow";
+import { Cover, rowTitle, Stat, VideoRow } from "./VideoRow";
 
 export type CreatorSeason = { id: string; title: string; cover: string | null };
+type CreatorCourse = CreatorSeason & { status: string | null; badge: string | null };
 export type CreatorArticle = CreatorSeason & { opus: boolean; published: string | null; views: number | null; replies: number | null };
 
 const articleKey = (item: CreatorArticle) => (item.opus ? "opus:" : "cv:") + item.id;
@@ -18,13 +19,33 @@ export function createCreatorListings(mid: string, revision?: number) {
     host.call("vod.query", { ...query, kind: "bangumi", page }));
   const articles = createRouteList<CreatorArticle>(articleKey, (page) =>
     host.call("vod.query", { ...query, kind: "article", page }));
+  const courses = createRouteList<CreatorCourse>((item) => item.id, (page) =>
+    host.call("vod.query", { ...query, kind: "course", page }));
   cleanup(bangumi.dispose);
   cleanup(articles.dispose);
-  return { bangumi, articles };
+  cleanup(courses.dispose);
+  return { bangumi, articles, courses };
 }
 
 type Listings = ReturnType<typeof createCreatorListings>;
 type ListingProps = { width: number; preview: Preview; open: (address: string) => void };
+
+export function CreatorCourses(props: ListingProps & { feed: Listings["courses"] }) {
+  const list = props.feed.list;
+  const columns = () => props.width >= 660 ? 2 : 1;
+  return <>
+    <Each of={[list.position()]}>{() => {
+      const viewport = listViewport(list, columns);
+      return <List each={list.items()} keyExtractor={(item) => item.id} viewport="parent" numColumns={columns()}
+        estimatedItemSize={101} contentStyle={{ columnGap: 16 }} onViewableItemsChange={viewport.onViewableItemsChange}>
+        {(item) => <VideoRow responsive video={{ bvid: "pugvss" + item().id, title: item().title,
+          cover: item().cover, author: item().status ?? "", badge: item().badge ?? undefined }}
+          open={() => props.open("pugvss" + item().id)} />}
+      </List>;
+    }}</Each>
+    <LibraryFooter list={list} empty="暂无课堂" />
+  </>;
+}
 
 export function CreatorBangumi(props: ListingProps & { feed: Listings["bangumi"] }) {
   const list = props.feed.list;

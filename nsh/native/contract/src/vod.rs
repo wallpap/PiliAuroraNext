@@ -1,6 +1,7 @@
 mod app_rpc;
 mod article;
 mod blacklist;
+mod course;
 mod curated;
 mod danmaku;
 mod danmaku_actions;
@@ -324,6 +325,15 @@ pub enum Query {
         line: usize,
     },
     #[serde(rename_all = "camelCase")]
+    CourseMedia {
+        season_id: String,
+        id: String,
+        cid: String,
+        quality: Option<u64>,
+        #[serde(default)]
+        line: usize,
+    },
+    #[serde(rename_all = "camelCase")]
     OnlineTotal {
         bvid: String,
         cid: String,
@@ -609,6 +619,8 @@ struct Detail {
     is_season: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     season: Option<pgc::Season>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    course: Option<course::Course>,
     #[serde(skip_serializing_if = "Option::is_none")]
     live: Option<live::Room>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -983,6 +995,13 @@ impl Catalog {
                 quality,
                 line,
             } => serde_json::to_value(self.episode_media(&id, cid, quality, line)?),
+            Query::CourseMedia {
+                season_id,
+                id,
+                cid,
+                quality,
+                line,
+            } => serde_json::to_value(self.course_media(&season_id, &id, cid, quality, line)?),
             Query::OnlineTotal {
                 bvid,
                 cid,
@@ -1266,6 +1285,7 @@ impl Catalog {
         match link {
             ContentLink::Video(id, part) => serde_json::to_value(self.video_detail(&id, part)?),
             ContentLink::Season(id) => serde_json::to_value(self.season_detail(&id)?),
+            ContentLink::Course(id) => serde_json::to_value(self.course_detail(&id)?),
             ContentLink::Live(id) => serde_json::to_value(self.live_detail(&id)?),
             ContentLink::Article(id) => serde_json::to_value(self.article(&id)?),
             ContentLink::Short(..) => return Err("短链接没有指向可打开的内容".into()),
@@ -1315,6 +1335,7 @@ impl Catalog {
             author_id: library::number_string(&data["owner"]["mid"]),
             is_season: false,
             season: None,
+            course: None,
             live: None,
             offline: None,
             collection: discovery::collection(&data["ugc_season"]),
@@ -1736,6 +1757,7 @@ fn video_id(value: &str) -> bool {
 enum ContentLink {
     Video(String, Option<u32>),
     Season(String),
+    Course(String),
     Live(String),
     Article(String),
     Short(Url, Option<u32>),
@@ -1755,6 +1777,9 @@ fn content_link(input: &str) -> Result<ContentLink> {
     }
     if season_id(input) {
         return Ok(ContentLink::Season(input.to_owned()));
+    }
+    if let Some(id) = input.strip_prefix("pugv").filter(|id| season_id(id)) {
+        return Ok(ContentLink::Course(id.to_owned()));
     }
     if let Some(room) = input.strip_prefix("live").filter(|id| positive_id(id)) {
         return Ok(ContentLink::Live(room.to_owned()));
@@ -1811,11 +1836,15 @@ fn content_link(input: &str) -> Result<ContentLink> {
                 }
                 return Err(invalid.into());
             }
-            if section == Some("bangumi") && segments.next() == Some("play") {
+            if matches!(section, Some("bangumi" | "cheese")) && segments.next() == Some("play") {
                 if let Some(id) = segments.next().filter(|id| season_id(id))
                     && segments.all(str::is_empty)
                 {
-                    return Ok(ContentLink::Season(id.to_owned()));
+                    return Ok(if section == Some("cheese") {
+                        ContentLink::Course(id.to_owned())
+                    } else {
+                        ContentLink::Season(id.to_owned())
+                    });
                 }
                 return Err(invalid.into());
             }
@@ -1878,7 +1907,9 @@ fn image_source(path: &str) -> Option<String> {
         .ok()?;
     let host = url.host_str()?;
     let path = url.path();
-    (host.ends_with(".hdslb.com") && !path.contains('@')).then(|| format!("https://{host}{path}"))
+    let allowed = host.ends_with(".hdslb.com")
+        || (host == "archive.biliimg.com" && path.starts_with("/bfs/archive/"));
+    (allowed && !path.contains('@')).then(|| format!("https://{host}{path}"))
 }
 
 fn audio_quality(tracks: &Value, preferred: Option<u32>) -> Option<Vec<&str>> {

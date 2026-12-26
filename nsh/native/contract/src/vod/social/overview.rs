@@ -115,6 +115,9 @@ fn playable_uri(uri: &str) -> Option<String> {
 }
 
 fn video_address(item: &Value) -> Option<String> {
+    if item["is_pugv"] == true {
+        return course::address(item["uri"].as_str()?);
+    }
     let param = &item["param"];
     let from_uri = || playable_uri(item["uri"].as_str()?);
     let goto = &item["goto"];
@@ -151,7 +154,9 @@ pub(super) fn video_card(item: &Value) -> Option<Value> {
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("|");
-    let badge = if !badges.is_empty() {
+    let badge = if item["is_pugv"] == true {
+        Some("课堂")
+    } else if !badges.is_empty() {
         Some(badges.as_str())
     } else if item["is_cooperation"] == true {
         Some("合作")

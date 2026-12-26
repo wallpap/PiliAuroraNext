@@ -9,6 +9,7 @@ mod tests;
 pub enum Listing {
     Bangumi,
     Article,
+    Course,
     Coins,
     Likes,
 }
@@ -70,6 +71,7 @@ impl Catalog {
         let (path, size) = match kind {
             Listing::Bangumi => ("/bangumi", PAGE_SIZE),
             Listing::Article => ("/article", 10),
+            Listing::Course => ("/pugv/app/web/season/page", 30),
             Listing::Coins => ("/coinarc", PAGE_SIZE),
             Listing::Likes => ("/likearc", PAGE_SIZE),
         };
@@ -78,7 +80,21 @@ impl Catalog {
         if matches!(kind, Listing::Bangumi) {
             params.push(("qn", "32"));
         }
-        let data = self.app_space(mid, path, &params, &self.main_reader(revision)?)?;
+        let session = self.main_reader(revision)?;
+        let data = if matches!(kind, Listing::Course) {
+            check_mid(mid)?;
+            params.extend([("mid", mid), ("web_location", "333.1387")]);
+            let result = self.get_data_from(
+                path,
+                &params,
+                credentials(&session),
+                &format!("{SPACE_REFERER}{mid}/cheese"),
+            );
+            self.check_role(Role::Main, role_revision(&session))?;
+            result?
+        } else {
+            self.app_space(mid, path, &params, &session)?
+        };
         listing_page(kind, &data, page, size)
     }
 
@@ -160,9 +176,16 @@ fn opus_card(item: &Value) -> Option<Value> {
 }
 
 fn listing_page(kind: Listing, data: &Value, page: u32, size: usize) -> Result<Value> {
-    let total = data["count"].as_u64();
-    let next = data["has_next"].as_bool();
-    let rows = match &data["item"] {
+    let (field, total, next) = if matches!(kind, Listing::Course) {
+        (
+            "items",
+            data["page"]["total"].as_u64(),
+            data["page"]["next"].as_bool(),
+        )
+    } else {
+        ("item", data["count"].as_u64(), data["has_next"].as_bool())
+    };
+    let rows = match &data[field] {
         Value::Array(rows) => rows.as_slice(),
         Value::Null if total == Some(0) && next != Some(true) => &[],
         _ => return Err("空间列表响应不完整，请重试".into()),
@@ -170,6 +193,7 @@ fn listing_page(kind: Listing, data: &Value, page: u32, size: usize) -> Result<V
     let card = match kind {
         Listing::Bangumi => bangumi_card,
         Listing::Article => article_card,
+        Listing::Course => course_card,
         Listing::Coins | Listing::Likes => overview::video_card,
     };
     let items: Vec<_> = rows.iter().filter_map(card).collect();
@@ -180,11 +204,38 @@ fn listing_page(kind: Listing, data: &Value, page: u32, size: usize) -> Result<V
             "items": items, "itemCount": total,
             "hasMore": !rows.is_empty() && next.unwrap_or(true),
         }),
+        Listing::Course => json!({
+            "items": items,
+            "hasMore": next.unwrap_or_else(|| has_next_page_of_size(page, size, rows.len(), total)),
+        }),
         Listing::Article | Listing::Coins | Listing::Likes => json!({
             "items": items,
             "hasMore": has_next_page_of_size(page, size, rows.len(), total),
         }),
     })
+}
+
+fn course_card(item: &Value) -> Option<Value> {
+    let id = blacklist::uid(&item["season_id"])?;
+    let title = item["title"].as_str()?.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let marks = item["marks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|mark| !mark.is_empty() && !mark.contains("//"))
+        .collect::<Vec<_>>()
+        .join("|");
+    Some(json!({
+        "id": id.to_string(), "title": title,
+        "cover": item["cover"].as_str().and_then(|path| thumbnail(path, "480w_270h_1c")),
+        "status": item["status"].as_str(),
+        "badge": (!marks.is_empty()).then_some(marks),
+    }))
 }
 
 pub(super) fn bangumi_card(item: &Value) -> Option<Value> {

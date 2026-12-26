@@ -26,6 +26,10 @@ struct SearchReply {
 struct Entry {
     #[prost(message, optional, tag = "1")]
     archive: Option<Archive>,
+    #[prost(string, tag = "2")]
+    uri: String,
+    #[prost(bool, tag = "7")]
+    is_pugv: bool,
     #[prost(string, repeated, tag = "9")]
     badges: Vec<String>,
 }
@@ -88,17 +92,26 @@ fn search_card(entry: Entry) -> Option<Value> {
     if video.aid <= 0 || title.trim().is_empty() {
         return None;
     }
-    let address = match content_link(&video.redirect) {
-        Ok(ContentLink::Season(id)) => id,
-        _ => format!("av{}", video.aid),
+    let address = if entry.is_pugv {
+        course::address(&entry.uri).or_else(|| course::address(&video.redirect))?
+    } else {
+        match content_link(&video.redirect) {
+            Ok(ContentLink::Season(id)) => id,
+            _ => format!("av{}", video.aid),
+        }
     };
     let stats = video.stat;
-    let badge = entry
-        .badges
-        .into_iter()
-        .filter(|label| !label.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("|");
+    let badge = if entry.is_pugv {
+        "课堂".to_owned()
+    } else {
+        entry
+            .badges
+            .iter()
+            .map(|label| label.trim())
+            .filter(|label| !label.is_empty() && !label.contains("//"))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
     Some(json!({
         "address": address, "title": title.trim(),
         "cover": thumbnail(&video.pic, "480w_270h_1c"),
@@ -151,7 +164,8 @@ mod tests {
                             }),
                             ..Archive::default()
                         }),
-                        badges: vec!["合作".into()],
+                        badges: vec!["合作".into(), "https://i0.hdslb.com/icon.png".into()],
+                        ..Entry::default()
                     },
                 ],
             };
@@ -189,5 +203,23 @@ mod tests {
         assert_eq!(request.mid, 9007199254740993);
         assert_eq!(request.keyword, "C++");
         assert_eq!((request.page, request.size), (2, 20));
+    }
+
+    #[test]
+    fn course_results_use_the_course_uri_and_a_text_label_instead_of_the_badge_image_url() {
+        let entry = Entry {
+            archive: Some(Archive {
+                aid: 107,
+                title: "光影".into(),
+                ..Archive::default()
+            }),
+            is_pugv: true,
+            uri: "https://m.bilibili.com/cheese/play/ss42?tracking=test".into(),
+            badges: vec!["https://i0.hdslb.com/course.png".into()],
+        };
+        let card = search_card(entry).unwrap();
+        assert_eq!(card["address"], "pugvss42");
+        assert_eq!(card["badge"], "课堂");
+        assert!(!card.to_string().contains("tracking"));
     }
 }

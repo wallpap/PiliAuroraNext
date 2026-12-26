@@ -409,6 +409,7 @@ impl Catalog {
             coin_limit: reactions::coin_limit(&data["copyright"]),
             author_id: None,
             is_season: true,
+            course: None,
             season: season_id_text(&data["season_id"])
                 .or_else(|| requested.is_none().then(|| value.to_owned()))
                 .map(|id| Season {

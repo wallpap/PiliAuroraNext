@@ -4,7 +4,7 @@ import { Action, Tab } from "./Controls";
 import { createArchive, CreatorVideos, type WatchedUpload } from "./CreatorArchive";
 import { createCreatorCollections, createCreatorPlaylist, CreatorCollections, CreatorPlaylist } from "./CreatorCollections";
 import { createCreatorFavorites, CreatorFavorites } from "./CreatorFavorites";
-import { createCreatorListings, CreatorArticles, CreatorBangumi } from "./CreatorListings";
+import { createCreatorListings, CreatorArticles, CreatorBangumi, CreatorCourses } from "./CreatorListings";
 import { createCreatorOpus, CreatorOpus } from "./CreatorOpus";
 import { createCreatorOverview, CreatorOverview, CreatorRecent, type RecentKind } from "./CreatorOverview";
 import { CreatorSearch } from "./CreatorSearch";
@@ -53,7 +53,7 @@ export function CreatorSpace(props: SpaceProps) {
   const archive = createArchive(props.mid, props.revision);
   const overview = createCreatorOverview(props.mid, props.revision);
   const recent = signal<RecentKind | null>(null);
-  const { bangumi, articles } = createCreatorListings(props.mid, props.revision);
+  const { bangumi, articles, courses } = createCreatorListings(props.mid, props.revision);
   const opus = createCreatorOpus(props.mid, props.revision);
   const directory = createCreatorCollections(props.mid, props.revision);
   const favorites = createCreatorFavorites(props.mid, props.revision);
@@ -66,6 +66,7 @@ export function CreatorSpace(props: SpaceProps) {
       refreshing: () => archive.page.loading() && !!archive.visibleItems().length },
     collections: listingTab("刷新合集和列表", directory),
     bangumi: listingTab("刷新追番", bangumi),
+    courses: listingTab("刷新课堂", courses),
     articles: listingTab("刷新专栏", articles),
     opus: listingTab("刷新图文", opus),
     posts: { label: "刷新空间动态", refresh: () => void timeline.loadPage(true), loading: timeline.loading,
@@ -104,6 +105,7 @@ export function CreatorSpace(props: SpaceProps) {
     overview.coins.setVisible(!props.hidden && recent() === "coins");
     overview.likes.setVisible(!props.hidden && recent() === "likes");
     bangumi.setVisible(visible && tab() === "bangumi");
+    courses.setVisible(visible && tab() === "courses");
     articles.setVisible(visible && tab() === "articles");
     opus.setVisible(visible && tab() === "opus");
     archive.setVisible(visible && tab() === "archive");
@@ -185,6 +187,7 @@ export function CreatorSpace(props: SpaceProps) {
             <Tab label="动态" compact={compact()} selected={tab() === "posts"} run={() => show("posts")} />
             <Tab label="收藏" compact={compact()} selected={tab() === "favorites"} run={() => show("favorites")} />
             <Tab label="追番" compact={compact()} selected={tab() === "bangumi"} run={() => show("bangumi")} />
+            <Tab label="课堂" compact={compact()} selected={tab() === "courses"} run={() => show("courses")} />
           </Scroll>
           <LibraryTool name="refresh" label={current().label} disabled={current().loading()} run={refresh} />
         </View>
@@ -198,6 +201,7 @@ export function CreatorSpace(props: SpaceProps) {
         {tab() === "overview" ? <CreatorOverview session={overview} own={props.viewer === props.mid}
             select={selected.set} folder={openFolder} recent={recent.set} show={show} open={props.open} width={width()} preview={props.preview} />
           : tab() === "bangumi" ? <CreatorBangumi feed={bangumi} open={props.open} width={width()} preview={props.preview} />
+          : tab() === "courses" ? <CreatorCourses feed={courses} open={props.open} width={width()} preview={props.preview} />
           : tab() === "articles" ? <CreatorArticles feed={articles} open={props.open} select={selected.set} width={width()} preview={props.preview} />
           : tab() === "opus" ? <CreatorOpus session={opus} width={width()} preview={props.preview}
               filters={overview.data()?.filters ?? []} select={selected.set} />
