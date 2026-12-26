@@ -1,0 +1,193 @@
+use super::*;
+
+// Read-only projection of bilibili.app.interface.v1.Space/SearchArchive.
+// Field numbers match app/interfaces and app/archive in the Flutter client.
+#[derive(Message)]
+struct SearchArchive {
+    #[prost(string, tag = "1")]
+    keyword: String,
+    #[prost(int64, tag = "2")]
+    mid: i64,
+    #[prost(int64, tag = "3")]
+    page: i64,
+    #[prost(int64, tag = "4")]
+    size: i64,
+}
+
+#[derive(Message)]
+struct SearchReply {
+    #[prost(message, repeated, tag = "1")]
+    archives: Vec<Entry>,
+    #[prost(int64, tag = "2")]
+    total: i64,
+}
+
+#[derive(Message)]
+struct Entry {
+    #[prost(message, optional, tag = "1")]
+    archive: Option<Archive>,
+    #[prost(string, repeated, tag = "9")]
+    badges: Vec<String>,
+}
+
+#[derive(Message)]
+struct Archive {
+    #[prost(int64, tag = "1")]
+    aid: i64,
+    #[prost(string, tag = "6")]
+    pic: String,
+    #[prost(string, tag = "7")]
+    title: String,
+    #[prost(int64, tag = "8")]
+    published: i64,
+    #[prost(int64, tag = "16")]
+    duration: i64,
+    #[prost(string, tag = "19")]
+    redirect: String,
+    #[prost(message, optional, tag = "23")]
+    stat: Option<Stats>,
+}
+
+#[derive(Message)]
+struct Stats {
+    #[prost(int32, tag = "2")]
+    views: i32,
+    #[prost(int32, tag = "3")]
+    danmaku: i32,
+}
+
+impl Catalog {
+    pub(super) fn search_uploads(
+        &self,
+        mid: &str,
+        keyword: &str,
+        page: u32,
+        session: &Option<RoleAccount>,
+    ) -> Result<Value> {
+        let query = SearchArchive {
+            mid: mid.parse().map_err(|_| "空间 UID 无效")?,
+            keyword: keyword.into(),
+            page: page.into(),
+            size: PAGE_SIZE as i64,
+        };
+        let reply: SearchReply = self.app_read(
+            "/bilibili.app.interface.v1.Space/SearchArchive",
+            &query,
+            session,
+        )?;
+        let count = u64::try_from(reply.total).map_err(|_| "投稿总数无效")?;
+        let has_more = has_next_page(page, reply.archives.len(), Some(count));
+        let items: Vec<_> = reply.archives.into_iter().filter_map(search_card).collect();
+        Ok(json!({"items":items, "count":count, "hasMore":has_more}))
+    }
+}
+
+fn search_card(entry: Entry) -> Option<Value> {
+    let video = entry.archive?;
+    let title = strip_highlights(&video.title);
+    if video.aid <= 0 || title.trim().is_empty() {
+        return None;
+    }
+    let address = match content_link(&video.redirect) {
+        Ok(ContentLink::Season(id)) => id,
+        _ => format!("av{}", video.aid),
+    };
+    let stats = video.stat;
+    let badge = entry
+        .badges
+        .into_iter()
+        .filter(|label| !label.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("|");
+    Some(json!({
+        "address": address, "title": title.trim(),
+        "cover": thumbnail(&video.pic, "480w_270h_1c"),
+        "badge": (!badge.is_empty()).then_some(badge),
+        "views": stats.as_ref().and_then(|stat| u32::try_from(stat.views).ok()),
+        "danmaku": stats.and_then(|stat| u32::try_from(stat.danmaku).ok()),
+        "duration": (video.duration > 0).then_some(video.duration),
+        "published": (video.published > 0).then_some(video.published),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::{Command, tests::sample_profile};
+    use std::{net::TcpListener, thread};
+
+    #[test]
+    fn space_video_search_keeps_the_main_reader_and_exact_archive_metadata() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            app_origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let main = catalog.main_account().unwrap().0;
+        let search = |role: Option<u32>| {
+            let query = json!({
+                "action":"creatorVideos", "mid":"9007199254740993", "page":2, "roleRevision":role,
+                "order":"relevance", "keyword":" C++ "
+            });
+            catalog.query(serde_json::from_value(query).unwrap())
+        };
+        let server = thread::spawn(move || {
+            let path = "/bilibili.app.interface.v1.Space/SearchArchive";
+            let reply = SearchReply {
+                total: 41,
+                archives: vec![
+                    Entry::default(),
+                    Entry {
+                        archive: Some(Archive {
+                            aid: 123,
+                            pic: "//i0.hdslb.com/cover.jpg".into(),
+                            title: "<em class='keyword'>C++</em> 讲义".into(),
+                            duration: 90,
+                            stat: Some(Stats {
+                                views: 11,
+                                danmaku: 0,
+                            }),
+                            ..Archive::default()
+                        }),
+                        badges: vec!["合作".into()],
+                    },
+                ],
+            };
+            let first = app_rpc::serve_read(&listener, path, true, &reply, || {});
+            app_rpc::serve_read(&listener, path, true, &reply, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+            app_rpc::serve_read(&listener, path, false, &SearchReply::default(), || {});
+            SearchArchive::decode(first.as_slice()).unwrap()
+        });
+        assert!(search(None).is_err());
+        let page = search(Some(main)).unwrap();
+        assert_eq!(page["count"], 41);
+        assert_eq!(page["hasMore"], true);
+        assert_eq!(
+            page["items"],
+            json!([{
+                "address":"av123","title":"C++ 讲义","cover":"https://i0.hdslb.com/cover.jpg@480w_270h_1c.webp",
+                "badge":"合作","views":11,"danmaku":0,"duration":90,"published":null
+            }])
+        );
+        assert!(search(Some(main)).is_err());
+        assert!(search(Some(main)).is_err());
+        assert_eq!(
+            search(None).unwrap(),
+            json!({"items":[],"count":0,"hasMore":false})
+        );
+        let request = server.join().unwrap();
+        assert_eq!(request.mid, 9007199254740993);
+        assert_eq!(request.keyword, "C++");
+        assert_eq!((request.page, request.size), (2, 20));
+    }
+}

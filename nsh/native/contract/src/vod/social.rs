@@ -6,6 +6,7 @@ mod archive;
 mod collections;
 mod listings;
 mod overview;
+mod search;
 pub use archive::ArchiveCursor;
 pub use collections::CollectionKind;
 pub use listings::Listing;
@@ -173,7 +174,7 @@ impl Catalog {
         reader: SpaceReader,
     ) -> Result<Value> {
         check_mid(mid)?;
-        if !matches!(order, "pubdate" | "click" | "stow") {
+        if !matches!(order, "pubdate" | "click" | "stow" | "relevance") {
             return Err("投稿排序无效".into());
         }
         let keyword = keyword.trim();
@@ -182,8 +183,14 @@ impl Catalog {
         }
         let page = valid_page(page)?;
         let session = self.space_reader(reader)?;
-        // The app archive is cursor-based. Keyword searches, stow order and
-        // clients that only know page numbers use the web search contract.
+        // Space.SearchArchive supplies the space search's own ranking. The
+        // sortable archive still uses web search for its explicit sort modes.
+        if order == "relevance" {
+            if keyword.is_empty() || cursor.is_some() {
+                return Err("空间视频搜索需要关键词和页码".into());
+            }
+            return self.search_uploads(mid, keyword, page, &session);
+        }
         if let Some(cursor) = cursor {
             if !keyword.is_empty() || order == "stow" {
                 return Err("该投稿查询不支持游标分页".into());
@@ -212,8 +219,9 @@ impl Catalog {
             Some(Value::Null) => &[][..],
             _ => return Err("作者投稿响应缺少列表".into()),
         };
-        let has_more = has_next_page(page, list.len(), data["page"]["count"].as_u64());
-        Ok(json!({"items": Self::video_cards(list, None), "hasMore": has_more}))
+        let count = data["page"]["count"].as_u64();
+        let has_more = has_next_page(page, list.len(), count);
+        Ok(json!({"items": Self::video_cards(list, None), "hasMore": has_more, "count": count}))
     }
 
     pub(super) fn set_following(&self, mid: &str, selected: bool, revision: u32) -> Result<Value> {
@@ -455,6 +463,7 @@ mod tests {
         };
         let result = read(2).unwrap();
         assert_eq!(result["items"][0]["title"], "C++ 语言");
+        assert_eq!(result["count"], 41);
         assert_eq!(result["hasMore"], true);
         assert!(read(3).unwrap_err().contains("账号用途"));
         let path = server.join().unwrap();

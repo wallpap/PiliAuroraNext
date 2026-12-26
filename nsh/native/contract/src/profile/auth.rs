@@ -306,7 +306,7 @@ impl Credentials {
         signed_form(&fields)
     }
 
-    fn app_access(&self) -> Option<&str> {
+    pub(crate) fn app_access(&self) -> Option<&str> {
         self.access_key.as_deref().filter(|key| !key.is_empty())
     }
 

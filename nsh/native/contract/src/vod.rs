@@ -1,3 +1,4 @@
+mod app_rpc;
 mod article;
 mod blacklist;
 mod curated;

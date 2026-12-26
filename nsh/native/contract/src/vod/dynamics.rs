@@ -19,6 +19,11 @@ pub enum Feed {
     Article,
     Up(String),
     Space(String),
+    Search {
+        mid: String,
+        keyword: String,
+        page: u32,
+    },
     Own,
 }
 
@@ -30,6 +35,8 @@ const MAX_DYNAMIC_CHARACTERS: usize = 1000;
 pub(super) struct DynamicPage {
     items: Vec<DynamicPost>,
     offset: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -156,16 +163,32 @@ impl Catalog {
             Feed::Article => timeline(("type", "article"))?,
             Feed::Up(mid) if crate::profile::valid_uid(mid) => timeline(("host_mid", mid))?,
             Feed::Up(_) => return Err("动态作者 UID 无效".into()),
-            Feed::Space(mid) => self.space_feed(mid, offset, &session)?,
+            Feed::Space(mid) => self.space_feed(mid, offset, None, &session)?,
+            Feed::Search { mid, keyword, page } => {
+                self.space_feed(mid, offset, Some((keyword, *page)), &session)?
+            }
             Feed::Own => {
                 // Publishing receipts are reconciled against the complete own feed.
                 let mid = account.ok_or("请先设置主账号")?.uid();
-                let data = self.space_feed(mid, offset, &session)?;
+                let data = self.space_feed(mid, offset, None, &session)?;
                 return dynamic_page(&data, offset, None);
             }
         };
         let filter = self.author_filter(&scope)?;
-        let page = dynamic_page(&data, offset, Some(&filter))?;
+        let mut page = dynamic_page(&data, offset, Some(&filter))?;
+        if let Feed::Search {
+            mid, page: number, ..
+        } = &feed
+        {
+            page.items
+                .retain(|post| post.mid.as_ref().is_none_or(|author| author == mid));
+            for post in &mut page.items {
+                post.remove_highlights();
+            }
+            if *number == 100 {
+                page.offset = None;
+            }
+        }
         self.check_discovery_account(&scope)?;
         self.check_role(Role::Main, role_revision(&session))?;
         Ok(page)
@@ -175,25 +198,44 @@ impl Catalog {
         &self,
         mid: &str,
         offset: Option<&str>,
+        search: Option<(&str, u32)>,
         session: &Option<RoleAccount>,
     ) -> Result<Value> {
         if !crate::profile::valid_uid(mid) {
             return Err("动态作者 UID 无效".into());
         }
-        self.signed_role_from(
-            "/x/polymer/web-dynamic/v1/feed/space",
-            &[
-                ("host_mid", mid),
-                ("offset", offset.unwrap_or_default()),
+        let mut fields = vec![
+            ("host_mid", mid),
+            ("offset", offset.unwrap_or_default()),
+            ("features", FEATURES),
+            ("web_location", "333.1387"),
+        ];
+        let pn;
+        let path = if let Some((keyword, page)) = search {
+            let keyword = keyword.trim();
+            if keyword.is_empty() || keyword.chars().count() > 120 {
+                return Err("动态搜索词需要 1 至 120 个字符".into());
+            }
+            if (page == 1) != offset.is_none() {
+                return Err("动态搜索分页位置无效".into());
+            }
+            pn = valid_page(page)?.to_string();
+            fields.extend([("keyword", keyword), ("page", pn.as_str())]);
+            "/x/polymer/web-dynamic/v1/feed/space/search"
+        } else {
+            fields.extend([
                 ("timezone_offset", "-480"),
-                ("features", FEATURES),
                 ("platform", "web"),
-                ("web_location", "333.1387"),
                 (
                     "x-bili-device-req-json",
                     r#"{"platform":"web","device":"pc","spmid":"333.1387"}"#,
                 ),
-            ],
+            ]);
+            "/x/polymer/web-dynamic/v1/feed/space"
+        };
+        self.signed_role_from(
+            path,
+            &fields,
             Role::Main,
             session,
             &format!("https://space.bilibili.com/{mid}/dynamic"),
@@ -423,7 +465,18 @@ fn dynamic_page(
             .filter_map(|item| feed_post(item, filter))
             .collect(),
         offset,
+        total: data["total"].as_u64(),
     })
+}
+
+impl DynamicPost {
+    fn remove_highlights(&mut self) {
+        self.text = strip_highlights(&self.text);
+        self.title = self.title.as_deref().map(strip_highlights);
+        if let Some(original) = &mut self.original {
+            original.remove_highlights();
+        }
+    }
 }
 
 fn feed_post(item: &Value, filter: Option<&AuthorFilter<'_>>) -> Option<DynamicPost> {
@@ -568,7 +621,7 @@ fn nonempty_text(value: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use crate::profile::{Command, tests::sample_profile};
-    use crate::vod::test_http::{serve, serve_for};
+    use crate::vod::test_http::{serve, serve_for, serve_from};
     use std::{net::TcpListener, thread};
 
     #[test]
@@ -614,6 +667,63 @@ mod tests {
     }
 
     #[test]
+    fn space_search_scopes_results_and_preserves_paging_and_repost_targets() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        *catalog.signing_key.lock().unwrap() = Some((Instant::now(), "test-key".into()));
+        let mid = "9007199254740993";
+        let read = |keyword: &str, page: u32, offset: Option<&str>| {
+            let request = json!({
+                "action":"dynamics", "roleRevision":null, "offset":offset,
+                "feed":{"search":{"mid":mid,"keyword":keyword,"page":page}}
+            });
+            catalog.query(serde_json::from_value(request).unwrap())
+        };
+        for (keyword, page, offset) in [
+            (" ", 1, None),
+            ("C++", 1, Some("x")),
+            ("C++", 2, None),
+            ("C++", 101, Some("p")),
+        ] {
+            assert!(read(keyword, page, offset).is_err());
+        }
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{
+                "total":42, "has_more":true, "offset":"next", "items":[
+                    {"id_str":"2","modules":{"module_author":{"mid":11}}},
+                    {"id_str":"3","modules":{"module_author":{"mid":mid},
+                        "module_dynamic":{"desc":{"text":"<em class='keyword'>C++</em> 入门"}}},
+                     "orig":{"id_str":"4","modules":{"module_author":{"mid":11},
+                        "module_dynamic":{"major":{"opus":{"title":"<em class='keyword'>C++</em> 教程"}}}}}}
+                ]
+            }});
+            let referer = format!("https://space.bilibili.com/{mid}/dynamic");
+            serve_from(&listener, "", Some(&referer), &response.to_string(), || {}).0
+        });
+        let result = read(" C++ ", 2, Some("page+/")).unwrap();
+        let path = server.join().unwrap();
+        assert!(path.starts_with("GET /x/polymer/web-dynamic/v1/feed/space/search?"));
+        for field in [
+            "host_mid=9007199254740993&",
+            "page=2&",
+            "keyword=C%2B%2B&",
+            "offset=page%2B%2F&",
+            "web_location=333.1387",
+            "w_rid=",
+        ] {
+            assert!(path.contains(field), "{field}");
+        }
+        assert_eq!(result["items"].as_array().unwrap().len(), 1);
+        assert_eq!(result["items"][0]["text"], "C++ 入门");
+        assert_eq!(result["items"][0]["original"]["title"], "C++ 教程");
+        assert_eq!(result["total"], 42);
+        assert_eq!(result["offset"], "next");
+    }
+
+    #[test]
     fn space_filters_reposted_authors_and_rejects_queued_or_late_account_reads() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let profile = sample_profile();
@@ -637,7 +747,7 @@ mod tests {
                 r#"{"code":0,"data":{"list":[{"mid":41}]}}"#,
                 || {},
             );
-            serve(&listener, &response, || {
+            let (search_path, _) = serve(&listener, &response, || {
                 profile
                     .command(Command::Assign {
                         role: Role::Main,
@@ -646,6 +756,7 @@ mod tests {
                     })
                     .unwrap();
             });
+            assert!(search_path.starts_with("GET /x/polymer/web-dynamic/v1/feed/space/search?"));
         });
         let read = |role| catalog.dynamics(Feed::Space("42".into()), None, role);
         assert!(read(None).is_err());
@@ -653,7 +764,12 @@ mod tests {
         let page = read(Some(revision)).unwrap();
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].id, "2");
-        assert!(read(Some(revision)).is_err());
+        let search = Feed::Search {
+            mid: "42".into(),
+            keyword: "旅行".into(),
+            page: 1,
+        };
+        assert!(catalog.dynamics(search, None, Some(revision)).is_err());
         assert!(read(Some(revision)).is_err());
         server.join().unwrap();
     }

@@ -33,8 +33,9 @@ type Post = {
   original: Post | null;
   checkAuthors?: string[];
 };
-type Page = { items: Post[]; offset: string | null };
+type Page = { items: Post[]; offset: string | null; total?: number };
 type Feed = "all" | "video" | "pgc" | "article" | "own" | DynamicAuthor;
+type TimelineSource = Feed | { space: string } | { search: { mid: string; keyword: string } };
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取动态失败";
 
@@ -276,12 +277,25 @@ function PostRow(props: CreatorLink & { post: Post; select: (id: string) => void
   );
 }
 
-export function createTimeline(mode: Feed | { space: string }, revision: number | undefined,
+export function createTimeline(mode: TimelineSource, revision: number | undefined,
   checks: AuthorChecks, editor: DynamicEditor | null) {
+  const search = typeof mode === "object" && "search" in mode ? mode.search : undefined;
+  const feed = typeof mode === "object" && "mid" in mode ? { up: mode.mid } : mode;
+  const total = signal<number>();
+  let pageNumber = 1;
   const list = createFilteredList<Post, string | null, Page>({
     first: null,
     key: (post) => post.id,
-    next: (page) => page.offset,
+    next(page) {
+      if (search) {
+        if (pageNumber === 1 || page.total != null) total.set(page.total);
+        // Verification can fail after the response arrives. Advance the page
+        // only together with its committed offset, so retries stay paired.
+        if (pageNumber >= 100) return null;
+        ++pageNumber;
+      }
+      return page.offset;
+    },
     verify: mode === "own" || revision === undefined ? undefined : {
       pending: (post) => !!post.checkAuthors?.length,
       resolve: async (post, current) => {
@@ -296,7 +310,7 @@ export function createTimeline(mode: Feed | { space: string }, revision: number 
   let alive = true;
   cleanup(() => { alive = false; dispose(); });
   const read = (offset: string | null) => host.call<Page>("vod.query", {
-    action: "dynamics", feed: typeof mode === "object" && "mid" in mode ? { up: mode.mid } : mode,
+    action: "dynamics", feed: search ? { search: { ...search, page: pageNumber } } : feed,
     offset, roleRevision: revision ?? null,
   });
   // A retry can resume an empty first page's backfill. Keep the original draft
@@ -311,6 +325,8 @@ export function createTimeline(mode: Feed | { space: string }, revision: number 
     if (!alive || (loading() && !invalidate)) return;
     const owner = ++generation;
     if (refresh) {
+      pageNumber = 1;
+      if (invalidate) total.set(undefined);
       verifying = mode === "own" ? editor?.draft() ?? null : null;
       previous.set(invalidate ? [] : visibleItems().filter(post => !post.checkAuthors?.length));
       refreshing.set(!!previous().length);
@@ -323,12 +339,13 @@ export function createTimeline(mode: Feed | { space: string }, revision: number 
     if (verifying?.phase === "unknown" && editor?.draft() === verifying) editor.verified(verifying);
     verifying = null;
   };
-  return { ...list, visibleItems, refreshing, loadPage };
+  return { ...list, visibleItems, refreshing, loadPage, total };
 }
 
 export function TimelineRows(props: CreatorLink & {
   timeline: ReturnType<typeof createTimeline>;
   embedded?: boolean;
+  empty?: string;
   register?: (list: ListRef) => void;
   refresh?: () => void;
   select: (id: string) => void;
@@ -351,7 +368,7 @@ export function TimelineRows(props: CreatorLink & {
         </View>
       ) : loading() ? !refreshing() && <Loading label="正在加载动态…" />
         : more() ? <Action label="加载更多" run={() => void loadPage()} />
-        : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
+        : !items().length && <Text style={{ color: color.secondary }}>{props.empty ?? "暂无动态"}</Text>}
     </>
   );
 }

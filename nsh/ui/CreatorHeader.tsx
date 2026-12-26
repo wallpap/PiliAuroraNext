@@ -4,6 +4,7 @@ import { color } from "./Controls";
 import type { Preview } from "./Gallery";
 import { Hint } from "./Hint";
 import { LineIcon } from "./HomeIcon";
+import { LibraryTool } from "./LibraryRow";
 import { UserAvatar } from "./UserAvatar";
 import { compactCount } from "./VideoRow";
 
@@ -15,6 +16,7 @@ export type CreatorCard = {
 
 export type SpaceActions = {
   preview: Preview;
+  search: () => void;
   relations: (mode: "fans" | "following") => void;
 };
 
@@ -65,6 +67,7 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
           <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{props.card.name}</Text>
         </Button>
         <View style={{ flexGrow: 1 }} />
+        <LibraryTool name="search" label="搜索空间" run={props.search} />
         <Button accessibilityLabel="复制空间链接" tooltip={<Hint label="复制空间链接" />}
           onPress={() => void copy("空间链接", "https://space.bilibili.com/" + props.mid)}
           style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}
