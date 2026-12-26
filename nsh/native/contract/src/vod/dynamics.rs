@@ -1,5 +1,7 @@
+mod activity;
 mod pictures;
 
+pub use activity::Activity;
 pub use pictures::Picture;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
@@ -58,6 +60,8 @@ pub(super) struct DynamicPost {
     #[serde(skip_serializing_if = "Option::is_none")]
     comment_subject: Option<replies::Subject>,
     like: Option<DynamicLike>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reposts: Option<u64>,
     original: Option<Box<DynamicPost>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     check_authors: Vec<String>,
@@ -589,6 +593,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
         like: dynamic_like(&item["modules"]["module_stat"]["like"]),
+        reposts: stat_count(&item["modules"]["module_stat"]["forward"]),
         check_authors: Vec::new(),
         original: include_original
             .then(|| dynamic_post(&item["orig"], false))
@@ -604,10 +609,16 @@ fn dynamic_like(value: &Value) -> Option<DynamicLike> {
         Value::String(status) => status == "STATE_LIKE",
         _ => return None,
     };
-    let count = value["count"]
+    Some(DynamicLike {
+        liked,
+        count: stat_count(value),
+    })
+}
+
+fn stat_count(value: &Value) -> Option<u64> {
+    value["count"]
         .as_u64()
-        .or_else(|| value["count"].as_str()?.parse().ok());
-    Some(DynamicLike { liked, count })
+        .or_else(|| value["count"].as_str()?.parse().ok())
 }
 
 fn nonempty_text(value: &Value) -> Option<&str> {

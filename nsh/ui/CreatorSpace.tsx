@@ -9,7 +9,7 @@ import { createCreatorOpus, CreatorOpus } from "./CreatorOpus";
 import { createCreatorOverview, CreatorOverview, CreatorRecent, type RecentKind } from "./CreatorOverview";
 import { CreatorSearch } from "./CreatorSearch";
 import type { AuthorChecks } from "./DiscoveryList";
-import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor } from "./Dynamics";
+import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
 import type { Folder } from "./FavoritesSession";
 import { createFollowingSession, CreatorProfile, Following } from "./Following";
 import type { Preview } from "./Gallery";
@@ -91,7 +91,7 @@ export function CreatorSpace(props: SpaceProps) {
     untracked(() => void timeline.loadPage(true, true));
   });
   const selected = signal<string | null>(null);
-  const discussion = signal<(() => void) | null>(null);
+  const detail = signal<DynamicNavigation | null>(null);
   const child = signal<string | null>(null);
   const searching = signal(false);
   const nested = signal<SpaceNavigation | null>(null);
@@ -112,15 +112,15 @@ export function CreatorSpace(props: SpaceProps) {
     favorites.setVisible(visible && tab() === "favorites");
   });
   const openCreator = (mid: string) => {
-    if (mid !== props.mid) child.set(mid);
+    if (mid !== props.mid || selected()) child.set(mid);
   };
   const back = () => {
     if (child()) {
       if (!nested()?.back()) child.set(null);
     } else if (composing()) props.editor?.composing.set(false);
-    else if (discussion()) discussion()!();
-    else if (selected()) selected.set(null);
-    else if (searching()) searching.set(false);
+    else if (selected()) {
+      if (!detail()?.back()) selected.set(null);
+    } else if (searching()) searching.set(false);
     else if (playlist()) {
       if (!playlist()!.back()) playlist.set(null);
     } else if (recent()) recent.set(null);
@@ -133,7 +133,7 @@ export function CreatorSpace(props: SpaceProps) {
   const title = () => {
     if (child()) return nested()?.title() || "作者空间";
     if (composing()) return "动态编辑";
-    if (selected()) return discussion() ? "动态评论" : "动态详情";
+    if (selected()) return detail()?.title() ?? "动态详情";
     if (searching()) return "空间搜索";
     if (playlist()) return playlist()!.row.title;
     if (recent()) return (props.viewer === props.mid ? "我" : name() || "作者") + (recent() === "coins" ? "的最近投币" : "的推荐");
@@ -222,7 +222,8 @@ export function CreatorSpace(props: SpaceProps) {
       {(id) => <View accessibilityElementsHidden={!!child() || !!composing()}
         style={{ flex: 1, flexDirection: "column", display: child() || composing() ? "none" : "flex" }}>
         <DynamicDetail id={id()} revision={props.revision} editor={props.editor} open={props.open}
-          registerDiscussion={discussion.set} preview={props.preview} openCreator={openCreator} />
+          hidden={props.hidden || !!child() || !!composing()} registerDetail={detail.set}
+          preview={props.preview} openCreator={openCreator} />
       </View>}
     </Each>
     {props.editor && !child() && !relations() && !playlist() && !recent() && <DynamicEditorPanel editor={props.editor}

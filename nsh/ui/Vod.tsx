@@ -14,7 +14,7 @@ import { pureBlack } from "./Paint";
 import { Discovery, DiscoveryMenu } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { createAuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
-import { createDynamicEditor, Dynamics, GuestDynamics, type DynamicEditor } from "./Dynamics";
+import { createDynamicEditor, Dynamics, GuestDynamics, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
 import { createFollowingSession, InlineCreator, Following } from "./Following";
 import { CreatorSpace, type SpaceNavigation } from "./CreatorSpace";
 import { History } from "./History";
@@ -192,7 +192,7 @@ export function Vod() {
   const editor = signal<DynamicEditor | null>(null);
   const composingDynamic = () => editor()?.composing();
   const spaceNavigation = signal<SpaceNavigation | null>(null);
-  const discussionBack = signal<(() => void) | null>(null);
+  const dynamicNavigation = signal<DynamicNavigation | null>(null);
   const creatorOpen = signal(false);
   const videoPanel = signal<VideoPanel>(null);
   const relatedOpen = signal(false);
@@ -498,8 +498,7 @@ export function Vod() {
         return;
       }
       if (library() === "dynamics" && selectedDynamic()) {
-        if (discussionBack()) return discussionBack()!();
-        selectedDynamic.set(null);
+        if (!dynamicNavigation()?.back()) selectedDynamic.set(null);
         return;
       }
       selectLibrary(null);
@@ -785,7 +784,7 @@ export function Vod() {
     }
     if (creator()) return spaceNavigation()?.title() || (library() === "personal" ? "我的空间" : "作者空间");
     if (composingDynamic()) return "动态编辑";
-    if (selectedDynamic()) return discussionBack() ? "动态评论" : "动态详情";
+    if (selectedDynamic()) return dynamicNavigation()?.title() ?? "动态详情";
     const page = library();
     if (page === "messages") return inbox()?.title() ?? "消息";
     if (page) return libraryTitles[page];
@@ -1037,8 +1036,8 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics registerDiscussion={discussionBack.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
-              select={selectedDynamic.set} editor={editor()!} covered={!!creator()}
+            {(revision) => <Dynamics registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
+              select={selectedDynamic.set} editor={editor()!} covered={!!creator() || !!route() || profileOpen() || library() !== "dynamics"}
               open={openFromLibrary} openCreator={creator.set} />}
           </Each>
           {mainRevision() === undefined && (

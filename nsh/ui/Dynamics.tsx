@@ -1,8 +1,9 @@
 import { Hint } from "./Hint";
-import { cleanup, host, Image, List, type ListRef, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, host, Image, List, type ListRef, Scroll, signal, Text, untracked, View } from "nsh";
 import { LineIcon } from "./HomeIcon";
 import { Button } from "nsh/base";
 import { createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
+import { ActivityRows, ActivityTabs, createDynamicActivity, type ActivityTab } from "./DynamicActivity";
 import { PictureGrid, type Preview } from "./Gallery";
 import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
 import { Comments } from "./Comments";
@@ -30,6 +31,7 @@ type Post = {
   articleId?: string;
   commentSubject?: Subject;
   like: Like | null;
+  reposts?: number;
   original: Post | null;
   checkAuthors?: string[];
 };
@@ -101,13 +103,15 @@ function PostBody(props: CreatorLink & { post: Post; open: (address: string) => 
   );
 }
 
-type Discussion = { registerDiscussion: (back: (() => void) | null) => void };
+export type DynamicNavigation = { title: () => string; back: () => boolean };
+type DetailNavigation = { registerDetail: (navigation: DynamicNavigation | null) => void };
 
-export function DynamicDetail(props: CreatorLink & Discussion & {
+export function DynamicDetail(props: CreatorLink & DetailNavigation & {
   id: string;
   revision?: number;
   open: (address: string) => void;
   editor: DynamicEditor | null;
+  hidden: boolean;
 }) {
   const post = signal<Post | null>(null);
   const error = signal("");
@@ -115,24 +119,57 @@ export function DynamicDetail(props: CreatorLink & Discussion & {
   const savingLike = signal(false);
   const likeNeedsRefresh = signal(false);
   const discussion = signal<CommentSession | null>(null);
-  const reading = signal(false);
+  const activity = createDynamicActivity(props.id, props.revision);
+  const panel = signal<ActivityTab | null>(null);
+  const child = signal<string | null>(null);
+  const nested = signal<DynamicNavigation | null>(null);
   let alive = true;
-  const closeDiscussion = () => {
-    if (discussion()?.back()) return;
-    reading.set(false);
-    props.registerDiscussion(null);
+  const back = () => {
+    if (child()) {
+      if (!nested()?.back()) child.set(null);
+    } else if (!panel()) return false;
+    else if (panel() !== "comments" || !discussion()?.back()) panel.set(null);
+    return true;
   };
-  const openDiscussion = () => {
-    const subject = post()?.commentSubject;
-    if (!subject || loading()) return;
-    if (!discussion()) discussion.set(createCommentSession(subject, props.revision));
-    reading.set(true);
-    props.registerDiscussion(closeDiscussion);
+  const title = () => {
+    if (child()) return nested()?.title() ?? "动态详情";
+    switch (panel()) {
+      case "likes": return "点赞列表";
+      case "reposts": return "转发列表";
+      case "comments": return "动态评论";
+      default: return "动态详情";
+    }
   };
+  props.registerDetail({ back, title });
+  const select = (tab: ActivityTab) => {
+    if (tab === "comments" && !discussion()) {
+      const subject = post()?.commentSubject;
+      if (!subject) return;
+      discussion.set(createCommentSession(subject, props.revision));
+    }
+    panel.set(tab);
+  };
+  effect(() => {
+    const visible = props.hidden || child() ? null : panel();
+    untracked(() => activity.show(visible));
+  });
+  let publication = props.editor?.publication();
+  effect(() => {
+    const result = props.editor?.publication();
+    if (result === publication) return;
+    publication = result;
+    if (result?.repostId !== props.id) return;
+    untracked(() => {
+      const current = post();
+      const count = activity.reposts.total() ?? current?.reposts;
+      if (current && count != null) post.set({ ...current, reposts: count + 1 });
+      activity.reposts.invalidate();
+    });
+  });
   cleanup(() => {
     alive = false;
     discussion()?.dispose();
-    if (reading()) props.registerDiscussion(null);
+    props.registerDetail(null);
   });
   const load = async () => {
     if (loading() || savingLike()) return;
@@ -147,6 +184,7 @@ export function DynamicDetail(props: CreatorLink & Discussion & {
           discussion()?.dispose();
           discussion.set(null);
         }
+        if (post()) activity.likes.invalidate();
         post.set(result);
         likeNeedsRefresh.set(false);
       }
@@ -172,7 +210,7 @@ export function DynamicDetail(props: CreatorLink & Discussion & {
         error.set("点赞结果待确认，请刷新动态。");
         return;
       }
-      const previousCount = current.like.count;
+      const previousCount = activity.likes.total() ?? current.like.count;
       const count = result.count ?? (previousCount === null ? null : Math.max(0, previousCount + (liked ? 1 : -1)));
       post.set({ ...current, like: { liked: result.liked, count } });
     } catch (failure) {
@@ -181,14 +219,24 @@ export function DynamicDetail(props: CreatorLink & Discussion & {
         error.set(failure instanceof Error ? failure.message : "点赞结果待确认，请刷新动态。");
       }
     } finally {
-      if (alive) savingLike.set(false);
+      if (alive) {
+        activity.likes.invalidate();
+        savingLike.set(false);
+      }
     }
   };
   void load();
 
+  const Tabs = () => <ActivityTabs activity={activity} selected={panel()} select={select}
+    comments={!!post()?.commentSubject} commentCount={discussion()?.total()} likeCount={post()?.like?.count}
+    repostCount={post()?.reposts} disabled={loading() || savingLike() || !!discussion()?.writing()} />;
+  const listTabs = () => {
+    const tab = panel();
+    return tab && tab !== "comments" ? [tab] : [];
+  };
   return (
     <>
-    <Scroll accessibilityElementsHidden={reading()} style={{ flex: 1, display: reading() ? "none" : "flex" }} contentStyle={{ alignItems: "center", padding: 16 }}>
+    <Scroll accessibilityElementsHidden={!!panel()} style={{ flex: 1, display: panel() ? "none" : "flex" }} contentStyle={{ alignItems: "center", padding: 16 }}>
       <View style={{ width: "100%", maxWidth: 720, gap: 14 }}>
         {post() ? (
           <>
@@ -198,24 +246,23 @@ export function DynamicDetail(props: CreatorLink & Discussion & {
                 <PostBody preview={props.preview} post={post()!.original!} openCreator={props.openCreator} open={props.open} />
               </View>
             )}
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-              {post()?.commentSubject && <Action label="评论" disabled={loading()} run={openDiscussion} />}
+            {props.editor && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
               {props.revision !== undefined && post()?.like && (
                 <>
                   <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked} selected={post()!.like!.liked}
                     disabled={savingLike() || loading() || likeNeedsRefresh()} run={() => void toggleLike()} />
-                  {post()!.like!.count !== null && <Text style={{ color: color.secondary }}>{`${post()!.like!.count} 赞`}</Text>}
                   {likeNeedsRefresh() && <Action label="刷新点赞状态" disabled={loading()} run={() => void load()} />}
                 </>
               )}
-              {props.editor && <Action label={props.editor.draft() ? "继续草稿" : "转发"} run={() => {
+              <Action label={props.editor.draft() ? "继续草稿" : "转发"} run={() => {
                 const item = post();
                 if (item) props.editor?.beginDraft({
                   id: item.id, author: item.author, summary: item.title ?? item.video?.title ?? item.text,
                 });
-              }} />}
-            </View>
+              }} />
+            </View>}
             {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
+            {!panel() && <Tabs />}
           </>
         ) : loading() ? <Loading label="正在读取动态…" /> : !!error() && (
           <View style={{ alignItems: "flex-start", gap: 8 }}>
@@ -225,11 +272,19 @@ export function DynamicDetail(props: CreatorLink & Discussion & {
         )}
       </View>
     </Scroll>
-    {reading() && discussion() && (
-      <View style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 760 }}>
-        <Comments session={discussion()!} preview={props.preview} />
+    {panel() && !child() && (
+      <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 760, paddingHorizontal: 14 }}>
+        <Tabs />
+        {panel() === "comments" && discussion() && <Comments session={discussion()!} preview={props.preview} />}
+        <Each of={listTabs()}>
+          {(kind) => <ActivityRows activity={activity} kind={kind()} preview={props.preview}
+            openCreator={props.openCreator} openRepost={(id) => { if (id !== props.id) child.set(id); }} />}
+        </Each>
       </View>
     )}
+    <Each of={child() ? [child()!] : []}>
+      {(id) => <DynamicDetail {...props} id={id()} registerDetail={nested.set} />}
+    </Each>
     </>
   );
 }
@@ -442,7 +497,7 @@ export function createDynamicEditor(revision: number) {
   const composing = signal(false);
   const reload = signal(0);
   const draft = signal<DynamicDraft | null>(null);
-  const publication = signal<{ id: string | null; message: string } | null>(null);
+  const publication = signal<{ id: string | null; repostId?: string; message: string } | null>(null);
   let alive = true;
   const releasePictures = () => {
     for (const picture of draft()?.pictures ?? []) URL.revokeObjectURL(picture.preview);
@@ -520,7 +575,7 @@ export function createDynamicEditor(revision: number) {
         composing.set(false);
         releasePictures();
         draft.set(null);
-        publication.set({ id: result.id, message: current.repost ? "已转发" : "已发布" });
+        publication.set({ id: result.id, repostId: current.repost?.id, message: current.repost ? "已转发" : "已发布" });
         reload.set(reload() + 1);
         break;
       case "rejected":
@@ -568,7 +623,7 @@ export function DynamicEditorPanel(props: {
   );
 }
 
-export function Dynamics(props: CreatorLink & Discussion & {
+export function Dynamics(props: CreatorLink & DetailNavigation & {
   checks: AuthorChecks;
   filterRevision: number;
   revision: number;
@@ -604,8 +659,8 @@ export function Dynamics(props: CreatorLink & Discussion & {
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
           <View accessibilityElementsHidden={composing()} style={{ flex: 1, flexDirection: "column", display: composing() ? "none" : "flex" }}>
-            <DynamicDetail registerDiscussion={props.registerDiscussion} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
-              editor={props.editor} />
+            <DynamicDetail registerDetail={props.registerDetail} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
+              editor={props.editor} hidden={props.covered || composing()} />
           </View>
         )}
       </Each>

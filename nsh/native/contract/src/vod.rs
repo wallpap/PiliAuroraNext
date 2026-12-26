@@ -238,6 +238,14 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    DynamicActivity {
+        id: String,
+        kind: dynamics::Activity,
+        page: u32,
+        offset: Option<String>,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     SetDynamicLike {
         id: String,
         liked: bool,
@@ -907,6 +915,13 @@ impl Catalog {
             Query::DynamicDetail { id, role_revision } => {
                 serde_json::to_value(self.dynamic_detail(&id, role_revision)?)
             }
+            Query::DynamicActivity {
+                id,
+                kind,
+                page,
+                offset,
+                role_revision,
+            } => return self.dynamic_activity(&id, kind, page, offset.as_deref(), role_revision),
             Query::SetDynamicLike {
                 id,
                 liked,
