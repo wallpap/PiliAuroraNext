@@ -185,11 +185,22 @@ impl Catalog {
         scope: &Option<DiscoveryAccount>,
     ) -> Result<Vec<DiscoveryCard>> {
         let filter = self.author_filter(scope)?;
+        let items = Self::video_cards(entries, Some(&filter));
+        self.check_discovery_account(scope)?;
+        Ok(items)
+    }
+
+    // Explicit creator archives share the card projection with discovery, but
+    // the user has already chosen the author to browse.
+    pub(super) fn video_cards<'a>(
+        entries: impl IntoIterator<Item = &'a Value>,
+        filter: Option<&AuthorFilter<'_>>,
+    ) -> Vec<DiscoveryCard> {
         let mut seen = HashSet::new();
         let mut items = Vec::new();
         for (index, entry) in entries.into_iter().enumerate() {
             let Some(video) = card(entry) else { continue };
-            let check_authors = match filter.video(entry) {
+            let check_authors = match filter.map_or(Decision::Allow, |filter| filter.video(entry)) {
                 Decision::Allow => None,
                 Decision::Hide => continue,
                 Decision::Check { revision, .. } => Some(revision),
@@ -223,8 +234,7 @@ impl Catalog {
                 });
             }
         }
-        self.check_discovery_account(scope)?;
-        Ok(items)
+        items
     }
 
     pub(super) fn author_filter(

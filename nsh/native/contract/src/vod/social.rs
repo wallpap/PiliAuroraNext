@@ -1,36 +1,85 @@
 use serde_json::json;
 
-use super::{
-    library::{MutationError, number_string},
-    *,
-};
+use super::{library::MutationError, *};
+
+mod collections;
+pub use collections::CollectionKind;
+
+// The original card and archive queries omitted roleRevision. New clients send
+// an explicit null for a guest, even if a main account is assigned before I/O.
+#[derive(Default, Deserialize)]
+#[serde(untagged)]
+pub enum SpaceReader {
+    SignedIn(u32),
+    Guest,
+    #[default]
+    #[serde(skip)]
+    Legacy,
+}
+
+pub(super) enum Relations<'a> {
+    Following(&'a str),
+    Fans,
+}
 
 impl Catalog {
-    pub(super) fn following(&self, page: u32, keyword: &str) -> Result<Value> {
+    fn space_reader(&self, reader: SpaceReader) -> Result<Option<RoleAccount>> {
+        match reader {
+            SpaceReader::SignedIn(revision) => self.main_reader(Some(revision)),
+            SpaceReader::Guest => self.main_reader(None),
+            SpaceReader::Legacy => Ok(self.role_account(Role::Main)),
+        }
+    }
+
+    pub(super) fn relations(
+        &self,
+        kind: Relations<'_>,
+        page: u32,
+        mid: Option<&str>,
+        revision: Option<u32>,
+    ) -> Result<Value> {
         let page = valid_page(page)?;
-        let keyword = keyword.trim();
+        let keyword = match kind {
+            Relations::Following(text) => text.trim(),
+            Relations::Fans => "",
+        };
         if keyword.chars().count() > 120 {
             return Err("关注搜索词不能超过 120 个字符".into());
         }
-        let session = self.role_account(Role::Main);
-        let account = session
-            .as_ref()
-            .and_then(|role| role.credentials.as_deref())
-            .ok_or("请先设置主账号")?;
+        // Older clients sent just a page and a keyword for their own following list.
+        let session =
+            if mid.is_none() && revision.is_none() && matches!(kind, Relations::Following(_)) {
+                self.role_account(Role::Main)
+            } else {
+                self.main_reader(revision)?
+            };
+        let account = credentials(&session);
+        let owner = account.map(Credentials::uid);
+        let target = mid.or(owner).ok_or("请先设置主账号")?;
+        check_mid(target)?;
         let pn = page.to_string();
         let ps = PAGE_SIZE.to_string();
         let mut params = vec![
-            ("vmid", account.uid()),
+            ("vmid", target),
             ("pn", pn.as_str()),
             ("ps", ps.as_str()),
             ("order", "desc"),
         ];
         let data = if keyword.is_empty() {
-            params.push(("order_type", ""));
-            let result = self.get_data_for("/x/relation/followings", &params, Some(account));
+            let path = match kind {
+                Relations::Following(_) => {
+                    params.push(("order_type", ""));
+                    "/x/relation/followings"
+                }
+                Relations::Fans => "/x/relation/fans",
+            };
+            let result = self.get_data_for(path, &params, account);
             self.check_role(Role::Main, role_revision(&session))?;
             result?
         } else {
+            if Some(target) != owner {
+                return Err("只能搜索自己的关注列表".into());
+            }
             params.extend([
                 ("order_type", "attention"),
                 ("gaia_source", "main_web"),
@@ -44,15 +93,19 @@ impl Catalog {
                 &session,
             )?
         };
+        Self::relation_page(page, data)
+    }
+
+    fn relation_page(page: u32, data: Value) -> Result<Value> {
         let list = match data.get("list") {
             Some(Value::Array(list)) => list.as_slice(),
             Some(Value::Null) => &[][..],
-            _ => return Err("关注响应缺少列表".into()),
+            _ => return Err("用户关系响应缺少列表".into()),
         };
         let items: Vec<_> = list
             .iter()
             .filter_map(|entry| {
-                let mid = number_string(&entry["mid"])?;
+                let mid = blacklist::uid(&entry["mid"])?.to_string();
                 let name = entry["uname"].as_str()?;
                 Some(json!({
                     "mid": mid,
@@ -66,12 +119,12 @@ impl Catalog {
         Ok(json!({ "items": items, "hasMore": has_more }))
     }
 
-    pub(super) fn creator(&self, mid: &str) -> Result<Value> {
+    pub(super) fn creator(&self, mid: &str, reader: SpaceReader) -> Result<Value> {
         check_mid(mid)?;
-        let session = self.role_account(Role::Main);
+        let session = self.space_reader(reader)?;
         let result = self.get_data_for(
             "/x/web-interface/card",
-            &[("mid", mid), ("photo", "false")],
+            &[("mid", mid), ("photo", "true")],
             credentials(&session),
         );
         self.check_role(Role::Main, role_revision(&session))?;
@@ -79,6 +132,9 @@ impl Catalog {
         let card = &data["card"];
         check_target(card, mid)?;
         let name = card["name"].as_str().ok_or("作者名片缺少昵称")?;
+        let banner = ["l_img", "s_img"]
+            .into_iter()
+            .find_map(|key| thumbnail(data["space"][key].as_str()?, "1280w"));
         let peer = credentials(&session).filter(|account| account.uid() != mid);
         let relation = peer.and_then(|account| self.relation(mid, account).ok());
         let following = peer.and_then(|_| {
@@ -90,6 +146,10 @@ impl Catalog {
         Ok(json!({
             "name": name,
             "avatar": card["face"].as_str().and_then(|path| thumbnail(path, "144w_144h_1c")),
+            "banner": banner,
+            "verified": card["Official"]["title"].as_str().filter(|value| !value.trim().is_empty()),
+            "likes": data["like_num"].as_u64(),
+            "archives": data["archive_count"].as_u64(),
             "followingCount": card["attention"].as_u64(),
             "signature": card["sign"].as_str().unwrap_or_default(),
             "fans": data["follower"].as_u64().or_else(|| card["fans"].as_u64()),
@@ -103,15 +163,20 @@ impl Catalog {
         mid: &str,
         page: u32,
         keyword: &str,
-    ) -> Result<VideoPage<VideoCard>> {
+        order: &str,
+        reader: SpaceReader,
+    ) -> Result<VideoPage> {
         check_mid(mid)?;
+        if !matches!(order, "pubdate" | "click" | "stow") {
+            return Err("投稿排序无效".into());
+        }
         let keyword = keyword.trim();
         if keyword.chars().count() > 120 {
             return Err("投稿搜索词不能超过 120 个字符".into());
         }
         let page = valid_page(page)?;
-        let session = self.role_account(Role::Main);
-        let data = self.signed_role(
+        let session = self.space_reader(reader)?;
+        let data = self.signed_role_from(
             "/x/space/wbi/arc/search",
             &[
                 ("mid", mid),
@@ -119,13 +184,14 @@ impl Catalog {
                 ("ps", &PAGE_SIZE.to_string()),
                 ("tid", "0"),
                 ("keyword", keyword),
-                ("order", "pubdate"),
+                ("order", order),
                 ("platform", "web"),
                 ("web_location", "333.1387"),
                 ("order_avoided", "true"),
             ],
             Role::Main,
             &session,
+            &format!("{SPACE_REFERER}{mid}"),
         )?;
         let list = match data["list"].get("vlist") {
             Some(Value::Array(list)) => list.as_slice(),
@@ -134,7 +200,7 @@ impl Catalog {
         };
         let has_more = has_next_page(page, list.len(), data["page"]["count"].as_u64());
         Ok(VideoPage {
-            items: cards(list),
+            items: Self::video_cards(list, None),
             has_more,
         })
     }
@@ -226,6 +292,43 @@ mod tests {
     use std::{net::TcpListener, thread};
 
     #[test]
+    fn fans_use_main_and_discard_a_page_after_account_change() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let revision = role_revision(&catalog.role_account(Role::Main)).unwrap();
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{
+                "list":[{"mid":9007199254740993_u64,"uname":"Alice"}],"total":1
+            }})
+            .to_string();
+            let (path, _) = serve(&listener, &response, || {});
+            serve(&listener, &response, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+            path
+        });
+        let read = |page| catalog.relations(Relations::Fans, page, None, Some(revision));
+        let page = read(1).unwrap();
+        assert_eq!(page["items"][0]["mid"], "9007199254740993");
+        assert_eq!(page["hasMore"], false);
+        assert!(read(2).unwrap_err().contains("账号用途"));
+        let path = server.join().unwrap();
+        assert!(path.starts_with("GET /x/relation/fans?"));
+        assert!(path.contains("vmid=") && path.contains("pn=1"));
+    }
+
+    #[test]
     fn following_search_signs_the_name_and_projects_safe_avatars() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let catalog = Catalog {
@@ -246,7 +349,9 @@ mod tests {
                 assert!(path.contains(param));
             }
         });
-        let result = catalog.following(1, " Alice ").unwrap();
+        let result = catalog
+            .relations(Relations::Following(" Alice "), 1, None, None)
+            .unwrap();
         server.join().unwrap();
         assert_eq!(result["items"][0]["name"], "Alice");
         assert_eq!(
@@ -265,6 +370,16 @@ mod tests {
             origin: format!("http://{}", listener.local_addr().unwrap()),
             ..Catalog::default()
         };
+        let revision = catalog.main_account().unwrap().0;
+        for action in ["creator", "creatorVideos"] {
+            for expected in [Value::Null, json!(revision + 1)] {
+                let query = serde_json::from_value(json!({
+                    "action": action, "mid": "10001", "page":1, "roleRevision":expected
+                }))
+                .unwrap();
+                assert!(catalog.query(query).unwrap_err().contains("主账号"));
+            }
+        }
         let server = thread::spawn(move || {
             for face in ["//i0.hdslb.com/me.jpg", "https://example.org/me.jpg"] {
                 let response = json!({"code":0,"data":{"follower":0,"card":{
@@ -274,7 +389,9 @@ mod tests {
                 serve(&listener, &response, || {});
             }
         });
-        let card = catalog.creator("10001").unwrap();
+        let card = catalog
+            .creator("10001", SpaceReader::SignedIn(revision))
+            .unwrap();
         assert_eq!(
             card["avatar"],
             "https://i0.hdslb.com/me.jpg@144w_144h_1c.webp"
@@ -282,7 +399,7 @@ mod tests {
         assert_eq!(card["followingCount"], 42);
         assert_eq!(card["fans"], 0);
         assert!(card["following"].is_null());
-        assert!(catalog.creator("10001").unwrap()["avatar"].is_null());
+        assert!(catalog.creator("10001", SpaceReader::Legacy).unwrap()["avatar"].is_null());
         server.join().unwrap();
     }
 

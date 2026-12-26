@@ -143,7 +143,9 @@ fn creator_relationship_overrides_card_but_must_match_the_target() {
             || {},
         );
     });
-    let card = catalog.creator(MID).unwrap();
+    let card = catalog
+        .creator(MID, social::SpaceReader::SignedIn(revision))
+        .unwrap();
     assert_eq!(card["blocked"], true);
     assert_eq!(card["following"], false);
     assert_eq!(set(&catalog, revision, true).unwrap()["state"], "unknown");

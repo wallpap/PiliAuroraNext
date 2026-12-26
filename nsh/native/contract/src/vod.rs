@@ -45,6 +45,7 @@ use crate::downloads;
 use crate::profile::{Credentials, HistoryOwner, Profile, Role, RoleAccount};
 
 pub const REFERER: &str = "https://www.bilibili.com/";
+const SPACE_REFERER: &str = "https://space.bilibili.com/";
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const API: &str = "https://api.bilibili.com";
 const RESPONSE_LIMIT: u64 = 2 * 1024 * 1024;
@@ -99,10 +100,19 @@ pub enum Query {
     Related {
         bvid: String,
     },
+    #[serde(rename_all = "camelCase")]
+    Fans {
+        page: u32,
+        mid: Option<String>,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     Following {
         page: u32,
         #[serde(default)]
         keyword: String,
+        mid: Option<String>,
+        role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
     CheckAuthors {
@@ -152,14 +162,36 @@ pub enum Query {
     MainLogin {
         role_revision: u32,
     },
+    #[serde(rename_all = "camelCase")]
     Creator {
         mid: String,
+        #[serde(default)]
+        role_revision: social::SpaceReader,
     },
+    #[serde(rename_all = "camelCase")]
     CreatorVideos {
         mid: String,
         page: u32,
         #[serde(default)]
         keyword: String,
+        order: Option<String>,
+        #[serde(default)]
+        role_revision: social::SpaceReader,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreatorCollections {
+        mid: String,
+        page: u32,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreatorCollectionVideos {
+        mid: String,
+        kind: social::CollectionKind,
+        id: String,
+        page: u32,
+        reverse: bool,
+        role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
     SetFollowing {
@@ -689,7 +721,31 @@ impl Catalog {
             Query::Precious { page } => serde_json::to_value(self.precious(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
-            Query::Following { page, keyword } => return self.following(page, &keyword),
+            Query::Following {
+                page,
+                keyword,
+                mid,
+                role_revision,
+            } => {
+                return self.relations(
+                    social::Relations::Following(&keyword),
+                    page,
+                    mid.as_deref(),
+                    role_revision,
+                );
+            }
+            Query::Fans {
+                page,
+                mid,
+                role_revision,
+            } => {
+                return self.relations(
+                    social::Relations::Fans,
+                    page,
+                    mid.as_deref(),
+                    role_revision,
+                );
+            }
             Query::CheckAuthors {
                 bvid,
                 role_revision,
@@ -733,10 +789,40 @@ impl Catalog {
                 let body = serde_json::from_slice(&response?).map_err(|_| "无法读取登录状态")?;
                 return main_login(body, account.uid()).map(Value::Bool);
             }
-            Query::Creator { mid } => return self.creator(&mid),
-            Query::CreatorVideos { mid, page, keyword } => {
-                serde_json::to_value(self.creator_videos(&mid, page, &keyword)?)
-            }
+            Query::Creator { mid, role_revision } => return self.creator(&mid, role_revision),
+            Query::CreatorVideos {
+                mid,
+                page,
+                keyword,
+                order,
+                role_revision,
+            } => serde_json::to_value(self.creator_videos(
+                &mid,
+                page,
+                &keyword,
+                order.as_deref().unwrap_or("pubdate"),
+                role_revision,
+            )?),
+            Query::CreatorCollections {
+                mid,
+                page,
+                role_revision,
+            } => return self.creator_collections(&mid, page, role_revision),
+            Query::CreatorCollectionVideos {
+                mid,
+                kind,
+                id,
+                page,
+                reverse,
+                role_revision,
+            } => serde_json::to_value(self.creator_collection_videos(
+                &mid,
+                kind,
+                &id,
+                page,
+                reverse,
+                role_revision,
+            )?),
             Query::SetFollowing {
                 mid,
                 selected,
@@ -1329,10 +1415,25 @@ impl Catalog {
         parameters: &[(&str, &str)],
         account: Option<&Credentials>,
     ) -> Result<Value> {
+        self.get_data_from(path, parameters, account, REFERER)
+    }
+
+    fn get_data_from(
+        &self,
+        path: &str,
+        parameters: &[(&str, &str)],
+        account: Option<&Credentials>,
+        referer: &str,
+    ) -> Result<Value> {
         let query: String = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs(parameters.iter().copied())
             .finish();
-        Self::decode_data(self.get_bytes_for(&format!("{path}?{query}"), account)?)
+        Self::decode_data(self.get_url(
+            &format!("{}{path}?{query}", self.origin),
+            referer,
+            account,
+            REQUEST_TIMEOUT,
+        )?)
     }
 
     fn get_bytes_for(&self, path: &str, account: Option<&Credentials>) -> Result<Vec<u8>> {
@@ -1359,8 +1460,11 @@ impl Catalog {
             .build()
             .header("user-agent", USER_AGENT)
             .header("referer", referer);
-        if referer != REFERER && referer.starts_with(REFERER) {
-            request = request.header("origin", REFERER.trim_end_matches('/'));
+        if let Some(base) = [REFERER, SPACE_REFERER]
+            .into_iter()
+            .find(|&base| referer != base && referer.starts_with(base))
+        {
+            request = request.header("origin", base.trim_end_matches('/'));
         }
         if let Some(account) = account {
             request = request.header("cookie", account.cookie_header().as_str());
@@ -1461,9 +1565,13 @@ fn sign<'a>(
 // Offsets advance by the requested page size, even when the last page is
 // short or some raw entries cannot be rendered as cards.
 fn has_next_page(page: u32, raw_len: usize, total: Option<u64>) -> bool {
+    has_next_page_of_size(page, PAGE_SIZE, raw_len, total)
+}
+
+fn has_next_page_of_size(page: u32, size: usize, raw_len: usize, total: Option<u64>) -> bool {
     raw_len > 0
-        && total.map_or(raw_len >= PAGE_SIZE, |count| {
-            u64::from(page) * (PAGE_SIZE as u64) < count
+        && total.map_or(raw_len >= size, |count| {
+            u64::from(page) * (size as u64) < count
         })
 }
 
@@ -1612,15 +1720,6 @@ fn content_link(input: &str) -> Result<ContentLink> {
         }
         _ => Err(invalid.into()),
     }
-}
-
-fn cards(entries: &[Value]) -> Vec<VideoCard> {
-    let mut seen = HashSet::new();
-    entries
-        .iter()
-        .filter_map(card)
-        .filter(|item| seen.insert(item.bvid.clone()))
-        .collect()
 }
 
 fn strip_highlights(text: &str) -> String {

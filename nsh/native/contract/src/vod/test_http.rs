@@ -58,7 +58,13 @@ pub(super) fn serve_from(
     }
     assert!(account_matches);
     if let Some(page) = page {
-        assert_eq!(origin, "https://www.bilibili.com");
+        assert_eq!(
+            origin,
+            url::Url::parse(page)
+                .unwrap()
+                .origin()
+                .ascii_serialization()
+        );
         assert_eq!(referer, page);
     }
     let mut bytes = vec![0; length];
