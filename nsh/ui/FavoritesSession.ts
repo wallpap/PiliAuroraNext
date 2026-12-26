@@ -5,7 +5,8 @@ import { createSubscriptionCleanup, type SubscriptionQuery } from "./Subscriptio
 import type { Video } from "./VideoRow";
 
 export type Folder = { id: string; title: string; count: number; cover?: string | null; selected: boolean;
-  kind?: "folder" | "season"; invalid?: boolean; author?: string };
+  kind?: "folder" | "season"; invalid?: boolean; author?: string; authorId?: string | null;
+  public?: boolean; views?: number | null };
 export const folderKey = (folder: Folder) => `${folder.kind ?? "folder"}:${folder.id}`;
 export const orders = [["mtime", "最近收藏"], ["view", "最多播放"], ["pubtime", "最近投稿"]] as const;
 type Order = (typeof orders)[number][0];
@@ -189,6 +190,11 @@ export function createFavoritesSession(revision: number, request: Request = (que
       // the old prefix. The directory count is refreshed when it is visible.
       directoryDirty = true;
       reload();
+    },
+    subscriptionsChanged() {
+      if (!alive || mode !== "subscriptions") return;
+      if (directory()) reload();
+      else directoryDirty = true;
     },
     dispose() {
       alive = false;

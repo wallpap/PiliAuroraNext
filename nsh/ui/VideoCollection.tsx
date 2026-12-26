@@ -1,19 +1,32 @@
 import { List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color, Tab } from "./Controls";
+import { LibraryTool } from "./LibraryRow";
+import { Subscription, type SubscriptionChanged } from "./Subscription";
 import { PartArt } from "./VideoIntro";
 
 type Entry = { address: string; cid: string | null; bvid: string | null; title: string };
-export type Collection = { title: string; sections: Array<{ title: string; entries: Entry[] }> };
+export type Collection = { id?: string; title: string; sections: Array<{ title: string; entries: Entry[] }> };
 
 export function VideoCollection(props: {
   collection: Collection;
+  aid: string | null;
   bvid: string;
   cid: string;
+  revision?: number;
+  subscriptionsChanged: SubscriptionChanged;
   open: (entry: Entry) => void;
 }) {
   const selected = signal(Math.max(0, props.collection.sections.findIndex((section) =>
     section.entries.some((entry) => entry.bvid === props.bvid && (!entry.cid || entry.cid === props.cid)))));
+  const reversed = signal(new Set<number>());
+  const reverse = () => {
+    const next = new Set(reversed());
+    if (!next.delete(selected())) next.add(selected());
+    reversed.set(next);
+  };
+  const entries = () => props.collection.sections[selected()]?.entries ?? [];
+  const descending = () => reversed().has(selected());
   return (
     <View style={{ width: "100%", maxWidth: 760, gap: 8 }}>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
@@ -21,8 +34,15 @@ export function VideoCollection(props: {
           {props.collection.title || "视频合集"}
         </Text>
         <Text style={{ color: color.secondary, fontSize: 12 }}>
-          {`共${props.collection.sections[selected()]?.entries.length ?? 0}集`}
+          {`共${entries().length}集`}
         </Text>
+        <Each of={props.collection.id && props.aid && props.revision !== undefined
+          ? [props.collection.id + ":" + props.aid + ":" + props.revision] : []}>
+          {() => <Subscription id={props.collection.id!} revision={props.revision!} changed={props.subscriptionsChanged}
+            target={{ kind: "season", aid: props.aid!, bvid: props.bvid }} />}
+        </Each>
+        {entries().length > 1 && <LibraryTool name={descending() ? "forward" : "reverse"}
+          label={descending() ? "顺序显示" : "倒序显示"} run={reverse} />}
       </View>
       {props.collection.sections.length > 1 && (
         <List each={props.collection.sections} horizontal estimatedItemSize={112} style={{ height: 46 }}
@@ -33,7 +53,7 @@ export function VideoCollection(props: {
           )}
         </List>
       )}
-      <List each={props.collection.sections[selected()]?.entries ?? []} keyExtractor={(entry) => entry.address}
+      <List each={descending() ? entries().slice().reverse() : entries()} keyExtractor={(entry) => entry.address}
         estimatedItemSize={50} contentStyle={{ gap: 6 }} viewport="parent">
         {(entry, index) => {
           const current = () => entry().bvid === props.bvid && (!entry().cid || entry().cid === props.cid);
@@ -44,7 +64,7 @@ export function VideoCollection(props: {
               focusVisibleStyle={{ borderColor: color.accent }} activeStyle={{ opacity: 0.7 }} hoverStyle={{ opacity: 0.85 }}>
               <PartArt current={current()} />
               <Text style={{ width: 30, textAlign: "center", color: color.secondary, fontSize: 12 }}>
-                {current() ? "" : String(index() + 1)}
+                {current() ? "" : String(descending() ? entries().length - index() : index() + 1)}
               </Text>
               <Text style={{ flex: 1, minWidth: 0, color: current() ? color.accent : color.text,
                 fontSize: 14, lineHeight: 19, numberOfLines: 2 }}>{entry().title}</Text>

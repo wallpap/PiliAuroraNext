@@ -9,6 +9,7 @@ import { SubscriptionReview } from "./SubscriptionReview";
 import { folderKey, orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { SheetChoice } from "./VideoSheet";
 import { LibraryTool, LibraryVideo } from "./LibraryRow";
+import { compactCount } from "./VideoRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 
@@ -63,6 +64,7 @@ function EditFolder(props: { editor: FolderEditor }) {
 type Props = {
   session: FavoritesSession;
   open: (address: string) => void;
+  openCreator: (mid: string) => void;
 };
 
 function ConfirmUnsubscribe(props: { session: FavoritesSession }) {
@@ -88,7 +90,7 @@ export function Favorites(props: Props) {
     <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
       {props.session.cleanup.phase() !== "closed" ? <SubscriptionReview cleanup={props.session.cleanup} />
         : props.session.removing() ? <ConfirmUnsubscribe session={props.session} />
-        : editor.target() ? <EditFolder editor={editor} /> : <BrowseFavorites session={props.session} open={props.open} />}
+        : editor.target() ? <EditFolder editor={editor} /> : <BrowseFavorites {...props} />}
     </View>
   );
 }
@@ -101,7 +103,7 @@ function BrowseFavorites(props: Props) {
       {subscribed && (directory() || folder()?.kind === "season") ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {folder() && <Action label="订阅列表" run={() => browse(null)} />}
-          <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.text, fontWeight: "600" }}>{folder()?.title ?? "收藏夹与合集"}</Text>
+          <View style={{ flex: 1, minWidth: 0 }} />
           {directory() && <Action label="清理失效" disabled={active().loading()} run={() => void props.session.cleanup.scan()} />}
           <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
         </View>
@@ -112,6 +114,7 @@ function BrowseFavorites(props: Props) {
           <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
         </View>
       ) : <LibrarySearch label="搜索当前收藏夹" input={input} submit={submit} loading={active().loading()} reload={reload} />}
+      {folder()?.kind === "season" && <FolderSummary row={folder()!} detail openCreator={props.openCreator} />}
       {folder() && folder()?.kind !== "season" && (
         <>
           <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
@@ -129,13 +132,54 @@ function BrowseFavorites(props: Props) {
           <Action label="清除搜索" run={() => submit("")} />
         </View>
       )}
-      <Each of={active().items().length ? [active().position()] : []}>{() => <LibraryRows session={props.session} open={props.open} />}</Each>
+      <Each of={active().items().length ? [active().position()] : []}>{() => <LibraryRows {...props} />}</Each>
       <LibraryFooter centerEmpty list={active()} empty={keyword() ? "没有找到可播放的条目" : subscribed && directory() ? "暂无订阅" : "暂无条目"} />
     </>
   );
 }
 
 const folderIcon = icon("M2 6H10L12 8H22V20H2Z M2 10H22", color.accent);
+
+export function FolderSummary(props: {
+  row: Folder; detail?: boolean; subscribed?: boolean; space?: boolean; openCreator?: Props["openCreator"];
+}) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, width: "100%" }}>
+      <View style={{ width: 108, height: 72, borderRadius: 8, overflow: "hidden", backgroundColor: color.surface,
+        alignItems: "center", justifyContent: "center" }}>
+        {props.row.cover ? <Image src={props.row.cover} style={{ width: 108, height: 72 }} />
+          : <SymbolIcon source={folderIcon} size={30} />}
+        {!props.detail && (!props.space || props.subscribed) && <Text style={{ position: "absolute", top: props.subscribed ? 6 : undefined,
+          bottom: props.subscribed ? undefined : 4, right: 6, paddingHorizontal: 5, borderRadius: 4,
+          backgroundColor: "#000000aa", color: "#ffffff", fontSize: 12 }}>
+          {props.subscribed ? (props.row.kind === "season" ? "合集" : "收藏夹") : `${props.row.count} 项`}
+        </Text>}
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text style={{ color: color.text, fontWeight: "600", numberOfLines: 2 }}>{props.row.title}</Text>
+        {props.space && !props.detail ? <>
+          {!!props.row.author && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>{props.row.author}</Text>}
+          <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
+            {[props.row.invalid && "已失效", props.row.count + (props.row.kind === "season" ? "个视频" : "个内容"),
+              !props.subscribed && props.row.public != null && (props.row.public ? "公开" : "私密"),
+              props.row.kind === "season" && props.row.views != null && compactCount(props.row.views) + "播放"].filter(Boolean).join(" · ")}
+          </Text>
+        </> : (props.subscribed || props.detail) && <>
+          {props.openCreator && props.row.authorId && props.row.author ?
+            <Button accessibilityLabel={`查看作者 ${props.row.author}`} onPress={() => props.openCreator!(props.row.authorId!)}
+              style={{ minHeight: 36, justifyContent: "center" }} hoverStyle={{ backgroundColor: color.surface }}>
+              <Text style={{ color: color.accent, fontSize: 13, numberOfLines: 1 }}>{props.row.author}</Text>
+            </Button> : !!props.row.author && <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
+            {props.detail ? props.row.author : `UP主: ${props.row.author}`}
+          </Text>}
+          <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
+            {props.detail ? `共${props.row.count}条视频` : `${props.row.invalid ? "已失效 · " : ""}${props.row.count}个视频`}
+          </Text>
+        </>}
+      </View>
+    </View>
+  );
+}
 
 function LibraryRows(props: Props) {
   const { active, directory, folders, browse, items, editor } = props.session;
@@ -148,19 +192,7 @@ function LibraryRows(props: Props) {
           <Button disabled={!!row().invalid} accessibilityLabel={`${row().title}，${row().count} 项${row().invalid ? "，已失效" : ""}`} onPress={() => browse(row())}
             style={{ flex: 1, minWidth: 0, minHeight: 80, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 10 }}
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-            <View style={{ width: 108, height: 66, borderRadius: 9, overflow: "hidden", backgroundColor: "#382737",
-              alignItems: "center", justifyContent: "center" }}>
-              {row().cover ? <Image src={row().cover!} style={{ width: 108, height: 66 }} />
-                : <SymbolIcon source={folderIcon} size={30} />}
-              <Text style={{ position: "absolute", bottom: 4, right: 4, paddingHorizontal: 5, borderRadius: 4,
-                backgroundColor: "#000000aa", color: color.text, fontSize: 12 }}>{`${row().count} 项`}</Text>
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={{ color: color.text, fontWeight: "600", numberOfLines: 2 }}>{row().title}</Text>
-              {!!row().kind && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
-                { [row().invalid ? "已失效" : "", row().kind === "season" ? "合集" : "收藏夹", row().author].filter(Boolean).join(" · ") }
-              </Text>}
-            </View>
+            <FolderSummary row={row()} subscribed={props.session.mode === "subscriptions"} />
           </Button>
           {props.session.mode === "subscriptions"
             ? <LibraryTool name="unsubscribe" label={`取消订阅 ${row().title}`} run={() => props.session.prepareRemoval(row())} />

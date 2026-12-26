@@ -296,6 +296,11 @@ export function Vod() {
   };
 
   const queue = signal<LibraryQueue>();
+  const subscriptionsChanged = (revision: number) => {
+    if (!alive || revision !== mainRevision()) return;
+    const owner = shelf();
+    if (owner?.mode === "subscriptions") owner.subscriptionsChanged();
+  };
   const fromPlaylist = (address: string) => {
     const owner = shelf();
     if (owner?.mode !== "later" && owner?.mode !== "favorites" && owner?.mode !== "subscriptions") return;
@@ -463,6 +468,10 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
+      if ((library() === "subscriptions" || library() === "personal") && creator()) {
+        creator.set(null);
+        return;
+      }
       const owner = shelf();
       if (owner && "back" in owner && owner.back()) return;
       if (library() === "messages" && inbox()?.back()) return;
@@ -801,6 +810,7 @@ export function Vod() {
           </Each>
           {collectionOpen() && detail()?.collection && (
             <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}
+              aid={detail()!.aid} revision={mainRevision()} subscriptionsChanged={subscriptionsChanged}
               open={(entry) => {
                 const current = detail();
                 if (!current) return;
@@ -1046,7 +1056,7 @@ export function Vod() {
               case "later": return <WatchLater session={owner} open={fromPlaylist} />;
               case "history": return <History session={owner} open={openFromLibrary} />;
               case "subscriptions":
-              case "favorites": return <Favorites session={owner} open={fromPlaylist} />;
+              case "favorites": return <Favorites session={owner} open={fromPlaylist} openCreator={creator.set} />;
             }
           }}</Each>
         )

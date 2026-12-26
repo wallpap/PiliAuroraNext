@@ -67,10 +67,11 @@ test("the subscription playlist retries a failed page in place and keeps its fol
 
 test("subscriptions keep same-id folders and seasons distinct and never offer directory writes", async () => {
   const app = await launch((q) => {
+    if (q.action === "creator" && "mid" in q && q.mid === "9007199254740993") return { name: "星河的空间" };
     if (q.action === "detail" && q.input === next.bvid) throw new Error("进入合集视频");
     if (q.roleRevision !== 1) return;
     if (q.action === "folderDirectory" && q.collected) return page(
-      { ...folder, kind: "folder" }, { ...folder, kind: "season", title: "音乐合集" },
+      { ...folder, kind: "folder" }, { ...folder, kind: "season", title: "音乐合集", author: "星河", authorId: "9007199254740993" },
       { ...folder, id: "9", kind: "season", invalid: true, title: "旧合集" });
     if (q.action === "subscriptionSeason" && q.id === folder.id) {
       return q.page === 1 ? { items: [video], hasMore: true } : page(next);
@@ -80,9 +81,18 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
   await app.press("label:我的");
   await app.press("label:我的订阅");
   await app.waitFor("label:旧合集，2 项，已失效");
+  expect(app.layout("text:UP主: 星河")?.clipped).toBe(false);
+  expect(app.layout("label:取消订阅 音乐合集")?.clipped).toBe(false);
+  expect(app.count("text:已失效 · 2个视频")).toBe(1);
   expect(app.count("label:新建收藏夹")).toBe(0);
   expect(app.count("label:编辑 音乐夹")).toBe(0);
   await app.press("label:音乐合集，2 项");
+  await app.waitFor("text:共2条视频");
+  expect(app.count("text:星河")).toBe(1);
+  await app.press("label:查看作者 星河");
+  await app.waitFor("text:星河的空间");
+  await app.press("id:vod-back");
+  await app.waitFor("text:共2条视频");
   await app.waitFor("id:library-" + video.bvid);
   expect(app.count("label:搜索当前收藏夹")).toBe(0);
   await app.press("label:加载更多");
@@ -94,6 +104,54 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
   await app.press("label:音乐夹，2 项");
   await app.waitFor("id:library-" + next.bvid);
   await app.waitFor("label:搜索当前收藏夹");
+});
+
+test("video collection keeps section order independent and refreshes my subscriptions after leaving the playlist", async () => {
+  const requests: Request[] = [];
+  let directories = 0;
+  const app = await launch((q) => {
+    if (q.action === "folderDirectory") return ++directories === 1 ? page({ ...folder, kind: "season" }) : page();
+    if (q.action === "subscriptionSeason") return page(video, next);
+    if (q.action === "detail") return { ...detail, collection: {
+      id: folder.id, title: "笛曲", sections: ["正片", "花絮"].map((title) => ({ title, entries: [
+        { title: title + "甲", bvid: video.bvid, address: video.bvid, cid: "66" },
+        { title: title + "乙", bvid: next.bvid, address: next.bvid, cid: "88" },
+      ] })),
+    } };
+    if (q.action === "media") return { ticket: 1 };
+    if (q.action === "subscriptionState" || q.action === "unsubscribe") {
+      requests.push(q);
+      return q.action === "subscriptionState" ? true : { state: "saved" };
+    }
+  });
+  await app.press("label:我的");
+  await app.press("label:我的订阅");
+  await app.press("label:音乐夹，2 项");
+  await app.press("id:library-" + video.bvid);
+  await app.waitFor("label:查看合集");
+  expect(requests).toEqual([]);
+  await app.press("label:查看合集");
+  await app.scroll("id:vod-intro", 800);
+  await app.waitFor("label:取消订阅合集");
+  await app.press("label:倒序显示");
+  expect(app.layout("label:正片乙")!.y < app.layout("label:正片甲")!.y).toBe(true);
+  expect(app.accessibility("label:正片甲")?.selected).toBe(true);
+  await app.press("label:花絮");
+  expect(app.layout("label:花絮甲")!.y < app.layout("label:花絮乙")!.y).toBe(true);
+  await app.press("label:正片");
+  expect(app.count("label:顺序显示")).toBe(1);
+  await app.press("label:取消订阅合集");
+  await app.waitFor("label:订阅合集");
+  expect(requests).toEqual([
+    { action: "subscriptionState", roleRevision: 1, target: { kind: "season", aid: "33", bvid: video.bvid } },
+    { action: "unsubscribe", kind: "season", id: folder.id, roleRevision: 1 },
+  ]);
+  await app.host.send("vod.back");
+  await app.waitFor("label:订阅列表");
+  expect(directories).toBe(1);
+  await app.press("label:订阅列表");
+  await app.waitFor("text:暂无订阅");
+  expect(directories).toBe(2);
 });
 
 test("unsubscribe requires confirmation and only refreshes after an uncertain receipt", async () => {
