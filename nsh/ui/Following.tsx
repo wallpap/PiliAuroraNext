@@ -1,30 +1,32 @@
-import { cleanup, host, List, signal, Text, View } from "nsh";
+import { cleanup, effect, host, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
-import { Action, color } from "./Controls";
+import { Action, color, Tab } from "./Controls";
+import { CreatorHeader, type CreatorCard, type SpaceActions } from "./CreatorHeader";
 import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter, LibrarySearch } from "./LibraryControls";
+import { LibraryTool } from "./LibraryRow";
 import { UserAvatar } from "./UserAvatar";
 import { compactCount, VideoRow, type Video } from "./VideoRow";
 
 type Followed = { mid: string; name: string; avatar?: string | null; signature: string };
-type CreatorCard = {
-  name: string; avatar?: string | null; signature: string; fans: number | null; followingCount?: number | null; following: boolean | null; blocked: boolean | null;
-};
 type Page<T> = { items: T[]; hasMore: boolean };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
-export function createFollowingSession() {
+export function createFollowingSession(mode: "following" | "fans", roleRevision?: number, mid?: string) {
   const input = signal("");
   const keyword = signal("");
-  const feed = createRouteList<Followed>((item) => item.mid, (page) =>
-    host.call("vod.query", { action: "following", page, keyword: keyword() }));
+  const searchable = mode === "following" && !mid;
+  const feed = createRouteList<Followed>((item) => item.mid, (page) => host.call("vod.query", {
+    action: mode, page, roleRevision: roleRevision ?? null, ...(mid ? { mid } : {}),
+    ...(searchable ? { keyword: keyword() } : {}),
+  }));
   const submit = (text: string) => {
     input.set(text.trim());
     keyword.set(text.trim());
     feed.reload();
   };
-  return { mode: "following" as const, ...feed, input, keyword, submit };
+  return { mode, ...feed, input, keyword, submit, searchable };
 }
 
 type FollowingProps = { session: ReturnType<typeof createFollowingSession>; open: (mid: string) => void };
@@ -35,7 +37,12 @@ export function Following(props: FollowingProps) {
   cleanup(() => setVisible(false));
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 }}>
-      <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />
+      {!props.session.searchable ?
+        <View style={{ alignItems: "flex-end" }}>
+          <LibraryTool name="refresh" label={props.session.mode === "fans" ? "刷新粉丝列表" : "刷新关注列表"}
+            disabled={list.loading()} run={reload} />
+        </View> :
+        <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />}
       {!!keyword() && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ flex: 1, color: color.secondary, numberOfLines: 1 }}>{`关注搜索 · ${keyword()}`}</Text>
@@ -43,22 +50,26 @@ export function Following(props: FollowingProps) {
         </View>
       )}
       <Each of={[list.position()]}>{() => <FollowingRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter list={list} empty={keyword() ? "没有找到匹配的关注用户" : "暂无关注"} />
+      <LibraryFooter list={list} empty={props.session.mode === "fans" ? "暂无粉丝" : keyword() ? "没有找到匹配的关注用户" : "暂无关注"} />
     </View>
   );
 }
 
 function FollowingRows(props: FollowingProps) {
   const { list } = props.session;
-  const viewport = listViewport(list);
+  const columns = signal(1);
+  const viewport = listViewport(list, columns);
   return (
     <List {...viewport} onRefresh={() => { if (!list.loading()) props.session.reload(); }}
+      onLayout={({ bounds }) => columns.set(bounds.size.width >= 640 ? 2 : 1)} numColumns={columns()}
+      contentStyle={{ columnGap: 16 }}
       refreshing={list.loading() && !list.items().length}
       each={list.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
       {(item) => (
         <Button accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}
           hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ opacity: 0.7 }}
-          style={{ minHeight: 72, flexDirection: "row", alignItems: "center", gap: 12,
+          focusVisibleStyle={{ backgroundColor: color.divider }}
+          style={{ flex: 1, minWidth: 0, minHeight: 72, flexDirection: "row", alignItems: "center", gap: 12,
             borderBottomWidth: 1, borderBottomColor: color.divider }}>
           <UserAvatar src={item().avatar} size={48} />
           <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
@@ -78,7 +89,9 @@ type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBloc
 
 type InlineOwner = { name: string; avatar?: string | null; expanded: boolean; toggle: () => void };
 
-function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => void; owner?: InlineOwner }) {
+export function CreatorProfile(props: CreatorIdentity & {
+  onCard?: (card: CreatorCard) => void; owner?: InlineOwner; space?: SpaceActions;
+}) {
   const card = signal<CreatorCard | null>(null);
   const busy = signal(false);
   const confirming = signal(false);
@@ -91,10 +104,12 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
     busy.set(true);
     message.set("");
     try {
-      const result = await host.call<CreatorCard>("vod.query", { action: "creator", mid: props.mid });
+      const result = await host.call<CreatorCard>("vod.query", {
+        action: "creator", mid: props.mid, roleRevision: props.revision ?? null,
+      });
       if (alive) {
         card.set(result);
-        props.onName(result.name);
+        props.onCard?.(result);
         const missing = result.blocked == null && result.following != null;
         needsRefresh.set(missing);
         if (missing) message.set("暂时无法核对黑名单状态");
@@ -179,23 +194,10 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
         </View>
       )}
       {(!props.owner || props.owner.expanded) && <>
-        {card() && (
+        {card() && props.space && <CreatorHeader mid={props.mid} card={card()!} {...props.space} />}
+        {card() && props.owner && (
           <View style={{ gap: 10 }}>
-            {props.owner ? <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text> : (
-              <View testID="creator-identity" style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-                <UserAvatar src={face()} size={64} />
-                <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-                  <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{name()}</Text>
-                  <Text style={{ color: color.secondary, fontSize: 12 }}>{`UID ${props.mid}`}</Text>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-                    {card()?.fans != null && <Text style={{ color: color.text }}>{`${compactCount(card()!.fans!)} 粉丝`}</Text>}
-                    {card()?.followingCount != null && (
-                      <Text style={{ color: color.text }}>{`${compactCount(card()!.followingCount!)} 关注`}</Text>
-                    )}
-                  </View>
-                </View>
-              </View>
-            )}
+            <Text style={{ color: color.secondary }}>{`UID ${props.mid}`}</Text>
             {!!card()?.signature && <Text style={{ color: color.secondary, fontSize: 14 }}>{card()?.signature}</Text>}
           </View>
         )}
@@ -222,48 +224,66 @@ function CreatorProfile(props: CreatorIdentity & { onName: (name: string) => voi
   );
 }
 
-type CreatorProps = CreatorIdentity & {
-  open: (bvid: string) => void; currentVideo?: string; hidden?: boolean; owner?: InlineOwner;
-  searchPublic?: (keyword: string, mid: string) => void;
-};
+type ArchiveTarget = { mid: string; revision?: number; open: (bvid: string) => void; currentVideo?: string };
 
-export function Creator(props: CreatorProps) {
-  const name = signal("");
+export function InlineCreator(props: CreatorIdentity & ArchiveTarget & { owner: InlineOwner }) {
   return (
     <View style={{ width: "100%", maxWidth: 760, gap: 10 }}>
-      {/* A nested video's author panel can change the relationship while the list is hidden. */}
-      {(props.revision === undefined || !props.hidden) && (
-        <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
-          followingChanged={props.followingChanged} onName={name.set} owner={props.owner} />
-      )}
-      {(!props.owner || props.owner.expanded) && <CreatorVideos {...props} name={name()} />}
+      <CreatorProfile {...props} />
+      {props.owner.expanded && <CreatorVideos mid={props.mid} revision={props.revision} open={props.open} currentVideo={props.currentVideo} />}
     </View>
   );
 }
 
-function CreatorVideos(props: CreatorProps & { name: string }) {
+const archiveOrders = [
+  { id: "pubdate", label: "最新发布" },
+  { id: "click", label: "最多播放" },
+  { id: "stow", label: "最多收藏" },
+];
+
+export function createArchive(mid: string, revision?: number, currentVideo?: string) {
+  const order = signal("pubdate");
   const input = signal("");
   const submitted = signal("");
-  const publicKeyword = () => submitted() || props.name.trim();
   const page = createNumberedList<Video>((item) => item.bvid);
+  const previous = signal<Video[]>([]);
+  const visibleItems = () => page.items().length ? page.items() : previous();
   cleanup(page.dispose);
-  const search = (text: string) => {
+  const search = (text: string, refresh = false) => {
     const keyword = text.trim();
-    const { mid, currentVideo } = props;
+    const sort = order();
+    previous.set(refresh ? visibleItems() : []);
     submitted.set(keyword);
-    void page.load(async (page) => {
-      const result = await host.call<Page<Video>>("vod.query", { action: "creatorVideos", mid, page, keyword });
+    void page.load(async (index) => {
+      const result = await host.call<Page<Video>>("vod.query", {
+        action: "creatorVideos", mid, roleRevision: revision ?? null, page: index, keyword, ...(sort === "pubdate" ? {} : { order: sort }),
+      });
       return { ...result, items: result.items.filter((item) => item.bvid !== currentVideo) };
     });
   };
-  search("");
+  effect(() => {
+    if (!page.loading() && !page.error()) previous.set([]);
+  });
+  const refresh = () => { if (!page.loading()) search(submitted(), true); };
+  return { page, input, submitted, order, search, refresh, visibleItems };
+}
+
+export function CreatorVideos(props: ArchiveTarget & {
+  archive?: ReturnType<typeof createArchive>;
+  name?: string; width?: number;
+  searchPublic?: (keyword: string, mid: string) => void;
+}) {
+  const { page, input, submitted, order, search, visibleItems } = props.archive ?? createArchive(props.mid, props.revision, props.currentVideo);
+  const publicKeyword = () => submitted() || props.name?.trim() || "";
+  const columns = () => (props.width ?? 0) >= 660 ? 2 : 1;
+  if (!page.started()) search("");
 
   return (
     <>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 6 }}>
+      {!props.archive && <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 6 }}>
         <View style={{ width: 4, height: 16, borderRadius: 2, backgroundColor: color.accent }} />
         <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>投稿</Text>
-      </View>
+      </View>}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Input accessibilityLabel="作者投稿关键词" placeholder="搜索这位作者的投稿" returnKeyType="search"
           value={input()} onChange={({ value }) => input.set(value)} onSubmit={({ text }) => search(text)}
@@ -271,16 +291,29 @@ function CreatorVideos(props: CreatorProps & { name: string }) {
             color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
         <Action label="搜投稿" run={() => search(input())} />
       </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+        <Each of={archiveOrders}>{(item) =>
+          <Tab label={item().label} selected={order() === item().id} run={() => {
+            if (order() === item().id) return;
+            order.set(item().id);
+            search(submitted());
+          }} />}
+        </Each>
+      </View>
       {!!submitted() && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ flex: 1, color: color.secondary, numberOfLines: 1 }}>{`投稿搜索 · ${submitted()}`}</Text>
           <Action label="全部投稿" run={() => { input.set(""); search(""); }} />
         </View>
       )}
-      <List each={page.items()} keyExtractor={(item) => item.bvid}
-        estimatedItemSize={101} viewport="parent">
-        {(item) => <VideoRow video={item()} open={() => props.open(item().bvid)} />}
-      </List>
+      <Each of={[page.position()]}>{() => {
+        const viewport = listViewport(page, columns);
+        return <List each={visibleItems()} keyExtractor={(item) => item.bvid}
+          onViewableItemsChange={viewport.onViewableItemsChange}
+          numColumns={columns()} contentStyle={{ columnGap: 16 }} estimatedItemSize={101} viewport="parent">
+          {(item) => <VideoRow responsive video={item()} open={() => props.open(item().bvid)} />}
+        </List>;
+      }}</Each>
       <LibraryFooter list={page} empty={submitted() ? "没有找到匹配的投稿" : "暂无投稿"} />
       {!!page.error() && !!props.searchPublic && !!publicKeyword() && (
         <View style={{ alignItems: "flex-start", gap: 8 }}>

@@ -36,7 +36,7 @@ test("phone role picker cancels drafts and commits quick or detailed switches in
   expect(app.layout("label:UID " + other)?.clipped).toBe(false);
   await app.press("label:UID " + other);
   await app.press("label:确认切换");
-  await app.waitFor("label:管理主账号 UID " + other);
+  await app.waitFor("label:我的空间 UID " + other);
   await app.press("label:切换账号");
   await app.press("label:详细");
   await app.press("label:视频取流");

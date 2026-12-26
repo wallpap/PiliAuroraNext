@@ -6,6 +6,119 @@ const profile = {
 };
 const empty = { items: [], hasMore: false };
 
+test("my space sorts the submitted search and returns to the dashboard", async () => {
+  const reads: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 720, platform: "android",
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (request: unknown) => {
+        const q = request as { action: string; mid: string; page: number; keyword: string; order?: string };
+        if (q.action === "creator") return { name: "夜航" };
+        if (q.action === "creatorVideos") reads.push([q.mid, q.page, q.keyword, q.order ?? "pubdate"].join(":"));
+        return empty;
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:我的空间 UID 11");
+  await app.waitFor("text:我的空间");
+  expect(app.layout("label:最多收藏")?.clipped).toBe(false);
+  await app.type("label:作者投稿关键词", "星河");
+  await app.press("label:搜投稿");
+  await app.type("label:作者投稿关键词", "待提交");
+  await app.press("label:最多播放");
+  await app.press("label:最多收藏");
+  expect(reads).toEqual(["11:1::pubdate", "11:1:星河:pubdate", "11:1:星河:click", "11:1:星河:stow"]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:我的空间 UID 11");
+  await app.press("label:账号与备份");
+  await app.waitFor("text:本机账号");
+});
+
+test("space keeps the archive, nested fans and dynamic detail on their own back steps", async () => {
+  const reads: unknown[] = [];
+  const post = { id: "75", author: "夜航", text: "近况", pictures: [] };
+  const app = await open("./App.tsx", {
+    width: 360, height: 800, platform: "android",
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (request: unknown) => {
+        const q = request as { action: string; mid: string; roleRevision: number; feed: unknown };
+        if (q.action === "creator") return { name: q.mid === "11" ? "夜航" : "访客", fans: 1 };
+        if (q.action === "fans") {
+          reads.push([q.mid, q.roleRevision]);
+          return { items: [{ mid: "42", name: "访客", signature: "" }], hasMore: false };
+        }
+        if (q.action === "dynamics") {
+          reads.push([q.feed, q.roleRevision]);
+          return { items: [post], offset: null };
+        }
+        if (q.action === "dynamicDetail") return post;
+        return empty;
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:我的空间 UID 11");
+  await app.type("label:作者投稿关键词", "待提交");
+  await app.press("label:查看粉丝");
+  expect(reads).toEqual([["11", 1]]);
+  expect(app.layout("label:刷新粉丝列表")?.clipped).toBe(false);
+  await app.waitFor("text:访客");
+  await app.press("label:查看 访客 的投稿");
+  await app.waitFor("text:UID 42");
+  await app.press("id:vod-back");
+  expect(app.layout("label:刷新粉丝列表")?.clipped).toBe(false);
+  await app.waitFor("label:查看 访客 的投稿");
+  await app.press("id:vod-back");
+  await app.press("label:动态");
+  await app.waitFor("label:夜航的动态，近况");
+  await app.press("label:夜航的动态，近况");
+  await app.waitFor("text:动态详情");
+  await app.waitFor("label:转发");
+  await app.press("label:转发");
+  await app.waitFor("text:动态编辑");
+  await app.press("id:vod-back");
+  await app.waitFor("text:动态详情");
+  await app.press("id:vod-back");
+  await app.press("label:投稿");
+  expect(app.value("label:作者投稿关键词")).toBe("待提交");
+  await app.press("label:动态");
+  await app.waitFor("label:夜航的动态，近况");
+  expect(reads).toEqual([["11", 1], [{ space: "11" }, 1]]);
+});
+
+test("fans keep both pages after visiting a creator and refresh with the main role", async () => {
+  const pages: number[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 720, platform: "android",
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (request: unknown) => {
+        const q = request as { action: string; page: number; roleRevision: number; mid: string };
+        if (q.action === "creator") return { name: q.mid === "42" ? "作者乙" : "我的账号", fans: 2 };
+        if (q.action !== "fans" || q.roleRevision !== 1) return empty;
+        pages.push(q.page);
+        const first = q.page === 1;
+        return { items: [{ mid: first ? "41" : "42", name: first ? "甲" : "乙", signature: "" }], hasMore: first };
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:粉丝");
+  await app.waitFor("label:查看 甲 的投稿");
+  expect(app.count("label:搜索关注的用户")).toBe(0);
+  await app.press("label:加载更多");
+  await app.press("label:查看 乙 的投稿");
+  await app.waitFor("text:作者乙");
+  await app.press("id:vod-back");
+  await app.waitFor("label:查看 乙 的投稿");
+  expect(pages).toEqual([1, 2]);
+  await app.press("label:刷新粉丝列表");
+  await app.waitFor("label:查看 甲 的投稿");
+  expect(pages).toEqual([1, 2, 1]);
+});
 
 test("desktop toolbar hints follow the hovered button", async () => {
   const app = await open("./App.tsx", {

@@ -1,3 +1,4 @@
+import { Hint } from "./Hint";
 import { cleanup, host, Image, List, type ListRef, Scroll, signal, Text, View } from "nsh";
 import { LineIcon } from "./HomeIcon";
 import { Button } from "nsh/base";
@@ -101,12 +102,11 @@ function PostBody(props: CreatorLink & { post: Post; open: (address: string) => 
 
 type Discussion = { registerDiscussion: (back: (() => void) | null) => void };
 
-function DynamicDetail(props: CreatorLink & Discussion & {
+export function DynamicDetail(props: CreatorLink & Discussion & {
   id: string;
-  revision: number;
+  revision?: number;
   open: (address: string) => void;
-  hasDraft: boolean;
-  repost: (target: RepostTarget) => void;
+  editor: DynamicEditor | null;
 }) {
   const post = signal<Post | null>(null);
   const error = signal("");
@@ -139,7 +139,7 @@ function DynamicDetail(props: CreatorLink & Discussion & {
     error.set("");
     try {
       const result = await host.call<Post>("vod.query", {
-        action: "dynamicDetail", id: props.id, roleRevision: props.revision,
+        action: "dynamicDetail", id: props.id, roleRevision: props.revision ?? null,
       });
       if (alive) {
         if (JSON.stringify(result.commentSubject) !== JSON.stringify(post()?.commentSubject)) {
@@ -157,7 +157,7 @@ function DynamicDetail(props: CreatorLink & Discussion & {
   };
   const toggleLike = async () => {
     const current = post();
-    if (!current?.like || savingLike() || loading() || likeNeedsRefresh()) return;
+    if (props.revision === undefined || !current?.like || savingLike() || loading() || likeNeedsRefresh()) return;
     const liked = !current.like.liked;
     savingLike.set(true);
     error.set("");
@@ -199,7 +199,7 @@ function DynamicDetail(props: CreatorLink & Discussion & {
             )}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
               {post()?.commentSubject && <Action label="评论" disabled={loading()} run={openDiscussion} />}
-              {post()?.like && (
+              {props.revision !== undefined && post()?.like && (
                 <>
                   <Action label={post()!.like!.liked ? "取消点赞" : "点赞"} primary={post()!.like!.liked} selected={post()!.like!.liked}
                     disabled={savingLike() || loading() || likeNeedsRefresh()} run={() => void toggleLike()} />
@@ -207,12 +207,12 @@ function DynamicDetail(props: CreatorLink & Discussion & {
                   {likeNeedsRefresh() && <Action label="刷新点赞状态" disabled={loading()} run={() => void load()} />}
                 </>
               )}
-              <Action label={props.hasDraft ? "继续草稿" : "转发"} run={() => {
+              {props.editor && <Action label={props.editor.draft() ? "继续草稿" : "转发"} run={() => {
                 const item = post();
-                if (item) props.repost({
+                if (item) props.editor?.beginDraft({
                   id: item.id, author: item.author, summary: item.title ?? item.video?.title ?? item.text,
                 });
-              }} />
+              }} />}
             </View>
             {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
           </>
@@ -276,23 +276,13 @@ function PostRow(props: CreatorLink & { post: Post; select: (id: string) => void
   );
 }
 
-function DynamicTimeline(props: CreatorLink & {
-  mode: Feed;
-  revision: number;
-  checks: AuthorChecks;
-  setFilter: (mode: Feed) => void;
-  authors: ReturnType<typeof createDynamicAuthors>;
-  draft: () => DynamicDraft | null;
-  verified: (draft: DynamicDraft) => void;
-  compose: () => void;
-  select: (id: string) => void;
-}) {
-  const { mode, revision, checks } = props;
-  const { items, loading, error, more, load, dispose, prefetch } = createFilteredList<Post, string | null, Page>({
+export function createTimeline(mode: Feed | { space: string }, revision: number | undefined,
+  checks: AuthorChecks, editor: DynamicEditor | null) {
+  const list = createFilteredList<Post, string | null, Page>({
     first: null,
     key: (post) => post.id,
     next: (page) => page.offset,
-    verify: mode === "own" ? undefined : {
+    verify: mode === "own" || revision === undefined ? undefined : {
       pending: (post) => !!post.checkAuthors?.length,
       resolve: async (post, current) => {
         for (const bvid of post.checkAuthors!) {
@@ -302,10 +292,12 @@ function DynamicTimeline(props: CreatorLink & {
       },
     },
   });
+  const { items, loading, error, load, dispose } = list;
   let alive = true;
   cleanup(() => { alive = false; dispose(); });
   const read = (offset: string | null) => host.call<Page>("vod.query", {
-    action: "dynamics", feed: typeof mode === "string" ? mode : { up: mode.mid }, offset, roleRevision: revision,
+    action: "dynamics", feed: typeof mode === "object" && "mid" in mode ? { up: mode.mid } : mode,
+    offset, roleRevision: revision ?? null,
   });
   // A retry can resume an empty first page's backfill. Keep the original draft
   // identity until this read succeeds, never treating a later draft as checked.
@@ -314,21 +306,68 @@ function DynamicTimeline(props: CreatorLink & {
   const refreshing = signal(false);
   const visibleItems = () => items().length ? items() : previous();
   let verifying: DynamicDraft | null = null;
-  const loadPage = async (refresh = false) => {
-    if (loading()) return;
+  let generation = 0;
+  const loadPage = async (refresh = false, invalidate = false) => {
+    if (!alive || (loading() && !invalidate)) return;
+    const owner = ++generation;
     if (refresh) {
-      verifying = mode === "own" ? props.draft() : null;
-      previous.set(visibleItems().filter(post => !post.checkAuthors?.length));
+      verifying = mode === "own" ? editor?.draft() ?? null : null;
+      previous.set(invalidate ? [] : visibleItems().filter(post => !post.checkAuthors?.length));
       refreshing.set(!!previous().length);
     }
     await load(refresh ? read : undefined);
-    if (!alive) return;
+    if (!alive || owner !== generation) return;
     refreshing.set(false);
     if (!error() || items().length) previous.set([]);
     if (error()) return;
-    if (verifying?.phase === "unknown" && props.draft() === verifying) props.verified(verifying);
+    if (verifying?.phase === "unknown" && editor?.draft() === verifying) editor.verified(verifying);
     verifying = null;
   };
+  return { ...list, visibleItems, refreshing, loadPage };
+}
+
+export function TimelineRows(props: CreatorLink & {
+  timeline: ReturnType<typeof createTimeline>;
+  embedded?: boolean;
+  register?: (list: ListRef) => void;
+  refresh?: () => void;
+  select: (id: string) => void;
+}) {
+  const { items, loading, error, more, loadPage, visibleItems, refreshing, prefetch } = props.timeline;
+  return (
+    <>
+      <List ref={props.register} each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210}
+        viewport={props.embedded ? "parent" : "own"} style={props.embedded ? undefined : { flex: 1 }}
+        refreshing={refreshing()} onRefresh={props.refresh} onLoadMore={prefetch}
+        contentStyle={{ gap: 10 }}>
+        {(post) => <>{post().checkAuthors?.length
+          ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
+          : <PostRow preview={props.preview} post={post()} openCreator={props.openCreator} select={props.select} />}</>}
+      </List>
+      {error() ? (
+        <View style={{ alignItems: "flex-start", gap: 8 }}>
+          <Text style={{ color: color.text }}>{error()}</Text>
+          <Action label="重试" run={() => void loadPage()} />
+        </View>
+      ) : loading() ? !refreshing() && <Loading label="正在加载动态…" />
+        : more() ? <Action label="加载更多" run={() => void loadPage()} />
+        : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
+    </>
+  );
+}
+
+function DynamicTimeline(props: CreatorLink & {
+  mode: Feed;
+  revision: number;
+  checks: AuthorChecks;
+  setFilter: (mode: Feed) => void;
+  authors: ReturnType<typeof createDynamicAuthors>;
+  editor: DynamicEditor;
+  select: (id: string) => void;
+}) {
+  const { mode, revision, checks } = props;
+  const posts = createTimeline(mode, revision, checks, props.editor);
+  const { loadPage, loading, visibleItems } = posts;
   void loadPage(true);
   const refresh = () => {
     if (loading()) return;
@@ -350,11 +389,11 @@ function DynamicTimeline(props: CreatorLink & {
           {tabs.map(([id, label]) => <Tab label={label} selected={mode === id} run={() => choose(id)} />)}
         </Scroll>
         <LibraryTool name="refresh" label="刷新" disabled={loading()} run={refresh} />
-        <Button accessibilityLabel={props.draft() ? "继续草稿" : "写动态"} tooltip={props.draft() ? "继续草稿" : "发布动态"}
-          onPress={props.compose} hoverStyle={{ backgroundColor: color.divider }}
+        <Button accessibilityLabel={props.editor.draft() ? "继续草稿" : "写动态"} tooltip={<Hint label={props.editor.draft() ? "继续草稿" : "发布动态"} />}
+          onPress={() => props.editor.beginDraft(null)} hoverStyle={{ backgroundColor: color.divider }}
           focusVisibleStyle={{ backgroundColor: color.divider }}
           style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: "#41452f", alignItems: "center", justifyContent: "center" }}>
-          <LineIcon path={props.draft() ? "M4 20L5 15 16 4 20 8 9 19Z M14 6L18 10" : "M4 12H20 M12 4V20"} stroke={color.text} size={18} />
+          <LineIcon path={props.editor.draft() ? "M4 20L5 15 16 4 20 8 9 19Z M14 6L18 10" : "M4 12H20 M12 4V20"} stroke={color.text} size={18} />
         </Button>
       </View>
       <DynamicAuthors authors={props.authors} selected={selectedMid}
@@ -365,21 +404,8 @@ function DynamicTimeline(props: CreatorLink & {
           <Action compact label="取消筛选" run={() => props.setFilter("all")} />
         </View>
       )}
-      <List ref={list => { timeline = list; }} each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210} style={{ flex: 1 }}
-        refreshing={refreshing()} onRefresh={refresh} onLoadMore={prefetch}
-        contentStyle={{ gap: 10 }}>
-        {(post) => <>{post().checkAuthors?.length
-          ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
-          : <PostRow preview={props.preview} post={post()} openCreator={props.openCreator} select={props.select} />}</>}
-      </List>
-      {error() ? (
-        <View style={{ alignItems: "flex-start", gap: 8 }}>
-          <Text style={{ color: color.text }}>{error()}</Text>
-          <Action label="重试" run={() => void loadPage()} />
-        </View>
-      ) : loading() ? !refreshing() && <Loading label="正在加载动态…" />
-        : more() ? <Action label="加载更多" run={() => void loadPage()} />
-        : !items().length && <Text style={{ color: color.secondary }}>暂无动态</Text>}
+      <TimelineRows timeline={posts} register={(list) => { timeline = list; }} refresh={refresh}
+        preview={props.preview} openCreator={props.openCreator} select={props.select} />
     </>
   );
 }
@@ -393,22 +419,10 @@ export function GuestDynamics(props: { profile: () => void }) {
   );
 }
 
-export function Dynamics(props: CreatorLink & Discussion & {
-  checks: AuthorChecks;
-  filterRevision: number;
-  revision: number;
-  selected: string | null;
-  select: (id: string | null) => void;
-  composing: boolean;
-  setComposing: (open: boolean) => void;
-  open: (address: string) => void;
-}) {
+// The main timeline and creator spaces share the same account-owned draft.
+export function createDynamicEditor(revision: number) {
   const feed = signal<Feed>("all");
-  const authors = createDynamicAuthors(props.revision);
-  const selectedMid = () => {
-    const current = feed();
-    return typeof current === "string" ? undefined : current.mid;
-  };
+  const composing = signal(false);
   const reload = signal(0);
   const draft = signal<DynamicDraft | null>(null);
   const publication = signal<{ id: string | null; message: string } | null>(null);
@@ -416,21 +430,14 @@ export function Dynamics(props: CreatorLink & Discussion & {
   const releasePictures = () => {
     for (const picture of draft()?.pictures ?? []) URL.revokeObjectURL(picture.preview);
   };
-  cleanup(() => { alive = false; releasePictures(); });
-
-  const viewOwn = () => {
-    props.setComposing(false);
-    props.select(null);
-    if (feed() === "own") reload.set(reload() + 1);
-    else feed.set("own");
-  };
+  const dispose = () => { alive = false; releasePictures(); };
   const verified = (current: DynamicDraft) => {
     draft.set({ ...current, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
   };
   const beginDraft = (repost: RepostTarget | null) => {
     if (!draft()) draft.set({ repost, text: "", pictures: [], phase: "editing", checked: false, message: "" });
     publication.set(null);
-    props.setComposing(true);
+    composing.set(true);
   };
   const editDraft = (text: string) => {
     const current = draft();
@@ -442,7 +449,7 @@ export function Dynamics(props: CreatorLink & Discussion & {
   };
   const discardDraft = () => {
     if (draft()?.phase === "sending") return;
-    props.setComposing(false);
+    composing.set(false);
     releasePictures();
     draft.set(null);
   };
@@ -468,7 +475,7 @@ export function Dynamics(props: CreatorLink & Discussion & {
         const bytes = await picture.file.arrayBuffer();
         if (!alive) return;
         const uploaded = await host.call<UploadedPicture>("vod.query", {
-          action: "uploadDynamicPicture", data: Buffer.from(bytes).toString("base64"), roleRevision: props.revision,
+          action: "uploadDynamicPicture", data: Buffer.from(bytes).toString("base64"), roleRevision: revision,
         });
         if (!alive) return;
         attachments[index] = { ...picture, uploaded };
@@ -485,7 +492,7 @@ export function Dynamics(props: CreatorLink & Discussion & {
     try {
       result = await host.call<PublishResult>("vod.query", {
         action: "publishDynamic", message: current.text, repostId: current.repost?.id ?? null,
-        roleRevision: props.revision, ...(pictures.length ? { pictures } : {}),
+        roleRevision: revision, ...(pictures.length ? { pictures } : {}),
       });
     } catch {
       result = { state: "unknown" };
@@ -493,7 +500,7 @@ export function Dynamics(props: CreatorLink & Discussion & {
     if (!alive) return;
     switch (result.state) {
       case "published":
-        props.setComposing(false);
+        composing.set(false);
         releasePictures();
         draft.set(null);
         publication.set({ id: result.id, message: current.repost ? "已转发" : "已发布" });
@@ -508,28 +515,26 @@ export function Dynamics(props: CreatorLink & Discussion & {
     }
   };
 
+  const viewOwn = () => {
+    composing.set(false);
+    if (feed() === "own") reload.set(reload() + 1);
+    else feed.set("own");
+  };
+  return { feed, viewOwn, composing, draft, publication, reload, beginDraft, verified, editDraft, editPictures,
+    publishDraft, discardDraft, resumeDraft, dispose };
+}
+
+export type DynamicEditor = ReturnType<typeof createDynamicEditor>;
+
+export function DynamicEditorPanel(props: {
+  editor: DynamicEditor; select: (id: string) => void; viewOwn: () => void;
+}) {
+  const { composing, draft, publication, editDraft, editPictures, publishDraft, discardDraft, resumeDraft } = props.editor;
   return (
     <>
-      <View accessibilityElementsHidden={!!props.selected || props.composing} style={{
-        flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, paddingHorizontal: 10, gap: 8,
-        display: props.selected || props.composing ? "none" : "flex",
-      }}>
-        <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
-          {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
-            draft={draft} verified={verified} authors={authors} setFilter={feed.set} compose={() => beginDraft(null)} select={props.select} />}
-        </Each>
-      </View>
-      <Each of={props.selected ? [props.selected] : []}>
-        {(id) => (
-          <View accessibilityElementsHidden={props.composing} style={{ flex: 1, flexDirection: "column", display: props.composing ? "none" : "flex" }}>
-            <DynamicDetail registerDiscussion={props.registerDiscussion} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
-              hasDraft={!!draft()} repost={beginDraft} />
-          </View>
-        )}
-      </Each>
-      {props.composing && <DynamicComposer draft={() => draft()!} changeText={editDraft} changePictures={editPictures}
-        submit={() => void publishDraft()} discard={discardDraft} viewOwn={viewOwn} resume={resumeDraft} />}
-      {!props.composing && publication() && (
+      {composing() && <DynamicComposer draft={() => draft()!} changeText={editDraft} changePictures={editPictures}
+        submit={() => void publishDraft()} discard={discardDraft} viewOwn={props.viewOwn} resume={resumeDraft} />}
+      {!composing() && publication() && (
         <View style={{
           paddingHorizontal: 16, paddingBottom: 8, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8,
         }}>
@@ -538,10 +543,56 @@ export function Dynamics(props: CreatorLink & Discussion & {
             const id = publication()?.id;
             publication.set(null);
             if (id) props.select(id);
-            else viewOwn();
+            else props.viewOwn();
           }} />
         </View>
       )}
+    </>
+  );
+}
+
+export function Dynamics(props: CreatorLink & Discussion & {
+  checks: AuthorChecks;
+  filterRevision: number;
+  revision: number;
+  selected: string | null;
+  select: (id: string | null) => void;
+  editor: DynamicEditor;
+  covered: boolean;
+  open: (address: string) => void;
+}) {
+  const feed = props.editor.feed;
+  const authors = createDynamicAuthors(props.revision);
+  const selectedMid = () => {
+    const current = feed();
+    return typeof current === "string" ? undefined : current.mid;
+  };
+  const { composing, reload } = props.editor;
+  const viewOwn = () => {
+    props.select(null);
+    props.editor.viewOwn();
+  };
+
+  return (
+    <>
+      <View accessibilityElementsHidden={!!props.selected || composing()} style={{
+        flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, paddingHorizontal: 10, gap: 8,
+        display: props.selected || composing() ? "none" : "flex",
+      }}>
+        <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
+          {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
+            editor={props.editor} authors={authors} setFilter={feed.set} select={props.select} />}
+        </Each>
+      </View>
+      <Each of={props.selected ? [props.selected] : []}>
+        {(id) => (
+          <View accessibilityElementsHidden={composing()} style={{ flex: 1, flexDirection: "column", display: composing() ? "none" : "flex" }}>
+            <DynamicDetail registerDiscussion={props.registerDiscussion} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
+              editor={props.editor} />
+          </View>
+        )}
+      </Each>
+      {!props.covered && <DynamicEditorPanel editor={props.editor} select={props.select} viewOwn={viewOwn} />}
     </>
   );
 }

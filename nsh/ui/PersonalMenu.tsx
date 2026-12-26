@@ -7,9 +7,10 @@ import { UserAvatar } from "./UserAvatar";
 import { toolStyle, type HomeActions } from "./HomeNavigation";
 import { roles, type AccountStatus } from "./Profile";
 
-type Page = "downloads" | "history" | "following" | "later" | "favorites" | "subscriptions" | "searchHistory";
+type Page = "downloads" | "history" | "following" | "fans" | "later" | "favorites" | "subscriptions" | "searchHistory";
 type Props = {
   status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void;
+  openSpace: (mid: string) => void;
   readCard: () => Promise<Card>;
   onChange: (status: AccountStatus) => void;
   registerBack: (handler?: () => void) => void;
@@ -18,11 +19,11 @@ type Card = { name: string; avatar: string | null; signature: string; fans: numb
 
 const hover = { backgroundColor: color.divider };
 
-export function readIdentity(mid: string) {
-  return host.call<Card>("vod.query", { action: "creator", mid });
+export function readIdentity(mid: string, roleRevision: number) {
+  return host.call<Card>("vod.query", { action: "creator", mid, roleRevision });
 }
 
-function Identity(props: { uid: string; following: () => void; profile: () => void; readCard: () => Promise<Card> }) {
+function Identity(props: { uid: string; following: () => void; fans: () => void; openSpace: (mid: string) => void; readCard: () => Promise<Card> }) {
   const card = signal<Card | null>(null);
   const failed = signal(false);
   let alive = true;
@@ -39,7 +40,7 @@ function Identity(props: { uid: string; following: () => void; profile: () => vo
   void load();
   return (
     <View>
-      <Button onPress={props.profile} accessibilityLabel={`管理主账号 UID ${props.uid}`}
+      <Button onPress={() => props.openSpace(props.uid)} accessibilityLabel={`我的空间 UID ${props.uid}`} tooltip={<Hint label="我的空间" />}
         hoverStyle={hover} focusVisibleStyle={hover}
         style={{ flexDirection: "row", alignItems: "center", gap: 14, padding: 8, borderRadius: 14 }}>
         <UserAvatar src={card()?.avatar} size={55} />
@@ -57,10 +58,11 @@ function Identity(props: { uid: string; following: () => void; profile: () => vo
           <Text style={{ color: color.text, fontSize: 17, fontWeight: "600" }}>{card()?.followingCount ?? "—"}</Text>
           <Text style={{ color: color.secondary, fontSize: 13 }}>关注</Text>
         </Button>
-        <View style={{ width: 80, alignItems: "center", gap: 4 }}>
+        <Button accessibilityLabel="粉丝" onPress={props.fans} hoverStyle={hover} focusVisibleStyle={hover}
+          style={{ width: 80, height: 68, borderRadius: 12, alignItems: "center", justifyContent: "center", gap: 4 }}>
           <Text style={{ color: color.text, fontSize: 17, fontWeight: "600" }}>{card()?.fans ?? "—"}</Text>
           <Text style={{ color: color.secondary, fontSize: 13 }}>粉丝</Text>
-        </View>
+        </Button>
       </View>
     </View>
   );
@@ -174,7 +176,8 @@ export function PersonalMenu(props: Props) {
       <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingBottom: 100, alignItems: "center" }}>
         <View style={{ width: "100%", maxWidth: 620, gap: 10 }}>
           <Each of={main() ? [props.status!.roleRevisions[0]] : []}>
-            {() => <Identity uid={main()!} profile={props.tools.profile} following={() => props.open("following")} readCard={props.readCard} />}
+            {() => <Identity uid={main()!} openSpace={props.openSpace} following={() => props.open("following")}
+              fans={() => props.open("fans")} readCard={props.readCard} />}
           </Each>
           {!main() && <View>
             <Button accessibilityLabel="登录或选择主账号" onPress={props.tools.profile}
