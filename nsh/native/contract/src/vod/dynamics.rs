@@ -393,7 +393,7 @@ fn publish_result(result: std::result::Result<Value, MutationError>) -> PublishD
     }
 }
 
-fn valid_offset(offset: &str) -> bool {
+pub(super) fn valid_offset(offset: &str) -> bool {
     !offset.is_empty() && offset.len() <= 512 && !offset.chars().any(char::is_control)
 }
 

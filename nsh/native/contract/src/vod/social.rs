@@ -2,8 +2,12 @@ use serde_json::json;
 
 use super::{library::MutationError, *};
 
+mod archive;
 mod collections;
+mod listings;
+mod overview;
 pub use collections::CollectionKind;
+pub use listings::Listing;
 
 // The original card and archive queries omitted roleRevision. New clients send
 // an explicit null for a guest, even if a main account is assigned before I/O.
@@ -162,10 +166,11 @@ impl Catalog {
         &self,
         mid: &str,
         page: u32,
+        cursor: Option<&str>,
         keyword: &str,
         order: &str,
         reader: SpaceReader,
-    ) -> Result<VideoPage> {
+    ) -> Result<Value> {
         check_mid(mid)?;
         if !matches!(order, "pubdate" | "click" | "stow") {
             return Err("投稿排序无效".into());
@@ -176,6 +181,14 @@ impl Catalog {
         }
         let page = valid_page(page)?;
         let session = self.space_reader(reader)?;
+        // The app archive is cursor-based. Keyword searches, stow order and
+        // clients that only know page numbers use the web search contract.
+        if let Some(cursor) = cursor {
+            if !keyword.is_empty() || order == "stow" {
+                return Err("该投稿查询不支持游标分页".into());
+            }
+            return self.creator_archive(mid, page, order, cursor, &session);
+        }
         let data = self.signed_role_from(
             "/x/space/wbi/arc/search",
             &[
@@ -199,10 +212,7 @@ impl Catalog {
             _ => return Err("作者投稿响应缺少列表".into()),
         };
         let has_more = has_next_page(page, list.len(), data["page"]["count"].as_u64());
-        Ok(VideoPage {
-            items: Self::video_cards(list, None),
-            has_more,
-        })
+        Ok(json!({"items": Self::video_cards(list, None), "hasMore": has_more}))
     }
 
     pub(super) fn set_following(&self, mid: &str, selected: bool, revision: u32) -> Result<Value> {

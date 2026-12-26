@@ -172,6 +172,7 @@ pub enum Query {
     CreatorVideos {
         mid: String,
         page: u32,
+        cursor: Option<String>,
         #[serde(default)]
         keyword: String,
         order: Option<String>,
@@ -182,6 +183,26 @@ pub enum Query {
     CreatorCollections {
         mid: String,
         page: u32,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreatorListing {
+        mid: String,
+        kind: social::Listing,
+        page: u32,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreatorOverview {
+        mid: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreatorOpus {
+        mid: String,
+        page: u32,
+        offset: Option<String>,
+        filter: String,
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
@@ -816,21 +837,41 @@ impl Catalog {
             Query::CreatorVideos {
                 mid,
                 page,
+                cursor,
                 keyword,
                 order,
                 role_revision,
-            } => serde_json::to_value(self.creator_videos(
-                &mid,
-                page,
-                &keyword,
-                order.as_deref().unwrap_or("pubdate"),
-                role_revision,
-            )?),
+            } => {
+                return self.creator_videos(
+                    &mid,
+                    page,
+                    cursor.as_deref(),
+                    &keyword,
+                    order.as_deref().unwrap_or("pubdate"),
+                    role_revision,
+                );
+            }
             Query::CreatorCollections {
                 mid,
                 page,
                 role_revision,
             } => return self.creator_collections(&mid, page, role_revision),
+            Query::CreatorListing {
+                mid,
+                kind,
+                page,
+                role_revision,
+            } => return self.creator_listing(&mid, kind, page, role_revision),
+            Query::CreatorOverview { mid, role_revision } => {
+                return self.creator_overview(&mid, role_revision);
+            }
+            Query::CreatorOpus {
+                mid,
+                page,
+                offset,
+                filter,
+                role_revision,
+            } => return self.creator_opus(&mid, page, offset.as_deref(), &filter, role_revision),
             Query::CreatorCollectionVideos {
                 mid,
                 kind,

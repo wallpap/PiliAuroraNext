@@ -295,15 +295,26 @@ impl Passport {
 }
 
 impl Credentials {
+    // Public app reads also work for guests and imports with web cookies only.
+    pub(crate) fn app_query<'a>(
+        account: Option<&'a Self>,
+        mut fields: Vec<(&'a str, &'a str)>,
+    ) -> Result<Zeroizing<String>> {
+        if let Some(key) = account.and_then(Self::app_access) {
+            fields.push(("access_key", key));
+        }
+        signed_form(&fields)
+    }
+
+    fn app_access(&self) -> Option<&str> {
+        self.access_key.as_deref().filter(|key| !key.is_empty())
+    }
+
     pub(crate) fn app_form<'a>(
         &'a self,
         mut fields: Vec<(&'a str, &'a str)>,
     ) -> Result<Zeroizing<String>> {
-        let key = self
-            .access_key
-            .as_deref()
-            .filter(|key| !key.is_empty())
-            .ok_or("点踩需要重新登录主账号")?;
+        let key = self.app_access().ok_or("点踩需要重新登录主账号")?;
         fields.push(("access_key", key));
         signed_form(&fields)
     }
