@@ -8,7 +8,7 @@ mod later;
 #[cfg(test)]
 mod tests;
 
-pub use favorites::{FolderChange, SubscriptionKind};
+pub use favorites::{FolderChange, SubscriptionKind, SubscriptionTarget};
 pub use history::HistoryChange;
 pub use later::LaterChange;
 

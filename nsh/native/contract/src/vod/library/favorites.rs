@@ -27,11 +27,25 @@ pub enum FolderChange {
     Delete { original: FolderInfo },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubscriptionKind {
     Folder,
     Season,
+}
+
+// Older personal-library requests can omit a revision but still require a main
+// account. A public space opened as a guest must stay anonymous.
+enum FolderReader {
+    Library(Option<u32>),
+    Space(Option<u32>),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SubscriptionTarget {
+    Folder { id: String },
+    Season { aid: String, bvid: String },
 }
 
 impl SubscriptionKind {
@@ -214,31 +228,41 @@ impl Catalog {
     pub(in crate::vod) fn folder_directory(
         &self,
         page: u32,
-        revision: u32,
+        revision: Option<u32>,
         collected: bool,
+        mid: Option<&str>,
     ) -> Result<Value> {
         let pn = valid_page(page)?.to_string();
-        let (_, account) = self.favorites_account(Some(revision))?;
+        let session = self.main_reader(revision)?;
+        let account = credentials(&session);
+        let target = mid
+            .or_else(|| account.map(Credentials::uid))
+            .ok_or("请先设置主账号")?;
+        if !crate::profile::valid_uid(target) {
+            return Err("用户标识无效".into());
+        }
         let ps = PAGE_SIZE.to_string();
-        let mut params = vec![("pn", pn.as_str()), ("ps", &ps), ("up_mid", account.uid())];
+        let mut params = vec![("pn", pn.as_str()), ("ps", &ps), ("up_mid", target)];
         let path = if collected {
             params.push(("platform", "web"));
             "/x/v3/fav/folder/collected/list"
         } else {
             "/x/v3/fav/folder/created/list"
         };
-        let result = self.account_data(path, &params, &account);
-        self.check_role(Role::Main, Some(revision))?;
+        let result = self.get_data_for(path, &params, account);
+        self.check_role(Role::Main, role_revision(&session))?;
         let data = result?;
         let items = Self::folder_rows(&data, collected)?;
         let len = data["list"].as_array().map_or(0, Vec::len);
+        if mid.is_some() && data["has_more"] == true && len == 0 {
+            return Err("收藏分页缺少列表".into());
+        }
         let more = data["has_more"]
             .as_bool()
             .unwrap_or_else(|| has_next_page(page, len, data["count"].as_u64()));
-        let mut result = json!({"items": items, "hasMore": more});
+        let mut result = json!({"items": items, "hasMore": more, "total": data["count"].as_u64()});
         if collected {
             result["complete"] = json!(len == items.len() && data["has_more"].is_boolean());
-            result["total"] = json!(data["count"].as_u64());
         }
         Ok(result)
     }
@@ -252,7 +276,7 @@ impl Catalog {
         Ok(list
             .iter()
             .filter_map(|folder| {
-                let id = number_string(&folder["id"])?;
+                let id = blacklist::uid(&folder["id"])?.to_string();
                 let title = folder["title"].as_str()?;
                 let mut row = json!({
                     "id": id,
@@ -261,24 +285,76 @@ impl Catalog {
                     "count": folder["media_count"].as_u64().unwrap_or_default(),
                     "selected": folder["fav_state"].as_u64() == Some(1),
                 });
+                if let Some(attr) = folder["attr"].as_u64() {
+                    row["public"] = json!(attr & 1 == 0);
+                }
+                row["invalid"] = json!(folder["state"].as_u64() == Some(1));
                 if collected {
                     row["kind"] = match folder["type"].as_u64() {
                         Some(11) => json!(SubscriptionKind::Folder),
                         Some(21) => json!(SubscriptionKind::Season),
                         _ => return None,
                     };
-                    row["invalid"] = json!(folder["state"].as_u64() == Some(1));
                     row["author"] = json!(folder["upper"]["name"].as_str().unwrap_or_default());
+                    let author = blacklist::uid(&folder["upper"]["mid"]).or_else(|| blacklist::uid(&folder["mid"]));
+                    row["authorId"] = json!(author.map(|id| id.to_string()));
+                    row["views"] = json!(folder["view_count"].as_u64());
                 }
                 Some(row)
             })
             .collect())
     }
 
-    pub(in crate::vod) fn unsubscribe(
+    pub(in crate::vod) fn subscription_state(
+        &self,
+        target: SubscriptionTarget,
+        revision: u32,
+    ) -> Result<bool> {
+        let (_, account) = self.favorites_account(Some(revision))?;
+        // A reopened panel must wait for the previous write, but its network
+        // read should not hold up unrelated favorite edits.
+        drop(
+            self.favorite_write
+                .try_lock()
+                .map_err(|_| "正在保存收藏，请稍后重试")?,
+        );
+        let data = match &target {
+            SubscriptionTarget::Folder { id } if positive_id(id) => {
+                self.account_data("/x/v3/fav/folder/info", &[("media_id", id)], &account)
+            }
+            SubscriptionTarget::Season { aid, bvid } if positive_id(aid) && valid_bvid(bvid) => {
+                self.account_data(
+                    "/x/web-interface/archive/relation",
+                    &[("aid", aid), ("bvid", bvid)],
+                    &account,
+                )
+            }
+            _ => return Err("订阅标识无效".into()),
+        };
+        self.check_role(Role::Main, Some(revision))?;
+        let data = data?;
+        match target {
+            SubscriptionTarget::Folder { id } => {
+                if blacklist::uid(&data["id"]) != id.parse().ok() {
+                    return Err("收藏夹信息不匹配，请刷新".into());
+                }
+                match data["fav_state"].as_u64() {
+                    Some(0) => Ok(false),
+                    Some(1) => Ok(true),
+                    _ => Err("收藏夹订阅状态不完整".into()),
+                }
+            }
+            SubscriptionTarget::Season { .. } => data["season_fav"]
+                .as_bool()
+                .ok_or_else(|| "合集订阅状态不完整".into()),
+        }
+    }
+
+    pub(in crate::vod) fn set_subscription(
         &self,
         kind: SubscriptionKind,
         id: &str,
+        selected: bool,
         revision: u32,
     ) -> Result<Receipt> {
         if !positive_id(id) {
@@ -292,19 +368,28 @@ impl Catalog {
         let csrf = account.csrf().ok_or("主账号缺少收藏凭据")?;
         let result = match kind {
             SubscriptionKind::Folder => self.post_for(
-                "/x/v3/fav/folder/unfav",
+                if selected {
+                    "/x/v3/fav/folder/fav"
+                } else {
+                    "/x/v3/fav/folder/unfav"
+                },
                 &[("media_id", id), ("csrf", csrf)],
                 &account,
             ),
             SubscriptionKind::Season => self.post_for(
-                "/x/v3/fav/season/unfav",
+                if selected {
+                    "/x/v3/fav/season/fav"
+                } else {
+                    "/x/v3/fav/season/unfav"
+                },
                 &[("platform", "web"), ("season_id", id), ("csrf", csrf)],
                 &account,
             ),
         };
         self.check_role(Role::Main, Some(revision))?;
         let receipt = receipt(result)?;
-        if matches!(receipt, Receipt::Saved)
+        if !selected
+            && matches!(receipt, Receipt::Saved)
             && let Some(profile) = &self.profile
         {
             // A local storage failure must not turn a completed remote write into a retry.
@@ -361,38 +446,72 @@ impl Catalog {
         page: u32,
         revision: u32,
     ) -> Result<Value> {
-        let data = self.read_subscription_season(id, page, revision)?;
-        let rows = subscription_rows(&data)?;
+        let data =
+            self.read_subscription_season(id, page, FolderReader::Library(Some(revision)))?;
         let hidden = self.hidden_subscription_media(SubscriptionKind::Season, id, revision)?;
-        let items: Vec<_> = rows
-            .iter()
-            .filter(|entry| !entry["id"].as_u64().is_some_and(|id| hidden.contains(&id)))
-            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
-            .collect();
-        let more = data["has_more"].as_bool().unwrap_or_else(|| {
-            has_next_page(page, rows.len(), data["info"]["media_count"].as_u64())
-        });
-        Ok(json!({"items":items, "hasMore":more}))
+        folder_page(&data, SubscriptionKind::Season, page, &hidden)
     }
 
-    fn read_subscription_season(&self, id: &str, page: u32, revision: u32) -> Result<Value> {
+    pub(in crate::vod) fn creator_folder_videos(
+        &self,
+        kind: SubscriptionKind,
+        id: &str,
+        page: u32,
+        input: &str,
+        order: &str,
+        revision: Option<u32>,
+    ) -> Result<Value> {
+        let reader = FolderReader::Space(revision);
+        let data = match kind {
+            SubscriptionKind::Folder => self.read_folder(id, page, input, order, reader)?,
+            SubscriptionKind::Season => self.read_subscription_season(id, page, reader)?,
+        };
+        let mut result = folder_page(&data, kind, page, &Default::default())?;
+        result["total"] = json!(data["info"]["media_count"].as_u64());
+        Ok(result)
+    }
+
+    fn folder_data(
+        &self,
+        path: &str,
+        parameters: &[(&str, &str)],
+        reader: FolderReader,
+    ) -> Result<Value> {
+        let (revision, account) = match reader {
+            FolderReader::Library(expected) => {
+                let (revision, account) = self.favorites_account(expected)?;
+                (Some(revision), Some(account))
+            }
+            FolderReader::Space(expected) => {
+                let session = self.main_reader(expected)?;
+                (
+                    role_revision(&session),
+                    session.and_then(|role| role.credentials),
+                )
+            }
+        };
+        let result = self.get_data_for(path, parameters, account.as_deref());
+        self.check_role(Role::Main, revision)?;
+        result
+    }
+
+    fn read_subscription_season(&self, id: &str, page: u32, reader: FolderReader) -> Result<Value> {
         if !positive_id(id) {
             return Err("合集标识无效".into());
         }
         let pn = valid_page(page)?.to_string();
-        let (_, account) = self.favorites_account(Some(revision))?;
-        let result = self.account_data(
+        let data = self.folder_data(
             "/x/space/fav/season/list",
             &[
                 ("season_id", id),
                 ("pn", &pn),
                 ("ps", &PAGE_SIZE.to_string()),
             ],
-            &account,
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        let data = result?;
-        if number_string(&data["info"]["id"]).is_some_and(|actual| actual != id) {
+            reader,
+        )?;
+        if let Some(actual) = data["info"].get("id")
+            && blacklist::uid(actual) != id.parse().ok()
+        {
             return Err("合集信息不匹配，请刷新".into());
         }
         Ok(data)
@@ -407,9 +526,10 @@ impl Catalog {
         page: u32,
         revision: u32,
     ) -> Result<Value> {
+        let reader = FolderReader::Library(Some(revision));
         let data = match kind {
-            SubscriptionKind::Folder => self.read_folder(id, page, "", "mtime", Some(revision))?,
-            SubscriptionKind::Season => self.read_subscription_season(id, page, revision)?,
+            SubscriptionKind::Folder => self.read_folder(id, page, "", "mtime", reader)?,
+            SubscriptionKind::Season => self.read_subscription_season(id, page, reader)?,
         };
         let rows = subscription_rows(&data)?;
         let total = data["info"]["media_count"].as_u64();
@@ -541,7 +661,7 @@ impl Catalog {
         expected: Option<u32>,
         collected: bool,
     ) -> Result<Value> {
-        let data = self.read_folder(id, page, input, order, expected)?;
+        let data = self.read_folder(id, page, input, order, FolderReader::Library(expected))?;
         let hidden = if collected {
             self.hidden_subscription_media(
                 SubscriptionKind::Folder,
@@ -551,17 +671,7 @@ impl Catalog {
         } else {
             Default::default()
         };
-        let rows = subscription_rows(&data)?;
-        let items: Vec<_> = rows
-            .iter()
-            .filter(|entry| entry["type"].as_u64() == Some(2))
-            .filter(|entry| !entry["id"].as_u64().is_some_and(|id| hidden.contains(&id)))
-            .filter_map(|entry| Some(library_video(entry, card(entry)?)))
-            .collect();
-        let more = data["has_more"]
-            .as_bool()
-            .unwrap_or(rows.len() >= PAGE_SIZE);
-        Ok(json!({"items":items, "hasMore":more}))
+        folder_page(&data, SubscriptionKind::Folder, page, &hidden)
     }
 
     fn read_folder(
@@ -570,7 +680,7 @@ impl Catalog {
         page: u32,
         input: &str,
         order: &str,
-        expected: Option<u32>,
+        reader: FolderReader,
     ) -> Result<Value> {
         if !positive_id(id) {
             return Err("收藏夹标识无效".into());
@@ -582,8 +692,7 @@ impl Catalog {
             _ => return Err("收藏排序无效".into()),
         };
         let page = valid_page(page)?.to_string();
-        let (revision, account) = self.favorites_account(expected)?;
-        let result = self.account_data(
+        let data = self.folder_data(
             "/x/v3/fav/resource/list",
             &[
                 ("media_id", id),
@@ -595,15 +704,44 @@ impl Catalog {
                 ("tid", "0"),
                 ("platform", "web"),
             ],
-            &account,
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        let data = result?;
-        if number_string(&data["info"]["id"]).as_deref() != Some(id) {
+            reader,
+        )?;
+        if blacklist::uid(&data["info"]["id"]) != id.parse().ok() {
             return Err("收藏夹信息不匹配，请刷新".into());
         }
         Ok(data)
     }
+}
+
+fn folder_page(
+    data: &Value,
+    kind: SubscriptionKind,
+    page: u32,
+    hidden: &std::collections::BTreeSet<u64>,
+) -> Result<Value> {
+    let rows = subscription_rows(data)?;
+    let items: Vec<_> = rows
+        .iter()
+        .filter(|entry| matches!(kind, SubscriptionKind::Season) || entry["type"] == 2)
+        .filter_map(|entry| {
+            let aid = blacklist::uid(&entry["id"]);
+            if aid.is_some_and(|id| hidden.contains(&id)) {
+                return None;
+            }
+            let mut video = library_video(entry, card(entry)?);
+            if let Some(aid) = aid {
+                video["aid"] = json!(aid.to_string());
+            }
+            Some(video)
+        })
+        .collect();
+    let more = data["has_more"].as_bool().unwrap_or_else(|| match kind {
+        SubscriptionKind::Folder => rows.len() >= PAGE_SIZE,
+        SubscriptionKind::Season => {
+            has_next_page(page, rows.len(), data["info"]["media_count"].as_u64())
+        }
+    });
+    Ok(json!({"items":items, "hasMore":more}))
 }
 
 fn subscription_rows(data: &Value) -> Result<&[Value]> {

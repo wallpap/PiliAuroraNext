@@ -527,6 +527,204 @@ fn cleanup_inspects_unfiltered_rows_and_only_treats_explicit_not_found_as_unavai
 }
 
 #[test]
+fn space_favorites_page_public_folders_and_subscriptions_without_an_account() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let catalog = Catalog {
+        origin: format!("http://{}", listener.local_addr().unwrap()),
+        ..Catalog::default()
+    };
+    assert!(query(&catalog, json!({"action":"folderDirectory","page":1})).is_err());
+    assert!(
+        query(
+            &catalog,
+            json!({"action":"folderDirectory","mid":"0","page":1})
+        )
+        .is_err()
+    );
+    let server = thread::spawn(move || {
+        let get = |data| {
+            serve_for(
+                &listener,
+                "",
+                &json!({"code":0,"data":data}).to_string(),
+                || {},
+            )
+            .0
+        };
+        let folders = get(json!({"count":21,"list":[
+            {"id":"77","attr":0,"title":"旅途","media_count":3}
+        ]}));
+        let collected = get(json!({"count":1,"list":[
+            {"id":77,"type":21,"title":"山川","view_count":42,"upper":{"mid":"81","name":"旅人"}}
+        ]}));
+        let videos = get(json!({"info":{"id":"77"},"has_more":true,"medias":[
+            {"type":2,"id":9007199254740993_u64,"bvid":"BV1Kb411W75N","title":"首集"},
+            {"type":12,"id":8,"bvid":"BV1Kb411W75A","title":"非视频"}
+        ]}));
+        let season = get(json!({"info":{"id":"77","media_count":1},"medias":[
+            {"id":11,"bvid":"BV1Kb411W75A","title":"尾集"}
+        ]}));
+        get(json!({"info":{"id":"78"},"medias":[]}));
+        (folders, collected, videos, season)
+    });
+    let directory = |collected| {
+        query(&catalog, json!({
+        "action":"folderDirectory","mid":"42","collected":collected,"page":1,"roleRevision":null
+    })).unwrap()
+    };
+    let folders = directory(false);
+    assert_eq!(folders["items"][0]["public"], true);
+    assert_eq!(folders["items"][0]["id"], "77");
+    assert_eq!(folders["total"], 21);
+    assert_eq!(folders["hasMore"], true);
+    let collected = directory(true);
+    assert_eq!(collected["items"][0]["authorId"], "81");
+    assert_eq!(collected["items"][0]["views"], 42);
+    assert_eq!(collected["items"][0]["kind"], "season");
+    let videos = query(
+        &catalog,
+        json!({"action":"creatorFolderVideos","kind":"folder","id":"77",
+        "page":2,"keyword":" A+B ","order":"view","roleRevision":null}),
+    )
+    .unwrap();
+    assert_eq!(videos["items"].as_array().unwrap().len(), 1);
+    assert_eq!(videos["items"][0]["aid"], "9007199254740993");
+    assert_eq!(videos["hasMore"], true);
+    let season = || {
+        query(
+            &catalog,
+            json!({"action":"creatorFolderVideos","kind":"season","id":"77","page":1}),
+        )
+    };
+    assert_eq!(season().unwrap()["items"][0]["aid"], "11");
+    assert!(season().unwrap_err().contains("不匹配"));
+    let (folders, collected, videos, season) = server.join().unwrap();
+    assert!(folders.starts_with("GET /x/v3/fav/folder/created/list?pn=1&ps=20&up_mid=42 "));
+    assert!(collected.contains("/folder/collected/list?pn=1&ps=20&up_mid=42&platform=web"));
+    assert!(videos.contains("/resource/list?media_id=77&pn=2&ps=20&keyword=A%2BB&order=view"));
+    assert!(season.contains("/space/fav/season/list?season_id=77&pn=1&ps=20"));
+}
+
+#[test]
+fn space_favorites_reject_a_queued_guest_read_and_a_late_account_response() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let request = |revision| {
+        query(
+            &catalog,
+            json!({
+                "action":"folderDirectory","mid":"42","page":1,"roleRevision":revision
+            }),
+        )
+    };
+    assert!(request(None).unwrap_err().contains("主账号"));
+    assert!(request(Some(revision + 1)).unwrap_err().contains("主账号"));
+    let profile = catalog.profile.clone().unwrap();
+    let server = thread::spawn(move || {
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"title":"旧账号","id":1,"attr":1}]}}"#,
+            || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            },
+        )
+        .0
+    });
+    assert!(request(Some(revision)).unwrap_err().contains("账号用途"));
+    assert!(server.join().unwrap().contains("up_mid=42"));
+}
+
+#[test]
+fn subscription_state_checks_the_requested_folder_and_the_season_specific_flag() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let read = |target| {
+        query(
+            &catalog,
+            json!({"action":"subscriptionState","target":target,"roleRevision":revision}),
+        )
+    };
+    let folder = || read(json!({"kind":"folder","id":"77"}));
+    let season = || read(json!({"kind":"season","aid":"9007199254740993","bvid":"BV1Kb411W75N"}));
+    assert!(read(json!({"kind":"folder","id":"0"})).is_err());
+    assert!(read(json!({"kind":"season","aid":"77","bvid":"bad"})).is_err());
+    let lock = catalog.favorite_write.lock().unwrap();
+    assert!(folder().unwrap_err().contains("正在保存"));
+    drop(lock);
+    let server = thread::spawn(move || {
+        let get = |data| serve(&listener, &json!({"code":0,"data":data}).to_string(), || {}).0;
+        let folder = get(json!({"id":"77","fav_state":0}));
+        get(json!({"id":77,"fav_state":1}));
+        get(json!({"id":78,"fav_state":1}));
+        get(json!({"id":77}));
+        let season = get(json!({"favorite":false,"season_fav":true}));
+        get(json!({"favorite":true}));
+        (folder, season)
+    });
+    assert_eq!(folder().unwrap(), false);
+    assert_eq!(folder().unwrap(), true);
+    assert!(folder().unwrap_err().contains("不匹配"));
+    assert!(folder().unwrap_err().contains("不完整"));
+    assert_eq!(season().unwrap(), true);
+    assert!(season().unwrap_err().contains("不完整"));
+    let (folder, season) = server.join().unwrap();
+    assert!(folder.starts_with("GET /x/v3/fav/folder/info?media_id=77 "));
+    assert!(season.starts_with(
+        "GET /x/web-interface/archive/relation?aid=9007199254740993&bvid=BV1Kb411W75N "
+    ));
+}
+
+#[test]
+fn subscribe_uses_the_correct_form_and_rejects_late_receipts() {
+    let (catalog, listener) = setup();
+    let revision = catalog.main_account().unwrap().0;
+    let subscribe = |kind, revision| {
+        query(
+            &catalog,
+            json!({
+                "action":"subscribe","kind":kind,"id":"9007199254740993","roleRevision":revision
+            }),
+        )
+    };
+    assert!(subscribe("season", revision + 1).is_err());
+    let profile = catalog.profile.clone().unwrap();
+    let server = thread::spawn(move || {
+        let (path, form) = serve(&listener, r#"{"code":0}"#, || {});
+        assert!(path.starts_with("POST /x/v3/fav/folder/fav "));
+        assert_eq!(form, "media_id=9007199254740993&csrf=sample-a");
+        let (path, form) = serve(&listener, "{}", || {});
+        assert!(path.starts_with("POST /x/v3/fav/season/fav "));
+        assert_eq!(
+            form,
+            "platform=web&season_id=9007199254740993&csrf=sample-a"
+        );
+        serve(&listener, r#"{"code":0}"#, || {
+            profile
+                .command(Command::Assign {
+                    role: Role::Main,
+                    uid: None,
+                    revision: 1,
+                })
+                .unwrap();
+        });
+    });
+    assert_eq!(subscribe("folder", revision).unwrap()["state"], "saved");
+    assert_eq!(subscribe("season", revision).unwrap()["state"], "unknown");
+    assert!(
+        subscribe("season", revision)
+            .unwrap_err()
+            .contains("账号用途")
+    );
+    server.join().unwrap();
+}
+
+#[test]
 fn unsubscribe_binds_kind_and_revision_and_reports_uncertain_receipts() {
     let (catalog, listener) = setup();
     let revision = catalog.main_account().unwrap().0;
@@ -572,7 +770,7 @@ fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
     let server = thread::spawn(move || {
         let directory = json!({"code":0,"data":{"has_more":true,"list":[
             {"id":77,"type":11,"title":"folder","state":1},
-            {"id":77,"type":21,"title":"season","upper":{"name":"artist"}}
+            {"id":77,"type":21,"title":"season","upper":{"name":"artist","mid":9007199254740993_u64}}
         ]}});
         let first = serve(&listener, &directory.to_string(), || {}).0;
         let season = json!({"code":0,"data":{"info":{"id":77,"media_count":41},"medias":[
@@ -599,6 +797,7 @@ fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
     assert_eq!(directory["items"][0]["kind"], "folder");
     assert_eq!(directory["items"][1]["kind"], "season");
     assert_eq!(directory["items"][1]["author"], "artist");
+    assert_eq!(directory["items"][1]["authorId"], "9007199254740993");
     assert_eq!(videos["items"][0]["duration"], 80);
     assert_eq!(videos["hasMore"], true);
 }

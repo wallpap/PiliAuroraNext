@@ -419,7 +419,19 @@ pub enum Query {
         #[serde(default)]
         collected: bool,
         page: u32,
-        role_revision: u32,
+        mid: Option<String>,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    CreatorFolderVideos {
+        kind: library::SubscriptionKind,
+        id: String,
+        page: u32,
+        #[serde(default)]
+        keyword: String,
+        #[serde(default)]
+        order: String,
+        role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
     Folder {
@@ -435,6 +447,17 @@ pub enum Query {
     },
     #[serde(rename_all = "camelCase")]
     FolderInfo {
+        id: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    SubscriptionState {
+        target: library::SubscriptionTarget,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    Subscribe {
+        kind: library::SubscriptionKind,
         id: String,
         role_revision: u32,
     },
@@ -1000,8 +1023,24 @@ impl Catalog {
                 page,
                 role_revision,
                 collected,
+                mid,
+            } => return self.folder_directory(page, role_revision, collected, mid.as_deref()),
+            Query::CreatorFolderVideos {
+                kind,
+                id,
+                page,
+                keyword,
+                order,
+                role_revision,
             } => {
-                return self.folder_directory(page, role_revision, collected);
+                return self.creator_folder_videos(
+                    kind,
+                    &id,
+                    page,
+                    &keyword,
+                    &order,
+                    role_revision,
+                );
             }
             Query::Folder {
                 collected,
@@ -1014,11 +1053,24 @@ impl Catalog {
             Query::FolderInfo { id, role_revision } => {
                 serde_json::to_value(self.folder_info(&id, role_revision)?)
             }
+            Query::SubscriptionState {
+                target,
+                role_revision,
+            } => {
+                return self
+                    .subscription_state(target, role_revision)
+                    .map(Value::Bool);
+            }
+            Query::Subscribe {
+                kind,
+                id,
+                role_revision,
+            } => serde_json::to_value(self.set_subscription(kind, &id, true, role_revision)?),
             Query::Unsubscribe {
                 kind,
                 id,
                 role_revision,
-            } => serde_json::to_value(self.unsubscribe(kind, &id, role_revision)?),
+            } => serde_json::to_value(self.set_subscription(kind, &id, false, role_revision)?),
             Query::ManageFolder {
                 change,
                 role_revision,
@@ -1892,6 +1944,22 @@ mod tests {
     fn shared_service_errors_keep_the_code_without_echoing_remote_messages() {
         let error = checked_data(json!({"code": -509, "message": "private"})).unwrap_err();
         assert_eq!(error, "暂未获取内容，请稍后重试（-509）");
+    }
+
+    #[test]
+    fn video_collections_keep_large_subscription_ids_and_legacy_sections() {
+        let mut data = json!({"title":"合集","sections":[{"episodes":[
+            {"bvid":"BV1Kb411W75N","title":"首集","cid":77}
+        ]}]});
+        let read =
+            |value: &Value| serde_json::to_value(discovery::collection(value).unwrap()).unwrap();
+        let legacy = read(&data);
+        assert!(legacy.get("id").is_none());
+        assert_eq!(legacy["sections"][0]["entries"][0]["cid"], "77");
+        for id in [json!(9007199254740993_u64), json!("9007199254740993")] {
+            data["id"] = id;
+            assert_eq!(read(&data)["id"], "9007199254740993");
+        }
     }
 
     #[test]

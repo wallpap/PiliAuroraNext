@@ -2,6 +2,8 @@ use super::*;
 
 #[derive(Serialize)]
 pub(super) struct Collection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     title: String,
     sections: Vec<CollectionSection>,
 }
@@ -62,6 +64,7 @@ pub(super) fn collection(value: &Value) -> Option<Collection> {
         })
         .collect();
     (!sections.is_empty()).then(|| Collection {
+        id: blacklist::uid(&value["id"]).map(|id| id.to_string()),
         title: title.to_owned(),
         sections,
     })
