@@ -198,12 +198,12 @@ test("guest dynamics opens account setup and returns without requesting a privat
   expect(reads).toBe(0);
 });
 
-test("a repost keeps both galleries and aligns an incomplete final row", async () => {
+async function openRepost() {
   const src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
   const post = { id: "1", author: "甲", text: "转发", pictures: [src, src, src, src],
     original: { id: "2", author: "乙", text: "照片", pictures: Array(5).fill(src) } };
   const app = await open("./App.tsx", {
-    width: 360, height: 920,
+    width: 360, height: 920, clock: {},
     host: { handlers: {
       "profile.command": mainProfile,
       "vod.query": (value: unknown) => (value as { action: string }).action === "dynamics"
@@ -212,6 +212,46 @@ test("a repost keeps both galleries and aligns an incomplete final row", async (
   });
   await app.press("label:动态");
   await app.waitFor("text:转发 乙：照片");
+  return app;
+}
+
+test("gallery pages, zooms and dismisses without leaking gestures to the next photo", async () => {
+  const app = await openRepost();
+  const photo = "id:gallery-image";
+  const drag = async (x: number, y: number) => {
+    await app.touch([{ id: 1, actions: [{ type: "down", target: photo, position: { x: 180, y: 320 } }] }]);
+    await app.touch([{ id: 1, actions: [{ type: "move", position: { x, y } }] }]);
+    await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
+  };
+  await app.press("label:乙的动态第 4 张图片");
+  await drag(40, 324);
+  await app.waitFor("text:图片 5 / 5");
+  await drag(40, 320);
+  await drag(180, 360);
+  expect(app.count("text:图片 5 / 5")).toBe(1);
+  await app.press(photo);
+  await app.press(photo);
+  await app.wait(500);
+  await app.waitFor("label:还原图片");
+  await drag(310, 320);
+  expect(app.count("text:图片 5 / 5")).toBe(1);
+  await app.keyboard.press("left");
+  await app.waitFor("text:图片 4 / 5");
+  await app.waitFor("label:放大图片");
+  await app.press(photo);
+  await app.press("label:下一张");
+  await app.wait(300);
+  await app.waitFor("text:图片 5 / 5");
+  await drag(180, 600);
+  expect(app.count(photo)).toBe(0);
+  await app.press("label:乙的动态第 1 张图片");
+  await app.press(photo);
+  await app.wait(300);
+  expect(app.count(photo)).toBe(0);
+});
+
+test("a repost keeps both galleries and aligns an incomplete final row", async () => {
+  const app = await openRepost();
   const picture = (id: number, n: number) => app.layout(`id:post-${id}-image-${n}`)!;
   expect(app.layout("label:甲的动态，转发")?.clipped).toBe(false);
   expect(picture(1, 0).width > 100).toBe(true);
