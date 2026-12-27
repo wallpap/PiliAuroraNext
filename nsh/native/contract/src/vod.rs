@@ -117,6 +117,16 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    FollowGroups {
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    FollowGroup {
+        tag_id: i64,
+        page: u32,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     CheckAuthors {
         bvid: String,
         role_revision: u32,
@@ -239,6 +249,31 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    DynamicTopic {
+        id: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DynamicTopicFeed {
+        id: String,
+        sort: u32,
+        offset: Option<String>,
+        role_revision: Option<u32>,
+        recommend_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DynamicTopicFold {
+        id: String,
+        sort: u32,
+        role_revision: Option<u32>,
+        recommend_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    DynamicMentions {
+        keyword: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     DynamicActivity {
         id: String,
         kind: dynamics::Activity,
@@ -263,6 +298,8 @@ pub enum Query {
         repost_id: Option<String>,
         #[serde(default)]
         pictures: Vec<dynamics::Picture>,
+        #[serde(default)]
+        mentions: Vec<dynamics::Mention>,
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
@@ -799,6 +836,12 @@ impl Catalog {
                     role_revision,
                 );
             }
+            Query::FollowGroups { role_revision } => return self.follow_groups(role_revision),
+            Query::FollowGroup {
+                tag_id,
+                page,
+                role_revision,
+            } => return self.follow_group(tag_id, page, role_revision),
             Query::Fans {
                 page,
                 mid,
@@ -927,6 +970,36 @@ impl Catalog {
             Query::DynamicDetail { id, role_revision } => {
                 serde_json::to_value(self.dynamic_detail(&id, role_revision)?)
             }
+            Query::DynamicTopic { id, role_revision } => {
+                return self.dynamic_topic(&id, role_revision);
+            }
+            Query::DynamicTopicFeed {
+                id,
+                sort,
+                offset,
+                role_revision,
+                recommend_revision,
+            } => serde_json::to_value(self.dynamic_topic_feed(
+                &id,
+                sort,
+                offset.as_deref(),
+                role_revision,
+                recommend_revision,
+            )?),
+            Query::DynamicTopicFold {
+                id,
+                sort,
+                role_revision,
+                recommend_revision,
+            } => {
+                return self.dynamic_topic_fold(&id, sort, role_revision, recommend_revision);
+            }
+            Query::DynamicMentions {
+                keyword,
+                role_revision,
+            } => {
+                return self.dynamic_mentions(&keyword, role_revision);
+            }
             Query::DynamicActivity {
                 id,
                 kind,
@@ -947,11 +1020,13 @@ impl Catalog {
                 message,
                 repost_id,
                 pictures,
+                mentions,
                 role_revision,
             } => serde_json::to_value(self.publish_dynamic(
                 &message,
                 repost_id.as_deref(),
                 &pictures,
+                &mentions,
                 role_revision,
             )?),
             Query::Messages {

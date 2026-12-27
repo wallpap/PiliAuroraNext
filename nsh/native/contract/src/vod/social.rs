@@ -4,6 +4,7 @@ use super::{library::MutationError, *};
 
 mod archive;
 mod collections;
+mod groups;
 mod listings;
 mod overview;
 mod search;
@@ -108,6 +109,10 @@ impl Catalog {
             Some(Value::Null) => &[][..],
             _ => return Err("用户关系响应缺少列表".into()),
         };
+        Ok(Self::relation_rows(page, list, data["total"].as_u64()))
+    }
+
+    fn relation_rows(page: u32, list: &[Value], total: Option<u64>) -> Value {
         let items: Vec<_> = list
             .iter()
             .filter_map(|entry| {
@@ -121,8 +126,8 @@ impl Catalog {
                 }))
             })
             .collect();
-        let has_more = has_next_page(page, list.len(), data["total"].as_u64());
-        Ok(json!({ "items": items, "hasMore": has_more }))
+        let has_more = has_next_page(page, list.len(), total);
+        json!({ "items": items, "hasMore": has_more })
     }
 
     pub(super) fn creator(&self, mid: &str, reader: SpaceReader) -> Result<Value> {

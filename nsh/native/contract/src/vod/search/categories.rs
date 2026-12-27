@@ -14,6 +14,7 @@ pub enum Target {
     Bangumi {},
     Cinema {},
     Live {},
+    LiveUser {},
     Article {
         #[serde(default)]
         order: ArticleOrder,
@@ -108,6 +109,14 @@ enum Info {
     Live {
         author: String,
         area: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        watched: String,
+    },
+    LiveUser {
+        mid: String,
+        area: String,
+        fans: Option<u64>,
+        streaming: bool,
     },
     Article {
         category: String,
@@ -125,6 +134,7 @@ impl Target {
             Self::Bangumi {} => "media_bangumi",
             Self::Cinema {} => "media_ft",
             Self::Live {} => "live_room",
+            Self::LiveUser {} => "live_user",
             Self::Article { order, category_id } => {
                 let order = match order {
                     ArticleOrder::Totalrank => "totalrank",
@@ -183,6 +193,22 @@ impl Target {
                 Info::Live {
                     author: text("uname"),
                     area: text("cate_name"),
+                    watched: row["watched_show"]["text_large"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned(),
+                },
+            ),
+            Self::LiveUser {} => (
+                "roomid",
+                text("uname"),
+                image("uface", "160w_160h_1c"),
+                Info::LiveUser {
+                    mid: blacklist::uid(&row["uid"])?.to_string(),
+                    area: text("cate_name"),
+                    fans: row["attentions"].as_u64(),
+                    streaming: row["is_live"] == 1 || row["live_status"] == 1,
                 },
             ),
             Self::Article { .. } => (
@@ -225,7 +251,7 @@ impl Target {
         rows: &[Value],
         filter: Option<&filtering::AuthorFilter<'_>>,
     ) -> Vec<Entry> {
-        let key = if matches!(self, Self::Live {}) {
+        let key = if matches!(self, Self::Live {} | Self::LiveUser {}) {
             "uid"
         } else {
             "mid"

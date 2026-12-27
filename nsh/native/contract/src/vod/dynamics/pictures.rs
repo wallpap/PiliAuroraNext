@@ -140,7 +140,7 @@ mod tests {
         .unwrap();
         assert!(picture.valid());
         let payload = publish_payload(
-            "",
+            mentions::contents("", &[]).unwrap(),
             None,
             "1_1700000000_1000",
             std::slice::from_ref(&picture),

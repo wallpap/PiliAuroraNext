@@ -1,7 +1,11 @@
 mod activity;
+mod mentions;
 mod pictures;
+mod rich_text;
+mod topic;
 
 pub use activity::Activity;
+pub use mentions::Mention;
 pub use pictures::Picture;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
@@ -51,8 +55,14 @@ pub(super) struct DynamicPost {
     avatar: Option<String>,
     published: String,
     topic: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topic_id: Option<String>,
     title: Option<String>,
     text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    spans: Vec<rich_text::Span>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collection_id: Option<String>,
     pictures: Vec<String>,
     video: Option<VideoCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -268,9 +278,13 @@ impl Catalog {
         }
         let result = self.get_data_for("/x/polymer/web-dynamic/v1/detail", &query, account);
         self.check_role(Role::Main, role_revision(&session))?;
-        dynamic_post(&result?["item"], true)
+        let result = result?;
+        let item = &result["item"];
+        let mut post = dynamic_post(item, true)
             .filter(|item| item.id == id)
-            .ok_or_else(|| "动态详情与请求目标不符".into())
+            .ok_or("动态详情与请求目标不符")?;
+        post.attach_links(item);
+        Ok(post)
     }
 
     pub(super) fn set_dynamic_like(
@@ -337,9 +351,14 @@ impl Catalog {
         message: &str,
         repost_id: Option<&str>,
         pictures: &[Picture],
+        mentions: &[Mention],
         revision: u32,
     ) -> Result<PublishDynamicResult> {
-        let message = message.trim();
+        let message = if mentions.is_empty() {
+            message.trim()
+        } else {
+            message
+        };
         if pictures.len() > 9
             || (!pictures.is_empty() && repost_id.is_some())
             || pictures.iter().any(|picture| !picture.valid())
@@ -354,6 +373,7 @@ impl Catalog {
         if repost_id.is_some_and(|id| !positive_id(id)) {
             return Err("转发动态的标识无效".into());
         }
+        let contents = mentions::contents(message, mentions)?;
         let _write = self
             .dynamic_publish_write
             .try_lock()
@@ -370,7 +390,7 @@ impl Catalog {
             .map_err(|_| "系统时间无效")?
             .as_secs();
         let upload_id = format!("{}_{timestamp}_{sequence}", account.uid());
-        let payload = publish_payload(message, repost_id, &upload_id, pictures).to_string();
+        let payload = publish_payload(contents, repost_id, &upload_id, pictures).to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("platform", "web"),
@@ -399,14 +419,14 @@ impl Catalog {
 }
 
 fn publish_payload(
-    message: &str,
+    contents: Vec<Value>,
     repost_id: Option<&str>,
     upload_id: &str,
     pictures: &[Picture],
 ) -> Value {
     let mut payload = json!({
         "dyn_req": {
-            "content": { "contents": [{ "raw_text": message, "type": 1, "biz_id": "" }] },
+            "content": { "contents": contents },
             "scene": if repost_id.is_some() { 4 } else { 1 },
             "attach_card": null,
             "upload_id": upload_id,
@@ -448,6 +468,21 @@ fn dynamic_page(
     previous: Option<&str>,
     filter: Option<&AuthorFilter<'_>>,
 ) -> Result<DynamicPage> {
+    let (list, offset) = dynamic_page_entries(data, previous)?;
+    Ok(DynamicPage {
+        items: list
+            .iter()
+            .filter_map(|item| feed_post(item, filter))
+            .collect(),
+        offset,
+        total: data["total"].as_u64(),
+    })
+}
+
+fn dynamic_page_entries<'a>(
+    data: &'a Value,
+    previous: Option<&str>,
+) -> Result<(&'a [Value], Option<String>)> {
     let has_more = data["has_more"].as_bool().ok_or("动态响应缺少分页状态")?;
     let list = match data.get("items") {
         Some(Value::Array(items)) => items.as_slice(),
@@ -463,17 +498,25 @@ fn dynamic_page(
     } else {
         None
     };
-    Ok(DynamicPage {
-        items: list
-            .iter()
-            .filter_map(|item| feed_post(item, filter))
-            .collect(),
-        offset,
-        total: data["total"].as_u64(),
-    })
+    Ok((list, offset))
 }
 
 impl DynamicPost {
+    fn attach_links(&mut self, item: &Value) {
+        let modules = &item["modules"];
+        self.spans = rich_text::spans(&modules["module_dynamic"], &self.text);
+        let collection = &modules["module_collection"]["id"];
+        self.collection_id = number_string(collection).or_else(|| {
+            collection
+                .as_str()
+                .filter(|id| positive_id(id))
+                .map(str::to_owned)
+        });
+        if let Some(original) = &mut self.original {
+            original.attach_links(&item["orig"]);
+        }
+    }
+
     fn remove_highlights(&mut self) {
         self.text = strip_highlights(&self.text);
         self.title = self.title.as_deref().map(strip_highlights);
@@ -564,15 +607,10 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
         })
         .take(9)
         .collect();
-    let text = [
-        &opus["summary"]["text"],
-        &body["desc"]["text"],
-        &article["desc"],
-        &major["none"]["tips"],
-    ]
-    .into_iter()
-    .find_map(nonempty_text)
-    .unwrap_or_default();
+    let text = rich_text::body_text(body)
+        .or_else(|| nonempty_text(&article["desc"]).map(str::to_owned))
+        .or_else(|| nonempty_text(&major["none"]["tips"]).map(str::to_owned))
+        .unwrap_or_default();
     Some(DynamicPost {
         id,
         mid: blacklist::uid(&author["mid"]).map(|mid| mid.to_string()),
@@ -584,12 +622,15 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
             .and_then(|path| thumbnail(path, "96w_96h_1c")),
         published: author["pub_time"].as_str().unwrap_or_default().to_owned(),
         topic: nonempty_text(&body["topic"]["name"]).map(str::to_owned),
+        topic_id: blacklist::uid(&body["topic"]["id"]).map(|id| id.to_string()),
         title: nonempty_text(&opus["title"])
             .or_else(|| nonempty_text(&article["title"]))
             .map(str::to_owned),
         article_id: article_id(&item["basic"], article),
         comment_subject: comment_subject(&item["basic"]),
-        text: text.to_owned(),
+        text,
+        spans: Vec::new(),
+        collection_id: None,
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
         like: dynamic_like(&item["modules"]["module_stat"]["like"]),
@@ -788,7 +829,8 @@ mod tests {
     #[test]
     fn encodes_text_and_repost_as_distinct_publish_scenes() {
         let id = "903455619683459751";
-        let post = publish_payload("动态正文", None, "1_1700000000_1000", &[]);
+        let contents = mentions::contents("动态正文", &[]).unwrap();
+        let post = publish_payload(contents, None, "1_1700000000_1000", &[]);
         assert_eq!(
             post["dyn_req"]["content"]["contents"],
             json!([{ "raw_text": "动态正文", "type": 1, "biz_id": "" }])
@@ -796,7 +838,8 @@ mod tests {
         assert_eq!(post["dyn_req"]["scene"], 1);
         assert_eq!(post["dyn_req"]["upload_id"], "1_1700000000_1000");
         assert!(post.get("web_repost_src").is_none());
-        let repost = publish_payload("", Some(id), "1_1700000000_1001", &[]);
+        let contents = mentions::contents("", &[]).unwrap();
+        let repost = publish_payload(contents, Some(id), "1_1700000000_1001", &[]);
         assert_eq!(repost["dyn_req"]["scene"], 4);
         assert_eq!(repost["dyn_req"]["content"]["contents"][0]["raw_text"], "");
         assert_eq!(repost["web_repost_src"]["dyn_id_str"], id);

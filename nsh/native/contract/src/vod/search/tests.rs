@@ -587,6 +587,39 @@ fn user_and_live_search_apply_the_main_blacklist_to_the_right_identity() {
 }
 
 #[test]
+fn live_user_search_keeps_space_and_room_ids_distinct_and_filters_by_uid() {
+    let (catalog, listener) = setup();
+    let server = thread::spawn(move || {
+        let users = json!({"code":0,"data":{"numPages":3,"result":[
+            {"uid":42,"roomid":99,"uname":"blocked"},
+            {"uid":"9007199254740993","roomid":42,"uname":"<em class='keyword'>主播</em>",
+             "uface":"//i0.hdslb.com/a.jpg","cate_name":"音乐","attentions":12000,"is_live":1},
+            {"uid":3,"roomid":42,"uname":"duplicate"},
+            {"roomid":34,"uname":"missing uid"},
+            {"uid":34,"roomid":0,"uname":"invalid room"}
+        ]}});
+        let (path, _) = serve_for(&listener, "sample-b", &users.to_string(), || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":42}],"total":1}}"#,
+            || {},
+        );
+        path
+    });
+    let rows = category(&catalog, json!({"kind":"liveUser"})).unwrap();
+    assert_eq!(
+        rows,
+        json!({"hasMore":true,"items":[{
+            "kind":"liveUser","id":"42","mid":"9007199254740993","title":"主播",
+            "area":"音乐","fans":12000,"streaming":true,
+            "cover":"https://i0.hdslb.com/a.jpg@160w_160h_1c.webp"
+        }]})
+    );
+    let path = server.join().unwrap();
+    assert!(path.contains("search_type=live_user&") && path.contains("page=2&"));
+}
+
+#[test]
 fn season_search_opens_only_season_ids_and_never_uses_title_filters_or_the_blacklist() {
     let (catalog, listener) = setup();
     let server = thread::spawn(move || {

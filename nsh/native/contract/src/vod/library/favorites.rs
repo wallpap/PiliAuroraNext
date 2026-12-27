@@ -298,7 +298,7 @@ impl Catalog {
                     row["author"] = json!(folder["upper"]["name"].as_str().unwrap_or_default());
                     let author = blacklist::uid(&folder["upper"]["mid"]).or_else(|| blacklist::uid(&folder["mid"]));
                     row["authorId"] = json!(author.map(|id| id.to_string()));
-                    row["views"] = json!(folder["view_count"].as_u64());
+                    row["views"] = json!(subscription_views(folder));
                 }
                 Some(row)
             })
@@ -449,7 +449,25 @@ impl Catalog {
         let data =
             self.read_subscription_season(id, page, FolderReader::Library(Some(revision)))?;
         let hidden = self.hidden_subscription_media(SubscriptionKind::Season, id, revision)?;
-        folder_page(&data, SubscriptionKind::Season, page, &hidden)
+        let mut result = folder_page(&data, SubscriptionKind::Season, page, &hidden)?;
+        if page == 1 && data["info"].is_object() {
+            let info = &data["info"];
+            let author =
+                blacklist::uid(&info["upper"]["mid"]).or_else(|| blacklist::uid(&info["mid"]));
+            let mut metadata = json!({
+                "title": info["title"].as_str().filter(|title| !title.trim().is_empty()),
+                "cover": info["cover"].as_str().and_then(|path| thumbnail(path, "480w_270h_1c")),
+                "count": info["media_count"].as_u64(),
+                "author": info["upper"]["name"].as_str(),
+                "authorId": author.map(|mid| mid.to_string()),
+                "views": subscription_views(info),
+            });
+            if let Value::Object(fields) = &mut metadata {
+                fields.retain(|_, value| !value.is_null());
+                result["metadata"] = metadata;
+            }
+        }
+        Ok(result)
     }
 
     pub(in crate::vod) fn creator_folder_videos(
@@ -713,6 +731,12 @@ impl Catalog {
     }
 }
 
+fn subscription_views(info: &Value) -> Option<u64> {
+    info["view_count"]
+        .as_u64()
+        .or_else(|| info["cnt_info"]["play"].as_u64())
+}
+
 fn folder_page(
     data: &Value,
     kind: SubscriptionKind,
@@ -729,6 +753,17 @@ fn folder_page(
                 return None;
             }
             let mut video = library_video(entry, card(entry)?);
+            if matches!(kind, SubscriptionKind::Season) {
+                for (key, value) in [
+                    ("published", &entry["pubtime"]),
+                    ("views", &entry["cnt_info"]["play"]),
+                    ("danmaku", &entry["cnt_info"]["danmaku"]),
+                ] {
+                    if value.is_u64() {
+                        video[key] = value.clone();
+                    }
+                }
+            }
             if let Some(aid) = aid {
                 video["aid"] = json!(aid.to_string());
             }

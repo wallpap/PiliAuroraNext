@@ -773,9 +773,13 @@ fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
             {"id":77,"type":21,"title":"season","upper":{"name":"artist","mid":9007199254740993_u64}}
         ]}});
         let first = serve(&listener, &directory.to_string(), || {}).0;
-        let season = json!({"code":0,"data":{"info":{"id":77,"media_count":41},"medias":[
-            {"bvid":"BV1Kb411W75N","title":"song","duration":80}
+        let season = json!({"code":0,"data":{"info":{"id":77,"media_count":41,"title":"new",
+            "cover":"https://example.org/x.jpg","cnt_info":{"play":12000},
+            "upper":{"mid":9007199254740993_u64,"name":"artist"}},"medias":[
+            {"bvid":"BV1Kb411W75N","title":"song","duration":80,"pubtime":1700000000,
+             "cnt_info":{"play":123,"danmaku":0}}
         ]}});
+        serve(&listener, &season.to_string(), || {});
         let second = serve(&listener, &season.to_string(), || {}).0;
         (first, second)
     });
@@ -784,6 +788,7 @@ fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
         json!({"action":"folderDirectory","collected":true,"page":1,"roleRevision":revision}),
     )
     .unwrap();
+    let initial = catalog.subscription_season("77", 1, revision).unwrap();
     let videos = query(
         &catalog,
         json!({"action":"subscriptionSeason","id":"77","page":2,"roleRevision":revision}),
@@ -798,6 +803,14 @@ fn subscriptions_keep_media_kind_and_page_season_videos_without_type() {
     assert_eq!(directory["items"][1]["kind"], "season");
     assert_eq!(directory["items"][1]["author"], "artist");
     assert_eq!(directory["items"][1]["authorId"], "9007199254740993");
+    assert_eq!(
+        initial["metadata"],
+        json!({"title":"new","count":41,"authorId":"9007199254740993","author":"artist","views":12000})
+    );
+    assert!(videos.get("metadata").is_none());
+    assert_eq!(videos["items"][0]["published"], 1700000000);
+    assert_eq!(videos["items"][0]["views"], 123);
+    assert_eq!(videos["items"][0]["danmaku"], 0);
     assert_eq!(videos["items"][0]["duration"], 80);
     assert_eq!(videos["hasMore"], true);
 }
