@@ -219,6 +219,8 @@ fn main() -> std::process::ExitCode {
     nsh_platform_windows::set_ui_sets(vec![nsh_base::registry_of([
         nsh_base::parts::core as nsh_base::parts::Part,
         nsh_base::parts::overlays,
+        nsh_base::parts::pickers,
+        nsh_base::parts::text_view,
     ])]);
     run_app(AppSource::Bundle(bundle), options)
 }
