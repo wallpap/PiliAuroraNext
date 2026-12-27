@@ -34,7 +34,7 @@ export function hasTitleRules(input: string) {
 
 // This is only a cheap bridge prefilter. Rust owns the privacy rules, including
 // partial expressions, and checks consent again after obtaining signing keys.
-const ordinary = (term: string) => !/(?:^|\s)[-－]|["“”./\\:@?]|^(?:https?|www|bv)|^(?:(?:av|ss|ep|live|cv)?\d+)$/i.test(term);
+const ordinary = (term: string) => !/(?:^|\s)[-－]|["“”./\\:@?]|^(?:https?|www|bv)|^(?:(?:av|ss|ep|live|cv|rl)?\d+)$/i.test(term);
 
 function debounce(run: () => void) {
   const timer = setTimeout(run, 200);
@@ -127,9 +127,10 @@ export function createSearchAssist(
     const result: Hint[] = [];
     if (!keyword) return result;
     const seen = new Set([keyword]);
-    const add = (word: string, source: Hint["source"]) => {
+    const add = (term: string, source: Hint["source"]) => {
+      const word = term.trim();
       const key = word.toLowerCase();
-      if (seen.has(key)) return;
+      if (!word || seen.has(key)) return;
       seen.add(key);
       result.push({ word, source });
     };

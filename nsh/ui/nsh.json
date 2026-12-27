@@ -8,6 +8,7 @@
     "application": true,
     "picker": true,
     "clipboard": true,
+    "openUrl": { "schemes": ["https"] },
     "network": { "http": [
       { "host": "*.hdslb.com", "schemes": ["https"], "methods": ["GET"] },
       { "host": "archive.biliimg.com", "schemes": ["https"], "methods": ["GET"] }

@@ -32,6 +32,7 @@ async function space(entry: "guest" | "own", query: (request: Query) => unknown,
   }
   await app.waitFor("label:追番");
   expect(app.layout("label:追番")?.clipped).toBe(false);
+  expect(app.layout("label:课堂")?.clipped).toBe(false);
   return app;
 }
 
@@ -178,6 +179,10 @@ test("articles keep earlier pages on retry and route matching cv and opus IDs in
   await app.waitFor("text:完整图文正文");
   await app.host.send("vod.back");
   await app.waitFor("label:徒步随笔");
+  await app.press("label:主页");
+  await app.press("label:投稿");
+  await app.waitFor("label:徒步随笔");
+  expect(app.accessibility("label:专栏")?.selected).toBe(true);
   expect(opened).toEqual(["cv" + id, [id, null]]);
   expect(reads).toEqual([1, 2, 2].map((n) => ["81", "article", n, null]));
 });

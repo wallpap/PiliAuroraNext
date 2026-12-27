@@ -16,8 +16,8 @@ const detail = {
 type Request = { action: string; collected?: boolean; roleRevision?: number; max: string; viewed: string; keyword: string; page: number;
   id: string; order: string; aid?: string; cid: string; input: string; cinema: boolean };
 const page = (...items: unknown[]) => ({ items, hasMore: false });
-const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
-  width: 380, height: 850, clock: {},
+const launch = (query: (q: Request) => unknown, width = 380) => open("./App.tsx", {
+  width, height: 850, clock: {},
   host: { handlers: {
     "profile.command": { revision: 1, accounts: ["1", "2"], roles: ["1", "2", null, null],
       roleRevisions: [1, 2, 0, 0], preferences: {} },
@@ -83,7 +83,10 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
       { ...folder, kind: "folder" }, { ...folder, kind: "season", title: "音乐合集", author: "星河", authorId: "9007199254740993" },
       { ...folder, id: "9", kind: "season", invalid: true, title: "旧合集" });
     if (q.action === "subscriptionSeason" && q.id === folder.id) {
-      return q.page === 1 ? { items: [video], hasMore: true } : page(next);
+      return q.page === 1 ? {
+        metadata: { title: "音乐精选", count: 3, views: 12000 },
+        items: [{ ...video, published: 1700000000, views: 654, danmaku: 0 }], hasMore: true,
+      } : page(next);
     }
     if (q.action === "folder" && q.id === folder.id) return page(next);
   });
@@ -96,13 +99,18 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
   expect(app.count("label:新建收藏夹")).toBe(0);
   expect(app.count("label:编辑 音乐夹")).toBe(0);
   await app.press("label:音乐合集，2 项");
-  await app.waitFor("text:共2条视频");
+  await app.waitFor("text:共3条视频");
+  expect(app.count("text:音乐精选")).toBe(1);
+  expect(app.count("text:1.2万次播放")).toBe(1);
   expect(app.count("text:星河")).toBe(1);
   await app.press("label:查看作者 星河");
   await app.waitFor("text:星河的空间");
   await app.press("id:vod-back");
-  await app.waitFor("text:共2条视频");
+  await app.waitFor("text:共3条视频");
   await app.waitFor("id:library-" + video.bvid);
+  expect(app.layout("text:" + dateLabel(1700000000))?.clipped).toBe(false);
+  expect(app.count("text:654")).toBe(1);
+  expect(app.count("text:0")).toBe(1);
   expect(app.count("label:搜索当前收藏夹")).toBe(0);
   await app.waitFor("id:library-" + next.bvid);
   await app.press("id:library-" + next.bvid);
@@ -113,6 +121,23 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
   await app.press("label:音乐夹，2 项");
   await app.waitFor("id:library-" + next.bvid);
   await app.waitFor("label:搜索当前收藏夹");
+});
+
+test("a refreshed subscription owns the header even if the old first page finishes later", async () => {
+  const reads: Array<(value: unknown) => void> = [];
+  const shelf = createFavoritesSession(3, <T,>(q: { action: string }) => {
+    if (q.action === "folderDirectory") return Promise.resolve(page() as T);
+    return new Promise<T>((resolve) => reads.push(value => resolve(value as T)));
+  }, "subscriptions");
+  shelf.browse({ ...folder, kind: "season" });
+  shelf.reload();
+  reads[1]({ ...page(video), metadata: { title: "新标题" } });
+  await Promise.resolve();
+  reads[0]({ ...page(next), metadata: { title: "旧标题" } });
+  await Promise.resolve();
+  expect(shelf.folder()?.title).toBe("新标题");
+  expect(shelf.items()).toEqual([video]);
+  shelf.dispose();
 });
 
 test("video collection keeps section order independent and refreshes my subscriptions after leaving the playlist", async () => {
@@ -277,6 +302,21 @@ test("empty library pages center their hints and keep refresh available", async 
   await app.press("label:收藏");
   await centered("text:暂无条目");
   await app.press("label:刷新");
+});
+
+test("wide favorite directories show privacy next to each folder and keep both edit controls visible", async () => {
+  const app = await launch(q => q.action === "folderDirectory" ? page(
+    { ...folder, public: false }, { ...folder, id: "12", title: "摄影", public: true },
+    { ...folder, id: "13", title: "其他" },
+  ) : page(), 920);
+  await app.press("label:我的");
+  await app.press("label:收藏");
+  await app.waitFor("text:2个内容 · 私密");
+  expect(app.layout("text:2个内容 · 公开")?.clipped).toBe(false);
+  expect(app.count("text:2个内容")).toBe(1);
+  const left = app.layout("label:编辑 音乐夹")!;
+  const right = app.layout("label:编辑 摄影")!;
+  expect(!left.clipped && !right.clipped && left.y === right.y && left.x < right.x).toBe(true);
 });
 
 test("folder directory appends the next page and retains it after browsing", async () => {
@@ -854,10 +894,14 @@ test("folder creation retains rejected drafts, then editing reads current metada
   await app.type("label:收藏夹名称", "集");
   const title = app.value("label:收藏夹名称");
   await app.press("label:创建");
+  await app.waitFor("text:已创建收藏夹");
   await app.press("label:编辑 音乐夹");
   expect(app.value("label:收藏夹简介")).toBe("原简介");
   await app.press("label:私密");
   await app.press("label:保存修改");
+  await app.waitFor("text:已保存修改");
+  await app.clock!.runFor(2600);
+  await app.waitFor("text:我的收藏夹");
   await app.press("label:编辑 默认收藏夹");
   await app.waitFor("label:保存修改");
   expect(app.count("label:删除收藏夹")).toBe(0);
@@ -900,6 +944,7 @@ test("folder deletion confirms the saved name, keeps the draft on back, and re-r
   expect(app.count("label:确认删除")).toBe(0);
   await app.press("label:刷新核对");
   await app.waitFor("text:暂无条目");
+  expect(app.count("text:已删除收藏夹")).toBe(0);
   expect(writes).toEqual([{ action: "manageFolder", roleRevision: 1, change: { kind: "delete", original: folderInfo } }]);
 });
 

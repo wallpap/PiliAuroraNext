@@ -1,10 +1,11 @@
-import { cleanup, host, List, signal, Text, View } from "nsh";
+import { cleanup, host, List, type ListRef, reduceMotion, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
 import { Action, BackButton, color } from "./Controls";
 import { CreatorVideos, type WatchedUpload } from "./CreatorArchive";
 import { CreatorHeader, type CreatorCard, type SpaceActions } from "./CreatorHeader";
 import { createRouteList, listViewport } from "./FilteredList";
+import { createFollowGroups, FollowGroups } from "./FollowGroups";
 import { LibraryFooter, LibrarySearch } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
 import { UserAvatar } from "./UserAvatar";
@@ -17,22 +18,40 @@ export function createFollowingSession(mode: "following" | "fans", roleRevision?
   const input = signal("");
   const keyword = signal("");
   const searchable = mode === "following" && !mid;
-  const feed = createRouteList<Followed>((item) => item.mid, (page) => host.call("vod.query", {
-    action: mode, page, roleRevision: roleRevision ?? null, ...(mid ? { mid } : {}),
-    ...(searchable ? { keyword: keyword() } : {}),
-  }));
+  const groups = searchable && roleRevision !== undefined ? createFollowGroups(roleRevision, () => {
+    input.set("");
+    feed.reload();
+  }) : undefined;
+  const feed = createRouteList<Followed>((item) => item.mid, (page) => {
+    const tagId = groups?.selected();
+    if (tagId != null) return host.call("vod.query", { action: "followGroup", page, tagId, roleRevision });
+    return host.call("vod.query", {
+      action: mode, page, roleRevision: roleRevision ?? null, ...(mid ? { mid } : {}),
+      ...(searchable ? { keyword: keyword() } : {}),
+    });
+  });
   const submit = (text: string) => {
+    groups?.selected.set(null);
     input.set(text.trim());
     keyword.set(text.trim());
     feed.reload();
   };
-  return { mode, ...feed, input, keyword, submit, searchable };
+  return {
+    mode, list: feed.list, input, keyword, submit, searchable, groups,
+    setVisible(visible: boolean) {
+      feed.setVisible(visible);
+      if (visible) groups?.start();
+    },
+    reload() { feed.reload(); void groups?.reload(); },
+    dispose() { feed.dispose(); groups?.dispose(); },
+  };
 }
 
 type FollowingProps = { session: ReturnType<typeof createFollowingSession>; open: (mid: string) => void };
 
 export function Following(props: FollowingProps) {
-  const { list, reload, setVisible, input, keyword, submit } = props.session;
+  const { list, reload, setVisible, input, keyword, submit, groups } = props.session;
+  let rows: ListRef | undefined;
   setVisible(true);
   cleanup(() => setVisible(false));
   return (
@@ -43,27 +62,33 @@ export function Following(props: FollowingProps) {
             disabled={list.loading()} run={reload} />
         </View> :
         <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />}
+      {groups && !keyword() && (!!groups.items().length || !!groups.error()) && (
+        <FollowGroups groups={groups} scrollToTop={() => rows?.scrollToOffset({ offset: 0, animated: !reduceMotion() })} />
+      )}
       {!!keyword() && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ flex: 1, color: color.secondary, numberOfLines: 1 }}>{`关注搜索 · ${keyword()}`}</Text>
           <Action label="全部关注" run={() => submit("")} />
         </View>
       )}
-      <Each of={[list.position()]}>{() => <FollowingRows session={props.session} open={props.open} />}</Each>
-      <LibraryFooter list={list} empty={props.session.mode === "fans" ? "暂无粉丝" : keyword() ? "没有找到匹配的关注用户" : "暂无关注"} />
+      <Each of={list.items().length ? [list.position()] : []}>{() => (
+        <FollowingRows session={props.session} open={props.open} register={(node) => { rows = node; }} />
+      )}</Each>
+      <LibraryFooter centerEmpty refreshEmpty={reload} list={list} empty={props.session.mode === "fans" ? "暂无粉丝" : keyword() ? "没有找到匹配的关注用户"
+        : groups?.selected() != null ? "该分组暂无关注" : "暂无关注"} />
     </View>
   );
 }
 
-function FollowingRows(props: FollowingProps) {
+function FollowingRows(props: FollowingProps & { register: (node?: ListRef) => void }) {
   const { list } = props.session;
+  cleanup(() => props.register(undefined));
   const columns = signal(1);
   const viewport = listViewport(list, columns);
   return (
-    <List {...viewport} onRefresh={() => { if (!list.loading()) props.session.reload(); }}
+    <List {...viewport} ref={(node) => props.register(node)} onRefresh={() => { if (!list.loading()) props.session.reload(); }}
       onLayout={({ bounds }) => columns.set(bounds.size.width >= 640 ? 2 : 1)} numColumns={columns()}
       contentStyle={{ columnGap: 16 }}
-      refreshing={list.loading() && !list.items().length}
       each={list.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
       {(item) => (
         <Button accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}

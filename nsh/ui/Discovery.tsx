@@ -9,7 +9,7 @@ import { articleDefaults, articleSummary, creatorUid, filterSummary, userDefault
 import { RankingTabs, rankingRailWidth } from "./RankingTabs";
 import { PopularLinks } from "./PopularLinks";
 import { Surface } from "./Paint";
-import { HomeIcon } from "./HomeIcon";
+import { HomeIcon, LineIcon } from "./HomeIcon";
 import { LibraryTool } from "./LibraryRow";
 import { HomeTools, toolStyle, type HomeActions } from "./HomeNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -312,7 +312,7 @@ export function Discovery(props: {
             </Button>
             <Input
               ref={(node) => { field = node; }} testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
-              autoFocus={!!landing()} placeholder={landing() || width() < 440 ? "搜索" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
+              autoFocus={!!landing()} placeholder={landing() || width() < 440 ? "搜索" : "搜索、输入 BV / cv / rl 号或粘贴链接"} returnKeyType="search"
               value={input()} onFocus={focus} onBlur={cancelBrowse} onChange={({ value }) => changeInput(value)}
               onSubmit={({ text }) => props.submit(text)}
               style={{
@@ -326,7 +326,10 @@ export function Discovery(props: {
                 if (mid) props.openCreator(mid);
               }}><HomeIcon name="mine" /></Button>}
             {!!input() ? <Button accessibilityLabel="清除搜索输入" tooltip={<Hint label="清空" />} style={toolStyle}
-              onPress={() => changeInput("")}><HomeIcon name="clear" /></Button>
+              onPress={() => {
+                changeInput("");
+                if (landing()) field?.focus();
+              }}><HomeIcon name="clear" /></Button>
               : landing() && <Button accessibilityLabel="视频搜索语法" tooltip={<Hint label="视频搜索语法" />} style={toolStyle}
                 onPress={() => searchHelp.set(true)}><HomeIcon name="help" /></Button>}
           </View>
@@ -337,10 +340,12 @@ export function Discovery(props: {
           {props.tools && <HomeTools actions={props.tools} />}
         </View>
         {landing() && !!input().trim() && <Button accessibilityLabel={`搜索：${input().trim()}`} onPress={() => props.submit(input())}
-          style={{ flexDirection: "row", gap: 10, paddingHorizontal: 12, alignItems: "center", height: 44, borderRadius: 16 }}
-          hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+          style={{ flexDirection: "row", gap: 12, paddingHorizontal: 12, paddingVertical: 8, alignItems: "center",
+            minHeight: 48, borderRadius: 12, backgroundColor: color.surface }}
+          hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
           <HomeIcon name="search" />
-          <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 1 }}>{input().trim()}</Text>
+          <Text style={{ flex: 1, minWidth: 0, color: color.text, fontSize: 16, lineHeight: 22, numberOfLines: 2 }}>{input().trim()}</Text>
+          <LineIcon path="M4 12H20M13 5L20 12L13 19" size={18} stroke={color.secondary} />
         </Button>}
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}

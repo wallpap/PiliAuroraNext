@@ -9,7 +9,7 @@ import { createCreatorOpus, CreatorOpus } from "./CreatorOpus";
 import { createCreatorOverview, CreatorOverview, CreatorRecent, type RecentKind } from "./CreatorOverview";
 import { CreatorSearch } from "./CreatorSearch";
 import type { AuthorChecks } from "./DiscoveryList";
-import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
+import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor, type DynamicNavigation, type TopicScope } from "./Dynamics";
 import type { Folder } from "./FavoritesSession";
 import { createFollowingSession, CreatorProfile, Following } from "./Following";
 import type { Preview } from "./Gallery";
@@ -32,6 +32,7 @@ type SpaceProps = {
   hidden: boolean;
   checks: AuthorChecks;
   filterRevision: number;
+  topicScope: TopicScope;
   editor: DynamicEditor | null;
   viewOwn: () => void;
   preview: Preview;
@@ -74,10 +75,12 @@ export function CreatorSpace(props: SpaceProps) {
       refreshing: timeline.refreshing },
   };
   const tab = signal<keyof typeof tabs>("archive");
-  const contributions = () => tab() === "archive" || tab() === "opus" || tab() === "articles";
-  const compact = () => width() < 356;
+  let lastContribution: "archive" | "opus" | "articles" = "archive";
+  const contributions = () => tab() === lastContribution;
+  const compact = () => width() < 396;
   let scroll: ScrollRef | undefined;
   const show = (section: keyof typeof tabs) => {
+    if (section === "archive" || section === "opus" || section === "articles") lastContribution = section;
     tab.set(section);
     scroll?.scrollTo({ y: 0, animated: false });
   };
@@ -120,7 +123,7 @@ export function CreatorSpace(props: SpaceProps) {
   const back = () => {
     if (child()) {
       if (!nested()?.back()) child.set(null);
-    } else if (composing()) props.editor?.composing.set(false);
+    } else if (composing()) props.editor?.back();
     else if (selected()) {
       if (!detail()?.back()) selected.set(null);
     } else if (searching()) searching.set(false);
@@ -175,12 +178,13 @@ export function CreatorSpace(props: SpaceProps) {
           <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
             followingChanged={props.followingChanged} onCard={(card) => name.set(card.name)}
             space={{ goBack: props.hidden || covered() ? undefined : props.goBack, preview: props.preview, search: () => searching.set(true), relations: (mode) => {
-              relations.set(createFollowingSession(mode, props.revision, props.mid));
+              const ownFollowing = mode === "following" && props.viewer === props.mid;
+              relations.set(createFollowingSession(mode, props.revision, ownFollowing ? undefined : props.mid));
             } }} />}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginHorizontal: width() < 320 ? -14 : 0 }}>
           <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
             <Tab label="主页" compact={compact()} selected={tab() === "overview"} run={() => show("overview")} />
-            <Tab label="投稿" compact={compact()} selected={contributions()} run={() => show("archive")} />
+            <Tab label="投稿" compact={compact()} selected={contributions()} run={() => show(lastContribution)} />
             <Tab label="全部合集/列表" compact={compact()} caption={compact() ? "合集" : "合集/列表"}
               selected={tab() === "collections"} run={() => show("collections")} />
             <Tab label="动态" compact={compact()} selected={tab() === "posts"} run={() => show("posts")} />
@@ -225,7 +229,7 @@ export function CreatorSpace(props: SpaceProps) {
       {(id) => <View accessibilityElementsHidden={!!child() || !!composing()}
         style={{ flex: 1, flexDirection: "column", display: child() || composing() ? "none" : "flex" }}>
         <DynamicDetail goBack={props.goBack} id={id()} revision={props.revision} editor={props.editor} open={props.open}
-          hidden={props.hidden || !!child() || !!composing()} registerDetail={detail.set}
+          hidden={props.hidden || !!child() || !!composing()} registerDetail={detail.set} checks={props.checks} topicScope={props.topicScope}
           preview={props.preview} openCreator={openCreator} />
       </View>}
     </Each>

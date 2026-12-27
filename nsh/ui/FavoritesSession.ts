@@ -11,6 +11,8 @@ export const folderKey = (folder: Folder) => `${folder.kind ?? "folder"}:${folde
 export const orders = [["mtime", "最近收藏"], ["view", "最多播放"], ["pubtime", "最近投稿"]] as const;
 type Order = (typeof orders)[number][0];
 type Page<T> = { items: T[]; hasMore: boolean };
+type FolderVideo = Video & { published?: number };
+type SeasonPage = Page<FolderVideo> & { metadata?: Partial<Pick<Folder, "title" | "cover" | "count" | "author" | "authorId" | "views">> };
 type Draft = { title: string; intro: string; public: boolean };
 type Info = Draft & { id: string; defaultFolder: boolean; count: number };
 type Change =
@@ -34,6 +36,12 @@ function createFolderEditor(read: <T>(query: Query) => Promise<T>, close: (refre
   const title = signal("");
   const intro = signal("");
   const isPublic = signal(true);
+  const notice = signal("");
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearNotice = () => {
+    clearTimeout(noticeTimer);
+    notice.set("");
+  };
   let generation = 0;
   const finish = (refresh: boolean) => {
     ++generation;
@@ -42,10 +50,15 @@ function createFolderEditor(read: <T>(query: Query) => Promise<T>, close: (refre
     close(refresh);
   };
   const mutation = createLibraryWrite<Change>(
-    (change) => read<Receipt>({ action: "manageFolder", change }), () => finish(true),
+    (change) => read<Receipt>({ action: "manageFolder", change }), (change) => {
+      notice.set({ create: "已创建收藏夹", edit: "已保存修改", delete: "已删除收藏夹" }[change.kind]);
+      noticeTimer = setTimeout(clearNotice, 2500);
+      finish(true);
+    },
   );
   const open = async (folder: Folder | "new") => {
     if (mutation.saving()) return;
+    clearNotice();
     const revision = ++generation;
     mutation.reset();
     deleting.set(false);
@@ -90,9 +103,9 @@ function createFolderEditor(read: <T>(query: Query) => Promise<T>, close: (refre
     } else finish(false);
   };
   return {
-    target, original, loading, error, title, intro, isPublic, deleting, mutation, open, confirm, cancel,
+    target, original, loading, error, title, intro, isPublic, deleting, mutation, open, confirm, cancel, notice,
     remove() { mutation.reset(); deleting.set(true); },
-    dispose() { ++generation; mutation.dispose(); },
+    dispose() { ++generation; clearTimeout(noticeTimer); mutation.dispose(); },
   };
 }
 export type FolderEditor = ReturnType<typeof createFolderEditor>;
@@ -106,7 +119,7 @@ export function createFavoritesSession(revision: number, request: Request = (que
   const input = signal("");
   const keyword = signal("");
   const order = signal<Order>("mtime");
-  const videos = createNumberedList<Video>((video) => video.bvid);
+  const videos = createNumberedList<FolderVideo>((video) => video.bvid);
   const active = () => directory() ? folders : videos;
   let alive = true;
   let visible = true;
@@ -123,10 +136,19 @@ export function createFavoritesSession(revision: number, request: Request = (que
     const selected = folder();
     const term = keyword();
     const sort = order();
-    if (selected) {
-      void videos.load((page) => read<Page<Video>>(selected.kind === "season"
-        ? { action: "subscriptionSeason", id: selected.id, page }
-        : { action: "folder", ...(selected.kind === "folder" ? { collected: true } : {}), id: selected.id, keyword: term, order: sort, page }));
+    if (selected?.kind === "season") {
+      void videos.load(async (page) => {
+        const position = videos.position();
+        const result = await read<SeasonPage>({ action: "subscriptionSeason", id: selected.id, page });
+        if (page === 1 && result.metadata && alive && folder() === selected && videos.position() === position) {
+          folder.set({ ...selected, ...result.metadata });
+        }
+        return result;
+      });
+    } else if (selected) {
+      void videos.load((page) => read<Page<FolderVideo>>({
+        action: "folder", ...(selected.kind === "folder" ? { collected: true } : {}), id: selected.id, keyword: term, order: sort, page,
+      }));
     } else {
       directoryDirty = false;
       void folders.load((page) => read<Page<Folder>>({ action: "folderDirectory", page, collected: mode === "subscriptions" }));

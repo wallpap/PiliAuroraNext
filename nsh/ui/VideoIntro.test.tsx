@@ -9,7 +9,7 @@ async function launch(entries = parts, selected = "11", withCollection = false, 
   const downloads: unknown[] = [];
   const reads: string[] = [];
   const app = await open("./App.tsx", {
-    width: 320, height: 840,
+    width: 320, height: 840, clock: {},
     host: { params: { startVideo: video.bvid }, handlers: {
       "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [9, 0, 0, 0], preferences: {} },
       "vod.query": (data: unknown) => {
@@ -85,12 +85,30 @@ test("the video intro scrolls through all recommendations without an extra actio
   await app.waitFor("label:推荐视频24");
   expect(app.layout("label:推荐视频24")?.clipped).toBe(false);
   expect(app.count("label:加载更多")).toBe(0);
+  await app.press("label:简介");
+  await app.clock!.runFor(500);
+  expect(app.layout("label:关注")?.clipped).toBe(false);
+  await app.setViewport(1706, 890);
+  await app.waitFor("label:相关视频");
+  await app.scroll("id:vod-related", 1800);
+  expect(app.layout("label:推荐视频")?.clipped).toBe(true);
+  await app.press("label:相关视频");
+  await app.clock!.runFor(500);
+  expect(app.layout("label:推荐视频")?.clipped).toBe(false);
+  await app.press("label:评论");
+  await app.waitFor("id:comment-list");
+  await app.host.send("vod.back");
+  await app.waitFor("id:vod-related");
+  expect(app.accessibility("label:相关视频")?.selected).toBe(true);
 });
 
 test("narrow intro keeps owner, statistics and six tools in bounds; comments preserve the expanded title", async () => {
   const { app, reads, media, relations } = await launch();
   expect(reads).toEqual(["creator"]);
   expect(app.count("text:评论 1.5万")).toBe(1);
+  expect(app.layout("label:简介")!.width).toBe(96);
+  expect(app.layout("label:评论")!.width).toBe(96);
+  expect(app.layout("text:评论 1.5万")?.clipped).toBe(false);
   expect(app.count("label:123456 次播放，0 条弹幕")).toBe(1);
   expect(app.count("text:0 粉丝")).toBe(1);
   expect(app.count("text:展开后的正文")).toBe(0);

@@ -1,11 +1,12 @@
-import { cleanup, host, List, Text, View } from "nsh";
+import { cleanup, host, Image, List, Text, View } from "nsh";
 import { catalogGap, catalogGrid } from "./CatalogGrid";
 import { color } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import type { Preview } from "./Gallery";
 import { LibraryFooter } from "./LibraryControls";
+import { likePath } from "./Paint";
 import { SeasonCard } from "./Seasons";
-import { Cover, rowTitle, Stat, VideoRow } from "./VideoRow";
+import { rowTitle, Stat, VideoRow } from "./VideoRow";
 
 export type CreatorSeason = { id: string; title: string; cover: string | null };
 type CreatorCourse = CreatorSeason & { status: string | null; badge: string | null };
@@ -84,21 +85,31 @@ export function CreatorArticles(props: ListingProps & { feed: Listings["articles
 export function CreatorArticleCard(props: {
   item: CreatorArticle; preview: Preview; open: (address: string) => void; select: (id: string) => void;
 }) {
+  return <ArticleCard item={props.item} caption={props.item.published} views={props.item.views} replies={props.item.replies}
+    preview={props.preview} run={() => props.item.opus ? props.select(props.item.id) : props.open("cv" + props.item.id)} />;
+}
+
+export function ArticleCard(props: {
+  item: CreatorSeason; preview: Preview; run: () => void; caption: string | null;
+  views: number | null; replies: number | null; likes?: number | null;
+}) {
   const preview = () => { if (props.item.cover) props.preview([props.item.cover], 0); };
-  return <View role="button" focusable accessibilityLabel={props.item.title}
-    accessibilityDescription={[props.item.published, props.item.views != null && props.item.views + " 次阅读",
-      props.item.replies != null && props.item.replies + " 条评论"].filter(Boolean).join("，")}
-    onPress={() => props.item.opus ? props.select(props.item.id) : props.open("cv" + props.item.id)}
-    onLongPress={preview} onContextMenu={preview} activeStyle={{ opacity: 0.75 }}
+  return <View role="button" focusable accessibilityLabel={props.item.title || "查看专栏 " + props.item.id}
+    accessibilityDescription={[props.caption, props.views != null && props.views + " 次阅读",
+      props.likes != null && props.likes + " 次点赞", props.replies != null && props.replies + " 条评论"].filter(Boolean).join("，")}
+    onPress={props.run}
+    onLongPress={props.item.cover ? preview : undefined} onContextMenu={props.item.cover ? preview : undefined} activeStyle={{ opacity: 0.75 }}
     hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
-    style={{ height: 110, flexDirection: "row", alignItems: "flex-start", gap: 10, minWidth: 0, paddingVertical: 5 }}>
-    {!!props.item.cover && <Cover video={props.item} related />}
-    <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-      {!!props.item.title && <Text style={rowTitle}>{props.item.title}</Text>}
-      {!!props.item.published && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>{props.item.published}</Text>}
-      <View style={{ flexDirection: "row", gap: 16 }}>
-        {props.item.views != null && <Stat count={props.item.views} path={viewPath} />}
-        {props.item.replies != null && <Stat count={props.item.replies} path={replyPath} />}
+    style={{ minHeight: 110, flexDirection: "row", alignItems: "flex-start", gap: 10, minWidth: 0, paddingVertical: 5 }}>
+    {!!props.item.cover && <Image src={props.item.cover} style={{ width: "41%", maxWidth: 150, aspectRatio: 16 / 9,
+      borderRadius: 9, objectFit: "cover", backgroundColor: color.divider }} />}
+    <View style={{ flex: 1, minWidth: 0, minHeight: 84, gap: 3 }}>
+      {!!props.item.title && <Text style={{ ...rowTitle, fontSize: 14 }}>{props.item.title}</Text>}
+      {!!props.caption && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>{props.caption}</Text>}
+      <View style={{ flexGrow: 1, alignItems: "flex-end", flexDirection: "row", flexWrap: "wrap", columnGap: props.likes == null ? 16 : 6 }}>
+        {props.views != null && <Stat count={props.views} path={viewPath} />}
+        {props.likes != null && <Stat count={props.likes} path={likePath} />}
+        {props.replies != null && <Stat count={props.replies} path={replyPath} />}
       </View>
     </View>
   </View>;

@@ -165,6 +165,26 @@ test("article comments retain their draft and thread without starting playback",
     request: { kind: "publish", root, parent: root, message: "专栏回复" } });
 });
 
+test("reselecting the video comments tab returns to the first row without fetching again", async () => {
+  const items = Array.from({ length: 45 }, (_, i) => row(String(i + 1), String(i + 1)));
+  let requests = 0;
+  const app = await launch(() => {
+    requests++;
+    return page(items);
+  }, false);
+  await app.press("label:评论");
+  await app.scroll("id:comment-list", 1450);
+  expect(app.layout("id:comment-thread-1")?.clipped === false).toBe(false);
+  await app.press("label:评论");
+  await app.clock!.runFor(500);
+  expect(app.layout("id:comment-thread-1")?.clipped).toBe(false);
+  await app.press("label:简介");
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
+  await app.press("label:评论");
+  expect(app.layout("id:comment-thread-1")?.clipped).toBe(false);
+  expect(requests).toBe(1);
+});
+
 test("comments open lazily and keep the main viewport across replies, ordering and closing", async () => {
   const reads: string[] = [];
   const items = Array.from({ length: 45 }, (_, i) => row(String(i + 1), `评论 ${i + 1}`));

@@ -1,4 +1,4 @@
-import { cleanup, List, Text, View } from "nsh";
+import { cleanup, List, type ListRef, reduceMotion, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Preview } from "./Gallery";
 import type { CommentSession } from "./CommentSession";
@@ -8,16 +8,20 @@ import { CommentBody, CommentRow } from "./CommentRow";
 import { listViewport } from "./FilteredList";
 
 type Reader = ReturnType<CommentSession["active"]>;
-type Rows = { preview: Preview; session: CommentSession; reader: Reader };
+type CommentsProps = { preview: Preview; session: CommentSession; bindScroll?: (scroll?: () => void) => void };
 
-function CommentRows(props: Rows) {
+function CommentRows(props: CommentsProps & { reader: Reader }) {
   const { reader, session } = props;
   const viewport = listViewport({ ...reader, prefetch: () => {
     if (!session.writing() && !session.deleting() && !session.needsReview()) reader.prefetch();
   } });
   const root = session.thread()?.root;
+  const bindList = (list: ListRef) => {
+    props.bindScroll?.(() => list.scrollToOffset({ offset: 0, animated: !reduceMotion() }));
+  };
+  cleanup(() => props.bindScroll?.());
   return (
-    <List {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined} testID="comment-list" each={reader.items()} keyExtractor={(item) => item.id}
+    <List ref={bindList} {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined} testID="comment-list" each={reader.items()} keyExtractor={(item) => item.id}
       style={{ flex: 1 }} estimatedItemSize={130}
       header={root && <View style={{ padding: 12, borderRadius: 12, gap: 8, backgroundColor: color.surface }}>
         <CommentBody preview={props.preview} item={root} original />
@@ -68,7 +72,7 @@ function Composer(props: { session: CommentSession }) {
   );
 }
 
-export function Comments(props: { session: CommentSession; preview: Preview }) {
+export function Comments(props: CommentsProps) {
   const { session } = props;
   const { active, hot, thread, writing, notice, needsReview } = session;
   session.setVisible(true);
@@ -88,7 +92,7 @@ export function Comments(props: { session: CommentSession; preview: Preview }) {
       {active().count() !== null && <Text style={{ color: color.secondary }}>
         {`${active().count()} 条${thread() ? "回复" : "评论"}`}
       </Text>}
-      <Each of={[active().position()]}>{() => <CommentRows preview={props.preview} session={session} reader={active()} />}</Each>
+      <Each of={[active().position()]}>{() => <CommentRows preview={props.preview} session={session} reader={active()} bindScroll={props.bindScroll} />}</Each>
       {writing() ? <Loading label="正在提交…" />
         : needsReview() ? <Text style={{ color: color.text }}>操作结果待确认，请刷新并核对</Text>
         : !!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}

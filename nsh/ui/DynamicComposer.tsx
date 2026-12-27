@@ -1,7 +1,9 @@
-import { cleanup, Image, List, Picker, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Image, type InputRef, Picker, Scroll, signal, type Signal, Text, View } from "nsh";
+import { editRange, type Mention, type MentionMemory, MentionPicker, type Range, replaceRange } from "./DynamicMentions";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { LineIcon } from "./HomeIcon";
 
 export type RepostTarget = { id: string; author: string; summary: string };
 export type UploadedPicture = { img_src: string; img_width: number; img_height: number; img_size?: number };
@@ -9,6 +11,7 @@ type Attachment = { file: File; preview: string; uploaded?: UploadedPicture };
 export type DynamicDraft = {
   repost: RepostTarget | null;
   text: string;
+  mentions?: Mention[];
   pictures: Attachment[];
   phase: "editing" | "sending" | "unknown";
   checked: boolean;
@@ -21,7 +24,9 @@ export type PublishResult =
 
 export function DynamicComposer(props: {
   draft: () => DynamicDraft;
-  changeText: (text: string) => void;
+  revision: number;
+  choosing: Signal<boolean>;
+  changeText: (text: string, mentions: Mention[]) => void;
   changePictures: (pictures: Attachment[]) => void;
   submit: () => void;
   discard: () => void;
@@ -32,7 +37,42 @@ export function DynamicComposer(props: {
   const picking = signal(false);
   const confirming = signal(false);
   const pickError = signal("");
-  const editing = () => draft().phase === "editing" && !picking() && !confirming();
+  const choosing = props.choosing;
+  const memory: MentionMemory = { keyword: "", selected: [], offset: 0 };
+  const editing = () => draft().phase === "editing" && !picking() && !confirming() && !choosing();
+  let field: InputRef | undefined;
+  let selection: Range = { start: draft().text.length, end: draft().text.length };
+  let insertion = selection;
+  const choose = (range: Range) => {
+    insertion = range;
+    choosing.set(true);
+  };
+  const change = (text: string) => {
+    if (!editing() || draft().text === text) return;
+    const range = editRange(draft().text, text, selection);
+    const caret = range.end + text.length - draft().text.length;
+    const next = replaceRange(draft(), range, text);
+    props.changeText(text, next.mentions);
+    selection = { start: caret, end: caret };
+    if (text.slice(range.start, caret) === "@") choose({ start: range.start, end: caret });
+  };
+  const insert = (users: Pick<Mention, "name" | "mid">[]) => {
+    if (!alive || !choosing() || !users.length) return;
+    const { start, end } = insertion;
+    const text = draft().text.slice(0, start) + users.map(user => "@" + user.name + " ").join("") + draft().text.slice(end);
+    if (Array.from(text).length > 1000) {
+      pickError.set("插入后正文超过 1000 字，请减少选择的用户或缩短正文");
+      choosing.set(false);
+      return;
+    }
+    const { mentions, caret } = replaceRange(draft(), insertion, text, users);
+    props.changeText(text, mentions);
+    selection = { start: caret, end: caret };
+    pickError.set("");
+    choosing.set(false);
+    field?.focus();
+    field?.setSelection(caret);
+  };
   let alive = true;
   cleanup(() => { alive = false; });
   const pick = async () => {
@@ -65,7 +105,10 @@ export function DynamicComposer(props: {
     pickError.set("");
   };
   return (
-    <View style={{ flex: 1, width: "100%", maxWidth: 752, alignSelf: "center" }}>
+    <>
+      {choosing() && <MentionPicker revision={props.revision} memory={memory} insert={insert} cancel={() => choosing.set(false)} />}
+      <View accessibilityElementsHidden={choosing()} style={{ flex: 1, width: "100%", maxWidth: 752,
+        alignSelf: "center" }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, padding: 10,
         borderBottomWidth: 1, borderBottomColor: color.divider }}>
         {confirming() ? (
@@ -92,14 +135,16 @@ export function DynamicComposer(props: {
       <Scroll style={{ flex: 1 }} keyboardDismissMode="on-drag" contentStyle={{ padding: 16, gap: 12 }}>
         {!!draft().message && <Text style={{ color: color.accent, fontSize: 14, lineHeight: 21 }}>{draft().message}</Text>}
         <View style={{ backgroundColor: color.surface, borderRadius: 16, padding: 12, gap: 6 }}>
-          <Input accessibilityLabel="动态正文" placeholder={draft().repost ? "写下转发感想（可留空）" : "写下动态"}
+          <Input accessibilityLabel="动态正文" placeholder="说点什么吧"
             multiline maxLength={1000} readonly={!editing()} value={draft().text}
-            onChange={({ value }) => props.changeText(value)}
+            ref={node => { field = node; }} onSelectionChange={range => { selection = range; }}
+            onChange={({ value }) => change(value)}
             style={{ minHeight: 136, maxHeight: 280, fontSize: 16, color: color.text,
               placeholderColor: color.secondary, backgroundColor: "transparent" }} />
-          <Text style={{ color: color.secondary, fontSize: 12, textAlign: "right" }}>
-            {`${Array.from(draft().text).length}/1000`}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <Action label="@ 用户" disabled={!editing()} run={() => choose(selection)} />
+            <Text style={{ color: color.secondary, fontSize: 12 }}>{`${Array.from(draft().text).length}/1000`}</Text>
+          </View>
         </View>
         {draft().repost ? (
           <View style={{ padding: 12, gap: 6, borderRadius: 12, backgroundColor: color.surface }}>
@@ -108,15 +153,8 @@ export function DynamicComposer(props: {
           </View>
         ) : (
           <>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <Action label="添加图片" disabled={!editing() || draft().pictures.length >= 9} run={() => void pick()} />
-              <Text style={{ flex: 1, color: color.secondary, fontSize: 13 }}>
-                {`${draft().pictures.length}/9 · 单张最多 4 MiB`}
-              </Text>
-            </View>
-            {!!draft().pictures.length && (
-              <List horizontal each={draft().pictures} keyExtractor={(picture) => picture.preview}
-                estimatedItemSize={100} style={{ height: 100 }} contentStyle={{ gap: 8 }}>
+            <Scroll horizontal style={{ height: 100 }} contentStyle={{ flexDirection: "row", gap: 10 }}>
+              <Each of={draft().pictures}>
                 {(picture, index) => (
                   <View style={{ width: 100, height: 100, borderRadius: 12, overflow: "hidden" }}>
                     <Image src={picture().preview} style={{ width: 100, height: 100, objectFit: "cover" }} />
@@ -124,17 +162,29 @@ export function DynamicComposer(props: {
                       onPress={() => remove(picture().preview)} focusVisibleStyle={{ backgroundColor: color.accent }}
                       style={{ position: "absolute", top: 0, right: 0, width: 44, height: 44,
                         alignItems: "center", justifyContent: "center" }}>
-                      <Text style={{ color: "#ffffff", backgroundColor: "#000000aa", borderRadius: 14,
-                        width: 28, lineHeight: 28, textAlign: "center", fontSize: 19 }}>×</Text>
+                      <View style={{ backgroundColor: "#000000aa", borderRadius: 14, padding: 5 }}>
+                        <LineIcon path="M6 6L18 18 M6 18L18 6" stroke="#ffffff" size={18} />
+                      </View>
                     </Button>
                   </View>
                 )}
-              </List>
-            )}
-            {!!pickError() && <Text style={{ color: color.text }}>{pickError()}</Text>}
+              </Each>
+              {draft().pictures.length < 9 && <Button accessibilityLabel="添加图片" disabled={!editing()}
+                onPress={() => void pick()} hoverStyle={{ backgroundColor: color.divider }}
+                focusVisibleStyle={{ borderColor: color.accent }} disabledStyle={{ opacity: 0.45 }}
+                style={{ width: 100, height: 100, borderRadius: 12, backgroundColor: color.surface,
+                  borderWidth: 1, borderColor: "transparent", alignItems: "center", justifyContent: "center" }}>
+                <LineIcon path="M5 12H19 M12 5V19" stroke={color.secondary} size={35} />
+              </Button>}
+            </Scroll>
+            <Text style={{ color: color.secondary, fontSize: 13 }}>
+              {`${draft().pictures.length}/9 · 单张最多 4 MiB`}
+            </Text>
           </>
         )}
+        {!!pickError() && <Text style={{ color: color.text }}>{pickError()}</Text>}
       </Scroll>
-    </View>
+      </View>
+    </>
   );
 }

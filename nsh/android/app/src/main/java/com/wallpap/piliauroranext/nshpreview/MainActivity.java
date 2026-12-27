@@ -2,6 +2,7 @@ package com.wallpap.piliauroranext.nshpreview;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -224,6 +225,21 @@ public final class MainActivity extends Activity {
 
     private static String videoLink(Intent intent) {
         return Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getDataString() : null;
+    }
+
+    @Override
+    public void startActivity(Intent intent) {
+        // NSH openUrl sends an implicit VIEW. Exclude our own reader from its chooser.
+        String link = videoLink(intent);
+        if (link != null && intent.getComponent() == null && intent.getPackage() == null
+                && intent.getSelector() == null && link.matches(
+                        "https://www[.]bilibili[.]com/read/(cv|mobile-readlist/rl|readlist/rl)[1-9][0-9]*")) {
+            Intent chooser = Intent.createChooser(intent, "外部打开");
+            chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[] { getComponentName() });
+            super.startActivity(chooser);
+            return;
+        }
+        super.startActivity(intent);
     }
 
     @Override

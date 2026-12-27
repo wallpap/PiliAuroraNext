@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { dynamicText } from "./DynamicText";
 
 async function importFromDynamics(assignMain: boolean) {
   const reads: number[] = [];
@@ -150,6 +151,317 @@ test("author links return to the retained timeline or the original repost detail
   expect(reads).toBe(1);
 });
 
+test("inline dynamic links route only the pressed node", () => {
+  const opened: string[] = [];
+  const body = dynamicText([
+    { text: "@星河", mid: "9007199254740999" }, { text: " 你好[笑]\n" },
+    { text: "原文", address: "https://www.bilibili.com/read/cv42" }, { text: "原文", address: "rl42" },
+    { text: "#白夜#", topicId: "9007199254740998" },
+  ], { openCreator: (id) => opened.push("creator:" + id), open: (input) => opened.push(input),
+    openTopic: (id, name) => opened.push(name + id) });
+  const paragraph = body.document.blocks[0];
+  if (paragraph.type !== "paragraph") throw new Error("missing paragraph");
+  for (const node of paragraph.content) if (node.type === "link") body.onLinkPress(node);
+  body.onLinkPress({ url: "https://example.org/" });
+  expect(opened).toEqual(["creator:9007199254740999", "https://www.bilibili.com/read/cv42", "rl42", "白夜9007199254740998"]);
+});
+
+test("inline dynamic links retain the post and its original on a short screen", async () => {
+  const post = { id: "7", author: "甲", text: "@星河 你好[笑]", pictures: [] };
+  const mid = "9007199254740999";
+  const address = "https://www.bilibili.com/read/cv42";
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", { width: 340, height: 480, host: { handlers: {
+    "profile.command": mainProfile,
+    "vod.query": (data: unknown) => {
+      const q = data as Record<string, unknown>;
+      if (q.action === "dynamics") return { items: [post], offset: null };
+      if (q.action === "dynamicDetail") {
+        reads.push(q.id);
+        return { ...post, spans: [{ text: "@星河", mid }, { text: " 你好[笑]" }],
+          original: { id: "8", author: "乙", text: "专栏 原文", pictures: [], collectionId: "99",
+            spans: [{ text: "专栏", address }, { text: " 原文" }] } };
+      }
+      if (q.action === "detail") {
+        reads.push(q.input);
+        return { article: { id: "42", author: "作者", title: "标题",
+          blocks: [{ kind: "text", text: "完整正文" }], truncated: false } };
+      }
+      return { items: [], hasMore: false };
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:甲的动态，" + post.text);
+  expect(app.count("text:" + post.text)).toBe(1);
+  expect(app.count("text:专栏 原文")).toBe(1);
+  await app.press("label:查看文集");
+  await app.waitFor("text:完整正文");
+  await app.press("id:vod-back");
+  await app.waitFor("text:专栏 原文");
+  expect(reads).toEqual(["7", "rl99"]);
+});
+
+test("topic sort, cursor and nested detail survive back navigation", async () => {
+  const id = "9007199254740998";
+  const reads: unknown[] = [];
+  let finish!: (response: unknown) => void;
+  const post = { id: "7", author: "甲", text: "白夜日记", pictures: [], topic: "白夜", topicId: id };
+  const latest = { id: "9", author: "乙", text: "新动态", pictures: [] };
+  const app = await open("./App.tsx", { width: 360, height: 640, host: { handlers: {
+    "profile.command": mainProfile,
+    "vod.query": (data: unknown) => {
+      const q = data as Record<string, unknown>;
+      if (q.action === "dynamics") return { items: [post], offset: null };
+      if (q.action === "dynamicDetail") return q.id === post.id ? post : latest;
+      if (q.action === "dynamicTopic") {
+        expect([q.id, q.roleRevision]).toEqual([id, 8]);
+        return { name: "白夜", description: "话题简介", views: 12, discuss: 2 };
+      }
+      if (q.action === "dynamicTopicFeed") {
+        reads.push([q.id, q.roleRevision, q.sort, q.offset]);
+        if (q.offset === "hot") return { items: [], offset: "hot2" };
+        if (q.offset === "hot2") return new Promise(resolve => { finish = resolve; });
+        if (q.sort === 2 && !q.offset) return { items: [], offset: "next+/" };
+        return { items: q.sort === 2 ? [latest] : [], offset: q.sort === 2 ? null : "hot", selected: q.sort || 1,
+          sorts: [{ sort: 1, label: "热门" }, { sort: 2, label: "最新" }] };
+      }
+      return { items: [], offset: null };
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:甲的动态，白夜日记");
+  await app.press("label:查看话题白夜");
+  await app.waitFor("text:话题简介");
+  await app.press("label:最新");
+  finish({ items: [post], offset: null, selected: 1 });
+  await app.waitFor("label:乙的动态，新动态");
+  expect(app.accessibility("label:最新")?.selected).toBe(true);
+  await app.press("label:乙的动态，新动态");
+  await app.press("id:vod-back");
+  await app.waitFor("label:乙的动态，新动态");
+  await app.press("id:vod-back");
+  await app.waitFor("label:查看话题白夜");
+  expect(reads).toEqual([[id, 8, 0, null], [id, 8, 1, "hot"], [id, 8, 1, "hot2"],
+    [id, 8, 2, null], [id, 8, 2, "next+/"]]);
+});
+
+const foldEntry = { id: "7", author: "甲", text: "白夜日记", pictures: [], topic: "白夜", topicId: "9007199254740998" };
+const topicPost = (id: string) => ({ id, author: "乙", text: "动态" + id, pictures: [] });
+const foldedPage = {
+  items: [topicPost("1"), topicPost("2")], offset: null, selected: 1,
+  sorts: [{ sort: 1, label: "热门" }, { sort: 2, label: "最新" }],
+  fold: { index: 1, description: "展开更多动态", count: 3 },
+};
+
+async function openFoldedTopic(query: (q: Record<string, unknown>) => unknown, profile = () => mainProfile,
+  space = false, reads?: string[]) {
+  const app = await open("./App.tsx", { width: 340, height: 880, clock: {}, host: { handlers: {
+    "profile.command": profile,
+    "vod.query": (data: unknown) => {
+      const q = data as Record<string, unknown>;
+      if (q.action === "creator") return { name: "甲" };
+      if (q.action === "dynamics" || q.action === "dynamicTopic" || q.action === "dynamicDetail") reads?.push(q.action);
+      if (q.action === "dynamics") return { items: [foldEntry], offset: null };
+      if (q.action === "dynamicDetail") return q.id === foldEntry.id ? foldEntry : topicPost(String(q.id));
+      if (q.action === "dynamicTopic") return { name: "白夜", views: 12, discuss: 2 };
+      if (q.action === "dynamicTopicFeed" || q.action === "dynamicTopicFold" || q.action === "checkAuthors") return query(q);
+      return { items: [], offset: null };
+    },
+  } } });
+  if (space) {
+    await app.type("id:vod-input", "42");
+    await app.press("id:vod-submit");
+    await app.press("label:打开 UID 42 的空间");
+    await app.waitFor("label:作者投稿关键词");
+  }
+  await app.press("label:动态");
+  await app.press("label:甲的动态，白夜日记");
+  await app.press("label:查看话题白夜");
+  await app.waitFor("label:展开更多动态");
+  return app;
+}
+
+test("topic fold merges at its verified position with a concurrent continuation and keeps nested details", async () => {
+  let finishPage!: (page: unknown) => void;
+  let finishFold!: (page: unknown) => void;
+  const reads: unknown[] = [];
+  const app = await openFoldedTopic(q => {
+    if (q.action === "checkAuthors") {
+      reads.push([q.bvid, q.roleRevision]);
+      return q.bvid === "blocked";
+    }
+    if (q.action === "dynamicTopicFold") {
+      reads.push(q);
+      return new Promise(resolve => { finishFold = resolve; });
+    }
+    reads.push([q.offset, q.sort]);
+    if (q.offset) return new Promise(resolve => { finishPage = resolve; });
+    return { ...foldedPage, items: [{ ...topicPost("0"), checkAuthors: ["blocked"] }, ...foldedPage.items],
+      fold: { ...foldedPage.fold, index: 2 }, offset: "next+/" };
+  });
+  const y = (id: string) => app.layout("label:乙的动态，动态" + id)!.y;
+  const foldY = app.layout("label:展开更多动态")!.y;
+  expect(y("1") < foldY && foldY < y("2")).toBe(true);
+  await app.press("label:展开更多动态");
+  await app.waitFor("text:正在展开动态…");
+  finishPage({ items: [topicPost("3")], offset: null });
+  await app.waitFor("text:动态3");
+  finishFold({ items: [topicPost("1"), topicPost("3"), { ...topicPost("4"), checkAuthors: ["blocked"] },
+    { ...topicPost("5"), checkAuthors: ["allowed"] }, topicPost("5")] });
+  await app.waitFor("text:动态5");
+  expect(y("1") < y("5") && y("5") < y("2") && y("2") < y("3")).toBe(true);
+  expect(app.count("text:动态3")).toBe(1);
+  expect(app.count("text:动态5")).toBe(1);
+  expect(app.count("text:动态4")).toBe(0);
+  await app.press("label:乙的动态，动态5");
+  await app.press("id:vod-back");
+  await app.waitFor("label:乙的动态，动态5");
+  expect(app.count("label:展开更多动态")).toBe(0);
+  expect(reads).toEqual([[null, 0], ["blocked", 8], ["next+/", 1],
+    { action: "dynamicTopicFold", id: foldEntry.topicId, sort: 1, roleRevision: 8, recommendRevision: 0 }, ["blocked", 8], ["allowed", 8]]);
+});
+
+test("a failed overlapping author check cannot remove the verified fold or duplicate it on retry", async () => {
+  let rejectCheck!: (error: Error) => void;
+  let pages = 0;
+  const app = await openFoldedTopic(q => {
+    if (q.action === "checkAuthors") return new Promise((_, reject) => { rejectCheck = reject; });
+    if (q.action === "dynamicTopicFold") return { items: [topicPost("3"), topicPost("4")] };
+    if (!q.offset) return { ...foldedPage, offset: "next" };
+    pages++;
+    return { items: [{ ...topicPost("3"), checkAuthors: ["pending"] }, topicPost("4"), topicPost("5")], offset: null };
+  });
+  await app.waitFor("text:正在核对合作作者…");
+  await app.press("label:展开更多动态");
+  await app.waitFor("text:动态3");
+  expect(app.count("text:动态4")).toBe(1);
+  rejectCheck(new Error("合作作者核验中断"));
+  await app.waitFor("text:合作作者核验中断");
+  expect(app.count("text:动态3")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("text:动态5");
+  expect(pages).toBe(2);
+  for (const id of ["3", "4", "5"]) expect(app.count("text:动态" + id)).toBe(1);
+});
+
+test("a long unfolded topic returns to its scrolled card after nested detail", async () => {
+  const posts = Array.from({ length: 50 }, (_, i) => topicPost(String(i + 10)));
+  const app = await openFoldedTopic(q => q.action === "dynamicTopicFold" ? { items: posts } : foldedPage);
+  await app.press("label:展开更多动态");
+  await app.waitFor("text:动态10");
+  await app.scroll("id:topic-feed", 2400);
+  const selected = posts.find(post => app.layout("label:乙的动态，" + post.text)?.clipped === false);
+  expect(Number(selected?.id) > 15).toBe(true);
+  const target = "label:乙的动态，" + selected!.text;
+  const y = app.layout(target)!.y;
+  await app.press(target);
+  await app.press("id:vod-back");
+  await app.waitFor(target);
+  expect(app.layout(target)!.y).toBe(y);
+});
+
+for (const space of [false, true]) test("topic recommendations follow role and privacy changes from " +
+  (space ? "guest space" : "the main timeline"), async () => {
+  let revision = 1;
+  const reads: string[] = [];
+  const requests: unknown[] = [];
+  let finishFold!: (result: unknown) => void;
+  let finishPage!: (result: unknown) => void;
+  const app = await openFoldedTopic(q => {
+    requests.push([q.action, q.roleRevision, q.recommendRevision, q.offset ?? null]);
+    if (q.action === "dynamicTopicFold") return new Promise(resolve => { finishFold = resolve; });
+    if (q.offset) return new Promise(resolve => { finishPage = resolve; });
+    return { ...foldedPage, items: [topicPost(String(revision))], offset: revision === 2 ? "next" : null };
+  }, () => ({ ...mainProfile, revision, roles: [space ? null : "1", null, "2", null], incognito: revision === 3,
+    roleRevisions: [8, 0, revision === 1 ? 20 : 21, 0] }), space, reads);
+  await app.press("label:展开更多动态");
+  for (const id of [2, 3]) {
+    await app.setLifecycle("background");
+    revision = id;
+    await app.setLifecycle("active");
+    await app.waitFor("text:动态" + id);
+  }
+  finishPage({ items: [topicPost("8")], offset: "old" });
+  finishFold({ items: [topicPost("9")] });
+  await app.clock!.runFor(50);
+  expect(app.count("text:动态8")).toBe(0);
+  expect(app.count("text:动态9")).toBe(0);
+  expect(reads).toEqual(["dynamics", "dynamicDetail", "dynamicTopic"]);
+  const main = space ? null : 8;
+  expect(requests).toEqual([["dynamicTopicFeed", main, 20, null], ["dynamicTopicFold", main, 20, null],
+    ["dynamicTopicFeed", main, 21, null], ["dynamicTopicFeed", main, 21, "next"], ["dynamicTopicFeed", main, 21, null]]);
+});
+
+test("topic pagination keeps its cursor and skips duplicates of already expanded posts", async () => {
+  const offsets: unknown[] = [];
+  let continuePage!: (page: unknown) => void;
+  const app = await openFoldedTopic(q => {
+    if (q.action === "dynamicTopicFold") return { items: [topicPost("4")] };
+    offsets.push(q.offset);
+    if (q.offset === "next") return new Promise(resolve => { continuePage = resolve; });
+    if (q.offset === "last") return { items: [topicPost("6")], offset: null };
+    return { ...foldedPage, offset: "next" };
+  });
+  await app.press("label:展开更多动态");
+  await app.waitFor("text:动态4");
+  continuePage({ items: [topicPost("4")], offset: "last" });
+  await app.waitFor("text:动态6");
+  expect(app.count("text:动态4")).toBe(1);
+  expect(offsets).toEqual([null, "next", "last"]);
+});
+
+test("an empty or failed topic fold stays retryable even when it is the only row", async () => {
+  let attempts = 0;
+  const app = await openFoldedTopic(q => {
+    if (q.action === "dynamicTopicFeed") return { ...foldedPage, items: [], fold: { ...foldedPage.fold, index: 0 } };
+    if (++attempts === 1) return { items: [] };
+    if (attempts === 2) throw new Error("展开失败");
+    return { items: [topicPost("6")] };
+  });
+  expect(app.count("text:暂无话题动态")).toBe(0);
+  await app.press("label:展开更多动态");
+  await app.waitFor("text:暂无可展开的动态");
+  await app.press("label:重试展开折叠动态");
+  await app.waitFor("text:展开失败");
+  await app.press("label:重试展开折叠动态");
+  await app.waitFor("text:动态6");
+  expect(attempts).toBe(3);
+});
+
+test("topic fold ignores previous refresh, sort, filter and account responses", async () => {
+  let revision = 1;
+  const pending: ((result: unknown) => void)[] = [];
+  const app = await openFoldedTopic(q => {
+    if (q.action === "dynamicTopicFeed") return { ...foldedPage, selected: q.sort || 1 };
+    return new Promise(resolve => pending.push(resolve));
+  }, () => ({ ...mainProfile, revision, roleRevisions: [revision === 3 ? 9 : 8, 0, 0, 0],
+    preferences: { filterBlockedAuthors: revision > 1 } }));
+  for (const label of ["刷新话题动态", "最新"]) {
+    await app.press("label:展开更多动态");
+    await app.press("label:" + label);
+    await app.waitFor("label:展开更多动态");
+  }
+  await app.press("label:展开更多动态");
+  await app.setLifecycle("background");
+  revision++;
+  await app.setLifecycle("active");
+  await app.waitFor("label:展开更多动态");
+  expect(app.accessibility("label:最新")?.selected).toBe(true);
+  await app.press("label:展开更多动态");
+  expect(pending.length).toBe(4);
+  for (const respond of pending.slice(0, 3)) respond({ items: [topicPost("8")] });
+  await app.clock!.runFor(50);
+  expect(app.count("text:动态8")).toBe(0);
+  expect(app.count("text:正在展开动态…")).toBe(1);
+  await app.setLifecycle("background");
+  revision++;
+  await app.setLifecycle("active");
+  await app.waitFor("label:甲的动态，白夜日记");
+  pending[3]({ items: [topicPost("9")] });
+  await app.clock!.runFor(50);
+  expect(app.count("text:动态9")).toBe(0);
+});
+
 test("followed author selection scopes pagination and can be cleared", async () => {
   const feeds: unknown[] = [];
   const authors: unknown[] = [];
@@ -225,10 +537,18 @@ test("guest dynamics opens account setup and returns without requesting a privat
     } },
   });
   await app.press("label:动态");
+  await app.waitFor("text:账号未登录");
+  expect(app.accessibility("label:全部")?.selected).toBe(true);
+  expect(app.layout("label:写动态")?.clipped).toBe(false);
+  expect(app.layout("label:前往账号与备份")?.clipped).toBe(false);
   await app.press("label:前往账号与备份");
   await app.waitFor("text:账号与备份");
   await app.press("id:vod-back");
   await app.waitFor("label:前往账号与备份");
+  await app.setViewport(1080, 360);
+  expect(app.layout("label:前往账号与备份")?.clipped).toBe(false);
+  await app.press("label:写动态");
+  await app.waitFor("text:账号与备份");
   expect(reads).toBe(0);
 });
 

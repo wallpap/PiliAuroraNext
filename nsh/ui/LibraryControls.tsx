@@ -1,39 +1,14 @@
-import { Canvas, Text, View } from "nsh";
-import { LibraryTool } from "./LibraryRow";
+import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action, color, Loading } from "./Controls";
+import { EmptyState } from "./EmptyState";
+import { LibraryTool } from "./LibraryRow";
 
-export function LibraryEmpty(props: { message: string }) {
-  return (
-    <View style={{ flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", gap: 10 }}>
-      <Canvas accessible={false} style={{ width: 108, height: 78, flexShrink: 1 }} draw={(cx, { width, height }) => {
-        if (height < 78) return;
-        cx.fillStyle = "#ff99b812";
-        cx.beginPath();
-        cx.arc(width / 2, 39, 38, 0, Math.PI * 2);
-        cx.fill();
-        cx.fillStyle = color.divider;
-        cx.beginPath();
-        cx.roundRect(16, 22, 76, 48, 9);
-        cx.fill();
-        cx.fillStyle = "#543249";
-        cx.beginPath();
-        cx.roundRect(23, 16, 62, 46, 7);
-        cx.fill();
-        cx.fillStyle = color.accent;
-        cx.beginPath();
-        cx.moveTo(49, 30);
-        cx.lineTo(63, 39);
-        cx.lineTo(49, 48);
-        cx.closePath();
-        cx.fill();
-        cx.fillRect(91, 9, 12, 2);
-        cx.fillRect(96, 4, 2, 12);
-        cx.fillRect(6, 48, 5, 5);
-      }} />
-      <Text style={{ color: color.secondary, fontSize: 14, textAlign: "center" }}>{props.message}</Text>
-    </View>
-  );
+export function LibraryEmpty(props: { message: string; refresh?: () => void }) {
+  if (!props.refresh) return <EmptyState message={props.message} />;
+  return <Scroll style={{ flex: 1 }} contentStyle={{ height: "100%" }} onRefresh={props.refresh}>
+    <EmptyState message={props.message} />
+  </Scroll>;
 }
 
 export function LibrarySearch(props: {
@@ -54,7 +29,7 @@ export function LibrarySearch(props: {
 
 export function LibraryFooter(props: {
   list: { error: () => string; loading: () => boolean; more: () => boolean; items: () => readonly unknown[]; load: () => Promise<void> };
-  empty: string; loading?: string; centerEmpty?: boolean;
+  empty: string; loading?: string; centerEmpty?: boolean; refreshEmpty?: () => void;
 }) {
   const load = () => void props.list.load();
   return (
@@ -65,7 +40,7 @@ export function LibraryFooter(props: {
           <Action label="重试" run={load} />
         </>
       ) : props.list.loading() ? <Loading label={props.loading ?? "正在加载…"} />
-        : !props.list.items().length && (props.centerEmpty ? <LibraryEmpty message={props.empty} />
+        : !props.list.items().length && (props.centerEmpty ? <LibraryEmpty message={props.empty} refresh={props.refreshEmpty} />
           : <Text style={{ color: color.secondary }}>{props.empty}</Text>)}
     </>
   );

@@ -11,12 +11,16 @@ export type Intro = {
 };
 
 export function VideoTabs(props: { related?: boolean; comments: boolean; count?: number | null; select: (comments: boolean) => void }) {
+  const topHint = "再次点按回到顶部";
+  const commentHint = () => [props.count == null ? "" : `${props.count} 条评论`, props.comments && topHint]
+    .filter(Boolean).join("，") || undefined;
   return (
-    <View style={{ flexDirection: "row", paddingHorizontal: 8, gap: 14, borderBottomWidth: 1, borderBottomColor: color.divider }}>
-      <Tab label={props.related ? "相关视频" : "简介"} selected={!props.comments} run={() => props.select(false)} />
-      <Tab label="评论" selected={props.comments} run={() => props.select(true)}
+    <View style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: color.divider }}>
+      <Tab width={96} label={props.related ? "相关视频" : "简介"} selected={!props.comments}
+        hint={props.comments ? undefined : topHint} run={() => props.select(false)} />
+      <Tab width={96} label="评论" selected={props.comments} run={() => props.select(true)}
         caption={props.count == null ? "评论" : `评论 ${compactCount(props.count)}`}
-        hint={props.count == null ? undefined : `${props.count} 条评论`} />
+        hint={commentHint()} />
     </View>
   );
 }

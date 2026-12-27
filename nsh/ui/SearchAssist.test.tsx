@@ -90,7 +90,7 @@ test("rules, links, IDs and cleared or submitted drafts never trigger online hin
   const { app, suggestions, searches, edits, wait } = await start({
     preferences: { searchSuggestion: true }, history: ["原词 -排除"],
   });
-  for (const term of ["https://b23.tv/x", "BV1Kb411W75A", "av42", "cv123", "CV123", "123", "“片语", '"词"', "原词 -排"]) {
+  for (const term of ["https://b23.tv/x", "BV1Kb411W75A", "av42", "cv123", "CV123", "rl123", "RL123", "123", "“片语", '"词"', "原词 -排"]) {
     await app.clear("id:vod-input");
     await app.type("id:vod-input", term);
     await wait(300);
@@ -133,6 +133,22 @@ test("editing a submitted word restores it and immediately requests allowed sugg
   expect(edits.filter(q => q.operation === "record").length).toBe(1);
   await app.press("id:vod-back");
   await app.waitFor("label:推荐");
+});
+
+test("search landing trims suggestions and preserves local matches before online duplicates", async () => {
+  const { app, wait, searches } = await start({
+    preferences: { searchSuggestion: true }, history: [" Rust 教程 ", "Rust 教程"],
+    suggest: () => ["  ", " rust ", "RUST 教程", " Rust 入门  "],
+  });
+  await app.press("id:vod-submit");
+  await app.type("id:vod-input", "Rust");
+  await wait(250);
+  expect(app.count("label:历史：Rust 教程")).toBe(1);
+  expect(app.count("label:联想：RUST 教程")).toBe(0);
+  expect(app.count("label:联想：rust")).toBe(0);
+  expect(app.layout("label:搜索：Rust")!.height >= 48).toBe(true);
+  await app.press("label:联想：Rust 入门");
+  expect(searches).toEqual(["Rust 入门"]);
 });
 
 test("routes complete title rules only when a positive search term remains", () => {

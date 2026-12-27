@@ -3,13 +3,13 @@ import { Button, Input } from "nsh/base";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
-import { Action, color, Tab, Loading } from "./Controls";
+import { Action, color, dateLabel, Tab, Loading } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { SubscriptionReview } from "./SubscriptionReview";
 import { folderKey, orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
 import { SheetChoice } from "./VideoSheet";
 import { LibraryTool, LibraryVideo } from "./LibraryRow";
-import { compactCount } from "./VideoRow";
+import { compactCount, VideoRow } from "./VideoRow";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "读取失败，请重试";
 
@@ -44,8 +44,8 @@ function EditFolder(props: { editor: FolderEditor }) {
                 </>
               )}
               <View style={{ flexDirection: "row", gap: 8 }}>
-                <Action label="公开" primary={isPublic()} disabled={blocked()} run={() => isPublic.set(true)} />
-                <Action label="私密" primary={!isPublic()} disabled={blocked()} run={() => isPublic.set(false)} />
+                <Action label="公开" selected={isPublic()} primary={isPublic()} disabled={blocked()} run={() => isPublic.set(true)} />
+                <Action label="私密" selected={!isPublic()} primary={!isPublic()} disabled={blocked()} run={() => isPublic.set(false)} />
               </View>
             </>
           )}
@@ -110,7 +110,9 @@ function BrowseFavorites(props: Props) {
         </View>
       ) : directory() ? (
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-          <Text style={{ flex: 1, color: color.text, fontWeight: "600" }}>我的收藏夹</Text>
+          <Text style={{ flex: 1, color: editor.notice() ? color.accent : color.text, fontWeight: "600" }}>
+            {editor.notice() || "我的收藏夹"}
+          </Text>
           <Action label="新建收藏夹" primary disabled={active().loading() || !!active().error()} run={() => void editor.open("new")} />
           <LibraryTool name="refresh" label="刷新" disabled={active().loading()} run={reload} />
         </View>
@@ -134,7 +136,8 @@ function BrowseFavorites(props: Props) {
         </View>
       )}
       <Each of={active().items().length ? [active().position()] : []}>{() => <LibraryRows {...props} />}</Each>
-      <LibraryFooter centerEmpty list={active()} empty={keyword() ? "没有找到可播放的条目" : subscribed && directory() ? "暂无订阅" : "暂无条目"} />
+      <LibraryFooter centerEmpty refreshEmpty={reload} list={active()}
+        empty={keyword() ? "没有找到可播放的条目" : subscribed && directory() ? "暂无订阅" : "暂无条目"} />
     </>
   );
 }
@@ -150,22 +153,21 @@ export function FolderSummary(props: {
         alignItems: "center", justifyContent: "center" }}>
         {props.row.cover ? <Image src={props.row.cover} style={{ width: 108, height: 72 }} />
           : <SymbolIcon source={folderIcon} size={30} />}
-        {!props.detail && (!props.space || props.subscribed) && <Text style={{ position: "absolute", top: props.subscribed ? 6 : undefined,
-          bottom: props.subscribed ? undefined : 4, right: 6, paddingHorizontal: 5, borderRadius: 4,
+        {!props.detail && props.subscribed && <Text style={{ position: "absolute", top: 6, right: 6, paddingHorizontal: 5, borderRadius: 4,
           backgroundColor: "#000000aa", color: "#ffffff", fontSize: 12 }}>
-          {props.subscribed ? (props.row.kind === "season" ? "合集" : "收藏夹") : `${props.row.count} 项`}
+          {props.row.kind === "season" ? "合集" : "收藏夹"}
         </Text>}
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text style={{ color: color.text, fontWeight: "600", numberOfLines: 2 }}>{props.row.title}</Text>
-        {props.space && !props.detail ? <>
+        {!props.detail && (props.space || !props.subscribed) ? <>
           {!!props.row.author && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>{props.row.author}</Text>}
           <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>
             {[props.row.invalid && "已失效", props.row.count + (props.row.kind === "season" ? "个视频" : "个内容"),
               !props.subscribed && props.row.public != null && (props.row.public ? "公开" : "私密"),
               props.row.kind === "season" && props.row.views != null && compactCount(props.row.views) + "播放"].filter(Boolean).join(" · ")}
           </Text>
-        </> : (props.subscribed || props.detail) && <>
+        </> : <>
           {props.openCreator && props.row.authorId && props.row.author ?
             <Button accessibilityLabel={`查看作者 ${props.row.author}`} onPress={() => props.openCreator!(props.row.authorId!)}
               style={{ minHeight: 36, justifyContent: "center" }} hoverStyle={{ backgroundColor: color.surface }}>
@@ -176,6 +178,9 @@ export function FolderSummary(props: {
           <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
             {props.detail ? `共${props.row.count}条视频` : `${props.row.invalid ? "已失效 · " : ""}${props.row.count}个视频`}
           </Text>
+          {props.detail && props.row.kind === "season" && props.row.views != null && (
+            <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{compactCount(props.row.views!) + "次播放"}</Text>
+          )}
         </>}
       </View>
     </View>
@@ -184,12 +189,15 @@ export function FolderSummary(props: {
 
 function LibraryRows(props: Props) {
   const { active, directory, folders, browse, items, editor } = props.session;
-  const viewport = listViewport(active());
+  const columns = signal(1);
+  const viewport = listViewport(active(), columns);
+  const refresh = () => { if (!active().loading()) props.session.reload(); };
   if (directory()) return (
-    <List {...viewport} each={folders()} estimatedItemSize={88} keyExtractor={folderKey}
-      style={{ flex: 1 }} contentStyle={{ gap: 8 }}>
+    <List {...viewport} each={folders()} estimatedItemSize={88} keyExtractor={folderKey} onRefresh={refresh}
+      onLayout={({ bounds }) => columns.set(bounds.size.width >= 680 ? 2 : 1)} numColumns={columns()}
+      style={{ flex: 1 }} contentStyle={{ gap: 8, columnGap: 16 }}>
       {(row) => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button disabled={!!row().invalid} accessibilityLabel={`${row().title}，${row().count} 项${row().invalid ? "，已失效" : ""}`} onPress={() => browse(row())}
             style={{ flex: 1, minWidth: 0, minHeight: 80, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 10 }}
             hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
@@ -203,9 +211,12 @@ function LibraryRows(props: Props) {
     </List>
   );
   return (
-    <List {...viewport} each={items()} estimatedItemSize={101} keyExtractor={(row) => row.bvid} style={{ flex: 1 }}>
+    <List {...viewport} each={items()} onRefresh={refresh} estimatedItemSize={101} keyExtractor={(row) => row.bvid} style={{ flex: 1 }}>
       {(row) => <View style={{ flexDirection: "row" }}>
-        <LibraryVideo video={row()} testID={`library-${row().bvid}`} open={() => props.open(row().bvid)} />
+        {props.session.folder()?.kind === "season"
+          ? <VideoRow video={row()} responsive note={row().published ? dateLabel(row().published!) : undefined}
+              testID={`library-${row().bvid}`} open={() => props.open(row().bvid)} />
+          : <LibraryVideo video={row()} testID={`library-${row().bvid}`} open={() => props.open(row().bvid)} />}
       </View>}
     </List>
   );

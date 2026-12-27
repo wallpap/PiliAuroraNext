@@ -13,13 +13,15 @@ const history = {
 };
 type Request = Record<string, unknown>;
 
-function launch(handler: (request: Request, revision: number) => unknown) {
+function launch(handler: (request: Request, revision: number) => unknown, content?: (query: Request) => unknown) {
   return open("./App.tsx", {
     width: 420, height: 780,
     host: { handlers: {
       "profile.command": () => profile,
       "vod.query": (data: unknown) => {
         const query = data as Request;
+        const response = content?.(query);
+        if (response !== undefined) return response;
         if (query.action === "detail") return detail;
         if (query.action === "media") return { ticket: 1, quality: 64, qualities: [64] };
         if (query.action === "resume") return null;
@@ -121,6 +123,37 @@ test("does not send a note after a lost card receipt until the chat is reviewed"
   await app.press("label:仅发送附言");
   await app.waitFor("text:分享已发送");
   expect(writes).toEqual(["sendVideo", "sendText"]);
+});
+
+test("viewing a chat from an article author's video leaves the reader stack", async () => {
+  const app = await launch(request => {
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
+    if (request.kind === "conversation") return history;
+  }, query => {
+    if (query.action === "detail" && query.input === "cv1") return { article: {
+      id: "1", title: "作者专栏", mid: card.authorId, author: card.author, blocks: [], truncated: false,
+    } };
+    if (query.action === "creator") return { name: card.author };
+    if (query.action === "creatorOverview") return { filters: [] };
+    if (query.action === "creatorVideos") return {
+      items: [{ ...card, address: detail.video.bvid }], hasMore: false, cursor: null,
+    };
+  });
+  await app.type("id:vod-input", "cv1");
+  await app.press("id:vod-submit");
+  await app.press("label:进入作者的空间");
+  const video = "id:vod-card-" + detail.video.bvid;
+  await app.press(video);
+  await app.waitFor("label:私信分享");
+  await app.press("id:vod-back");
+  await app.press(video);
+  await app.press("label:私信分享");
+  await app.press("label:分享给收件人");
+  await app.press("label:查看私信");
+  await app.waitFor("text:收到的视频");
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.waitFor("id:vod-input");
 });
 
 test("keeps the unrelated text draft when sharing back into the original chat", async () => {

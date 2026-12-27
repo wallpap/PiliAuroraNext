@@ -30,6 +30,10 @@
                 <data android:host="www.bilibili.com" android:pathPrefix="/read/cv" />
                 <data android:host="m.bilibili.com" android:pathPrefix="/read/cv" />
                 <data android:host="bilibili.com" android:pathPrefix="/read/cv" />
+                <data android:pathAdvancedPattern="/read/mobile-readlist/rl[1-9][0-9]*" />
+                <data android:pathAdvancedPattern="/read/mobile-readlist/rl[1-9][0-9]*/" />
+                <data android:pathAdvancedPattern="/read/readlist/rl[1-9][0-9]*" />
+                <data android:pathAdvancedPattern="/read/readlist/rl[1-9][0-9]*/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

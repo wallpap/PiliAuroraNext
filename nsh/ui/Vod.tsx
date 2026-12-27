@@ -1,11 +1,12 @@
 import { SeasonIntro, SeasonTabs, type SeasonInfo } from "./SeasonIntro";
 import { CourseIntro, type CourseInfo } from "./CourseIntro";
-import { batch, cleanup, computed, effect, host, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, host, lifecycle, reduceMotion, Scroll, type ScrollRef, signal, type Signal, Text, untracked, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
 import { Article, type ArticleData } from "./Article";
+import { ArticleCollection, type ArticleCollectionData } from "./ArticleCollection";
 import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
@@ -65,6 +66,15 @@ type Detail = PlaybackDetail & {
   collection?: Collection; intro?: Intro; season?: SeasonInfo; course?: CourseInfo;
 };
 type Resume = { cid: string | null; positionMs: number };
+type ReadingResult = { article: ArticleData } | { articleCollection: ArticleCollectionData };
+type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> };
+
+function readingAddress(page: ReadingPage) {
+  if ("article" in page) return "cv" + page.article.id;
+  if ("articleCollection" in page) return "rl" + page.articleCollection.id;
+  return "space:" + page.mid;
+}
+
 type Query =
   | { action: "detail"; input: string }
   | { action: "resume"; bvid: string; cid: string }
@@ -79,10 +89,28 @@ export function Vod() {
   const checks = createAuthorChecks();
   const discovery = createDiscoverySession(checks);
   const route = signal<string | null>(null);
-  const content = signal<Detail | { article: ArticleData } | null>(null);
-  const detail = () => {
+  const content = signal<Detail | ReadingPage | null>(null);
+  const detail = computed(() => {
     const value = content();
-    return value && !("article" in value) ? value : null;
+    return value && "video" in value ? value : null;
+  });
+  // Keep the reader and its collection mounted under a child detail. Returning
+  // to a document already on this path restores its own scroll and font size.
+  const pages = signal<ReadingPage[]>([]);
+  const reading = () => {
+    const value = content();
+    return value && !("video" in value) ? value : null;
+  };
+  const showPages = (next: ReadingPage[]) => {
+    const current = next[next.length - 1];
+    pages.set(next);
+    route.set(current ? readingAddress(current) : null);
+    content.set(current ?? null);
+  };
+  const visit = (page: ReadingPage) => {
+    const key = readingAddress(page);
+    const index = pages().findIndex(item => readingAddress(item) === key);
+    showPages(index < 0 ? [...pages(), page] : pages().slice(0, index + 1));
   };
   const article = () => {
     const value = content();
@@ -140,6 +168,11 @@ export function Vod() {
   };
   const cinema = signal(false);
   const mainRevision = () => accountStatus()?.roles[0] ? accountStatus()!.roleRevisions[0] : undefined;
+  const topicScope = () => ({
+    recommendRevision: accountStatus()?.roleRevisions[2] ?? null,
+    incognito: !!accountStatus()?.incognito,
+    filterRevision: filterRevision(),
+  });
   const avatar = signal<string | null>(null);
   let initialCard: ReturnType<typeof readIdentity> | undefined;
   const fetchCard = (mid: string, revision: number) => {
@@ -161,7 +194,8 @@ export function Vod() {
   };
   const libraryRoute = (page: LibraryPage | null): Shelf | StaticPage | null => {
     if (page === "downloads") return createDownloadSession();
-    if (page === "live") return createLiveSession(mainRevision());
+    if (page === "live") return createLiveSession(mainRevision(), undefined,
+      () => accountStatus()?.incognito ? accountStatus()?.roleRevisions[2] : undefined);
     if (page === "seasons") return createSeasonSession(cinema);
     const status = accountStatus();
     if (page === "history") {
@@ -196,7 +230,15 @@ export function Vod() {
   const dynamicsVisited = signal(false);
   const editor = signal<DynamicEditor | null>(null);
   const composingDynamic = () => editor()?.composing();
-  const spaceNavigation = signal<SpaceNavigation | null>(null);
+  const librarySpace = signal<SpaceNavigation | null>(null);
+  const spaceNavigation = () => {
+    const path = pages();
+    for (let index = path.length - 1; index >= 0; --index) {
+      const page = path[index];
+      if ("navigation" in page) return page.navigation();
+    }
+    return librarySpace();
+  };
   const dynamicNavigation = signal<DynamicNavigation | null>(null);
   const creatorOpen = signal(false);
   const videoPanel = signal<VideoPanel>(null);
@@ -345,6 +387,7 @@ export function Vod() {
     if (!keepLibrary) settingsOpen.set(false);
     discovery.editing.set(false);
     if (!keepLibrary) {
+      pages.set([]);
       selectLibrary(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
       selectedDynamic.set(null);
@@ -368,17 +411,19 @@ export function Vod() {
     detailError.set("");
     host.post("vod.has-back", true);
     try {
+      const cached = pages().findIndex(page => readingAddress(page) === address);
+      if (cached >= 0) return showPages(pages().slice(0, cached + 1));
       const owner = shelf();
       if (owner?.mode === "downloads" && !keepLibrary) {
         await owner.restore(address);
         if (revision !== routeRevision) return;
       }
       const main = mainRevision();
-      const result = await query<Detail | { article: ArticleData }>({ action: "detail", input: address });
+      const result = await query<Detail | ReadingResult>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
-      if ("article" in result) {
+      if ("article" in result || "articleCollection" in result) {
         if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开专栏");
-        content.set(result);
+        visit(result);
         return;
       }
       if (result.course) {
@@ -476,7 +521,9 @@ export function Vod() {
       host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
       return;
     }
-    if (creator() && !route() && spaceNavigation()?.back()) return;
+    const page = reading();
+    if (page && "navigation" in page && page.navigation()?.back()) return;
+    if (creator() && !route() && librarySpace()?.back()) return;
     if ((settingsOpen() === "blacklist" || settingsOpen() === "rules") && !route()) {
       if (creator()) creator.set(null);
       else settingsOpen.set("settings");
@@ -496,7 +543,7 @@ export function Vod() {
       return;
     }
     if (library() && !route()) {
-      if ((library() === "subscriptions" || library() === "personal") && creator()) {
+      if ((library() === "subscriptions" || library() === "personal" || library() === "live") && creator()) {
         creator.set(null);
         return;
       }
@@ -508,7 +555,7 @@ export function Vod() {
         if (library() === "following" || library() === "fans" || library() === "dynamics") return;
       }
       if (library() === "dynamics" && composingDynamic()) {
-        editor()?.composing.set(false);
+        editor()?.back();
         return;
       }
       if (library() === "dynamics" && selectedDynamic()) {
@@ -546,6 +593,10 @@ export function Vod() {
       videoPanel.set(null);
       return;
     }
+    closeDetail(page ? pages().slice(0, -1) : pages());
+    if (!route()) host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
+  };
+  const closeDetail = (remaining: ReadingPage[]) => {
     order.cancel();
     playback.close();
     queue.set(undefined);
@@ -556,16 +607,14 @@ export function Vod() {
     ++routeRevision;
     retryDetail = undefined;
     markWatched = undefined;
-    route.set(null);
     detached.set(false);
-    content.set(null);
-    host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
-    if (!discovery.started()) discovery.refresh();
+    showPages(remaining);
+    if (!route() && !discovery.started()) discovery.refresh();
   };
   const submit = (value: string) => {
     const text = value.trim();
     if (!text) return browseSearch();
-    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live|[cC][vV])[0-9]+$)/.test(text)) {
+    if (/^(https?:\/\/|BV[0-9A-Za-z]{10}$|(?:av|ss|ep|live|[cC][vV]|[rR][lL])[0-9]+$)/.test(text)) {
       void open(text);
     } else {
       discovery.submit(text);
@@ -628,6 +677,12 @@ export function Vod() {
     recordingError.set("");
     accountStatus.set(status);
     discovery.configure(status);
+    if (previous && previous.roleRevisions[0] !== status.roleRevisions[0] && pages().length) {
+      const page = reading();
+      pages.set([]);
+      if (page && "mid" in page) visit({ mid: page.mid, navigation: signal<SpaceNavigation | null>(null) });
+      else if (page) void open(readingAddress(page), undefined, undefined, "library");
+    }
     const owner = shelf();
     if (owner?.mode === "live" && previous?.roleRevisions[0] !== status.roleRevisions[0]) {
       owner.mainChanged(mainRevision());
@@ -639,6 +694,7 @@ export function Vod() {
         if (previous.roleRevisions[2] !== status.roleRevisions[2]) owner.catalogChanged();
       } else if (owner.mode === "live") {
         if (mainChanged || previous.roleRevisions[2] !== status.roleRevisions[2] ||
+            !!previous.incognito !== !!status.incognito ||
             status.preferences.filterBlockedAuthors !== previous.preferences.filterBlockedAuthors) owner.reload();
       } else if (owner.mode === "history") {
         if (previous.roleRevisions[1] !== status.roleRevisions[1] || (!status.roles[1] && mainChanged)) selectLibrary(owner.mode);
@@ -709,7 +765,7 @@ export function Vod() {
   const openChat = (owner: Inbox, contact: Contact) => {
     if (videoPanel() !== "share" || inbox() !== owner) return;
     videoPanel.set(null);
-    back();
+    closeDetail([]);
     openLibrary("messages");
     owner.selected.set(null);
     owner.direct.selected.set(contact);
@@ -756,6 +812,30 @@ export function Vod() {
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
     void open(address, cid, positionMs, "library");
   };
+  const openReaderSpace = (mid: string) => {
+    resetComments();
+    visit({ mid, navigation: signal<SpaceNavigation | null>(null) });
+  };
+  function Space(props: { mid: string; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
+    return <CreatorSpace goBack={back} mid={props.mid} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
+      viewer={accountStatus()?.roles[0] ?? undefined}
+      checks={checks} filterRevision={filterRevision()} topicScope={topicScope} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
+      register={props.register} editor={editor()} viewOwn={() => {
+        const current = editor();
+        if (!current) return;
+        current.viewOwn();
+        if (reading()) showPages([]);
+        selectedDynamic.set(null);
+        openLibrary("dynamics");
+      }}
+      changeBlock={changeBlock} followingChanged={followingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
+        if (reading()) showPages([]);
+        settingsOpen.set(false);
+        discovery.searchCreator(keyword, mid);
+        creator.set(null);
+        selectLibrary(null);
+      }} />;
+  }
   const desktopHome = () => rail() && !hasSearchBack() && !discovery.input();
   const rail = () => viewport().width >= 760;
   const rootTab = () => {
@@ -808,7 +888,10 @@ export function Vod() {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
     if (route()) {
-      if (article()) return readingComments() ? "专栏评论" : "专栏详情";
+      const page = reading();
+      if (page && "article" in page) return readingComments() ? "专栏评论" : "专栏详情";
+      if (page && "articleCollection" in page) return "专栏文集";
+      if (page && "navigation" in page) return page.navigation()?.title();
       return detached() ? detail()?.video.title : undefined;
     }
     if (creator()) return spaceNavigation()?.title();
@@ -821,10 +904,23 @@ export function Vod() {
       return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
     }
   };
+  let introScroll: ScrollRef | undefined;
+  let relatedScroll: ScrollRef | undefined;
+  let scrollComments: (() => void) | undefined;
+  const selectVideoTab = (showComments: boolean) => {
+    if (showComments !== readingComments()) {
+      if (showComments) openComments();
+      else commentsOpen.set(false);
+      return;
+    }
+    if (showComments) scrollComments?.();
+    else (desktopVideo() ? relatedScroll : introScroll)?.scrollTo({ y: 0, animated: !reduceMotion() });
+  };
+
   function VideoInfo() {
     const hidden = () => !desktopVideo() && hideIntro();
     return (
-      <Scroll testID="vod-intro" accessibilityElementsHidden={hidden()}
+      <Scroll ref={(ref) => { introScroll = ref; }} testID="vod-intro" accessibilityElementsHidden={hidden()}
         style={{ flex: 1, minHeight: 0, flexDirection: "column", display: hidden() ? "none" : "flex" }}
         contentStyle={{ padding: detailInset, gap: 12 }}>
         {!detail()?.season && <View style={{ flexDirection: desktopVideo() ? "row" : "column", gap: 12 }}>
@@ -1063,7 +1159,7 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics goBack={back} registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} selected={selectedDynamic()}
+            {(revision) => <Dynamics goBack={back} registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} topicScope={topicScope} selected={selectedDynamic()}
               select={selectedDynamic.set} editor={editor()!} covered={!!creator() || !!route() || profileOpen() || library() !== "dynamics"}
               open={openFromLibrary} openCreator={creator.set} />}
           </Each>
@@ -1075,25 +1171,34 @@ export function Vod() {
       {creator() && (
         <View accessibilityElementsHidden={!!route()} style={{ flex: 1, flexDirection: "column", display: route() ? "none" : "flex" }}>
             <Each of={[`${creator()}:${mainRevision()}`]} key={(key) => key}>
-              {() => <CreatorSpace goBack={back} mid={creator()!} revision={mainRevision()} hidden={!!route()} openQueue={openQueue}
-                viewer={accountStatus()?.roles[0] ?? undefined}
-                checks={checks} filterRevision={filterRevision()} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
-                register={spaceNavigation.set} editor={editor()} viewOwn={() => {
-                  const current = editor();
-                  if (!current) return;
-                  current.viewOwn();
-                  selectedDynamic.set(null);
-                  openLibrary("dynamics");
-                }}
-                changeBlock={changeBlock} followingChanged={followingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
-                  settingsOpen.set(false);
-                  discovery.searchCreator(keyword, mid);
-                  creator.set(null);
-                  selectLibrary(null);
-                }} />}
+              {() => <Space mid={creator()!} hidden={!!route()} register={librarySpace.set} />}
             </Each>
         </View>
       )}
+      <Each of={pages()} key={page => readingAddress(page) + ":" + mainRevision()}>
+        {item => {
+          const page = item();
+          const hidden = () => reading() !== page;
+          return <View accessibilityElementsHidden={hidden()} style={{ flex: 1, flexDirection: "column", minHeight: 0,
+            display: hidden() ? "none" : "flex" }}>
+            {"mid" in page ? <Space mid={page.mid} hidden={hidden()} register={page.navigation.set} />
+              : "articleCollection" in page ? <ArticleCollection data={page.articleCollection} hidden={hidden()}
+                preview={gallery.preview} open={openFromLibrary} openCreator={openReaderSpace} />
+              : <View style={{ flex: 1, flexDirection: "row", justifyContent: "center" }}>
+                <Article preview={gallery.preview} data={page.article} open={openFromLibrary} openCreator={openReaderSpace}
+                  hidden={hidden() || (readingComments() && !splitArticle())} />
+                {!hidden() && readingComments() && <View style={{
+                  backgroundColor: color.background,
+                  ...(splitArticle()
+                    ? { width: Math.min(460, Math.round(viewport().width * 0.4)), borderLeftWidth: 1, borderLeftColor: color.divider }
+                    : { position: "absolute" as const, top: 0, bottom: 0, left: 0, right: 0 }),
+                }}>
+                  <Comments preview={gallery.preview} session={comments()!} />
+                </View>}
+              </View>}
+          </View>;
+        }}
+      </Each>
       {settingsOpen() === "blacklist" && mainRevision() !== undefined && (
         <View accessibilityElementsHidden={!!creator() || !!route()} style={{
           flex: 1, flexDirection: "column", display: creator() || route() ? "none" : "flex",
@@ -1127,7 +1232,7 @@ export function Vod() {
               case "downloads": return <Downloads session={owner} open={openFromLibrary} />;
               case "fans":
               case "following": return <Following session={owner} open={creator.set} />;
-              case "live": return <LiveRooms session={owner} open={openFromLibrary} />;
+              case "live": return <LiveRooms session={owner} open={openFromLibrary} openCreator={creator.set} />;
               case "seasons": return <Seasons session={owner} signedIn={mainRevision() !== undefined} open={openFromLibrary} />;
               case "later": return <WatchLater session={owner} open={fromPlaylist} />;
               case "history": return <History session={owner} open={openFromLibrary} />;
@@ -1157,21 +1262,7 @@ export function Vod() {
               open={(bvid) => void open(bvid)} />
           </View>
         )
-        : article() ? (
-          <View style={{ flex: 1, flexDirection: "row", justifyContent: "center" }}>
-            <Article preview={gallery.preview} data={article()!} hidden={readingComments() && !splitArticle()} />
-            {readingComments() && (
-              <View style={{
-                backgroundColor: color.background,
-                ...(splitArticle()
-                  ? { width: Math.min(460, Math.round(viewport().width * 0.4)), borderLeftWidth: 1, borderLeftColor: color.divider }
-                  : { position: "absolute" as const, top: 0, bottom: 0, left: 0, right: 0 }),
-              }}>
-                <Comments preview={gallery.preview} session={comments()!} />
-              </View>
-            )}
-          </View>
-        )
+        : reading() ? null
         : detail()?.course && !detail()?.selected && !playback.selected() ? (
           <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 792 }}>
             <VideoInfo />
@@ -1207,9 +1298,10 @@ export function Vod() {
             }}>
               {!allParts() && (interactiveVideo() || !!courseLesson()) && <VideoTabs related={desktopVideo()} comments={readingComments()}
                 count={comments()?.total() ?? detail()?.intro?.replies}
-                select={(show) => show ? openComments() : commentsOpen.set(false)} />}
+                select={selectVideoTab} />}
               {desktopVideo() ? (
-                !allParts() && !readingComments() && <Scroll testID="vod-related" style={{ flex: 1 }} contentStyle={{ padding: 12 }}>
+                !allParts() && !readingComments() && <Scroll ref={(ref) => { relatedScroll = ref; }}
+                  testID="vod-related" style={{ flex: 1 }} contentStyle={{ padding: 12 }}>
                   <Each of={[`${detail()!.video.bvid}:${filterRevision()}`]}>
                     {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
                   </Each>
@@ -1217,7 +1309,8 @@ export function Vod() {
               ) : <VideoInfo />}
               {allParts() && <VideoParts parts={detail()!.parts} current={playback.selected()} all
                 select={selectPart} toggle={() => allParts.set(false)} />}
-              {readingComments() && <Comments preview={gallery.preview} session={comments()!} />}
+              {readingComments() && <Comments preview={gallery.preview} session={comments()!}
+                bindScroll={(scroll) => { scrollComments = scroll; }} />}
             </View>}
           </View>
         ) : (
