@@ -1,4 +1,4 @@
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type Platform } from "nsh/test";
 import { createCommentSession, type Comment, type CommentQuery as Query } from "./CommentSession";
 
 const aid = "9007199254740993";
@@ -13,9 +13,9 @@ const page = (items: Comment[], hasMore = false, offset: string | null = null) =
   items, hasMore, offset, count: items.length,
 });
 
-async function launch(handler: (q: Query) => unknown, signedIn = true, width = 390, height = 860) {
+async function launch(handler: (q: Query) => unknown, signedIn = true, width = 390, height = 860, platform?: Platform) {
   const app = await open("./App.tsx", {
-    width, height, clock: {},
+    width, height, platform, clock: {},
     host: { params: { startVideo: "av1234" }, handlers: {
       "profile.command": { revision: 1, accounts: ["1"], roles: [signedIn ? "1" : null, null, null, null],
         roleRevisions: [9, 0, 0, 0], preferences: {} },
@@ -41,8 +41,37 @@ async function launch(handler: (q: Query) => unknown, signedIn = true, width = 3
   return app;
 }
 
+const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+
+test("comment emotes stay inline in threads and copy as their original text", async () => {
+  const small = { text: "[笑+]", size: 20, url: picture } as const;
+  const large = { text: "[大]", size: 40, url: picture } as const;
+  const app = await launch((q) => q.action === "comments" && q.root
+    ? page([{ ...reply, message: "回复[大]结束", emotes: [large] }])
+    : page([{ ...top, message: "🙂[笑+][笑+]内容[未知]", emotes: [small] }]), true, 320, 900, "windows");
+  await app.press("label:评论");
+  expect(app.count("label:[笑+]")).toBe(2);
+  expect(app.count("text:🙂\uFFFC\uFFFC内容[未知]")).toBe(1);
+  await app.drag("text:🙂\uFFFC\uFFFC内容[未知]", { x: -160 });
+  await app.keyboard.press("mod+a");
+  await app.keyboard.press("mod+c");
+  expect(app.clipboard()).toBe("🙂[笑+][笑+]内容[未知]");
+  await app.press("label:1 条回复");
+  await app.waitFor("label:[大]");
+  expect(app.layout("label:[大]")!.height).toBe(40);
+  expect(app.count("label:[笑+]")).toBe(2);
+});
+
+test("a failed comment emote falls back to the original token", async () => {
+  const url = "https://i0.hdslb.com/emote.png";
+  const app = await launch(() => page([{ ...top, message: "前[坏]后",
+    emotes: [{ text: "[坏]", size: 20, url }] }]));
+  await app.failImages(url);
+  await app.press("label:评论");
+  await app.waitFor("text:前[坏]后");
+});
+
 test("picture comments open at the tapped index and preserve the original in a reply thread", async () => {
-  const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
   const app = await launch((q) => q.action === "comments" && q.root ? page([reply])
     : page([{ ...top, pictures: [picture, picture] }]), true, 360, 900);
   await app.press("label:评论");

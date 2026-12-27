@@ -1,8 +1,8 @@
 import { Hint } from "./Hint";
-import { Canvas, Image, Path2D, Text, View } from "nsh";
+import { Canvas, Image, Path2D, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { PictureGrid, type Preview } from "./Gallery";
-import type { Comment, CommentSession } from "./CommentSession";
+import type { Comment, CommentEmote, CommentSession } from "./CommentSession";
 import { color, dateLabel } from "./Controls";
 import { HomeIcon } from "./HomeIcon";
 import { likePath } from "./Paint";
@@ -47,6 +47,37 @@ function Tool(props: {
   ) : <View accessible accessibilityLabel={props.label} style={style}>{content()}</View>;
 }
 
+function Emote(props: { item: CommentEmote }) {
+  const failed = signal(false);
+  return <>{failed() ? <Text>{props.item.text}</Text> :
+    <Image src={props.item.url} accessibilityLabel={props.item.text} copyText={props.item.text}
+      style={{ width: props.item.size, height: props.item.size, verticalAlign: "middle" }}
+      onError={() => failed.set(true)} />}</>;
+}
+
+function messageParts({ message, emotes }: Comment) {
+  if (!emotes?.length) return message;
+  const tokens = emotes.slice().sort((a, b) => b.text.length - a.text.length);
+  const parts = [];
+  let start = 0;
+  // Bound the number of native images even for a single repeatedly used token.
+  let images = 0;
+  for (let i = 0; i < message.length && images < 128;) {
+    const match = tokens.find(({ text }) => text && message.startsWith(text, i));
+    if (!match) {
+      i++;
+      continue;
+    }
+    if (start < i) parts.push(message.slice(start, i));
+    parts.push(<Emote item={match} />);
+    images++;
+    i += match.text.length;
+    start = i;
+  }
+  if (start < message.length) parts.push(message.slice(start));
+  return parts;
+}
+
 export function CommentBody(props: { preview: Preview; item: Comment; original?: boolean; nested?: boolean }) {
   const size = props.nested ? 30 : 36;
   return (
@@ -65,7 +96,9 @@ export function CommentBody(props: { preview: Preview; item: Comment; original?:
           </Text>}
         </View>
         {!!props.item.created && <Text style={{ color: color.secondary, fontSize: 11 }}>{dateLabel(props.item.created)}</Text>}
-        {!!props.item.message && <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{props.item.message}</Text>}
+        {!!props.item.message && <View selectable>
+          <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{messageParts(props.item)}</Text>
+        </View>}
         {!!props.item.pictures?.length && <PictureGrid pictures={props.item.pictures!} id={`reply-${props.item.id}`}
           label={`${props.item.author}的评论`} preview={props.preview} />}
       </View>

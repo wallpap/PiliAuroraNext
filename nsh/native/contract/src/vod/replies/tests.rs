@@ -175,6 +175,27 @@ fn signed_pages_share_author_filters_and_use_raw_bounds_for_hidden_rows() {
 }
 
 #[test]
+fn reply_emotes_preserve_text_and_only_include_used_cdn_sources() {
+    let message = "嘿[笑][笑] [大] [坏] [长]";
+    let content = json!({"message":message, "emote":{
+        "[笑]":{"url":"//i0.hdslb.com/a.png?tracking", "webp_url":"https://example.org/b", "meta":{"size":99}},
+        "[大]":{"webp_url":"//i1.hdslb.com/b.webp", "url":"//i0.hdslb.com/b.png", "meta":{"size":2}},
+        "[坏]":{"url":"https://example.org/b"},
+        "[长]":{"url":format!("//i0.hdslb.com/{}", "x".repeat(2048))},
+        "[无]":{"url":"//i0.hdslb.com/unused"},
+        "":{"url":"//i0.hdslb.com/empty"}
+    }});
+    let item = comment(&json!({"content":content}), 1, false, None);
+    assert_eq!(item["message"], message);
+    let emotes = item["emotes"].as_array().unwrap();
+    assert_eq!(emotes.len(), 2);
+    assert!(emotes.contains(&json!({"text":"[笑]","url":"https://i0.hdslb.com/a.png","size":20})));
+    assert!(emotes.contains(&json!({"text":"[大]","url":"https://i1.hdslb.com/b.webp","size":40})));
+    let malformed = json!({"content":{"message":message,"emote":[]}});
+    assert!(comment(&malformed, 1, false, None).get("emotes").is_none());
+}
+
+#[test]
 fn reply_pictures_retain_order_and_only_use_bounded_cdn_thumbnails() {
     let mut pictures = vec![
         json!({"img_src":"//i0.hdslb.com/a.jpg?token=private"}),

@@ -295,6 +295,30 @@ fn id(value: &Value) -> Option<u64> {
         .filter(|&id| id > 0)
 }
 
+fn comment_emotes(content: &Value, message: &str) -> Vec<Value> {
+    let Some(entries) = content["emote"].as_object() else {
+        return vec![];
+    };
+    entries
+        .iter()
+        .filter_map(|(text, entry)| {
+            if text.trim().is_empty() || text.len() > 128 || !message.contains(text) {
+                return None;
+            }
+            let url = ["webp_url", "gif_url", "url"].into_iter().find_map(|key| {
+                let path = entry[key].as_str().filter(|path| path.len() <= 2048)?;
+                image_source(path)
+            })?;
+            let size = match entry["meta"]["size"].as_u64() {
+                Some(2) => 40,
+                _ => 20,
+            };
+            Some(json!({ "text": text, "url": url, "size": size }))
+        })
+        .take(64)
+        .collect()
+}
+
 fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
     let author_id =
         blacklist::uid(&reply["mid"]).or_else(|| blacklist::uid(&reply["member"]["mid"]));
@@ -311,18 +335,23 @@ fn comment(reply: &Value, id: u64, pinned: bool, owner: Option<&str>) -> Value {
         })
         .take(9)
         .collect();
+    let message = reply["content"]["message"].as_str().unwrap_or_default();
+    let emotes = comment_emotes(&reply["content"], message);
     let mut result = json!({
         "id": id.to_string(),
         "author": reply["member"]["uname"].as_str().unwrap_or("用户"),
         "avatar": reply["member"]["avatar"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
         "created": reply["ctime"].as_u64().filter(|&t| t > 0 && t < 253_402_300_800),
-        "message": reply["content"]["message"].as_str().unwrap_or_default(),
+        "message": message,
         "likes": reply["like"].as_u64().unwrap_or_default(),
         "replies": reply["rcount"].as_u64().unwrap_or_default(),
         "pinned": pinned,
         "ownUid": mine,
         "vote": match reply["action"].as_u64() { Some(1) => "like", Some(2) => "dislike", _ => "none" },
     });
+    if !emotes.is_empty() {
+        result["emotes"] = Value::Array(emotes);
+    }
     if !pictures.is_empty() {
         result["pictures"] = json!(pictures);
     }
