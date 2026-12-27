@@ -350,7 +350,7 @@ test("pauses empty-page backfill in the background and retries only the failed s
   });
   await app.type("id:vod-input", "搜索内容");
   await app.press("id:vod-submit");
-  await app.waitFor("text:正在加载视频…");
+  await app.waitFor("text:正在加载搜索结果…");
   expect(pages).toEqual([1, 2, 3, 4, 5]);
   await app.setLifecycle("background");
   await app.clock!.runFor(1000);

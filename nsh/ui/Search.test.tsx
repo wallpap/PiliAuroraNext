@@ -36,14 +36,15 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.press("label:筛选");
   await app.press("label:播放多");
   await app.press("id:vod-back");
-  await app.waitFor("text:默认排序");
+  await app.waitFor("text:匹配视频0");
+  expect(app.count("text:播放多")).toBe(0);
   await app.press("label:筛选");
   for (const label of ["仅匹配标题", "新发布", "最近一周", "10–30 分钟", "科技"]) {
     await app.press(`label:${label}`);
     expect(app.accessibility(`label:${label}`)?.selected).toBe(true);
   }
   expect(app.accessibility("label:默认排序")?.selected).toBe(false);
-  expect(requests).toEqual([{ action: "search", keyword, page: 1, filters: initial }]);
+  expect(requests).toEqual([{ action: "search", keyword, page: 1, target: { kind: "all" } }]);
   await app.press("label:应用筛选");
   await app.waitFor("text:新发布 · 仅匹配标题 · 最近一周 · 10–30 分钟 · 科技");
   const filters = requests[1].filters!;
@@ -64,10 +65,13 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.press("label:筛选");
   await app.press("label:重置");
   await app.press("label:应用筛选");
-  await app.waitFor("text:默认排序");
+  await app.waitFor("text:匹配视频0");
+  expect(app.count("text:新发布 · 仅匹配标题 · 最近一周 · 10–30 分钟 · 科技")).toBe(0);
   expect(requests[4]).toEqual(requests[0]);
   expect(app.count("text:第二项")).toBe(0);
   await app.press("id:vod-back");
+  expect(app.value("id:vod-input")).toBe(keyword);
+  await app.press("label:清除搜索输入");
   await app.waitFor("text:搜索历史");
   expect(app.value("id:vod-input")).toBe("");
   await app.press("id:vod-back");
@@ -146,7 +150,8 @@ test("numeric search and guest space navigation keep separate, retryable query s
   expect(reads).toEqual([[mid, "", 1], [mid, "C++", 1], [mid, "C++", 2], [mid, "C++", 2], [mid, "C++", 3], [mid, "", 1]]);
   expect(spaceReads).toBe(1);
   await app.press("id:vod-back");
-  await app.waitFor(`text:搜索结果 · ${mid}`);
+  await app.waitFor("text:第一项");
+  expect(app.value("id:vod-input")).toBe(mid);
   expect(searches).toBe(1);
   await app.press("id:vod-back");
   await app.waitFor("label:推荐");
@@ -331,5 +336,5 @@ test("changing the recommendation role replaces a filtered page, not the unsubmi
   expect(requests[2]).toEqual({ action: "search", keyword: "测试", page: 1, filters: { ...initial, titleOnly: true } });
   expect(app.value("id:vod-input")).toBe(draft);
   await app.press("id:vod-submit");
-  expect(requests[3]).toEqual({ action: "search", keyword: draft, page: 1, filters: initial });
+  expect(requests[3]).toEqual({ action: "search", keyword: draft, page: 1, target: { kind: "all" } });
 });

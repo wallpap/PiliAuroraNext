@@ -35,8 +35,9 @@ test("user and video filters are independent drafts, and space navigation keeps 
     }
     if (q.action !== "search") return;
     reads.push(q);
-    return page(q.target ? user : video);
+    return page(q.target?.kind === "user" ? user : video);
   });
+  await app.press("label:视频");
   await app.press("label:筛选");
   await app.press("label:仅匹配标题");
   await app.press("label:应用筛选");
@@ -46,8 +47,10 @@ test("user and video filters are independent drafts, and space navigation keeps 
   await app.press("label:筛选");
   await app.press("label:UP主");
   await app.press("id:vod-back");
-  await app.waitFor("text:全部用户 · 默认排序");
+  await app.waitFor("text:用户甲");
   await app.press("label:筛选");
+  expect(app.accessibility("label:全部用户")?.selected).toBe(true);
+  expect(app.accessibility("label:默认排序")?.selected).toBe(true);
   await app.press("label:认证用户");
   await app.press("label:粉丝从少到多");
   await app.press("label:应用筛选");
@@ -62,7 +65,7 @@ test("user and video filters are independent drafts, and space navigation keeps 
   await app.press("label:用户");
   await app.waitFor("text:认证用户 · 粉丝从少到多");
   expect(spaces).toEqual(["1", user.id]);
-  expect(reads.slice(2)).toEqual([
+  expect(reads.slice(3)).toEqual([
     { action: "search", keyword, page: 1, target: { kind: "user", group: "all", order: "default" } },
     { action: "search", keyword, page: 1, target: { kind: "user", group: "verified", order: "fansAsc" } },
   ]);
@@ -114,7 +117,7 @@ test("season and live routes do not confuse equal numeric IDs or reuse stale row
   const opened: string[] = [];
   const app = await start((q) => {
     if (q.action === "detail") { opened.push(q.input); throw new Error(`详情 ${q.input}`); }
-    if (q.action !== "search" || !q.target) return;
+    if (q.action !== "search" || !q.target || q.target.kind === "all") return;
     queries.push(q.target.kind);
     if (q.target.kind === "live") return page(room);
     return page(q.target.kind === "cinema" ? { ...season, title: "影视乙" } : season);
@@ -141,7 +144,7 @@ test("a filtered live page retries its own cursor across tabs, not the edited in
   const reads: Query[] = [];
   const app = await start((q) => {
     if (q.action !== "search") return;
-    if (!q.target) return page(video);
+    if (q.target?.kind !== "live") return page(video);
     reads.push(q);
     if (q.keyword !== keyword) return page({ ...room, title: "新直播" });
     if (q.page === 1) return { items: [room], hasMore: true };
@@ -151,6 +154,7 @@ test("a filtered live page retries its own cursor across tabs, not the edited in
   });
   await app.press("label:直播间");
   await app.waitFor("text:直播甲");
+  await app.clear("id:vod-input");
   await app.type("id:vod-input", "编辑中");
   const draft = app.value("id:vod-input");
   await app.waitFor("text:直播翻页中断");
@@ -174,7 +178,7 @@ test("account changes discard hidden tabs, whereas a manual reload only resets t
   const app = await start((q) => {
     if (q.action !== "search") return;
     reads.push(`${revision}:${q.target?.kind ?? "video"}`);
-    return page({ ...(q.target ? user : video), title: `第 ${revision} 代` });
+    return page({ ...(q.target?.kind === "user" ? user : video), title: `第 ${revision} 代` });
   }, () => ({ ...profile, revision, roleRevisions: [8 + revision, 0, 0, 0] }));
   await app.press("label:用户");
   await app.press("label:刷新");
@@ -187,7 +191,7 @@ test("account changes discard hidden tabs, whereas a manual reload only resets t
   await app.press("label:视频");
   await app.waitFor("text:第 2 代");
   expect(app.count("text:第 1 代")).toBe(0);
-  expect(reads).toEqual(["1:video", "1:user", "1:user", "2:user", "2:video"]);
+  expect(reads).toEqual(["1:all", "1:user", "1:user", "1:video", "2:user", "2:video"]);
 });
 
 test("only the front tab acquires a free read slot, including during automatic backfill", async () => {
@@ -200,13 +204,14 @@ test("only the front tab acquires a free read slot, including during automatic b
   const finish = async (index: number, result: unknown) => {
     pending[index](result);
     await Promise.resolve(); // host reply
+    await Promise.resolve(); // first-page metadata
     await Promise.resolve(); // page commit / admission
   };
   session.submit("旧");
   session.selectTab("user");
   session.selectTab("bangumi");
   session.selectTab("live");
-  expect(reads).toEqual([["旧", "video", 1], ["旧", "user", 1]]);
+  expect(reads).toEqual([["旧", "all", 1], ["旧", "user", 1]]);
   await finish(1, { items: [], hasMore: true });
   expect(reads[2]).toEqual(["旧", "live", 1]);
   await finish(2, page(room));
@@ -224,6 +229,131 @@ test("only the front tab acquires a free read slot, including during automatic b
   expect(session.entries()).toEqual([user]);
   expect(reads.length).toBe(5);
   session.dispose();
+});
+
+test("mixed first page keeps its count and highlights while later pages use the same video query", async () => {
+  const reads: Query[] = [];
+  const app = await start(q => {
+    if (q.action !== "search") return;
+    reads.push(q);
+    if (q.target?.kind === "all") return { items: [], users: [user], hasMore: true, numResults: 110 };
+    if (q.target?.kind === "user") return { ...page(), numResults: 0 };
+    return { ...page(video), numResults: 7 };
+  });
+  await app.waitFor("text:视频甲");
+  expect(app.count("text:用户甲")).toBe(1);
+  expect(app.count("text:99+")).toBe(1);
+  expect(app.accessibility("label:综合")?.description).toBe("110 条结果");
+  expect(app.count("id:page-heading")).toBe(0);
+  expect(app.count("text:搜索结果 · " + keyword)).toBe(0);
+  expect(reads).toEqual([
+    { action: "search", keyword, page: 1, target: { kind: "all" } },
+    { action: "search", keyword, page: 2, filters: { order: "totalrank", duration: 0, tids: 0, titleOnly: false } },
+  ]);
+  await app.press("label:用户");
+  await app.waitFor("text:没有找到用户");
+  expect(app.accessibility("label:用户")?.description).toBe("0 条结果");
+  expect(app.layout("label:用户")?.clipped).toBe(false);
+  expect(app.layout("label:用户")?.y).toBe(app.layout("id:search-tabs")!.y);
+  await app.press("label:综合");
+  await app.waitFor("text:用户甲");
+  expect(app.count("text:视频甲")).toBe(1);
+  expect(reads.length).toBe(3);
+  await app.press("label:筛选");
+  await app.press("label:仅匹配标题");
+  await app.press("label:应用筛选");
+  await app.waitFor("text:视频甲");
+  expect(app.count("text:用户甲")).toBe(0);
+  expect(app.accessibility("label:综合")?.description).toBe("7 条结果");
+  expect(reads[3].filters?.titleOnly).toBe(true);
+  await app.press("label:视频");
+  expect(reads[4].filters?.titleOnly).toBe(false);
+  expect(app.count("text:默认排序 · 仅匹配标题")).toBe(0);
+  await app.press("label:综合");
+  expect(app.count("text:默认排序 · 仅匹配标题")).toBe(1);
+  expect(reads.length).toBe(5);
+});
+
+test("a late mixed result cannot replace a newer keyword's count, rows or highlights", async () => {
+  let settle!: (data: unknown) => void;
+  const app = await start(q => {
+    if (q.action !== "search") return;
+    if (q.keyword === keyword) return new Promise(resolve => { settle = resolve; });
+    return { ...page({ ...video, title: "有效视频" }), media: [season], numResults: 3 };
+  });
+  await app.clear("id:vod-input");
+  await app.type("id:vod-input", "新词");
+  await app.submit("id:vod-input");
+  await app.waitFor("text:有效视频");
+  settle({ ...page(video), users: [user], numResults: 1234 });
+  await app.clock!.runFor(300);
+  expect(app.accessibility("label:综合")?.description).toBe("3 条结果");
+  expect(app.count("text:用户甲")).toBe(0);
+  expect(app.count("text:视频甲")).toBe(0);
+  expect(app.count("text:番剧甲")).toBe(1);
+  expect(app.count("text:有效视频")).toBe(1);
+});
+
+test("article filters survive tab switches, but a title expression reopens mixed search", async () => {
+  const reads: Query[] = [];
+  const app = await start(q => {
+    if (q.action !== "search") return;
+    reads.push(q);
+    if (q.target?.kind === "article") return { ...page(), numResults: 0 };
+    return page(video);
+  });
+  await app.setViewport(320, 620);
+  await app.press("label:专栏");
+  await app.waitFor("text:没有找到专栏");
+  expect(app.layout("label:专栏")?.clipped).toBe(false);
+  expect(app.layout("label:专栏")?.y).toBe(app.layout("id:search-tabs")!.y);
+  await app.press("label:筛选");
+  await app.waitFor("text:专栏筛选");
+  await app.press("label:最新发布");
+  await app.press("label:科技");
+  await app.press("label:应用筛选");
+  await app.waitFor("text:最新发布 · 科技");
+  expect(app.layout("label:专栏")?.clipped).toBe(false);
+  await app.press("label:综合");
+  await app.waitFor("text:视频甲");
+  await app.press("label:专栏");
+  await app.press("label:筛选");
+  expect(app.accessibility("label:科技")?.selected).toBe(true);
+  await app.press("label:重置");
+  await app.press("id:vod-back");
+  await app.waitFor("text:最新发布 · 科技");
+  const initial = { kind: "article", order: "totalrank", categoryId: 0 };
+  expect(reads.slice(1)).toEqual([initial, { kind: "article", order: "pubdate", categoryId: 17 }]
+    .map(target => ({ action: "search", keyword, page: 1, target })));
+  await app.press("label:编辑关键词");
+  await app.clear("id:vod-input");
+  await app.type("id:vod-input", "另一篇");
+  await app.submit("id:vod-input");
+  expect(reads[3]).toEqual({ action: "search", keyword: "另一篇", page: 1, target: initial });
+  await app.type("id:vod-input", " -广告");
+  await app.submit("id:vod-input");
+  await app.waitFor("text:视频甲");
+  expect(reads[4]).toEqual({ action: "search", keyword: "另一篇 -广告", page: 1, target: { kind: "all" } });
+  expect(app.accessibility("label:综合")?.selected).toBe(true);
+  expect(app.accessibility("label:专栏")?.description).toBe(undefined);
+});
+
+test("reselecting the current result tab scrolls to its highlights without reloading", async () => {
+  let loads = 0;
+  const app = await start(q => {
+    if (q.action !== "search") return;
+    ++loads;
+    return { users: [user], hasMore: false, items: Array.from({ length: 30 }, (_, index) => ({
+      ...video, title: "视频" + index, bvid: "v" + index,
+    })) };
+  });
+  await app.waitFor("text:用户甲");
+  await app.scroll("id:vod-card-v0", 1800);
+  await app.waitFor("text:视频18");
+  await app.press("label:综合");
+  await app.clock!.runFor(800);
+  expect(app.layout("text:用户甲")?.clipped).toBe(false);
+  expect(loads).toBe(1);
 });
 
 test("five empty user pages automatically continue before a confirmed end", async () => {

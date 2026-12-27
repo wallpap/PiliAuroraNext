@@ -14,6 +14,24 @@ type HistoryEdit =
 type Hint = { word: string; source: "历史" | "联想" };
 type Draft = { keyword: string; revision: number };
 
+// Match Flutter's SearchExpression only to pick a tab. Rust parses the original
+// input for the request, ranking, and title matching.
+export function hasTitleRules(input: string) {
+  const tokens = input.match(/[-－]?(?:"[^"\r\n]+"|“[^”\r\n]+”)(?=\s|$)|\S+/g) ?? [];
+  let positive = false;
+  let exclusion = false;
+  for (const token of tokens) {
+    const negative = /^[-－]/.test(token);
+    const value = negative ? token.slice(1) : token;
+    const quoted = /^(?:"[^"\r\n]+"|“[^”\r\n]+”)$/.test(value);
+    if (!/[\p{L}\p{N}]/u.test(value)) continue;
+    if (negative && (quoted || /^[\p{L}\p{N}]/u.test(value))) exclusion = true;
+    else if (quoted) return true;
+    else positive = true;
+  }
+  return positive && exclusion;
+}
+
 // This is only a cheap bridge prefilter. Rust owns the privacy rules, including
 // partial expressions, and checks consent again after obtaining signing keys.
 const ordinary = (term: string) => !/(?:^|\s)[-－]|["“”./\\:@?]|^(?:https?|www|bv)|^(?:(?:av|ss|ep|live|cv)?\d+)$/i.test(term);
@@ -86,7 +104,7 @@ export function createSearchAssist(
     draft.set(null);
     if (remote().length) remote.set([]);
   };
-  const change = (value: string) => {
+  const change = (value: string, immediate = false) => {
     cancel();
     const keyword = value.trim();
     if (!alive || !profile || !keyword || keyword.length > 240 || Array.from(keyword).length > 120) return;
@@ -94,11 +112,13 @@ export function createSearchAssist(
     draft.set(owner);
     if (recording() && !history() && !error()) load();
     if (profile.preferences.searchSuggestion && ordinary(keyword)) {
-      unschedule = schedule(() => {
+      const request = () => {
         if (draft() !== owner) return;
         pending = owner;
         void drain();
-      });
+      };
+      if (immediate) request();
+      else unschedule = schedule(request);
     }
   };
 

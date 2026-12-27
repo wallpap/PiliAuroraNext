@@ -1,20 +1,63 @@
 use super::*;
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Target {
-    #[default]
-    Video,
+    Video {},
+    All {},
     User {
         #[serde(default)]
         order: UserOrder,
         #[serde(default)]
         group: UserGroup,
     },
-    Bangumi,
-    Cinema,
-    Live,
-    Article,
+    Bangumi {},
+    Cinema {},
+    Live {},
+    Article {
+        #[serde(default)]
+        order: ArticleOrder,
+        #[serde(default, rename = "categoryId")]
+        category_id: ArticleCategory,
+    },
+}
+
+impl Default for Target {
+    fn default() -> Self {
+        Self::Video {}
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArticleOrder {
+    #[default]
+    Totalrank,
+    Pubdate,
+    Click,
+    Attention,
+    Scores,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "u8")]
+pub struct ArticleCategory(String);
+
+impl Default for ArticleCategory {
+    fn default() -> Self {
+        Self("0".into())
+    }
+}
+
+impl TryFrom<u8> for ArticleCategory {
+    type Error = &'static str;
+
+    fn try_from(id: u8) -> std::result::Result<Self, Self::Error> {
+        match id {
+            0 | 2 | 1 | 28 | 3 | 29 | 16 | 17 | 41 => Ok(Self(id.to_string())),
+            _ => Err("专栏分区无效"),
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -74,14 +117,25 @@ enum Info {
 }
 
 impl Target {
-    pub(super) fn parameters(&self) -> Vec<(&'static str, &'static str)> {
+    pub(super) fn parameters(&self) -> Vec<(&'static str, &str)> {
         let mut params = Vec::new();
         let kind = match self {
-            Self::Video => "video",
-            Self::Bangumi => "media_bangumi",
-            Self::Cinema => "media_ft",
-            Self::Live => "live_room",
-            Self::Article => "article",
+            Self::Video {} => "video",
+            Self::All {} => "all",
+            Self::Bangumi {} => "media_bangumi",
+            Self::Cinema {} => "media_ft",
+            Self::Live {} => "live_room",
+            Self::Article { order, category_id } => {
+                let order = match order {
+                    ArticleOrder::Totalrank => "totalrank",
+                    ArticleOrder::Pubdate => "pubdate",
+                    ArticleOrder::Click => "click",
+                    ArticleOrder::Attention => "attention",
+                    ArticleOrder::Scores => "scores",
+                };
+                params.extend([("order", order), ("category_id", category_id.0.as_str())]);
+                "article"
+            }
             Self::User { order, group } => {
                 let (field, sort) = match order {
                     UserOrder::Default => ("", "0"),
@@ -111,7 +165,7 @@ impl Target {
         let text = |key: &str| strip_highlights(row[key].as_str().unwrap_or_default().trim());
         let image = |key: &str, size| thumbnail(row[key].as_str()?, size);
         let (key, title, cover, info) = match self {
-            Self::Video => return None,
+            Self::Video {} | Self::All {} => return None,
             Self::User { .. } => (
                 "mid",
                 text("uname"),
@@ -122,7 +176,7 @@ impl Target {
                     signature: text("usign"),
                 },
             ),
-            Self::Live => (
+            Self::Live {} => (
                 "roomid",
                 text("title"),
                 image("cover", "480w_270h_1c").or_else(|| image("user_cover", "480w_270h_1c")),
@@ -131,7 +185,7 @@ impl Target {
                     area: text("cate_name"),
                 },
             ),
-            Self::Article => (
+            Self::Article { .. } => (
                 "id",
                 text("title"),
                 row["image_urls"]
@@ -145,7 +199,7 @@ impl Target {
                     views: row["view"].as_u64(),
                 },
             ),
-            Self::Bangumi | Self::Cinema => (
+            Self::Bangumi {} | Self::Cinema {} => (
                 "season_id",
                 text("title"),
                 image("cover", "180w_240h_1c"),
@@ -166,31 +220,22 @@ impl Target {
             info,
         })
     }
-}
-
-impl Catalog {
-    pub(super) fn category_entries(
+    pub(super) fn entries(
         &self,
-        target: &Target,
         rows: &[Value],
-        scope: &Option<crate::profile::DiscoveryAccount>,
-    ) -> Result<Vec<Entry>> {
-        let author = match target {
-            Target::User { .. } | Target::Article => Some(("mid", self.author_filter(scope)?)),
-            Target::Live => Some(("uid", self.author_filter(scope)?)),
-            _ => None,
+        filter: Option<&filtering::AuthorFilter<'_>>,
+    ) -> Vec<Entry> {
+        let key = if matches!(self, Self::Live {}) {
+            "uid"
+        } else {
+            "mid"
         };
         let mut seen = HashSet::new();
-        Ok(rows
-            .iter()
+        rows.iter()
             .filter(|row| !relevance::is_ad(row))
-            .filter(|row| {
-                !author
-                    .as_ref()
-                    .is_some_and(|(key, filter)| filter.contains(&row[*key]))
-            })
-            .filter_map(|row| target.entry(row))
+            .filter(|row| !filter.is_some_and(|filter| filter.contains(&row[key])))
+            .filter_map(|row| self.entry(row))
             .filter(|item| seen.insert(item.id.clone()))
-            .collect())
+            .collect()
     }
 }

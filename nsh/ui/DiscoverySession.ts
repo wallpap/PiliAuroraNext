@@ -1,10 +1,12 @@
 import { host, signal } from "nsh";
 import { createDiscoveryList, type AuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
 import { createNumberedList } from "./FilteredList";
-import { createSearchAssist } from "./SearchAssist";
+import { createSearchAssist, hasTitleRules } from "./SearchAssist";
 import { createSearchBoards, type SearchBoards } from "./SearchBoards";
+import { hasHighlights, type SearchHighlights } from "./SearchHighlights";
 import type { AccountStatus } from "./Profile";
-import { defaults, searchParameters, userDefaults, type UserFilters, type VideoFilters } from "./SearchFilters";
+import { articleDefaults, defaults, searchParameters, userDefaults, videoFiltered,
+  type ArticleFilters, type UserFilters, type VideoFilters } from "./SearchFilters";
 
 export const feeds = [
   { id: "recommendations", label: "推荐" },
@@ -14,18 +16,21 @@ export const feeds = [
   { id: "precious", label: "入站必刷" },
 ] as const;
 export const tabs = [
+  { id: "all", label: "综合" },
   { id: "video", label: "视频" },
-  { id: "user", label: "用户" },
   { id: "bangumi", label: "番剧" },
   { id: "cinema", label: "影视" },
   { id: "live", label: "直播间" },
+  { id: "user", label: "用户" },
   { id: "article", label: "专栏" },
 ] as const;
 type Feed = (typeof feeds)[number]["id"];
 type Tab = (typeof tabs)[number]["id"];
-const isCategory = (key: Tab | Feed): key is Exclude<Tab, "video"> =>
-  key !== "video" && tabs.some((tab) => tab.id === key);
-type Search = { keyword: string; filters: VideoFilters; users: UserFilters };
+type Category = Exclude<Tab, "video" | "all">;
+const isCategory = (key: Tab | Feed): key is Category =>
+  key !== "video" && key !== "all" && tabs.some((tab) => tab.id === key);
+type Search = { keyword: string; all: VideoFilters; video: VideoFilters; users: UserFilters; articles: ArticleFilters };
+type SearchPage<T> = SearchHighlights & { items: T[]; hasMore: boolean; numResults?: number };
 export type SearchEntry = { id: string; title: string; cover: string | null } & (
   | { kind: "user"; fans: number | null; videos: number | null; signature: string }
   | { kind: "season"; label: string; areas: string; progress: string }
@@ -38,7 +43,8 @@ type WeeklyInfo = { label?: string | null; reminder?: string | null };
 type Directory = { revision: number | null; issues: Issue[] };
 type Panel = { cacheKey: Tab | Feed | number } & (
   | { key: Feed | "video"; tab: "video"; list: ReturnType<typeof createDiscoveryList> }
-  | { key: Exclude<Tab, "video">; tab: Exclude<Tab, "video">; list: ReturnType<typeof createCategoryList> });
+  | { key: "all"; tab: "all"; list: ReturnType<typeof createDiscoveryList> }
+  | { key: Category; tab: Category; list: ReturnType<typeof createCategoryList> });
 
 type Read = <T>(query: Record<string, unknown>) => Promise<T>;
 
@@ -49,6 +55,10 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const feed = signal<Feed>("recommendations");
   const category = signal(0);
   const search = signal<Search | null>(null);
+  const counts = signal<Partial<Record<Tab, number>>>({});
+  const highlights = signal<SearchHighlights | null>(null);
+  let lastTab: Tab = "all";
+  let profile: AccountStatus | null = null;
   let privateRevision: number | undefined;
   const editing = signal(false);
   const searchHelp = signal(false);
@@ -62,12 +72,14 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     if (cached) return cached;
     const next: Panel = isCategory(key)
       ? { cacheKey, key, tab: key, list: createCategoryList() }
-      : { cacheKey, key, tab: "video", list: createDiscoveryList(checks) };
+      : key === "all" ? { cacheKey, key, tab: key, list: createDiscoveryList(checks) }
+        : { cacheKey, key, tab: "video", list: createDiscoveryList(checks) };
     panels.set(cacheKey, next);
     return next;
   };
   const active = signal(panel(feed()));
   const tab = () => active().tab;
+  const videoFilters = () => tab() === "all" ? search()!.all : search()!.video;
   const current = () => active().list;
   // Both hosts run three queries concurrently. Do not occupy all three with
   // rapid tab changes, or keep paging empty results in a hidden tab. Each
@@ -112,22 +124,39 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     if (panels.get("weekly") === owner) weeklyInfo.set({ label: page.label, reminder: page.reminder });
     return page;
   };
+  const readSearch = async <T>(owner: Panel, query: Record<string, unknown>, page: number) => {
+    const result = await request<SearchPage<T>>(owner, { ...query, page });
+    if (page === 1 && panels.get(owner.cacheKey) === owner) {
+      counts.set({ ...counts(), [owner.tab]: result.numResults });
+      if (owner.key === "all") highlights.set(hasHighlights(result) ? result : null);
+    }
+    return result;
+  };
   const start = (next: Panel) => {
     const selected = search();
     const privacy = privateRevision === undefined ? {} : { privateRevision };
-    if (next.tab !== "video") {
+    if (next.tab !== "video" && next.tab !== "all") {
       if (!selected) return;
-      const target = next.tab === "user" ? { kind: next.tab, ...selected.users } : { kind: next.tab };
-      void next.list.load((page) => request(next, { action: "search", keyword: selected.keyword, target, page, ...privacy }));
+      const target = next.tab === "user" ? { kind: next.tab, ...selected.users }
+        : next.tab === "article" ? { kind: next.tab, ...selected.articles } : { kind: next.tab };
+      const query = { action: "search", keyword: selected.keyword, target, ...privacy };
+      void next.list.load(page => readSearch<SearchEntry>(next, query, page));
+      return;
+    }
+    if (selected) {
+      const filters = videoFilters();
+      const query = { action: "search", keyword: selected.keyword, ...privacy };
+      const videos = { ...query, filters: searchParameters(filters) };
+      const mixed = next.key === "all" && !videoFiltered(filters);
+      void next.list.load(page => readSearch<DiscoveryVideo>(next,
+        mixed && page === 1 ? { ...query, target: { kind: "all" } } : videos, page));
       return;
     }
     if (next.key === "weekly") {
       void next.list.load(() => readWeekly(next));
       return;
     }
-    const query = selected
-      ? { action: "search", keyword: selected.keyword, filters: searchParameters(selected.filters), ...privacy }
-      : next.key === "ranking" ? { action: "ranking", category: next.cacheKey } : { action: next.key };
+    const query = next.key === "ranking" ? { action: "ranking", category: next.cacheKey } : { action: next.key };
     void next.list.load((page) => request(next, query.action === "ranking" ? query : { ...query, page }));
   };
   const activate = (id: Tab | Feed) => {
@@ -141,6 +170,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   const discard = (page: Panel) => {
     if (page.key === "weekly") weeklyInfo.set({});
+    if (page.key === "all") highlights.set(null);
+    if (page.key === page.tab) counts.set({ ...counts(), [page.tab]: undefined });
     panels.delete(page.cacheKey);
     page.list.dispose();
     wake(page);
@@ -172,6 +203,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const hasSearchBack = () => !!search() || !!boards();
   const createBoards = (status: AccountStatus | null) => createSearchBoards(status, (query) => read(query));
   const configure = (status: AccountStatus) => {
+    profile = status;
     // A role refresh can replay the active tab. Discard private drafts and
     // submitted terms before activating a reader with a different identity.
     if (assist.incognito() !== !!status.incognito) {
@@ -179,7 +211,10 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       input.set("");
       search.set(null);
       editing.set(false);
-      active.set(panel(feed()));
+      lastTab = "all";
+      const home = panel(feed());
+      active.set(home);
+      home.list.setVisible(visible && !boards());
     }
     privateRevision = status.incognito ? status.roleRevisions[2] : undefined;
     assist.configure(status);
@@ -197,39 +232,60 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   // Account and author-filter changes revoke every reader, including hidden feeds.
   const refresh = () => { reset(); activate(active().key); };
   const searchFor = (keyword: string, filters: VideoFilters, id: Tab) => {
+    lastTab = id;
     input.set(keyword);
-    search.set({ keyword, filters, users: userDefaults });
+    search.set({ keyword, all: defaults, video: filters, users: userDefaults, articles: articleDefaults });
     editing.set(false);
     resetSearch();
     activate(id);
   };
-  const apply = (patch: Pick<Search, "filters"> | Pick<Search, "users">) => {
+  const apply = (patch: { filters: VideoFilters } | Pick<Search, "users"> | Pick<Search, "articles">) => {
     const selected = search();
     if (!selected || !editing()) return;
-    search.set({ ...selected, ...patch });
+    if ("filters" in patch) search.set({ ...selected, [tab()]: patch.filters });
+    else search.set({ ...selected, ...patch });
     editing.set(false);
     reload();
   };
   const selectFeed = (next: Feed) => {
     if (search()) {
       resetSearch();
+      lastTab = "all";
       input.set("");
       search.set(null);
     }
     feed.set(next);
     activate(next);
   };
+  const editKeyword = (suggest: boolean) => {
+    const submitted = search();
+    if (!submitted) return;
+    if (!boards()) boards.set(createBoards(profile));
+    const owner = boards()!;
+    if (suggest) owner.full.set(false);
+    assist.cancel();
+    input.set(owner.full() ? "" : submitted.keyword);
+    resetSearch();
+    search.set(null);
+    active.set(panel(feed()));
+    if (suggest) assist.change(submitted.keyword, true);
+  };
   return {
-    input, assist, feed, category, search, editing, tab, apply, refresh, selectFeed, dispose,
+    input, assist, feed, category, search, editing, tab, counts, highlights, videoFilters, apply, refresh, selectFeed, dispose,
     browse, configure, hasSearchBack, landing, topOrRefresh, searchHelp,
+    editKeyword: () => editKeyword(true),
     bindScroll(handler?: () => void) { scrollToTop = handler; },
     back() {
       const owner = boards();
       if (searchHelp()) searchHelp.set(false);
       else if (editing()) editing.set(false);
-      else if (search()) selectFeed(feed());
+      else if (search()) {
+        if (owner) editKeyword(false);
+        else selectFeed(feed());
+      }
       else if (owner?.full()) owner.full.set(false);
       else if (owner) {
+        lastTab = "all";
         assist.cancel();
         input.set("");
         owner.dispose();
@@ -242,7 +298,12 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       active().list.setVisible(visible);
       if (visible) wake(active());
     },
-    selectTab: (id: Tab) => { if (search()) activate(id); },
+    selectTab: (id: Tab) => {
+      if (!search()) return;
+      if (id === tab()) return scrollToTop?.();
+      lastTab = id;
+      activate(id);
+    },
     selectIssue: (number: number) => {
       if (active().key !== "weekly" || number === issue() ||
           !directory()?.issues.some((entry) => entry.number === number)) return;
@@ -251,7 +312,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       activate("weekly");
     },
     submit: (keyword: string) => {
-      searchFor(keyword, defaults, tab());
+      const needsVideo = lastTab !== "all" && lastTab !== "video" && hasTitleRules(keyword);
+      searchFor(keyword, defaults, needsVideo ? "all" : lastTab);
       assist.remember(keyword);
     },
     // A creator fallback may be an automatically supplied nickname, not user input.
@@ -268,8 +330,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     loading: () => current().loading(),
     error: () => current().error(),
     more: () => current().more(),
-    empty: () => current().items().length === 0,
-    items: () => { const p = active(); return p.tab === "video" ? p.list.items() : []; },
-    entries: () => { const p = active(); return p.tab === "video" ? [] : p.list.items(); },
+    empty: () => current().items().length === 0 && !(tab() === "all" && highlights()),
+    items: () => { const p = active(); return p.tab === "video" || p.tab === "all" ? p.list.items() : []; },
+    entries: () => { const p = active(); return p.tab === "video" || p.tab === "all" ? [] : p.list.items(); },
   };
 }

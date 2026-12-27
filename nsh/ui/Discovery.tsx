@@ -1,19 +1,21 @@
 import { Hint } from "./Hint";
-import { type ListRef, cleanup, Clipboard, effect, List, signal, Text, View } from "nsh";
+import { type InputRef, type ListRef, type ViewRef, cleanup, Clipboard, effect, List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport, paginationActive } from "./FilteredList";
-import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
+import { articleDefaults, articleSummary, creatorUid, filterSummary, userDefaults, userSummary, videoFiltered } from "./SearchFilters";
 import { RankingTabs, rankingRailWidth } from "./RankingTabs";
 import { PopularLinks } from "./PopularLinks";
 import { Surface } from "./Paint";
 import { HomeIcon } from "./HomeIcon";
+import { LibraryTool } from "./LibraryRow";
 import { HomeTools, toolStyle, type HomeActions } from "./HomeNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SearchHints } from "./SearchHistory";
 import { SearchHome } from "./SearchHome";
+import { SearchHighlights } from "./SearchHighlights";
 import { SearchRow } from "./SearchRow";
 import { cardDetailsHeight, VideoCard, VideoRow } from "./VideoRow";
 import { VideoSheet } from "./VideoSheet";
@@ -116,11 +118,11 @@ function Results(props: {
     if (rows * (estimatedHeight() + gridGap) <= props.height) panel.list.prefetch?.();
   });
   const bindList = (list: ListRef) => {
-    props.session.bindScroll(() => list.scrollToIndex({ index: 0, animated: true }));
+    props.session.bindScroll(() => list.scrollToOffset({ offset: 0, animated: true }));
   };
   cleanup(() => props.session.bindScroll());
   const footer = <DiscoveryFooter session={props.session} inset={props.inset} columns={columns} height={estimatedHeight} />;
-  if (panel.tab !== "video") return (
+  if (panel.tab !== "video" && panel.tab !== "all") return (
     <List ref={bindList} {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       estimatedItemSize={panel.tab === "bangumi" || panel.tab === "cinema" ? 168 : 104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
       {(entry) => <SearchRow item={entry()} open={props.open} openCreator={props.openCreator} />}
@@ -139,7 +141,9 @@ function Results(props: {
   return (
     <List ref={bindList} {...viewport} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={101}
       initialScrollIndex={viewport.initialScrollIndex || undefined}
-      header={panel.key === "popular" && <PopularLinks select={props.session.selectFeed} />}
+      header={panel.key === "popular" ? <PopularLinks select={props.session.selectFeed} />
+        : panel.key === "all" && props.session.highlights() && <SearchHighlights data={props.session.highlights()!}
+            open={props.open} openCreator={props.openCreator} />}
       numColumns={curated ? columns() : 1} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, gap: curated && columns() > 1 ? gridGap : 0 }}>
       {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
@@ -151,7 +155,7 @@ function Results(props: {
 
 function DiscoveryFooter(props: { session: Session; inset: number; columns: () => number; height: () => number }) {
   const { search, tab, error, loading, empty, loadMore, feed } = props.session;
-  const label = () => tabs.find((entry) => entry.id === tab())!.label;
+  const label = () => tab() === "all" ? "搜索结果" : tabs.find((entry) => entry.id === tab())!.label;
   const isWeekly = () => !search() && feed() === "weekly";
   return (
     <View>
@@ -185,6 +189,55 @@ function DiscoveryFooter(props: { session: Session; inset: number; columns: () =
   );
 }
 
+function SearchTabs(props: { session: Session }) {
+  const { tab, selectTab, counts, search, editing, videoFilters } = props.session;
+  const canFilter = () => tab() === "all" || tab() === "video" || tab() === "user" || tab() === "article";
+  const summary = () => {
+    const selected = search();
+    if (!selected) return "";
+    if (tab() === "user") {
+      const { group, order } = selected.users;
+      return group === userDefaults.group && order === userDefaults.order ? "" : userSummary(selected.users);
+    }
+    if (tab() === "article") {
+      const { categoryId, order } = selected.articles;
+      return categoryId === articleDefaults.categoryId && order === articleDefaults.order ? "" : articleSummary(selected.articles);
+    }
+    return canFilter() && videoFiltered(videoFilters()) ? filterSummary(videoFilters()) : "";
+  };
+  return <View style={{ flex: 1, minWidth: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Scroll testID="search-tabs" horizontal style={{ flex: 1, minWidth: 0, height: 44 }}
+        contentStyle={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Each of={tabs}>{(entry) => {
+          const selected = () => tab() === entry().id;
+          const count = () => counts()[entry().id];
+          let chip: ViewRef | undefined;
+          const reveal = () => { if (selected()) chip?.reveal({ horizontal: "nearest", animated: false }); };
+          effect(reveal);
+          return <Button accessibilityLabel={entry().label} selected={selected()} onPress={() => selectTab(entry().id)}
+            accessibilityDescription={count() !== undefined ? String(count()) + " 条结果" : undefined}
+            style={{ height: 44, justifyContent: "center", borderRadius: 22 }}
+            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+            <View ref={(node) => { chip = node; }} onLayout={reveal}
+              style={{ flexDirection: "row", alignItems: "center", gap: 3, height: 34, paddingHorizontal: 10 }}>
+              {selected() && <Surface kind="selection" />}
+              <Text style={{ color: selected() ? color.accent : color.secondary, fontSize: 14, fontWeight: selected() ? "600" : "400" }}>
+                {entry().label}
+              </Text>
+              {count() !== undefined && <Text style={{ color: selected() ? color.accent : color.secondary, fontSize: 11 }}>
+                {count()! > 99 ? "99+" : String(count())}
+              </Text>}
+            </View>
+          </Button>;
+        }}</Each>
+      </Scroll>
+      {canFilter() && <Action compact quiet label="筛选" run={() => editing.set(true)} />}
+    </View>
+    {!!summary() && <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2, paddingBottom: 6 }}>{summary()}</Text>}
+  </View>;
+}
+
 export function Discovery(props: {
   tools?: HomeActions;
   more: (video: DiscoveryVideo) => void;
@@ -200,7 +253,7 @@ export function Discovery(props: {
   open: (bvid: string) => void;
 }) {
   const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading,
-    reload, editing, tab, selectTab } = props.session;
+    reload } = props.session;
   const { setVisible, landing, searchHelp } = props.session;
   const closeHelp = () => searchHelp.set(false);
   effect(() => setVisible(paginationActive() && !landing()));
@@ -208,7 +261,8 @@ export function Discovery(props: {
     setVisible(false);
     assist.cancel();
   });
-  const canFilter = () => tab() === "video" || tab() === "user";
+  let field: InputRef | undefined;
+  effect(() => { if (landing() && !landing()?.full()) field?.focus(); });
   const width = signal(0);
   const height = signal(0);
   const wide = () => width() >= 760;
@@ -257,7 +311,7 @@ export function Discovery(props: {
               <HomeIcon name="search" />
             </Button>
             <Input
-              testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
+              ref={(node) => { field = node; }} testID="vod-input" accessibilityLabel="搜索或输入内容编号、链接"
               autoFocus={!!landing()} placeholder={landing() || width() < 440 ? "搜索" : "搜索、输入 BV / cv 号或粘贴链接"} returnKeyType="search"
               value={input()} onFocus={focus} onBlur={cancelBrowse} onChange={({ value }) => changeInput(value)}
               onSubmit={({ text }) => props.submit(text)}
@@ -266,7 +320,7 @@ export function Discovery(props: {
                 color: color.text, backgroundColor: "transparent", placeholderColor: color.secondary,
               }}
             />
-            {landing() && creatorUid(input()) && <Button accessibilityLabel={`打开 UID ${creatorUid(input())} 的空间`}
+            {creatorUid(input()) && <Button accessibilityLabel={`打开 UID ${creatorUid(input())} 的空间`}
               tooltip={<Hint label="UID搜索用户" />} style={toolStyle} onPress={() => {
                 const mid = creatorUid(input());
                 if (mid) props.openCreator(mid);
@@ -276,6 +330,7 @@ export function Discovery(props: {
               : landing() && <Button accessibilityLabel="视频搜索语法" tooltip={<Hint label="视频搜索语法" />} style={toolStyle}
                 onPress={() => searchHelp.set(true)}><HomeIcon name="help" /></Button>}
           </View>
+          {search() && <LibraryTool name="edit" label="编辑关键词" run={props.session.editKeyword} />}
           {landing() && searchHelp() && <ConfirmDialog title="视频搜索语法"
             message={'用引号要求标题包含连续短语，例如 “编码教程”。\n\n在词前加减号可排除标题包含该词的视频，例如 AV1 -测评。\n\n两种写法可以一起用，例如 AV1 “编码教程” -测评。'}
             confirmLabel="知道了" cancelLabel={null} confirm={closeHelp} cancel={closeHelp} />}
@@ -289,18 +344,6 @@ export function Discovery(props: {
         </Button>}
         <SearchHints assist={assist} submit={props.submit} />
         {!!assist.error() && search() && <Text style={{ color: color.secondary }}>{assist.error()}</Text>}
-        {!landing() && creatorUid(input()) && (
-          <View style={{ alignItems: "flex-start" }}>
-            <Action label={`打开 UID ${creatorUid(input())} 的空间`} run={() => {
-              const mid = creatorUid(input());
-              if (mid) props.openCreator(mid);
-            }} />
-          </View>
-        )}
-        {search() && <List horizontal each={tabs} keyExtractor={(entry) => entry.id} estimatedItemSize={48}
-          style={{ height: 44 }} contentStyle={{ gap: 4 }}>
-          {(entry) => <Tab label={entry().label} selected={tab() === entry().id} run={() => selectTab(entry().id)} />}
-        </List>}
       </View>}
       {landing() ? <Each of={input().trim() ? [] : [landing()!]}>
         {(owner) => <SearchHome boards={owner()} assist={assist} wide={wide()} history={props.history} submit={props.submit} />}
@@ -322,17 +365,7 @@ export function Discovery(props: {
           flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
           gap: 4, paddingHorizontal: inset(), borderBottomWidth: 1, borderBottomColor: color.divider,
         }}>
-          {search() ? (
-            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 }}>
-              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                <Text style={{ color: color.text, numberOfLines: 1 }}>{`搜索结果 · ${search()!.keyword}`}</Text>
-                {canFilter() && <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 2 }}>
-                  {tab() === "user" ? userSummary(search()!.users) : filterSummary(search()!.filters)}
-                </Text>}
-              </View>
-              {canFilter() && <Action label="筛选" run={() => editing.set(true)} />}
-            </View>
-          ) : <List horizontal each={channels}
+          {search() ? <SearchTabs session={props.session} /> : <List horizontal each={channels}
             keyExtractor={(item) => item.id} estimatedItemSize={54} style={{ flex: 1, minWidth: 0, height: 44 }}>
             {(item) => <Tab label={item().label} selected={feed() === item().id} run={() => openChannel(item().id)} />}
           </List>}

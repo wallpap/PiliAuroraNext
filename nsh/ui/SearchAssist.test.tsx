@@ -1,5 +1,5 @@
 import { expect, open, test } from "nsh/test";
-import { createSearchAssist } from "./SearchAssist";
+import { createSearchAssist, hasTitleRules } from "./SearchAssist";
 
 type Request = { action: string; operation?: string; revision: number; keyword: string;
   preferences: { searchSuggestion?: boolean; recordSearchHistory?: boolean } };
@@ -106,13 +106,42 @@ test("rules, links, IDs and cleared or submitted drafts never trigger online hin
   await app.submit("id:vod-input");
   await wait(300);
   await app.press("label:清除搜索输入");
-  expect(app.count("text:搜索结果 · 明确提交")).toBe(1);
+  expect(app.accessibility("label:综合")?.selected).toBe(true);
+  expect(app.count("label:编辑关键词")).toBe(1);
   await app.type("id:vod-input", "av123");
   await app.press("id:vod-submit");
   await app.waitFor("text:打开视频");
   expect(searches).toEqual(["原词 -排除", "明确提交"]);
   expect(edits.filter((q) => q.operation === "record").map((q) => q.keyword)).toEqual(searches);
   expect(suggestions).toEqual([]);
+});
+
+test("editing a submitted word restores it and immediately requests allowed suggestions", async () => {
+  const { app, suggestions, searches, edits } = await start({
+    preferences: { searchSuggestion: true }, history: ["动画制作"],
+  });
+  await app.type("id:vod-input", "动画");
+  await app.submit("id:vod-input");
+  await app.clear("id:vod-input");
+  await app.type("id:vod-input", "草稿");
+  await app.press("label:编辑关键词");
+  expect(app.value("id:vod-input")).toBe("动画");
+  expect(app.count("label:历史：动画制作")).toBe(1);
+  expect(app.count("label:联想：动画 联想")).toBe(1);
+  expect(suggestions.map(q => q.keyword)).toEqual(["动画"]);
+  expect(searches).toEqual(["动画"]);
+  expect(edits.filter(q => q.operation === "record").length).toBe(1);
+  await app.press("id:vod-back");
+  await app.waitFor("label:推荐");
+});
+
+test("routes complete title rules only when a positive search term remains", () => {
+  for (const text of ['"动画 制作"', '动画 -预告', '新歌 －“现场 版”', '曲目 -3', '“诗”', '-x 🐈 米']) {
+    expect(hasTitleRules(text)).toBe(true);
+  }
+  for (const text of ['-排除', '－“只有排除”', '🐈 -词', '未闭合 “片语', 'A-1', 'a -+b', '"引号"紧邻', '测试 “！”']) {
+    expect(hasTitleRules(text)).toBe(false);
+  }
 });
 
 test("one in-flight suggestion coalesces edits and drops late results, even across settings", async () => {

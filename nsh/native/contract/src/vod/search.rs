@@ -1,5 +1,6 @@
 use super::*;
 
+mod all;
 mod boards;
 mod categories;
 mod relevance;
@@ -11,8 +12,19 @@ pub use boards::Board;
 pub use categories::Target;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Results {
+    #[serde(flatten)]
+    page: Page,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    num_results: Option<u64>,
+    #[serde(flatten)]
+    extras: Option<all::Extras>,
+}
+
+#[derive(Serialize)]
 #[serde(untagged)]
-pub(super) enum Results {
+enum Page {
     Videos(VideoPage),
     Category(VideoPage<categories::Entry>),
 }
@@ -70,7 +82,9 @@ impl Catalog {
             return Err("请输入 1 至 120 个字符的搜索词".into());
         }
         let video = match (&target, filters) {
-            (Target::Video, filters) => Some(filters.unwrap_or_default()),
+            (Target::Video {}, filters) => Some(filters.unwrap_or_default()),
+            (Target::All {}, None) if page == 1 => Some(Filters::default()),
+            (Target::All {}, None) => return Err("综合搜索仅适用于首页".into()),
             (_, Some(_)) => return Err("视频筛选仅适用于视频搜索".into()),
             (_, None) => None,
         };
@@ -113,25 +127,42 @@ impl Catalog {
                 ]);
             }
         }
-        let data = self.signed_role(
-            "/x/web-interface/wbi/search/type",
-            &params,
-            Role::Recommend,
-            &session,
-        )?;
+        let all = matches!(target, Target::All {});
+        let endpoint = if all {
+            "/x/web-interface/wbi/search/all/v2"
+        } else {
+            "/x/web-interface/wbi/search/type"
+        };
+        let mut data = self.signed_role(endpoint, &params, Role::Recommend, &session)?;
         if !data["v_voucher"].is_null() {
             return Err("搜索需要额外验证，当前预览暂不支持，请稍后重试".into());
         }
-        let entries = match data.get("result") {
-            Some(Value::Array(entries)) => entries.as_slice(),
-            Some(Value::Null) | None if data["numResults"].as_u64() == Some(0) => &[],
+        let num_results = data["numResults"].as_u64();
+        let mut entries = match data.get_mut("result").map(Value::take) {
+            Some(Value::Array(entries)) => entries,
+            Some(Value::Null) | None if num_results == Some(0) => vec![],
             _ => return Err("搜索响应缺少结果列表".into()),
         };
-        let has_more = has_more(&data, page);
-        let results = if let Some(filters) = video {
+        let filter = match target {
+            Target::Bangumi {} | Target::Cinema {} => None,
+            _ => Some(self.author_filter(&scope)?),
+        };
+        let extras = if all {
+            let (videos, extras) = all::search_groups(entries, filter.as_ref());
+            entries = videos;
+            Some(extras)
+        } else {
+            None
+        };
+        let has_more = if all && data["numPages"].is_null() {
+            has_next_page(page, entries.len(), num_results)
+        } else {
+            has_more(&data, page)
+        };
+        let page = if let Some(filters) = video {
             let direct = keyword.parse::<i64>().is_ok() || video_id(keyword);
             let rank = !direct && matches!(filters.order.as_str(), "" | "totalrank");
-            let rows = expression.order(entries, !direct && filters.title_only, rank);
+            let rows = expression.order(&entries, !direct && filters.title_only, rank);
             // A public keyword match is not proof of authorship. Never match by
             // nickname, reuse the search text as an id, or accept a missing mid.
             let creator = filters
@@ -141,15 +172,19 @@ impl Catalog {
             let rows = rows
                 .into_iter()
                 .filter(|row| creator.is_none_or(|id| blacklist::uid(&row["mid"]) == Some(id)));
-            let items = self.filtered_cards(rows, &scope)?;
-            Results::Videos(VideoPage { items, has_more })
+            let items = Self::video_cards(rows, filter.as_ref());
+            Page::Videos(VideoPage { items, has_more })
         } else {
-            let items = self.category_entries(&target, entries, &scope)?;
-            self.check_discovery_account(&scope)?;
-            Results::Category(VideoPage { items, has_more })
+            let items = target.entries(&entries, filter.as_ref());
+            Page::Category(VideoPage { items, has_more })
         };
+        self.check_discovery_account(&scope)?;
         self.check_role(Role::Recommend, role_revision(&session))?;
-        Ok(results)
+        Ok(Results {
+            page,
+            num_results,
+            extras,
+        })
     }
 }
 

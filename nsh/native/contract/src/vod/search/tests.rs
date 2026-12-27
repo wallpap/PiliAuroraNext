@@ -464,7 +464,7 @@ fn sends_only_positive_words_as_recommend_and_filters_as_main_before_pagination(
     assert_eq!(first["items"][0]["bvid"], "BV1Kb411W75E");
     assert_eq!(first["items"][0]["checkAuthors"], 1);
     assert_eq!(first["items"][1]["bvid"], "BV1Kb411W75F");
-    assert_eq!(read(2), json!({"items":[],"hasMore":true}));
+    assert_eq!(read(2), json!({"items":[],"hasMore":true,"numResults":50}));
     let path = server.join().unwrap();
     for part in [
         "keyword=Rust%20%E8%AF%AD%E8%A8%80&",
@@ -564,7 +564,7 @@ fn user_and_live_search_apply_the_main_blacklist_to_the_right_identity() {
     let rooms = category(&catalog, json!({"kind":"live"})).unwrap();
     assert_eq!(
         rooms,
-        json!({"hasMore":false,"items":[{
+        json!({"hasMore":false,"numResults":40,"items":[{
             "kind":"live","id":"42","title":"直播","author":"主播","area":"游戏",
             "cover":"https://i1.hdslb.com/b.jpg@480w_270h_1c.webp"
         }]})
@@ -638,6 +638,7 @@ fn article_results_use_recommend_for_search_and_main_for_filtering_the_author() 
     let page = category(&catalog, json!({"kind":"article"})).unwrap();
     let path = server.join().unwrap();
     assert!(path.contains("search_type=article"));
+    assert!(path.contains("order=totalrank&") && path.contains("category_id=0&"));
     assert!(path.contains("page=2") && !path.contains("skip"));
     assert_eq!(
         page,
@@ -649,11 +650,123 @@ fn article_results_use_recommend_for_search_and_main_for_filtering_the_author() 
 }
 
 #[test]
+fn article_options_use_the_flutter_order_and_category_values() {
+    for order in ["totalrank", "pubdate", "click", "attention", "scores"] {
+        for id in [0, 2, 1, 28, 3, 29, 16, 17, 41] {
+            let target: Target = serde_json::from_value(json!({
+                "kind":"article", "order":order, "categoryId":id
+            }))
+            .unwrap();
+            let params = target.parameters();
+            assert!(params.contains(&("order", order)));
+            assert!(params.contains(&("category_id", id.to_string().as_str())));
+        }
+    }
+}
+
+#[test]
+fn combined_search_projects_groups_and_filters_users_and_videos_together() {
+    let (catalog, listener) = setup();
+    assert!(category(&catalog, json!({"kind":"all"})).is_err());
+    let server = thread::spawn(move || {
+        let response = json!({"code":0,"data":{"numResults":42,"result":[
+            null, {"result_type":"video","data":{}},
+            {"result_type":"video","data":[
+                {"bvid":"BV1Kb411W75A","title":"Test","mid":42},
+                {"bvid":"BV1Kb411W75B","title":"Test skip","mid":7},
+                {"bvid":"BV1Kb411W75C","title":"Test","mid":7,"is_union_video":1}
+            ]},
+            {"result_type":"bili_user","data":[{"mid":42,"uname":"blocked"},{"mid":9007199254740993_u64,"uname":"作者"}]},
+            {"result_type":"media_bangumi","data":[{"season_id":3,"title":"番剧"}]},
+            {"result_type":"media_ft","data":[{"season_id":3,"title":"重复"},{"season_id":4,"title":"电影"}]},
+            {"result_type":"activity","data":[
+                {"url":"https://live.bilibili.com.example/9","title":"冒充"},
+                {"url":"live42","title":"编号"},
+                {"url":"https://live.bilibili.com/01","title":"无效"},
+                {"url":"https://live.bilibili.com/9007199254740993?private","title":"活动","desc":"描述","status":1,"id":1}
+            ]},
+            {"result_type":"esports","data":[{"contest":[{
+                "ID":9007199254740993_u64,"liveRoom":7,"season":{"title":"比赛"},"gameStage":"决赛",
+                "homeTeam":{"title":"甲"},"awayTeam":{"title":"乙"},"awayScore":0,
+                "playback":"https://m.bilibili.com/video/av123?p=3&private=1","stime":123,"contestStatus":3
+            },{"ID":9}]}]}
+        ]}});
+        let (path, _) = serve_for(&listener, "sample-b", &response.to_string(), || {});
+        serve(
+            &listener,
+            r#"{"code":0,"data":{"list":[{"mid":42}],"total":1}}"#,
+            || {},
+        );
+        path
+    });
+    let result = catalog
+        .query(
+            serde_json::from_value(json!({
+                "action":"search","keyword":"Test -skip","page":1,"target":{"kind":"all"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let path = server.join().unwrap();
+    assert!(path.contains("/wbi/search/all/v2?") && path.contains("search_type=all&"));
+    assert_eq!(result["numResults"], 42);
+    assert_eq!(result["hasMore"], true);
+    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    assert_eq!(result["items"][0]["checkAuthors"], 1);
+    assert_eq!(result["users"].as_array().unwrap().len(), 1);
+    assert_eq!(result["users"][0]["id"], "9007199254740993");
+    assert_eq!(result["media"].as_array().unwrap().len(), 2);
+    assert_eq!(result["media"][1]["id"], "4");
+    assert_eq!(
+        result["activities"],
+        json!([{"id":"9007199254740993","title":"活动","description":"描述","cover":null,"live":true}])
+    );
+    assert_eq!(
+        result["contest"],
+        json!({
+            "id":"9007199254740993","room":"7","title":"比赛","stage":"决赛","status":3,"start":123,
+            "home":{"name":"甲","score":null,"logo":null},"away":{"name":"乙","score":0,"logo":null},
+            "playback":"https://www.bilibili.com/video/av123?p=3"
+        })
+    );
+}
+
+#[test]
+fn malformed_contest_and_untrusted_playback_are_omitted() {
+    for url in [
+        "https://other.test/video/av1",
+        "https://b23.tv/abc",
+        "live1",
+        "javascript:alert(1)",
+    ] {
+        let (_, extras) = all::search_groups(
+            vec![json!({"result_type":"esports","data":[{"contest":[{
+                "ID":2,"homeTeam":{"title":"甲"},"awayTeam":{"title":"乙"},"playback":url
+            }]}]})],
+            None,
+        );
+        let value = serde_json::to_value(extras).unwrap();
+        assert_eq!(value["contest"]["id"], "2");
+        assert!(value["contest"]["playback"].is_null());
+    }
+    let (_, extras) = all::search_groups(
+        vec![json!({"result_type":"esports","data":[{"contest":[{"ID":2}]}]})],
+        None,
+    );
+    assert_eq!(serde_json::to_value(extras).unwrap(), json!({}));
+}
+
+#[test]
 fn rejects_unknown_categories_and_mixed_filters_and_surfaces_verification() {
     for target in [
         json!({"kind":"other"}),
         json!({"kind":"user","order":"bad"}),
         json!({"kind":"user","group":1}),
+        json!({"kind":"all","order":"click"}),
+        json!({"kind":"article","order":"stow"}),
+        json!({"kind":"article","categoryId":5}),
+        json!({"kind":"article","categoryId":"17"}),
+        json!({"kind":"article","tids":1}),
     ] {
         assert!(
             serde_json::from_value::<Query>(json!({
@@ -727,7 +840,7 @@ fn discards_search_if_recommend_changes_during_main_blacklist_read() {
     });
     assert!(
         catalog
-            .search("词", 1, Target::Video, None, None)
+            .search("词", 1, Target::Video {}, None, None)
             .err()
             .unwrap()
             .contains("账号用途")

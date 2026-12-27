@@ -1,5 +1,5 @@
-import { Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { computed, Scroll, signal, Text, View } from "nsh";
+import { Button, DatePicker, Input, type CalendarEntry } from "nsh/base";
 import { Action, color } from "./Controls";
 
 import { Surface, SwitchArt } from "./Paint";
@@ -28,15 +28,48 @@ export type VideoFilters = {
   order: (typeof orders)[number][0];
   duration: number;
   days: (typeof periods)[number][0];
+  range?: { begin: string; end: string };
   tids: number;
   titleOnly: boolean;
   creatorUid?: string;
 };
 export const defaults: VideoFilters = { order: "totalrank", duration: 0, days: 0, tids: 0, titleOnly: false };
 
+export function videoFiltered(filters: VideoFilters) {
+  return filters.order !== defaults.order || filters.titleOnly || !!filters.creatorUid || !!filters.duration
+    || !!filters.tids || !!filters.days || !!filters.range;
+}
+
+function localDay(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function parseDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return localDay(date) === value ? date : null;
+}
+
+const firstDay = "2009-06-26";
+
+function rangeError(range: VideoFilters["range"], now: Date) {
+  if (!range) return "";
+  if (!parseDay(range.begin) || !parseDay(range.end)) return "请输入有效日期，格式为 YYYY-MM-DD";
+  if (range.begin < firstDay || range.end > localDay(now)) return `日期须在 ${firstDay} 至今天之间`;
+  return range.begin > range.end ? "开始日期不能晚于结束日期" : "";
+}
+
 // Resolve local calendar days once per search, not again on retries or after midnight.
 export function searchParameters(filters: VideoFilters, now = new Date()) {
-  const { days, ...params } = filters;
+  const { days, range, ...params } = filters;
+  if (range) {
+    const error = rangeError(range, now);
+    if (error) throw new Error(error);
+    const pubBegin = parseDay(range.begin)!.getTime() / 1000;
+    const pubEnd = parseDay(range.end)!.setHours(23, 59, 59, 0) / 1000;
+    return { ...params, pubBegin, pubEnd };
+  }
   if (!days) return params;
   const midnight = (offset: number) => Math.floor(new Date(
     now.getFullYear(), now.getMonth(), now.getDate() + offset,
@@ -49,6 +82,7 @@ export function filterSummary(filters: VideoFilters) {
     filters.creatorUid && `UID ${filters.creatorUid}`,
     orders.find(([key]) => key === filters.order)?.[1],
     filters.titleOnly && "仅匹配标题",
+    filters.range && [filters.range.begin, filters.range.end].join(" 至 "),
     !!filters.days && periods.find(([value]) => value === filters.days)?.[1],
     !!filters.duration && durations[filters.duration],
     !!filters.tids && zones.find(([id]) => id === filters.tids)?.[1],
@@ -83,6 +117,8 @@ function FilterChip(props: { label: string; selected: boolean; run: () => void }
 
 const row = { flexDirection: "row", flexWrap: "wrap", gap: 4 } as const;
 const heading = { color: color.text, fontSize: 16, fontWeight: "600" } as const;
+const field = { minHeight: 44, paddingHorizontal: 12, borderRadius: 8,
+  color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary } as const;
 
 function FilterActions(props: { reset: () => void; apply: () => void; invalid?: boolean }) {
   return (
@@ -120,6 +156,90 @@ export function UserSearchFilters(props: {
   );
 }
 
+const articleOrders = [
+  ["totalrank", "综合排序"], ["pubdate", "最新发布"], ["click", "最多点击"],
+  ["attention", "最多喜欢"], ["scores", "最多评论"],
+] as const;
+const articleZones = [
+  [0, "全部分区"], [2, "动画"], [1, "游戏"], [28, "影视"], [3, "生活"],
+  [29, "兴趣"], [16, "轻小说"], [17, "科技"], [41, "笔记"],
+] as const;
+export type ArticleFilters = {
+  order: (typeof articleOrders)[number][0];
+  categoryId: (typeof articleZones)[number][0];
+};
+export const articleDefaults: ArticleFilters = { order: "totalrank", categoryId: 0 };
+export const articleSummary = (filters: ArticleFilters) => [
+  articleOrders.find(([order]) => order === filters.order)?.[1],
+  articleZones.find(([id]) => id === filters.categoryId)?.[1],
+].join(" · ");
+
+export function ArticleSearchFilters(props: {
+  keyword: string;
+  current: ArticleFilters;
+  apply: (filters: ArticleFilters) => void;
+}) {
+  const draft = signal(props.current);
+  return (
+    <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
+      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
+        <Text style={{ color: color.accent, fontSize: 16 }}>{`搜索结果 · ${props.keyword}`}</Text>
+        <Text style={heading}>排序</Text>
+        <View style={row}>
+          {articleOrders.map(([order, label]) => <FilterChip label={label} selected={draft().order === order}
+            run={() => draft.set({ ...draft(), order })} />)}
+        </View>
+        <Text style={heading}>分区</Text>
+        <View style={row}>
+          {articleZones.map(([categoryId, label]) => <FilterChip label={label} selected={draft().categoryId === categoryId}
+            run={() => draft.set({ ...draft(), categoryId })} />)}
+        </View>
+      </Scroll>
+      <FilterActions reset={() => draft.set(articleDefaults)} apply={() => props.apply(draft())} />
+    </View>
+  );
+}
+
+function calendarLabel(item: CalendarEntry) {
+  switch (item.kind) {
+    case "previous": return "‹";
+    case "next": return "›";
+    case "weekday": return "日一二三四五六"[item.value];
+    case "monthToggle": case "month": return item.month + "月";
+    case "yearToggle": return item.year + "年";
+    default: return String(item.value);
+  }
+}
+
+function DateField(props: {
+  label: string; value: string; min: string; max: string; change: (value: string) => void;
+}) {
+  return (
+    <View style={{ flexGrow: 1, flexBasis: 172, gap: 4 }}>
+      <Text style={{ color: color.secondary }}>{props.label}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: color.surface, borderRadius: 8 }}>
+        <Input accessibilityLabel={props.label} placeholder="YYYY-MM-DD" style={{ ...field, flex: 1 }}
+          value={props.value} onChange={({ value }) => props.change(value.trim())} />
+        <DatePicker accessibilityLabel={"选择" + props.label} dateFormat="%Y-%m-%d"
+          trigger={<View style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: 10 }}>
+            <Text style={{ color: color.accent }}>日历</Text>
+          </View>}
+          value={parseDay(props.value) && props.value >= props.min && props.value <= props.max ? props.value : null}
+          defaultMonth={props.max}
+          disabledMatcher={{ before: props.min, after: props.max }}
+          yearRange={[Number(props.min.slice(0, 4)), Number(props.max.slice(0, 4)) + 1]}
+          previousAccessibilityLabel="上一页" nextAccessibilityLabel="下一页"
+          popupStyle={{ backgroundColor: color.surface, padding: 8, borderRadius: 12, borderWidth: 1, borderColor: color.divider }}
+          calendarStyle={{ width: 266 }} headerStyle={{ flexDirection: "row", justifyContent: "space-between" }}
+          rowStyle={{ flexDirection: "row" }} itemClass="selected:bg-[#455022] disabled:opacity-30 focus-visible:bg-[#384318]"
+          itemStyle={{ flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 10 }}
+          renderItem={item => <Text style={{ color: item.today ? color.accent : color.text, fontSize: 14 }}>{calendarLabel(item)}</Text>}
+          onChange={({ value }) => { if (typeof value === "string") props.change(value); }} />
+      </View>
+    </View>
+  );
+}
+
 export function SearchFilters(props: {
   keyword: string;
   current: VideoFilters;
@@ -128,6 +248,22 @@ export function SearchFilters(props: {
   const draft = signal(props.current);
   const change = (patch: Partial<VideoFilters>) => draft.set({ ...draft(), ...patch });
   const invalidUid = () => !!draft().creatorUid && !creatorUid(draft().creatorUid!);
+  const dateError = () => rangeError(draft().range, new Date());
+  // Keep both inputs mounted while typing, even when the date is incomplete.
+  const editingRange = computed(() => !!draft().range);
+  let previousRange: VideoFilters["range"];
+  const preset = (days: VideoFilters["days"]) => {
+    if (draft().range) previousRange = draft().range;
+    change({ days, range: undefined });
+  };
+  const custom = () => {
+    if (draft().range) return;
+    const now = new Date();
+    const begin = localDay(new Date(now.getFullYear(), now.getMonth(), 1));
+    change({ days: 0, range: previousRange ?? { begin, end: localDay(now) } });
+  };
+  const bound = (day: string, fallback: string) =>
+    parseDay(day) && day >= firstDay && day <= localDay(new Date()) ? day : fallback;
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
       <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
@@ -156,9 +292,19 @@ export function SearchFilters(props: {
         </View>
         <Text style={heading}>发布时间</Text>
         <View style={row}>
-          {periods.map(([days, label]) => <FilterChip label={label} selected={draft().days === days}
-            run={() => change({ days })} />)}
+          {periods.map(([days, label]) => <FilterChip label={label} selected={!draft().range && draft().days === days}
+            run={() => preset(days)} />)}
+          <FilterChip label="自定义" selected={!!draft().range} run={custom} />
         </View>
+        {editingRange() && <View style={row}>
+          <DateField label="开始日期" value={draft().range!.begin} min={firstDay}
+            max={bound(draft().range!.end, localDay(new Date()))}
+            change={begin => change({ range: { ...draft().range!, begin } })} />
+          <DateField label="结束日期" value={draft().range!.end} max={localDay(new Date())}
+            min={bound(draft().range!.begin, firstDay)}
+            change={end => change({ range: { ...draft().range!, end } })} />
+        </View>}
+        {!!dateError() && <Text style={{ color: color.secondary }}>{dateError()}</Text>}
         <Text style={heading}>视频时长</Text>
         <View style={row}>
           {durations.map((label, duration) => <FilterChip label={label} selected={draft().duration === duration}
@@ -167,8 +313,7 @@ export function SearchFilters(props: {
         <Text style={heading}>投稿者 UID</Text>
         <Input accessibilityLabel="限定投稿者 UID" placeholder="留空不限，只在搜索结果内匹配"
           value={draft().creatorUid ?? ""} onChange={({ value }) => change({ creatorUid: value.trim() || undefined })}
-          style={{ minHeight: 44, paddingHorizontal: 12, borderRadius: 8,
-            color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
+          style={field} />
         {invalidUid() && <Text style={{ color: color.secondary }}>请输入有效的数字 UID</Text>}
         <Text style={heading}>分区</Text>
         <View style={row}>
@@ -176,7 +321,8 @@ export function SearchFilters(props: {
             run={() => change({ tids })} />)}
         </View>
       </Scroll>
-      <FilterActions reset={() => draft.set(defaults)} apply={() => props.apply(draft())} invalid={invalidUid()} />
+      <FilterActions reset={() => { previousRange = undefined; draft.set(defaults); }}
+        apply={() => props.apply(draft())} invalid={invalidUid() || !!dateError()} />
     </View>
   );
 }

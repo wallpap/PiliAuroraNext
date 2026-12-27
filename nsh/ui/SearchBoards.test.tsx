@@ -71,7 +71,8 @@ test("empty search opens the Flutter boards, ranked words search by keyword and 
   expect(app.layout("text:↑")!.y < app.layout("text:1")!.y).toBe(true);
   await app.scroll("id:search-ranking", 810);
   await app.press("label:搜索：榜单18");
-  await app.waitFor("text:搜索结果 · 榜单18 原词");
+  await app.waitFor("label:编辑关键词");
+  expect(app.value("id:vod-input")).toBe("榜单18 原词");
   expect(submissions).toEqual(["榜单18 原词"]);
   await app.host.send("vod.back", true);
   await app.waitFor("text:bilibili热搜");

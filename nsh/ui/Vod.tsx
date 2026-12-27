@@ -38,7 +38,7 @@ import { Player, type PlayerState } from "./Player";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { relatedVideos, RelatedVideos } from "./RelatedVideos";
 import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
-import { SearchFilters, UserSearchFilters } from "./SearchFilters";
+import { ArticleSearchFilters, SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
 import { Settings, type SettingsSection } from "./Settings";
@@ -816,7 +816,10 @@ export function Vod() {
     const page = library();
     if (page === "messages") return inbox()?.title() ?? "消息";
     if (page && page !== "personal" && page !== "dynamics") return libraryTitles[page];
-    if (discovery.editing()) return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
+    if (discovery.editing()) {
+      if (discovery.tab() === "article") return "专栏筛选";
+      return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
+    }
   };
   function VideoInfo() {
     const hidden = () => !desktopVideo() && hideIntro();
@@ -1137,7 +1140,9 @@ export function Vod() {
           discovery.tab() === "user"
             ? <UserSearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.users}
                 apply={(users) => discovery.apply({ users })} />
-            : <SearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.filters}
+            : discovery.tab() === "article" ? <ArticleSearchFilters keyword={discovery.search()!.keyword}
+                current={discovery.search()!.articles} apply={(articles) => discovery.apply({ articles })} />
+            : <SearchFilters keyword={discovery.search()!.keyword} current={discovery.videoFilters()}
                 apply={(filters) => discovery.apply({ filters })} />
         )
         : route() === null ? (
