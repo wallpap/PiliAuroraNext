@@ -1,5 +1,5 @@
 use super::*;
-use crate::search_input::recordable;
+use crate::search_input::{collection_command, recordable};
 
 const LIMIT: usize = 50;
 
@@ -30,11 +30,15 @@ impl Profile {
         }
         // Explicit clear also works if the old file is no longer readable.
         if cache.is_none() && !matches!(edit, HistoryEdit::Clear) {
-            let words: Vec<String> = match self.storage.read(Document::SearchHistory)? {
+            let mut words: Vec<String> = match self.storage.read(Document::SearchHistory)? {
                 Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| "搜索历史格式无效")?,
                 None => Vec::new(),
             };
-            if words.len() > LIMIT || !words.iter().all(|word| recordable(word)) {
+            if words.len() > LIMIT {
+                return Err("搜索历史格式无效".into());
+            }
+            words.retain(|word| !collection_command(word));
+            if !words.iter().all(|word| recordable(word)) {
                 return Err("搜索历史格式无效".into());
             }
             *cache = Some(words);

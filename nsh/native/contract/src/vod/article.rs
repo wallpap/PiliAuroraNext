@@ -1,13 +1,21 @@
 use super::*;
 
+mod collection;
 mod html;
 #[cfg(test)]
 mod tests;
 
 pub(super) fn cv_id(input: &str) -> Option<&str> {
-    let prefix = input.get(..2)?;
-    let id = &input[2..];
-    (prefix.eq_ignore_ascii_case("cv") && crate::profile::valid_uid(id)).then_some(id)
+    prefixed_id(input, "cv")
+}
+
+pub(super) fn rl_id(input: &str) -> Option<&str> {
+    prefixed_id(input, "rl")
+}
+
+fn prefixed_id<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, id) = input.split_at_checked(prefix.len())?;
+    (head.eq_ignore_ascii_case(prefix) && crate::profile::valid_uid(id)).then_some(id)
 }
 
 // Only the article projection crosses the bridge. The reading view never
@@ -23,8 +31,12 @@ struct Article {
     id: String,
     title: String,
     author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mid: Option<String>,
     avatar: Option<String>,
     publish_time: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collection: Option<collection::Link>,
     blocks: Vec<Block>,
     truncated: bool,
 }
@@ -243,10 +255,12 @@ fn project(id: &str, data: &Value) -> Result<Page> {
             id: id.to_owned(),
             title,
             author,
+            mid: blacklist::uid(&data["author"]["mid"]).map(|id| id.to_string()),
             avatar: data["author"]["face"]
                 .as_str()
                 .and_then(|path| thumbnail(path, "96w_96h_1c")),
             publish_time: data["publish_time"].as_u64().filter(|&time| time > 0),
+            collection: collection::link(&data["list"]),
             blocks: body.blocks,
             truncated: body.truncated,
         },

@@ -33,6 +33,105 @@ fn reads_supported_article_links_and_rejects_lookalikes_and_ambiguous_paths() {
 }
 
 #[test]
+fn readlist_links_require_a_canonical_collection_id_and_path() {
+    for input in [
+        "rl42",
+        "RL42",
+        "https://www.bilibili.com/read/readlist/rl42/",
+        "https://m.bilibili.com/read/mobile-readlist/rl42?from=share",
+    ] {
+        assert!(
+            matches!(content_link(input), Ok(ContentLink::ArticleCollection(id)) if id == "42")
+        );
+    }
+    for input in [
+        "rl0",
+        "rl01",
+        "rl18446744073709551616",
+        "https://example.org/read/readlist/rl42",
+        "https://bilibili.com/read/rl42",
+        "https://bilibili.com/read/readlist/cv42",
+        "https://bilibili.com/read/not-readlist/rl42",
+        "https://bilibili.com/read/mobile-readlist/rl42/extra",
+    ] {
+        assert!(content_link(input).is_err(), "{input}");
+    }
+}
+
+#[test]
+fn readlist_detail_uses_main_and_rejects_late_responses() {
+    for change in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let body = json!({"code":0,"data":{
+                "list":{"id":42,"name":" 文集 ","articles_count":1,"update_time":123,"read":200,"words":50},
+                "author":{"mid":9007199254740993_u64,"name":"作者","face":"//example.org/a.jpg"},
+                "articles":[{"id":"01"},{"id":9007199254740995_u64,"title":"第一篇","summary":"简介",
+                    "image_urls":["//example.org/b.jpg","//i0.hdslb.com/c.jpg?token=private"],
+                    "stats":{"view":4,"like":0,"reply":2},"content":"private"},
+                    {"id":"9007199254740995"}]
+            }});
+            serve(&listener, &body.to_string(), || {
+                if change {
+                    profile
+                        .command(Command::Assign {
+                            role: Role::Main,
+                            uid: None,
+                            revision: 1,
+                        })
+                        .unwrap();
+                }
+            })
+            .0
+        });
+        let query = serde_json::from_value(json!({"action":"detail","input":"rl42"})).unwrap();
+        let result = catalog.query(query);
+        let path = server.join().unwrap();
+        assert!(path.starts_with("GET /x/article/list/web/articles?id=42&web_location=333.1400 "));
+        if change {
+            assert!(result.unwrap_err().contains("账号用途已变更"));
+        } else {
+            assert_eq!(
+                result.unwrap(),
+                json!({"articleCollection":{
+                    "id":"42","title":"文集","cover":null,"articlesCount":1,"updateTime":123,"read":200,"words":50,
+                    "author":"作者","mid":"9007199254740993","avatar":null,"truncated":false,
+                    "articles":[{"id":"9007199254740995","title":"第一篇","summary":"简介",
+                        "cover":"https://i0.hdslb.com/c.jpg@320w_200h_1c.webp","view":4,"like":0,"reply":2}]
+                }})
+            );
+        }
+    }
+}
+
+#[test]
+fn readlist_projection_checks_targets_and_limits_entries_in_source_order() {
+    let mut data = json!({"id":7,"content":"text","list":{"id":"42","name":"文集"},"articles":[],
+        "author":{"mid":9007199254740993_u64}});
+    let article = serde_json::to_value(project("7", &data).unwrap()).unwrap();
+    assert_eq!(article["article"]["mid"], "9007199254740993");
+    assert_eq!(
+        article["article"]["collection"],
+        json!({"id":"42","title":"文集"})
+    );
+    assert!(collection::project("43", &data).is_err());
+    let empty = serde_json::to_value(collection::project("42", &data).unwrap()).unwrap();
+    assert_eq!(empty["articleCollection"]["articles"], json!([]));
+    data["articles"] = Value::Array((1..=501).rev().map(|id| json!({"id":id})).collect());
+    let page = serde_json::to_value(collection::project("42", &data).unwrap()).unwrap();
+    let collection = &page["articleCollection"];
+    assert_eq!(collection["truncated"], true);
+    assert_eq!(collection["articles"].as_array().unwrap().len(), 500);
+    assert_eq!(collection["articles"][0]["title"], "cv501");
+}
+
+#[test]
 fn article_detail_uses_main_and_drops_a_late_page_after_role_replacement() {
     for change in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -4,8 +4,18 @@ pub(crate) fn valid_length(term: &str) -> bool {
     !term.is_empty() && term.chars().count() <= 120
 }
 
+// Older previews treated readlist IDs as ordinary search terms.
+pub(crate) fn collection_command(term: &str) -> bool {
+    term.split_at_checked(2).is_some_and(|(prefix, id)| {
+        prefix.eq_ignore_ascii_case("rl")
+            && !id.is_empty()
+            && id.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 pub(crate) fn recordable(term: &str) -> bool {
     if !valid_length(term)
+        || collection_command(term)
         || term.chars().any(char::is_control)
         || term.contains(['/', '\\', '@', '?', ':', '。', '／', '：'])
     {

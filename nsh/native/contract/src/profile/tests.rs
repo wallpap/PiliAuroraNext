@@ -241,6 +241,8 @@ fn search_history_is_local_bounded_and_independent_of_backup_and_account_revisio
         "ss1",
         "ep4",
         "live12",
+        "rl42",
+        "RL9007199254740993",
         "分享 https://b23.tv/s?key=1",
         "www.bilibili.com",
         &"字".repeat(121),
@@ -280,6 +282,17 @@ fn search_history_is_local_bounded_and_independent_of_backup_and_account_revisio
             .unwrap()
             .to_string()
             .contains("Term 33")
+    );
+}
+
+#[test]
+fn older_readlist_keywords_do_not_invalidate_other_searches() {
+    let disk = Memory::default();
+    disk.0.lock().unwrap().searches = Some(br#"["rl42","Rust","RL7","rl notes"]"#.to_vec());
+    let profile = Profile::new(disk);
+    assert_eq!(
+        history(&profile, json!({"operation":"list"})).unwrap(),
+        json!(["Rust", "rl notes"])
     );
 }
 

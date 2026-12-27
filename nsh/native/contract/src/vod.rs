@@ -1288,6 +1288,9 @@ impl Catalog {
             ContentLink::Course(id) => serde_json::to_value(self.course_detail(&id)?),
             ContentLink::Live(id) => serde_json::to_value(self.live_detail(&id)?),
             ContentLink::Article(id) => serde_json::to_value(self.article(&id)?),
+            ContentLink::ArticleCollection(id) => {
+                serde_json::to_value(self.article_collection(&id)?)
+            }
             ContentLink::Short(..) => return Err("短链接没有指向可打开的内容".into()),
         }
         .map_err(|_| "无法读取详情".into())
@@ -1760,6 +1763,7 @@ enum ContentLink {
     Course(String),
     Live(String),
     Article(String),
+    ArticleCollection(String),
     Short(Url, Option<u32>),
 }
 
@@ -1786,6 +1790,9 @@ fn content_link(input: &str) -> Result<ContentLink> {
     }
     if let Some(id) = article::cv_id(input) {
         return Ok(ContentLink::Article(id.to_owned()));
+    }
+    if let Some(id) = article::rl_id(input) {
+        return Ok(ContentLink::ArticleCollection(id.to_owned()));
     }
     let invalid = "请输入 B 站视频、番剧、直播或专栏链接，或对应编号";
     if input.len() > 2048 {
@@ -1830,9 +1837,15 @@ fn content_link(input: &str) -> Result<ContentLink> {
             let mut segments = url.path_segments().ok_or(invalid)?;
             let section = segments.next();
             if section == Some("read") {
-                let id = segments.next().and_then(article::cv_id).ok_or(invalid)?;
+                let link = match segments.next().ok_or(invalid)? {
+                    "readlist" | "mobile-readlist" => {
+                        let id = segments.next().and_then(article::rl_id).ok_or(invalid)?;
+                        ContentLink::ArticleCollection(id.to_owned())
+                    }
+                    cv => ContentLink::Article(article::cv_id(cv).ok_or(invalid)?.to_owned()),
+                };
                 if segments.all(str::is_empty) {
-                    return Ok(ContentLink::Article(id.to_owned()));
+                    return Ok(link);
                 }
                 return Err(invalid.into());
             }
