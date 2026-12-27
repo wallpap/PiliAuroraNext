@@ -3,8 +3,12 @@ import { expect, open, test } from "nsh/test";
 const id = "9007199254740993";
 const bvid = "BV1Kb411W75N";
 type Query = { action: string; cid: string; roleRevision: number; operation: { kind: string; id: string } };
-async function launch(compose: boolean | null, preferences = {}, guest = false, page?: () => unknown) {
+type PageQuery = { segment: number; page: number; cid: string };
+async function launch(compose: boolean | null, preferences = {}, guest = false,
+  page?: (query: PageQuery) => unknown, durationMs = 60000,
+  write?: () => Promise<unknown>) {
   const writes: Query["operation"][] = [];
+  let ticket = 0;
   const app = await open("./App.tsx", {
     width: 360, height: 900, platform: "android", clock: {},
     host: { params: { startVideo: bvid }, handlers: {
@@ -14,14 +18,15 @@ async function launch(compose: boolean | null, preferences = {}, guest = false, 
         const q = data as Query;
         switch (q.action) {
           case "detail": return { video: { bvid, title: "测试", author: "" },
-            parts: [{ cid: "11", number: 1, title: "上" }], selected: "11" };
-          case "media": return { ticket: 1 };
-          case "danmakuPage": return page?.() ?? { items: [{ id, text: "你好", ms: 5000, mine: false }], hasMore: false };
+            parts: [{ cid: "11", number: 1, title: "上" }, { cid: "22", number: 2, title: "下" }], selected: "11" };
+          case "media": return { ticket: ++ticket };
+          case "danmakuPage": return page?.(data as PageQuery) ??
+            { items: [{ id, text: "你好", ms: 5000, mine: false }], hasMore: false };
           case "danmakuAction":
             if (q.cid !== "11" || q.roleRevision !== 8) throw new Error("错误归属");
             if (q.operation.kind === "stats") return { likes: 2, liked: false };
             writes.push(q.operation);
-            return { state: "saved", id };
+            return write?.() ?? { state: "saved", id };
           default: return { items: [], hasMore: false };
         }
       },
@@ -29,7 +34,7 @@ async function launch(compose: boolean | null, preferences = {}, guest = false, 
   });
   await app.waitFor("label:全屏播放");
   await app.host.send("preview.player-state", { generation: 1, source: bvid + ":11", ready: true, playing: true,
-    failed: false, positionMs: 2000, durationMs: 60000, message: "" });
+    failed: false, positionMs: 2000, durationMs, message: "" });
   if (compose === null) return { app, writes };
   await app.press("label:更多播放选项");
   await app.press("label:弹幕设置");
@@ -38,6 +43,106 @@ async function launch(compose: boolean | null, preferences = {}, guest = false, 
 }
 
 const hit = { generation: 1, danmakuRequest: 1, id, ms: 1750, text: "点中的原文", mine: false };
+
+const firstPage = { items: Array.from({ length: 30 }, (_, index) => ({
+  id: "0", text: "弹幕" + index, ms: index * 100, mine: false,
+})), hasMore: true };
+
+test("scroll retries the failed page, keeps anonymous rows and returns to the inspected row", async () => {
+  const pages: number[] = [];
+  const { app } = await launch(false, {}, false, ({ page }) => {
+    pages.push(page);
+    if (page === 1) return firstPage;
+    if (pages.length === 2) throw new Error("offline");
+    return { items: [{ id, text: "最后一条", ms: 4000, mine: false }], hasMore: false };
+  });
+  await app.waitFor("label:互动 弹幕0");
+  expect(pages).toEqual([1]);
+  expect(app.count("label:点赞弹幕 弹幕0")).toBe(0);
+  await app.press("label:互动 弹幕1");
+  expect(app.count("label:举报弹幕")).toBe(0);
+  expect(app.count("label:读取点赞状态")).toBe(0);
+  await app.press("label:复制弹幕");
+  expect(app.clipboard()).toBe("弹幕1");
+  await app.press("label:返回列表");
+  await app.scroll("id:danmaku-list", 1500);
+  await app.waitFor("label:重试");
+  expect(app.count("label:互动 弹幕29")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("label:互动 最后一条");
+  await app.scroll("id:danmaku-list", 100);
+  await app.press("label:互动 最后一条");
+  await app.waitFor("label:点赞 · 2");
+  await app.press("label:返回列表");
+  await app.waitFor("label:互动 最后一条");
+  expect(app.layout("label:互动 最后一条")?.clipped).toBe(false);
+  expect(pages).toEqual([1, 2, 2]);
+});
+
+test("changing segment while scrolling ignores the old segment's late page", async () => {
+  const reads: number[][] = [];
+  let finish!: (value: unknown) => void;
+  const { app } = await launch(false, {}, true, ({ segment, page }) => {
+    reads.push([segment, page]);
+    if (segment === 2) return { items: [{ id, text: "第二段", ms: 360100, mine: false }], hasMore: false };
+    if (page === 1) return firstPage;
+    return new Promise(resolve => { finish = resolve; });
+  }, 720000);
+  await app.waitFor("label:互动 弹幕0");
+  await app.scroll("id:danmaku-list", 1500);
+  await app.waitFor("text:正在读取弹幕…");
+  await app.press("label:下一段");
+  await app.waitFor("label:互动 第二段");
+  finish({ items: [{ id, text: "迟到", ms: 4000, mine: false }], hasMore: false });
+  await app.clock!.runFor(50);
+  expect(app.count("label:互动 迟到")).toBe(0);
+  expect(app.count("label:互动 第二段")).toBe(1);
+  expect(reads).toEqual([[1, 1], [1, 2], [2, 1]]);
+});
+
+test("a late page cannot enter another part's list", async () => {
+  let finish!: (value: unknown) => void;
+  const { app } = await launch(false, {}, true, ({ cid, page }) => {
+    if (cid === "22") return { items: [{ id, text: "下集", ms: 100, mine: false }], hasMore: false };
+    if (page === 1) return firstPage;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  await app.waitFor("label:互动 弹幕0");
+  await app.scroll("id:danmaku-list", 1500);
+  await app.waitFor("text:正在读取弹幕…");
+  await app.press("label:收起弹幕互动");
+  await app.press("id:vod-part-2");
+  await app.waitFor("text:正在缓冲…");
+  await app.host.send("preview.player-state", { generation: 2, source: bvid + ":22", ready: true, playing: true,
+    failed: false, positionMs: 2000, durationMs: 60000, message: "" });
+  await app.press("label:更多播放选项");
+  await app.press("label:弹幕设置");
+  await app.press("label:弹幕列表");
+  await app.waitFor("label:互动 下集");
+  finish({ items: [{ id, text: "迟到", ms: 4000, mine: false }], hasMore: false });
+  await app.clock!.runFor(50);
+  expect(app.count("label:互动 迟到")).toBe(0);
+  expect(app.count("label:互动 下集")).toBe(1);
+});
+
+test("reopening a list while a like is pending prevents a second vote", async () => {
+  let finish!: (value: unknown) => void;
+  const { app, writes } = await launch(false, {}, false, undefined, 60000,
+    () => new Promise(resolve => { finish = resolve; }));
+  await app.press("label:点赞弹幕 你好");
+  await app.clock!.runFor(50);
+  expect(writes).toEqual([{ kind: "like", id, liked: true }]);
+  await app.press("label:收起弹幕互动");
+  await app.press("label:更多播放选项");
+  await app.press("label:弹幕设置");
+  await app.press("label:弹幕列表");
+  await app.waitFor("label:点赞弹幕 你好");
+  expect(app.accessibility("label:点赞弹幕 你好")?.disabled).toBe(true);
+  finish({ state: "saved" });
+  await app.clock!.runFor(50);
+  expect(app.accessibility("label:点赞弹幕 你好")?.disabled).toBe(false);
+  expect(writes.length).toBe(1);
+});
 
 test("list shortcuts copy and toggle likes on the exact row at phone width", async () => {
   const { app, writes } = await launch(false);

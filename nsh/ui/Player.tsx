@@ -644,6 +644,7 @@ export function Player(props: {
                 <Each of={[`${player().generation}:${target()!.cid}:${props.mainRevision}`]}>{() => {
                   const generation = player().generation;
                   return <DanmakuPanel hit={hit()} target={target()!} revision={props.mainRevision} compose={panel() === "compose"}
+                    listHeight={fullscreen() ? Math.max(88, viewport().height - 256) : 88}
                     draft={currentDraft()} position={panel() === "compose" ? composePosition : player().positionMs}
                     duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;

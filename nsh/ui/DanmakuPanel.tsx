@@ -1,4 +1,5 @@
-import { cleanup, Clipboard, computed, host, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, host, List, signal, Text, View } from "nsh";
+import { listViewport } from "./FilteredList";
 import { Button, Input } from "nsh/base";
 import { Action, color, playbackTime } from "./Controls";
 import { parsePlaybackTime } from "./TimeSeek";
@@ -42,7 +43,7 @@ export function createDanmakuDraft(owner: string) {
   return {
     owner,
     text: signal(""), mode: signal(1), size: signal(25), ink: signal("#ffffff"),
-    sending: signal(false), notice: signal(""), receipt: signal<Row | null>(null),
+    sending: signal(false), interacting: signal(false), notice: signal(""), receipt: signal<Row | null>(null),
   };
 }
 type Draft = ReturnType<typeof createDanmakuDraft>;
@@ -144,7 +145,7 @@ function DanmakuComposer(props: { draft: Draft; locked: boolean; send: (text: st
 }
 
 export function DanmakuPanel(props: {
-  draft: Draft; hit?: Row;
+  draft: Draft; hit?: Row; listHeight: number;
   target: { cid: string; bvid: string }; revision?: number; compose: boolean;
   position: number; duration: number; close: () => void; seek: (ms: number) => void;
 }) {
@@ -153,9 +154,11 @@ export function DanmakuPanel(props: {
   const signedIn = roleRevision !== undefined;
   const segmentAt = () => Math.floor(Math.max(0, Math.min(props.position, props.duration - 1)) / 360000) + 1;
   const segment = signal(props.hit ? Math.floor(props.hit.ms / 360000) + 1 : segmentAt());
-  const page = signal(1);
+  let nextPage = 1;
+  let request = 0;
+  const position = signal({ firstVisible: 0 });
   const rows = signal<Row[]>([]);
-  const more = signal(false);
+  const loading = signal(0);
   const composing = props.compose;
   const selected = composing ? props.draft.receipt : signal<Row | null>(null);
   const timestamp = computed(() => {
@@ -170,8 +173,10 @@ export function DanmakuPanel(props: {
   }
   const busy = signal(false);
   const notice = composing ? props.draft.notice : signal("");
-  const failed = signal(false);
+  const failedPage = signal(0);
   const draft = props.draft;
+  // The draft belongs to the media and account, so reopening the panel keeps pending writes locked.
+  const pending = composing ? draft.sending : draft.interacting;
   function send(text: string) {
     if (!text.trim() || locked() || selected() || !alive) return;
     void write({ kind: "send", bvid, text, mode: draft.mode(), ms: Math.floor(props.position),
@@ -186,27 +191,33 @@ export function DanmakuPanel(props: {
 
   async function load(next: number, number = 1) {
     if (!alive || busy()) return;
-    busy.set(true);
-    notice.set("");
-    failed.set(false);
-    selected.set(null);
-    if (next !== segment() || number !== page()) {
+    const owner = ++request;
+    loading.set(number);
+    failedPage.set(0);
+    if (number === 1) notice.set("");
+    if (next !== segment()) {
+      segment.set(next);
       rows.set([]);
-      more.set(false);
+      rowStats.set({});
+      position.set({ firstVisible: 0 });
     }
-    segment.set(next);
-    page.set(number);
     try {
       const result = await host.call<Page>("vod.query", { action: "danmakuPage", cid, roleRevision, segment: next, page: number });
-      if (!alive) return;
-      rowStats.set({});
-      rows.set(result.items);
-      more.set(result.hasMore);
+      if (!alive || owner !== request) return;
+      nextPage = result.hasMore && number < 667 ? number + 1 : 0;
+      if (number === 1) {
+        rowStats.set({});
+        rows.set(result.items);
+        position.set({ firstVisible: 0 });
+      } else rows.set(rows().concat(result.items));
     } catch {
-      if (alive) { failed.set(true); notice.set("弹幕读取失败，请重试"); }
+      if (alive && owner === request) failedPage.set(number);
     } finally {
-      if (alive) busy.set(false);
+      if (alive && owner === request) loading.set(0);
     }
+  }
+  function prefetch() {
+    if (!loading() && !failedPage() && !selected() && nextPage) void load(segment(), nextPage);
   }
   async function readStats(row: Row) {
     busy.set(true);
@@ -224,7 +235,7 @@ export function DanmakuPanel(props: {
     }
   }
   function inspect(row: Row, shortcut = false) {
-    if (busy() || !alive) return;
+    if (busy() || loading() === 1 || !alive) return;
     selected.set(row);
     reason.set(0);
     explanation.set("");
@@ -234,7 +245,7 @@ export function DanmakuPanel(props: {
       else reason.set(6);
       return;
     }
-    if (signedIn && row.id !== "0" && !stats()) void readStats(row);
+    if (signedIn && row.id !== "0" && !stats() && !draft.interacting()) void readStats(row);
   }
   async function toggleLike(row: Row) {
     if (!alive || locked() || !signedIn || row.id === "0") return;
@@ -247,7 +258,7 @@ export function DanmakuPanel(props: {
   }
   async function write(operation: Operation) {
     if (!alive || !signedIn || locked()) return;
-    if (composing) draft.sending.set(true);
+    pending.set(true);
     busy.set(true);
     notice.set("");
     let result: Receipt;
@@ -256,8 +267,8 @@ export function DanmakuPanel(props: {
     } catch {
       result = { state: "unknown" };
     }
+    pending.set(false);
     if (!alive && !composing) return;
-    if (composing) draft.sending.set(false);
     if (alive) busy.set(false);
     if (result.state === "rejected") { notice.set(result.message); return; }
     if (result.state === "unknown") {
@@ -295,7 +306,7 @@ export function DanmakuPanel(props: {
     if (action === "recall") void write({ kind: "recall", id: row.id });
     if (action === "report") void write({ kind: "report", id: row.id, reason: reason(), content: explanation() });
   }
-  const locked = () => busy() || uncertain() || (props.compose && draft.sending());
+  const locked = () => busy() || loading() === 1 || uncertain() || pending();
   async function copy(row: Row) {
     const current = () => alive && !busy() && (selected() === row || (!selected() && rows().includes(row)));
     try {
@@ -305,57 +316,8 @@ export function DanmakuPanel(props: {
       if (current()) notice.set("复制失败，请重试");
     }
   }
-  if (props.hit) void inspect(props.hit);
-  else if (!props.compose) void load(segment());
-  return <View style={{ gap: 4 }}>
-    <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <Text style={{ flex: 1, color: color.text }}>{props.compose ? "发弹幕 · " + playbackTime(props.position)
-        : props.hit ? "弹幕互动 · " + playbackTime(props.hit.ms) : `弹幕列表 · 第 ${segment()} 段 · 第 ${page()} 页`}</Text>
-      {!composing && !props.hit && !selected() && <LibraryTool name="refresh" label="刷新弹幕列表"
-        disabled={busy()} run={() => void load(segment(), page())} />}
-      <Action label="完成" accessibilityLabel="收起弹幕互动" run={props.close} />
-    </View>
-    {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
-    {!signedIn && <Text style={{ color: color.secondary }}>设置主账号后可发送和互动</Text>}
-    {selected() ? <View style={{ gap: 4 }}>
-      <Text style={{ color: color.text }}>{selected()!.text}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-        {!!timestamp() && <Action label={`跳转至 ${playbackTime(timestamp()!)}`} run={() => props.seek(timestamp()!)} />}
-        <Action label="复制弹幕" run={() => void copy(selected()!)} />
-        {!props.hit && <Action label={props.compose ? "继续发送" : "返回列表"} disabled={busy() || (composing && draft.sending())}
-          run={() => { selected.set(null); notice.set(""); }} />}
-        {signedIn && selected()!.id !== "0" && <>
-          {!props.compose && (stats() ?
-            <Action label={`${stats()!.liked ? "取消点赞" : "点赞"} · ${stats()!.likes}`} disabled={locked()}
-              run={() => void write({ kind: "like", id: selected()!.id, liked: !stats()!.liked })} />
-            : <Action label="读取点赞状态" disabled={busy()} run={() => void inspect(selected()!)} />)}
-          {selected()!.mine ? <Action label="撤回弹幕" disabled={locked()} run={() => confirm.set("recall")} />
-            : <Action label="举报弹幕" disabled={locked()} run={() => reason.set(6)} />}
-        </>}
-      </View>
-      {reason() > 0 && <>
-        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-          <Each of={reasons}>{(label, i) => <Action compact label={label()} primary={reason() === i() + 1}
-            run={() => { reason.set(i() + 1); explanation.set(""); }} />}</Each>
-        </View>
-        {reason() === 11 && <Input accessibilityLabel="举报说明" value={explanation()} maxLength={200}
-          onChange={({ value }) => explanation.set(value)} style={field} />}
-        <Action label="提交举报" disabled={locked() || (reason() === 11 && !explanation().trim())} run={() => confirm.set("report")} />
-      </>}
-      {confirm() && <ConfirmDialog title={confirm() === "recall" ? "撤回弹幕" : "举报：" + reasons[reason() - 1]}
-        message={selected()!.text} confirmLabel={confirm() === "recall" ? "确认撤回" : "确认举报"}
-        confirm={submit} cancel={() => confirm.set(null)} />}
-    </View> : props.hit ? null : props.compose ? signedIn &&
-      <DanmakuComposer draft={draft} locked={locked()} send={send} /> : <>
-      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-        <Action compact label="上一段" disabled={busy() || segment() <= 1} run={() => void load(segment() - 1)} />
-        <Action compact label="当前段" disabled={busy()} run={() => void load(segmentAt())} />
-        <Action compact label="下一段" disabled={busy() || segment() * 360000 >= props.duration} run={() => void load(segment() + 1)} />
-      </View>
-      {busy() ? <Text style={{ color: color.secondary }}>正在读取弹幕…</Text> : failed() ?
-        <Action label="重试" run={() => void load(segment(), page())} /> :
-        !rows().length && <Text style={{ color: color.secondary }}>暂无弹幕</Text>}
-      <Each of={rows()}>{(row) => <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+  function renderRow(row: () => Row) {
+    return <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Action compact label={playbackTime(row().ms)} accessibilityLabel={`跳转弹幕 ${row().text}`}
           disabled={!props.duration || row().ms > props.duration} run={() => props.seek(row().ms)} />
         <View role="button" focusable accessibilityLabel={`互动 ${row().text}`} accessibilityHint="长按复制弹幕"
@@ -379,11 +341,67 @@ export function DanmakuPanel(props: {
             <SymbolIcon source={row().mine ? recallIcon : reportIcon} size={19} />
           </Button>
         </>}
-      </View>}</Each>
-      <View style={{ flexDirection: "row" }}>
-        {page() > 1 && <Action label="上一页" disabled={busy()} run={() => void load(segment(), page() - 1)} />}
-        {more() && <Action label="下一页" disabled={busy()} run={() => void load(segment(), page() + 1)} />}
+    </View>;
+  }
+  if (props.hit) void inspect(props.hit);
+  else if (!props.compose) void load(segment());
+  return <View style={{ gap: 4 }}>
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <Text style={{ flex: 1, color: color.text }}>{props.compose ? "发弹幕 · " + playbackTime(props.position)
+        : props.hit ? "弹幕互动 · " + playbackTime(props.hit.ms) : `弹幕列表 · 第 ${segment()} 段`}</Text>
+      {!composing && !props.hit && !selected() && <LibraryTool name="refresh" label="刷新弹幕列表"
+        disabled={busy() || !!loading()} run={() => void load(segment())} />}
+      <Action label="完成" accessibilityLabel="收起弹幕互动" run={props.close} />
+    </View>
+    {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
+    {!signedIn && <Text style={{ color: color.secondary }}>设置主账号后可发送和互动</Text>}
+    {selected() ? <View style={{ gap: 4 }}>
+      <Text style={{ color: color.text }}>{selected()!.text}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+        {!!timestamp() && <Action label={`跳转至 ${playbackTime(timestamp()!)}`} run={() => props.seek(timestamp()!)} />}
+        <Action label="复制弹幕" run={() => void copy(selected()!)} />
+        {!props.hit && <Action label={props.compose ? "继续发送" : "返回列表"} disabled={busy() || (composing && draft.sending())}
+          run={() => { selected.set(null); notice.set(""); }} />}
+        {signedIn && selected()!.id !== "0" && <>
+          {!props.compose && (stats() ?
+            <Action label={`${stats()!.liked ? "取消点赞" : "点赞"} · ${stats()!.likes}`} disabled={locked()}
+              run={() => void write({ kind: "like", id: selected()!.id, liked: !stats()!.liked })} />
+            : <Action label="读取点赞状态" disabled={busy() || draft.interacting()} run={() => void inspect(selected()!)} />)}
+          {selected()!.mine ? <Action label="撤回弹幕" disabled={locked()} run={() => confirm.set("recall")} />
+            : <Action label="举报弹幕" disabled={locked()} run={() => reason.set(6)} />}
+        </>}
       </View>
+      {reason() > 0 && <>
+        <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+          <Each of={reasons}>{(label, i) => <Action compact label={label()} primary={reason() === i() + 1}
+            run={() => { reason.set(i() + 1); explanation.set(""); }} />}</Each>
+        </View>
+        {reason() === 11 && <Input accessibilityLabel="举报说明" value={explanation()} maxLength={200}
+          onChange={({ value }) => explanation.set(value)} style={field} />}
+        <Action label="提交举报" disabled={locked() || (reason() === 11 && !explanation().trim())} run={() => confirm.set("report")} />
+      </>}
+      {confirm() && <ConfirmDialog title={confirm() === "recall" ? "撤回弹幕" : "举报：" + reasons[reason() - 1]}
+        message={selected()!.text} confirmLabel={confirm() === "recall" ? "确认撤回" : "确认举报"}
+        confirm={submit} cancel={() => confirm.set(null)} />}
+    </View> : props.hit ? null : props.compose ? signedIn &&
+      <DanmakuComposer draft={draft} locked={locked()} send={send} /> : <>
+      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+        <Action compact label="上一段" disabled={busy() || segment() <= 1} run={() => void load(segment() - 1)} />
+        <Action compact label="当前段" disabled={busy()} run={() => void load(segmentAt())} />
+        <Action compact label="下一段" disabled={busy() || segment() * 360000 >= props.duration} run={() => void load(segment() + 1)} />
+        {!!failedPage() && <Action compact label="重试" disabled={busy()} run={() => void load(segment(), failedPage())} />}
+      </View>
+      {!!failedPage() ? <Text style={{ color: color.secondary }}>弹幕读取失败，请重试</Text> : loading() ?
+        <Text style={{ color: color.secondary }}>正在读取弹幕…</Text> :
+        !rows().length && <Text style={{ color: color.secondary }}>暂无弹幕</Text>}
+      <Each of={[position()]}>{() => {
+        const viewport = listViewport({ position, items: rows, prefetch });
+        return <List {...viewport} testID="danmaku-list" each={rows()} estimatedItemSize={44}
+          keyExtractor={(row, index) => row.id === "0" ? "anonymous-" + index : row.id}
+          style={{ height: Math.min(rows().length * 44, props.listHeight) }}>
+          {renderRow}
+        </List>;
+      }}</Each>
     </>}
   </View>;
 }
