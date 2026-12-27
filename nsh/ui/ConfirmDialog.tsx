@@ -20,9 +20,9 @@ export function ConfirmDialog(props: {
           <Text style={{ color: color.text, fontSize: 19, fontWeight: "600" }}>{props.title}</Text>
           <Text style={{ color: color.secondary, fontSize: 15, lineHeight: 22 }}>{props.message}</Text>
         </Scroll>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
-          {props.cancelLabel !== null && <Action label={props.cancelLabel ?? "取消"} run={props.cancel} />}
-          <Action label={props.confirmLabel} primary disabled={props.disabled} run={props.confirm} />
+        <View style={{ flexDirection: "row", flexWrap: "wrap", flexShrink: 0, justifyContent: "flex-end", gap: 8 }}>
+          {props.cancelLabel !== null && <Action quiet label={props.cancelLabel ?? "取消"} run={props.cancel} />}
+          <Action quiet="accent" label={props.confirmLabel} disabled={props.disabled} run={props.confirm} />
         </View>
       </View>
     </Overlay>

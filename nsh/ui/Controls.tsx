@@ -29,13 +29,22 @@ export function Loading(props: { label: string; inset?: number }) {
   );
 }
 
-export function Tab(props: { label: string; caption?: string; hint?: string; disabled?: boolean; compact?: boolean; selected: boolean; run: () => void }) {
+export function Tab(props: {
+  label: string; caption?: string; hint?: string; disabled?: boolean;
+  compact?: boolean; width?: number; selected: boolean; run: () => void;
+}) {
   return (
     <Button accessibilityLabel={props.label} accessibilityHint={props.hint} disabled={props.disabled}
       selected={props.selected} onPress={props.run}
-      style={{ minHeight: 44, paddingHorizontal: props.compact ? 5 : 8, justifyContent: "center", borderRadius: 12 }}
-      hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-      <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14, fontWeight: props.selected ? "600" : "400" }}>{props.caption ?? props.label}</Text>
+      style={{ minHeight: 44, justifyContent: "center", borderRadius: 12,
+        ...(props.width === undefined ? { paddingHorizontal: props.compact ? 5 : 8 }
+          : { width: props.width, flexShrink: 1, alignItems: "center" as const, paddingHorizontal: 2 }) }}
+      hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ backgroundColor: color.divider }}
+      disabledStyle={{ opacity: 0.6 }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+      <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14,
+        numberOfLines: props.width === undefined ? undefined : 1, fontWeight: props.selected ? "600" : "400" }}>
+        {props.caption ?? props.label}
+      </Text>
       {props.selected && <TabMark />}
     </Button>
   );
@@ -68,8 +77,16 @@ export function playbackTime(value: number) {
 }
 
 export function Action(props: {
-  label: string; run: () => void; testID?: string; primary?: boolean; selected?: boolean; compact?: boolean; quiet?: boolean; disabled?: boolean; accessibilityLabel?: string;
+  label: string; run: () => void; testID?: string; primary?: boolean; selected?: boolean;
+  compact?: boolean; quiet?: boolean | "accent"; disabled?: boolean; accessibilityLabel?: string;
 }) {
+  function labelColor() {
+    if (props.disabled) return color.secondary;
+    if (props.primary) return color.background;
+    if (props.selected || props.quiet === "accent") return color.accent;
+    return props.quiet ? color.secondary : color.text;
+  }
+
   return (
     <Button
       testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} onPress={props.run}
@@ -84,8 +101,9 @@ export function Action(props: {
         minWidth: props.quiet ? 44 : undefined, paddingHorizontal: props.compact ? 4 : props.quiet ? 8 : 12, borderRadius: 18, borderWidth: 2, borderColor: "transparent",
       }}
     >
-      {(!props.quiet || props.primary) && <Surface kind={props.primary ? "primary" : "tonal"} disabled={props.disabled} />}
-      <Text style={{ fontWeight: props.primary ? "600" : "500", color: props.disabled ? color.secondary : props.primary ? color.background : props.quiet ? color.secondary : color.text, fontSize: 14 }}>
+      {(!props.quiet || props.primary) && <Surface kind={props.primary ? "primary" : props.selected ? "selection" : "tonal"}
+        disabled={props.disabled} />}
+      <Text style={{ fontWeight: props.primary ? "600" : "500", color: labelColor(), fontSize: 14 }}>
         {props.label}
       </Text>
     </Button>

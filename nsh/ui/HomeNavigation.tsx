@@ -81,9 +81,10 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
         borderRadius: 16, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
       <View style={{ width: props.rail ? 36 : 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
         {!props.rail && item().icon === props.nav.selected && <Surface kind="selection" />}
-        <HomeIcon name={item().icon} />
+        <HomeIcon name={item().icon} stroke={item().icon === props.nav.selected ? color.accent : color.secondary} />
       </View>
-      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "600", color: props.rail ? color.text : item().icon === props.nav.selected ? color.accent : color.secondary }}>
+      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "600",
+        color: item().icon === props.nav.selected ? color.accent : color.secondary }}>
         {item().label}
       </Text>
     </Button>
@@ -92,13 +93,13 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
 
 export function HomeRail(props: { nav: Navigation; personal: Destination[]; tools?: HomeActions; search: () => void }) {
   if (props.tools) return (
-    <View testID="home-rail" style={{ width: 130, paddingHorizontal: 12, paddingTop: 20,
-      borderRightWidth: 1, borderRightColor: color.surface }}>
+    <Scroll testID="home-rail" style={{ width: 130, borderRightWidth: 1, borderRightColor: color.surface }}
+      contentStyle={{ flexGrow: 1, paddingHorizontal: 12, paddingTop: 20 }}>
       <HomeTools actions={props.tools} search={props.search} mine={props.nav.mine} />
-      <View style={{ flex: 1, justifyContent: "center", gap: 10 }}>
+      <View style={{ flexGrow: 1, justifyContent: "center", gap: 10 }}>
         <Destinations nav={props.nav} rail />
       </View>
-    </View>
+    </Scroll>
   );
   return (
     <Scroll testID="home-rail" style={{ width: 144, borderRightWidth: 1, borderRightColor: color.divider }}

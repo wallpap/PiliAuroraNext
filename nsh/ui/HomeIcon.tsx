@@ -42,6 +42,6 @@ const icons = {
   settings: icon("M3 7H6 M12 7H21 M6 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 17H12 M18 17H21 M12 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0"),
 };
 
-export function HomeIcon(props: { name: keyof typeof icons }) {
-  return <SymbolIcon source={icons[props.name]} size={21} />;
+export function HomeIcon(props: { name: keyof typeof icons; stroke?: string }) {
+  return <LineIcon path={icons[props.name].path} stroke={props.stroke ?? icons[props.name].stroke} size={21} />;
 }

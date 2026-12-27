@@ -38,7 +38,8 @@ export function Cover(props: {
 }) {
   return (
     <View style={{
-      width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined, aspectRatio: props.grid ? 1.6 : 16 / 9,
+      width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined,
+      aspectRatio: props.grid || props.compact ? 16 / 10 : 16 / 9,
       borderRadius: props.compact || props.related ? 9 : 0, overflow: "hidden", backgroundColor: color.divider,
       alignItems: "center", justifyContent: "center",
     }}>
@@ -94,26 +95,19 @@ export function VideoStats(props: { views?: number | null; danmaku?: number | nu
   );
 }
 
-function Byline(props: { video: Video; more?: boolean; grid?: boolean }) {
-  return (
-    <>
-      {(props.grid || props.video.views !== undefined || props.video.danmaku !== undefined) && (
-        <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
-      )}
-      {(!!props.video.author || !!props.video.badge) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingRight: props.more ? 28 : 0 }}>
-          {!!props.video.badge && <Text style={{ maxWidth: props.video.author ? "45%" : "100%",
-            color: color.accent, backgroundColor: color.divider, paddingHorizontal: 3, borderRadius: 3,
-            fontSize: 10, lineHeight: 15, numberOfLines: 1 }}>{props.video.badge}</Text>}
-          {!!props.video.author && <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 12,
-            lineHeight: 15, numberOfLines: 1 }}>{props.video.author}</Text>}
-        </View>
-      )}
-    </>
-  );
+function Byline(props: { video: Video; more?: boolean }) {
+  return <>{(!!props.video.author || !!props.video.badge) && (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingRight: props.more ? 28 : 0 }}>
+      {!!props.video.badge && <Text style={{ maxWidth: props.video.author ? "45%" : "100%",
+        color: color.accent, backgroundColor: color.divider, paddingHorizontal: 3, borderRadius: 3,
+        fontSize: 10, lineHeight: 15, numberOfLines: 1 }}>{props.video.badge}</Text>}
+      {!!props.video.author && <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 12,
+        lineHeight: 15, numberOfLines: 1 }}>{props.video.author}</Text>}
+    </View>
+  )}</>;
 }
 
-// Includes the card border, but not the responsive 16:9 cover.
+// Includes the card border, excluding the responsive 16:10 cover.
 export const cardDetailsHeight = 92;
 
 function CardDetails(props: { video: Video }) {
@@ -122,7 +116,8 @@ function CardDetails(props: { video: Video }) {
       <Text style={{ minHeight: 40, numberOfLines: 2, lineHeight: 19, fontSize: 14, fontWeight: "500", color: color.text }}>
         {props.video.title}
       </Text>
-      <Byline video={props.video} more grid />
+      <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
+      <Byline video={props.video} more />
     </View>
   );
 }
@@ -131,7 +126,8 @@ function MoreButton(props: { video: Video; run: () => void }) {
   return <Button accessibilityLabel={`更多操作 · ${props.video.title}`} tooltip={<Hint label="更多操作" />} onPress={props.run}
     style={{ position: "absolute", right: 0, bottom: 0, width: 44, height: 44, borderRadius: 12,
       alignItems: "flex-end", justifyContent: "flex-end", paddingRight: 4, paddingBottom: 3 }}
-    hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+    hoverStyle={{ backgroundColor: "#ffffff12" }} activeStyle={{ backgroundColor: color.divider }}
+    focusVisibleStyle={{ backgroundColor: color.divider }}>
     <LineIcon path="M12 5v.5 M12 11.75v.5 M12 18.5v.5" stroke={color.secondary} size={19} />
   </Button>;
 }
@@ -175,10 +171,14 @@ export function VideoRow(props: {
         borderBottomColor: color.divider, borderBottomWidth: 1 }}>
       <Cover video={props.video} compact related={props.responsive} rank={props.rank} marker={props.marker}
         progress={props.history ? props.history.progress / props.history.duration * 100 : undefined} badge={watched()} />
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={rowTitle}>{props.video.title}</Text>
+      <View style={{ flex: 1, minWidth: 0, height: props.note ? 96 : 78, gap: 3 }}>
+        <Text style={{ ...rowTitle, flexGrow: 1 }}>{props.video.title}</Text>
         <Byline video={props.video} more={!!props.more} />
-        {!!props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12 }}>{props.note}</Text>}
+        {(props.video.views != null || props.video.danmaku != null) && (
+          <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
+        )}
+        {!!props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12, lineHeight: 15,
+          paddingRight: props.more ? 28 : 0 }}>{props.note}</Text>}
       </View>
     </View>
     {props.more && <MoreButton video={props.video} run={props.more} />}
