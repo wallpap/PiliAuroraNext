@@ -6,6 +6,8 @@ import { danmakuValues } from "./Danmaku";
 import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
 import { SubtitleSettings } from "./Subtitles";
+import { SpeedInput } from "./SpeedInput";
+import { Presets } from "./Presets";
 import { fullscreenModes } from "./Fullscreen";
 import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
@@ -76,7 +78,6 @@ const sections: { id: SettingsSection; title: string }[] = [
   ...groups,
   { id: "danmaku", title: "弹幕设置" },
 ];
-const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
 const subtitleModes = ["默认关闭", "优先人工字幕", "仅人工字幕", "静音时允许 AI 字幕"];
 
@@ -94,29 +95,6 @@ function DisplayChoices(props: {
   </View>;
 }
 
-function Presets(props: {
-  title: string; values: number[]; value: number; suffix?: string; format?: (value: number) => string; disabled: boolean; shortLabel?: boolean;
-  change: (value: number) => void;
-}) {
-  // Custom values from a Flutter backup stay visible until another preset is selected.
-  const values = computed(() => props.values.includes(props.value) ? props.values :
-    [...props.values, props.value].sort((a, b) => a - b));
-  return <View style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4 }}>
-    <Text style={{ color: color.text, fontSize: 15 }}>{props.title}</Text>
-    <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-      <Each of={values()}>{(item) => {
-        const selected = () => props.value === item();
-        const label = () => props.format?.(item()) ?? `${item()}${props.suffix ?? ""}`;
-        return <View style={{ width: props.format ? "50%" : "25%" }}>
-          <Action compact label={label()} selected={selected()} primary={selected()}
-            accessibilityLabel={props.shortLabel ? label() : `${props.title} ${label()}`}
-            disabled={props.disabled} run={() => props.change(item())} />
-        </View>;
-      }}</Each>
-    </View>
-  </View>;
-}
-
 export function Settings(props: {
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
   query: { (): string; set: (value: string) => void };
@@ -129,8 +107,8 @@ export function Settings(props: {
   const showProfile = () => includes("account") && matches("账号与备份 扫码登录 用途 导入 导出");
   const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
   const showAudioQuality = () => matches("播放 默认音质 音频 AAC");
-  const showSpeed = () => matches("播放 默认播放倍速 速度");
-  const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速");
+  const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度");
+  const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速 自定义倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
   const showProgress = () => matches("全屏与播放控件 底部进度条展示 " + progressModes.join(" "));
@@ -286,7 +264,7 @@ export function Settings(props: {
                         </View>
                       )}
                       {group().id === "playback" && showSpeed() && (
-                        <Presets shortLabel title="默认播放倍速" values={speeds} suffix="×" value={status()?.preferences.speed ?? 1}
+                        <SpeedInput shortLabel title="默认播放倍速" value={status()?.preferences.speed ?? 1}
                           disabled={busy()} change={(speed) => void run({ speed })} />
                       )}
                       {group().id === "playback" && showVideoQuality() && (
@@ -303,7 +281,7 @@ export function Settings(props: {
                           disabled={busy()} change={(fastForBackwardDuration) => void run({ fastForBackwardDuration })} />
                       )}
                       {group().id === "controls" && showHoldSpeed() && !controls().enableAutoLongPressSpeed && (
-                        <Presets title="默认长按倍速" values={speeds} suffix="×" value={controls().longPressSpeedDefault}
+                        <SpeedInput title="默认长按倍速" value={controls().longPressSpeedDefault}
                           disabled={busy()} change={(longPressSpeedDefault) => void run({ longPressSpeedDefault })} />
                       )}
                       {group().id === "swipe" && showSlide() && (

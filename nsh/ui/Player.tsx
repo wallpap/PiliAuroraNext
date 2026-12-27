@@ -6,6 +6,7 @@ import { Button } from "nsh/base";
 import { SleepMenu, type SleepTimer } from "./SleepTimer";
 import { PlaybackInfo } from "./PlaybackInfo";
 import { createPlaybackRange } from "./PlaybackRange";
+import { createSeekUndo } from "./SeekUndo";
 import { TimeSeek } from "./TimeSeek";
 import { initialFit, pictureBounds, VideoFitMenu } from "./VideoFit";
 import { Action, BackButton, color, playbackTime } from "./Controls";
@@ -17,6 +18,7 @@ import { createDanmakuDraft, DanmakuPanel, type Row } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
 import { CompactProgress, ControlShade, MediaSlider, PlayerButton } from "./PlayerControls";
 import { PlayerGestures } from "./PlayerGestures";
+import { SpeedInput } from "./SpeedInput";
 import { SubtitleMenu, subtitleStyle } from "./Subtitles";
 import { ChapterButton, ChapterPanel } from "./Chapters";
 import { chapterAt, type PlaybackMetadata } from "./PlaybackMetadata";
@@ -189,14 +191,23 @@ export function Player(props: {
   const togglePanel = (next: Panel) =>
     panel.set(panel() === next ? null : next);
   const range = createPlaybackRange();
+  const undo = createSeekUndo();
+  cleanup(undo.clear);
+  effect(() => { if (seekGeneration() === undefined || props.live) undo.clear(); });
   const preview = signal<number>();
   const position = () => preview() ?? player().positionMs;
   const currentChapter = computed(() => marked()?.[chapterAt(chapters(), position())]?.title);
-  const seek = (generation: number, positionMs: number) => {
+  const seek = (generation: number, positionMs: number, offerUndo = true) => {
     if (seekGeneration() !== generation || props.live) return;
     props.order?.cancel();
     range.manual(positionMs);
+    if (offerUndo) undo.begin(player(), positionMs);
+    else undo.clear();
     surface?.command("seek", { generation, positionMs });
+  };
+  const undoSeek = () => {
+    const jump = undo.offer();
+    if (jump) seek(jump.generation, jump.from, false);
   };
   const setVolume = (value: number) => {
     if (!ready()) return;
@@ -229,11 +240,12 @@ export function Player(props: {
     if (data.ready && !data.failed && videoWidth > 0 && videoHeight > 0) props.onPortrait?.(videoHeight > videoWidth);
     if (data.generation !== player().generation) collapse();
     player.set(data);
+    undo.observe(data);
     if (props.sleep?.observe(data, () => surface?.command("pause", { generation: data.generation }))) {
       resumeOwner = undefined;
       range.clear();
       props.order?.stop();
-    } else if (!range.observe(data, (ms) => seek(data.generation, ms))) {
+    } else if (!range.observe(data, (ms) => seek(data.generation, ms, false))) {
       props.order?.observe(data, () => command("toggle"), finish);
     }
   })));
@@ -453,7 +465,12 @@ export function Player(props: {
           toggleMute={props.fixture ? undefined : toggleMute} toggleDanmaku={supportsDanmaku() ? toggleDanmaku : undefined}
           step={supportsOrder() ? (direction) => { if (props.order?.canStep(direction)) props.order.step(direction); } : undefined}
           detach={props.detach} />}
-        {zoom() !== 1 && !props.compact && !locked() && !menuOpen() && ready() &&
+        {undo.offer() && !props.compact && !locked() && !menuOpen() && ready() &&
+          <View style={{ position: "absolute", bottom: 78, right: 12, borderRadius: 16, backgroundColor: "#00000099",
+            marginRight: "env(safe-area-inset-right)", marginBottom: fullscreen() ? "env(safe-area-inset-bottom)" : 0 }}>
+            <PlayerButton label="撤销跳转" text={`撤销跳转 · ${playbackTime(undo.offer()!.from)}`} run={undoSeek} />
+          </View>}
+        {zoom() !== 1 && !undo.offer() && !props.compact && !locked() && !menuOpen() && ready() &&
           <View style={{ position: "absolute", top: "50%", marginTop: -22, right: 12,
             marginRight: "env(safe-area-inset-right)", borderRadius: 16, backgroundColor: "#00000099" }}>
             <PlayerButton label="还原画面" text={`还原 · ${Math.round(zoom() * 100)}%`} run={() => zoom.set(1)} />
@@ -601,7 +618,7 @@ export function Player(props: {
                           run={() => range.mark(player())} />
                         <Action compact label="设为 B 点" disabled={!range.canFinish(player())} run={() => {
                           const ms = range.finish(player());
-                          if (ms !== undefined) seek(generation, ms);
+                          if (ms !== undefined) seek(generation, ms, false);
                         }} />
                         <Action compact label="清除区间" disabled={range.start() === undefined} run={range.clear} />
                       </View>
@@ -649,10 +666,9 @@ export function Player(props: {
                     duration={player().durationMs} close={collapse}
                     seek={(ms) => { seek(generation, ms); collapse(); }} />;
                 }}</Each>}
-              {narrow() && extras() && (!panel() || panel() === "quality" || panel() === "speed" || panel() === "volume") && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
+              {narrow() && extras() && (!panel() || panel() === "quality" || panel() === "volume") && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-evenly" }}>
                 {!showSpeed() && !props.live &&
-                  <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} selected={panel() === "speed"}
-                    run={() => togglePanel("speed")} />}
+                  <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} run={() => togglePanel("speed")} />}
                 <SecondaryControls />
               </View>}
               {panel() === "quality" && (
@@ -669,16 +685,10 @@ export function Player(props: {
               {panel() === "subtitles" && target() && props.metadata &&
                 <SubtitleMenu metadata={props.metadata} settings={props.settings} close={collapse} />}
               {panel() === "speed" && (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                  <Each of={[0.5, 0.75, 1, 1.25, 1.5, 2, 3]}>
-                    {(item) => <Action label={`${item()}×`} primary={item() === props.speed} selected={item() === props.speed}
-                      run={() => {
-                        if (!ready()) return;
-                        changeSpeed(item());
-                        panel.set(null);
-                      }} />}
-                  </Each>
-                </View>
+                <SpeedInput value={props.speed ?? 1} change={(speed) => {
+                  changeSpeed(speed);
+                  panel.set(null);
+                }} />
               )}
               {panel() === "volume" && (
                 <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
