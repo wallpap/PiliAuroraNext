@@ -112,7 +112,7 @@ test("fans keep both pages after visiting a creator and refresh with the main ro
   await app.press("label:粉丝");
   await app.waitFor("label:查看 甲 的投稿");
   expect(app.count("label:搜索关注的用户")).toBe(0);
-  await app.press("label:加载更多");
+  await app.waitFor("label:查看 乙 的投稿");
   await app.press("label:查看 乙 的投稿");
   await app.waitFor("text:作者乙");
   await app.press("id:vod-back");
@@ -120,7 +120,8 @@ test("fans keep both pages after visiting a creator and refresh with the main ro
   expect(pages).toEqual([1, 2]);
   await app.press("label:刷新粉丝列表");
   await app.waitFor("label:查看 甲 的投稿");
-  expect(pages).toEqual([1, 2, 1]);
+  await app.waitFor("label:查看 乙 的投稿");
+  expect(pages).toEqual([1, 2, 1, 2]);
 });
 
 test("desktop toolbar hints follow the hovered button", async () => {

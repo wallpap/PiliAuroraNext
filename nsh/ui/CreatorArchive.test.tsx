@@ -59,8 +59,8 @@ test("inline author opens on the current upload and prepends without moving its 
   let attempts = 0;
   const { app, opened, requests } = await launch((q) => {
     if (q.page === 1) return {
-      items: [{ ...current, history: { progress: 15, duration: 60 } }, ...rows(2)],
-      hasMore: true, cursor: "101:123", previous: "2",
+      items: [{ ...current, history: { progress: 15, duration: 60 } }, ...rows(10)],
+      hasMore: true, cursor: "109:123", previous: "2",
     };
     if (typeof q.cursor === "object") {
       if (++attempts === 1) throw new Error("上一页失败");
@@ -79,13 +79,14 @@ test("inline author opens on the current upload and prepends without moving its 
   expect(app.count("label:加载上一页")).toBe(0);
   expect(app.count("id:vod-card-" + current.address)).toBe(1);
   expect(app.layout("text:投稿 202")!.y < app.layout("id:vod-card-" + current.address)!.y).toBe(true);
-  await app.press("label:加载更多");
+  expect(requests.length).toBe(3);
+  await app.scroll("id:vod-card-" + current.address, 1600);
   await app.waitFor("text:已看完");
   expect(requests).toEqual([
     ["42", 7, "pubdate", "", 1, { anchor: "2" }],
     ["42", 7, "pubdate", "", 2, { before: "2" }],
     ["42", 7, "pubdate", "", 2, { before: "2" }],
-    ["42", 7, "pubdate", "", 2, "101:123"],
+    ["42", 7, "pubdate", "", 2, "109:123"],
   ]);
 });
 

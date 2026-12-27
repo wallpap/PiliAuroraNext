@@ -151,6 +151,11 @@ export function createPlaybackOrder(options: {
       ? playbackTarget(video, part, repeat(), step, options.queue?.()) : undefined;
   };
   const readNext = async (queue: LibraryQueue, step?: Step, replay?: () => void, finish?: () => void) => {
+    if (!step && queue.error?.()) {
+      error.set("播放列表加载失败，请重试");
+      finish?.();
+      return;
+    }
     const owner = ++revision;
     const plan = playback.plan();
     const mode = repeat();

@@ -106,7 +106,6 @@ test("home readers retain pagination through a search, but never across recommen
   await app.press("label:入站必刷");
   await app.press("label:推荐");
   await app.press("label:入站必刷");
-  await app.press("label:加载更多");
   await app.waitFor("text:1:precious:2");
   await app.type("id:vod-input", "搜索");
   await app.press("id:vod-submit");
@@ -121,10 +120,11 @@ test("home readers retain pagination through a search, but never across recommen
   await app.press("id:vod-back");
   await app.waitFor("text:2:recommendations:1");
   await app.press("label:入站必刷");
-  await app.waitFor("text:2:precious:1");
+  await app.waitFor("text:2:precious:2");
+  expect(app.count("text:2:precious:1")).toBe(1);
   expect(app.count("text:1:precious:2")).toBe(0);
   expect(reads).toEqual(["1:recommendations:1", "1:precious:1", "1:precious:2", "1:search:1",
-    "1:recommendations:1", "2:recommendations:1", "2:precious:1"]);
+    "1:recommendations:1", "2:recommendations:1", "2:precious:1", "2:precious:2"]);
 });
 
 const many = (prefix: string) => Array.from({ length: 60 }, (_, i) => video(`${prefix}-${i}`));
@@ -236,7 +236,7 @@ test("desktop fills a short grid, fits seven cards across and opens search from 
   await app.waitFor("id:vod-input");
 });
 
-test("scrolling near the end requests one page, never retries an error or spends another empty-page budget", async () => {
+test("scrolling near the end stops at errors and resumes empty pages only on the active tab", async () => {
   const pages: number[] = [];
   const app = await open("./App.tsx", {
     width: 400, height: 780, clock: {},
@@ -247,7 +247,7 @@ test("scrolling near the end requests one page, never retries an error or spends
         if (q.action !== "precious") return page("推荐");
         pages.push(q.page);
         if (pages.length === 2) throw new Error("分页中断");
-        return { items: q.page === 1 ? many("精选") : [], hasMore: true };
+        return { items: q.page === 1 ? many("精选") : [], hasMore: q.page < 11 };
       },
     } },
   });
@@ -259,13 +259,15 @@ test("scrolling near the end requests one page, never retries an error or spends
   await app.press("label:推荐");
   await app.press("label:入站必刷");
   expect(pages).toEqual([1, 2]);
-  await app.press("label:重试");
-  await app.waitFor("label:加载更多");
-  expect(pages).toEqual([1, 2, 2, 3, 4, 5, 6]);
   await app.scroll("id:vod-card-精选-58", -820);
   await app.scroll("id:vod-card-精选-50", 820);
+  expect(pages).toEqual([1, 2]);
+  await app.press("label:重试");
+  expect(pages).toEqual([1, 2, 2, 3, 4, 5, 6]);
+  await app.press("label:推荐");
+  await app.clock!.runFor(1000);
   expect(pages.length).toBe(7);
-  await app.press("label:加载更多");
+  await app.press("label:入站必刷");
   expect(pages.slice(7)).toEqual([7, 8, 9, 10, 11]);
 });
 

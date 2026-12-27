@@ -1,10 +1,11 @@
-import { cleanup, host, Image, List, signal, Text, View } from "nsh";
+import { cleanup, effect, host, Image, List, signal, Text, untracked, View } from "nsh";
 import { Button } from "nsh/base";
 import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import { Action, color, Loading } from "./Controls";
 import { badge, DirectMessages, messageTime } from "./DirectMessages";
-import { createDirectMessages } from "./DirectSession";
+import { createDirectMessages, createMessageCursor, messageViewport } from "./DirectSession";
+import { paginationActive } from "./FilteredList";
 
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
@@ -114,16 +115,15 @@ function NoticeBody(props: { item: Notice; category: Category }) {
   );
 }
 
-function Notifications(props: { inbox: Inbox; category: Category; openVideo: (video: string) => void }) {
+function Notifications(props: { inbox: Inbox; category: Category; openVideo: (video: string) => void; visible: () => boolean }) {
   const { inbox, category } = props;
   const items = signal<Notice[]>([]);
-  const cursor = signal<Cursor | null>(null);
+  const { cursor, failure, commit } = createMessageCursor<Cursor>(value => `${value.id}:${value.time}`);
   const loading = signal(false);
-  const failure = signal<{ message: string; first: boolean } | null>(null);
   const refreshing = signal(false);
   const retryAck = signal<string | null>(null);
+  const pendingRead = signal<Page | null>(null);
   const acknowledging = signal(false);
-  const seen = new Set<string>();
   let alive = true;
   cleanup(() => { alive = false; });
   const acknowledge = async (position: string) => {
@@ -139,8 +139,15 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
       if (alive) acknowledging.set(false);
     }
   };
+  effect(() => {
+    const page = pendingRead();
+    if (!page || !props.visible() || !paginationActive()) return;
+    pendingRead.set(null);
+    if (category !== "system") untracked(() => inbox.read(category));
+    else if (page.ack) untracked(() => void acknowledge(page.ack!));
+  });
   const load = async (first: boolean) => {
-    if (loading() || (first ? acknowledging() : !cursor())) return;
+    if (!alive || loading() || (first ? acknowledging() : !cursor())) return;
     refreshing.set(first && !!items().length);
     loading.set(true);
     failure.set(null);
@@ -155,12 +162,8 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
         return true;
       });
       items.set([...previous, ...fresh]);
-      if (first) seen.clear();
-      const key = `${page.cursor?.id}:${page.cursor?.time}`;
-      cursor.set(seen.has(key) ? null : page.cursor);
-      seen.add(key);
-      if (first && category !== "system") inbox.read(category);
-      if (first && category === "system" && page.ack) void acknowledge(page.ack);
+      commit(first, page.cursor, fresh.length > 0);
+      if (first) pendingRead.set(page);
     } catch (error) {
       if (alive) failure.set({ message: error instanceof Error ? error.message : "加载消息失败", first });
     } finally {
@@ -171,11 +174,12 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
     }
   };
   void load(true);
+  const onViewableItemsChange = messageViewport(items, { cursor, loading, failure, load }, props.visible);
   return (
     <View style={{ flex: 1, flexDirection: "column", gap: 8 }}>
       <List testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={124} style={{ flex: 1 }}
         refreshing={refreshing()} onRefresh={() => void load(true)}
-        onLoadMore={() => { if (!failure()) void load(false); }}
+        onViewableItemsChange={onViewableItemsChange}
         header={<View style={{ alignItems: "flex-end" }}>
           <Action quiet compact label="刷新" disabled={loading() || acknowledging()} run={() => void load(true)} />
         </View>}>
@@ -196,7 +200,6 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
           <Action label="重试" run={() => void load(failure()!.first)} />
         </>
       ) : loading() ? <Loading label="正在加载消息…" />
-        : cursor() ? <Action label="加载更多" run={() => void load(false)} />
         : !items().length && <Text style={{ color: color.secondary }}>暂无消息</Text>}
     </View>
   );
@@ -247,7 +250,7 @@ export function Messages(props: { preview: import("./Gallery").Preview; inbox: I
           openVideo={props.openVideo} visible={() => !selected() && props.visible()} />
       </View>
       <Each of={selected() ? [selected()!] : []}>
-        {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo} />}
+        {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo} visible={props.visible} />}
       </Each>
     </View>
   );

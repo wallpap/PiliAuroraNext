@@ -74,8 +74,8 @@ test("activity tabs load lazily, retry with the same UID and page, and preserve 
   await app.waitFor("text:Lv.6+");
   await app.waitFor("text:4 赞");
   expect(app.layout("label:刷新互动列表")?.clipped).toBe(false);
-  await app.press("label:加载更多");
   await app.waitFor("text:暂时离线");
+  expect(reads.length).toBe(2);
   await app.press("label:重试");
   await app.waitFor("label:进入丙的空间");
   expect(app.count("label:进入乙的空间")).toBe(1);
@@ -112,11 +112,10 @@ test("guest space reposts open pictures, participants and a nested dynamic while
   await app.press("label:乙的转发第 1 张图片");
   await app.waitFor("label:关闭图片");
   await app.host.send("vod.back");
-  await app.press("label:进入乙的空间");
+  await app.press("label:进入乙的空间 >> nth=0");
   await app.waitFor("text:空间 " + person.mid);
   await app.press("id:vod-back");
   expect(app.accessibility("label:查看转发列表")?.selected).toBe(true);
-  await app.press("label:加载更多");
   await app.waitFor("text:旧记录");
   expect(app.count("label:乙的转发，旧记录")).toBe(0);
   await app.press("label:乙的转发，照片");
@@ -191,13 +190,17 @@ test("a covered activity list defers further reads and abandons its cursor on re
   expect(pages).toEqual([[1, null]]);
   await app.press("label:查看转发列表");
   await app.waitFor("text:照片");
+  const late = pending;
   await app.press("label:刷新互动列表");
-  expect(pages).toEqual([[1, null], [2, "B"], [1, null]]);
+  expect(pages).toEqual([[1, null], [2, "B"], [3, "C"], [1, null]]);
+  late({ items: [repost], total: 8, offset: "D" });
+  await app.clock!.runFor(50);
+  expect(app.count("text:照片")).toBe(0);
   await app.press("id:vod-back");
   await app.press("id:vod-back");
   pending({ items: [], total: 9, offset: "D" });
   await app.clock!.runFor(50);
-  expect(pages.length).toBe(3);
+  expect(pages.length).toBe(4);
   expect(app.count("label:甲的动态，夜航")).toBe(1);
 });
 

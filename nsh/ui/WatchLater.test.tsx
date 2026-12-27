@@ -77,7 +77,7 @@ test("later selects across pages and submits one confirmed batch, preserving sel
   });
   await app.press("label:多选");
   await app.press("label:选择 音乐");
-  await app.press("label:加载更多");
+  await app.waitFor("id:later-42");
   await app.press("id:later-42");
   await app.waitFor("text:已选 2 项");
   await app.press("label:移除所选");

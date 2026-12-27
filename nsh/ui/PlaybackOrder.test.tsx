@@ -16,7 +16,8 @@ const frame = (generation = 1, cid = "11", ended = false): PlayerState => ({
   positionMs: ended ? 60000 : 1000, durationMs: 60000, message: "",
 });
 
-test("watch later advances through the covered list and wraps only after its final page", async () => {
+test("watch later resumes a covered read, retries after duplicate pages and wraps after its final page", async () => {
+  let finishPage!: (page: unknown) => void;
   const reads: number[] = [];
   const details: string[] = [];
   let tickets = 0;
@@ -27,8 +28,10 @@ test("watch later advances through the covered list and wraps only after its fin
       const q = data as { action: string; page: number; input: string };
       if (q.action === "watchLater") {
         reads.push(q.page);
-        const video = { ...media.video, bvid: q.page === 1 ? bvid : next };
-        return { items: [{ aid: String(q.page), video }], hasMore: q.page === 1 };
+        if (q.page === 2) return new Promise((resolve) => { finishPage = resolve; });
+        if (q.page < 7) return { items: [{ aid: "1", video: media.video }], hasMore: true };
+        if (q.page === 7) return { items: [{ aid: "2", video: { ...media.video, bvid: next } }], hasMore: true };
+        return { items: [], hasMore: false };
       }
       if (q.action === "detail") {
         details.push(q.input);
@@ -42,6 +45,9 @@ test("watch later advances through the covered list and wraps only after its fin
   await app.press("label:稍后再看");
   await app.press("id:later-1");
   await app.waitFor("text:正在缓冲…");
+  finishPage({ items: [{ aid: "1", video: media.video }], hasMore: true });
+  await app.clock!.runFor(50);
+  expect(reads).toEqual([1, 2]);
   await app.host.send("preview.player-state", frame());
   await app.press("label:更多播放选项");
   await app.press("label:播放顺序");
@@ -49,13 +55,17 @@ test("watch later advances through the covered list and wraps only after its fin
   await app.press("label:播放列表");
   expect(app.layout("id:playlist-panel")?.clipped).toBe(false);
   expect(app.accessibility("label:播放第 1 条 第一集")?.selected).toBe(true);
+  await app.waitFor("label:加载失败，重试");
+  expect(reads).toEqual([1, 2, 3, 4, 5, 6]);
+  await app.press("label:加载失败，重试");
+  await app.waitFor("label:播放第 2 条 第一集");
+  expect(reads).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   await app.host.send("vod.back");
   expect(app.count("id:playlist-panel")).toBe(0);
   await app.press("label:更多播放选项");
   await app.press("label:播放顺序");
   await app.press("label:下一集");
   await app.waitFor("text:正在缓冲…");
-  expect(reads).toEqual([1, 2]);
   expect(details).toEqual([bvid, next]);
   await app.host.send("preview.player-state", { ...frame(2), source: next + ":11" });
   await app.host.send("preview.player-state", { ...frame(2, "11", true), source: next + ":11" });
@@ -70,7 +80,7 @@ test("watch later advances through the covered list and wraps only after its fin
   expect(details).toEqual([bvid, next, bvid, next]);
   await app.press("id:vod-back");
   await app.waitFor("id:later-2");
-  expect(reads).toEqual([1, 2]);
+  expect(reads).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 test("Flutter order prefers parts before collection sections and only cycles at real boundaries", () => {
@@ -170,6 +180,33 @@ test("phone order controls persist one index and manual steps, automatic steps a
   expect(app.accessibility("label:列表循环")?.selected).toBe(true);
   await app.press("label:上一集");
   expect(reads).toEqual(["11", "22", "11", "22"]);
+});
+
+test("a failed queue waits for an explicit next step even when playback ends", async () => {
+  let reads = 0, finished = 0;
+  const opened: string[] = [];
+  const videos = [media.video];
+  const queue = {
+    title: "收藏夹", videos: () => videos, current: () => true, hasMore: () => !reads,
+    error: () => reads ? "" : "中断",
+    async load() { ++reads; videos.push({ ...media.video, bvid: next }); },
+  };
+  const playback = createPlaybackSession(() => null, async () => ({ ticket: 1 }));
+  const order = createPlaybackOrder({
+    playback, repeat: () => 3, media: () => media, checks: createAuthorChecks(), queue: () => queue,
+    filterKey: () => "", canLeave: () => true, open: (address) => opened.push(address), recommendations: async () => [],
+  });
+  await playback.select(media, parts[1]);
+  order.observe(frame(1, "22"), () => {});
+  order.observe(frame(1, "22", true), () => {}, () => { ++finished; });
+  expect(finished).toBe(1);
+  expect(reads).toBe(0);
+  expect(order.canStep(1)).toBe(true);
+  order.step(1);
+  await Promise.resolve();
+  expect(reads).toBe(1);
+  expect(opened).toEqual([next]);
+  playback.close();
 });
 
 test("manual playlist reads survive playing frames but lose navigation rights on cancel, reload or handoff", async () => {

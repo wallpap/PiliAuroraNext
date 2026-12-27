@@ -79,6 +79,24 @@ test("opens the four shortcuts above sessions and returns without fetching sessi
   expect(reads).toBe(2);
 });
 
+test("stops endless filtered session cursors and resumes at the next cursor on retry", async () => {
+  const cursors: unknown[] = [];
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind !== "sessions") return;
+    cursors.push(request.cursor);
+    if (request.cursor === "90") return { items: [contact], cursor: null };
+    return { items: [], cursor: String(100 - cursors.length) };
+  });
+  await app.press("label:消息");
+  await app.waitFor("label:连续多页没有新增内容，重试");
+  expect(cursors).toEqual([null, "99", "98", "97", "96", "95", "94", "93", "92", "91"]);
+  await app.press("label:连续多页没有新增内容，重试");
+  await app.waitFor("label:与收件人的私信");
+  expect(cursors.slice(10)).toEqual(["90"]);
+});
+
 test("retries a notification cursor, deduplicates and returns from a video", async () => {
   const cursor = { id: "1705288500000000001", time: "1705288500" };
   const row = { id: "1", title: "回复", body: "第一条", quote: "引用的原文", video: "av1234" };
@@ -117,6 +135,7 @@ test("retries a notification cursor, deduplicates and returns from a video", asy
 test("keeps the system notice and badge until the first cursor is acknowledged", async () => {
   const writes: unknown[] = [];
   const ack = "1705288500000000001";
+  let finish!: (value: unknown) => void;
   const app = await launch((request) => {
     if (request.kind === "unread") return { system: 4 };
     if (request.kind === "privateUnread") return 0;
@@ -126,10 +145,15 @@ test("keeps the system notice and badge until the first cursor is acknowledged",
       if (writes.length === 1) throw new Error("确认失败");
       return true;
     }
-    return { items: [{ id: "1", title: "系统", body: "查看通知内容" }], cursor: null, ack };
+    return new Promise((resolve) => { finish = resolve; });
   });
   await app.press("label:消息 · 4");
   await app.press("label:系统通知");
+  await app.setLifecycle("background");
+  finish({ items: [{ id: "1", title: "系统", body: "查看通知内容" }], cursor: null, ack });
+  await app.waitFor("text:查看通知内容");
+  expect(writes).toEqual([]);
+  await app.setLifecycle("active");
   await app.waitFor("label:已读确认失败，重试确认");
   expect(app.layout("id:notices")!.height).toBeGreaterThan(100);
   expect(app.count("text:系统通知 · 4")).toBe(1);
@@ -145,6 +169,42 @@ test("keeps the system notice and badge until the first cursor is acknowledged",
 const contact = { peer: "42", name: "收件人", sequence: "9007199254740994", unread: 0, preview: "最近消息" };
 const message = { id: "30", sequence: contact.sequence, text: "聊天内容", outgoing: false, timestamp: 1705288500 };
 const page = { items: [message], cursor: null, recalls: [] };
+
+test("continues filtered sessions and retries older messages only at the top of a long chat", async () => {
+  const sessions: unknown[] = [];
+  const history: unknown[] = [];
+  const messages = Array.from({ length: 25 }, (_, index) => ({
+    ...message, id: String(50 - index), sequence: String(50 - index), text: "消息 " + index,
+  }));
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") {
+      sessions.push(request.cursor);
+      if (!request.cursor) return { items: [], cursor: "101" };
+      if (request.cursor === "101") return { items: [contact], cursor: "100" };
+      return { items: [contact, { ...contact, peer: "43", name: "另一位" }], cursor: "101" };
+    }
+    history.push(request.cursor);
+    if (!request.cursor) return { ...page, items: messages, cursor: "26" };
+    if (history.length === 2) throw new Error("历史读取失败");
+    return { ...page, items: [{ ...message, id: "25", sequence: "25", text: "最早记录" }], cursor: "26" };
+  });
+  await app.press("label:消息");
+  await app.waitFor("label:与另一位的私信");
+  expect(sessions).toEqual([null, "101", "100"]);
+  expect(app.count("label:与收件人的私信")).toBe(1);
+  await app.press("label:与收件人的私信");
+  await app.waitFor("text:消息 0");
+  expect(history).toEqual([null]);
+  await app.scroll("id:conversation", -3200);
+  await app.waitFor("label:历史读取失败，重试");
+  expect(history).toEqual([null, "26"]);
+  await app.press("label:历史读取失败，重试");
+  await app.scroll("id:conversation", -240);
+  await app.waitFor("text:最早记录");
+  expect(history).toEqual([null, "26", "26"]);
+});
 
 test("private images open above the retained draft and recalled images cannot be reopened", async () => {
   let recalled = false;
@@ -197,6 +257,35 @@ test("resizing preserves the chat, switching peers keeps separate drafts and bac
   await app.waitFor("label:与乙的私信");
 });
 
+test("delays chat history and its visible watermark until the app resumes", async () => {
+  let finish!: (value: unknown) => void;
+  const writes: unknown[] = [];
+  const reads: unknown[] = [];
+  const app = await launch((request) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [{ ...contact, unread: 1 }], cursor: null };
+    if (request.kind === "readConversation") {
+      writes.push(request.sequence);
+      return true;
+    }
+    reads.push(request.cursor);
+    if (!request.cursor) return new Promise((resolve) => { finish = resolve; });
+    return { ...page, items: [{ ...message, id: "20", sequence: "20", text: "上条消息" }] };
+  });
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.setLifecycle("background");
+  finish({ ...page, cursor: "30" });
+  await app.waitFor("text:聊天内容");
+  expect(writes).toEqual([]);
+  expect(reads).toEqual([null]);
+  await app.setLifecycle("active");
+  await app.waitFor("text:上条消息");
+  expect(reads).toEqual([null, "30"]);
+  expect(writes).toEqual([contact.sequence]);
+});
+
 test("acknowledges visible messages only, retries a failed watermark and preserves other badges", async () => {
   const writes: unknown[] = [];
   let unread = 3;
@@ -221,7 +310,7 @@ test("acknowledges visible messages only, retries a failed watermark and preserv
   await app.press("label:与收件人的私信");
   await app.waitFor("text:聊天内容");
   await app.press("label:重试已读确认");
-  await app.press("label:更早记录");
+  expect(app.count("label:更早记录")).toBe(0);
   await app.waitFor("text:更早的消息");
   expect(app.count("text:聊天内容")).toBe(1);
   const ack = { kind: "readConversation", peer: "42", sequence: contact.sequence };
@@ -303,7 +392,6 @@ test("never resurrects a recalled share from another page or a stale session pre
   });
   await app.press("label:消息");
   await app.press("label:与收件人的私信");
-  await app.press("label:更早记录");
   await app.waitFor("text:消息已撤回");
   expect(app.count("label:查看剧集")).toBe(0);
   await app.press("id:vod-back");

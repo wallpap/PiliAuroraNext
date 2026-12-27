@@ -57,7 +57,6 @@ test("space opus keeps cover proportions, preview and detail navigation across p
   await app.longPress(photo);
   await app.waitFor("id:gallery-image");
   await app.host.send("vod.back");
-  await app.press("label:加载更多");
   await app.waitFor("text:图文分页中断");
   await app.press("label:重试");
   await app.waitFor("label:沿途风景");
@@ -125,6 +124,7 @@ test("space opus accepts late filters and discards a previous filter's pending p
     reads.push([q.filter, q.page, q.offset]);
     if (q.filter === "draw") return { items: [], offset: null };
     if (q.page === 1) return { items: [note], offset: "next" };
+    if (reads.length > 2) return { items: [image], offset: null };
     return new Promise((resolve) => { finishPage = resolve; });
   });
   await app.press("label:图文");
@@ -140,7 +140,6 @@ test("space opus accepts late filters and discards a previous filter's pending p
   expect(app.layout("label:图文筛选：专栏")?.clipped).toBe(false);
   await app.press("label:图文筛选：全部图文");
   expect(app.count("label:图文筛选：动态")).toBe(0);
-  await app.press("label:加载更多");
   await app.press("label:图文筛选");
   await app.press("label:图文筛选：动态");
   await app.waitFor("text:暂无图文");
@@ -153,7 +152,8 @@ test("space opus accepts late filters and discards a previous filter's pending p
   expect(app.accessibility("label:图文筛选：动态")?.selected).toBe(true);
   await app.press("label:图文筛选：全部图文");
   await app.waitFor("label:旅行笔记");
-  expect(reads).toEqual([["all", 1, null], ["all", 2, "next"], ["draw", 1, null], ["all", 1, null]]);
+  await app.waitFor(photo);
+  expect(reads).toEqual([["all", 1, null], ["all", 2, "next"], ["draw", 1, null], ["all", 1, null], ["all", 2, "next"]]);
 });
 
 test("retrying unavailable filters preserves the current opus page and cursor", async () => {
@@ -174,7 +174,6 @@ test("retrying unavailable filters preserves the current opus page and cursor", 
   await app.press("label:重试图文筛选");
   await app.waitFor("label:图文筛选");
   expect(app.count("label:重试图文筛选")).toBe(0);
-  await app.press("label:加载更多");
   await app.waitFor(photo);
   expect(app.count("label:旅行笔记")).toBe(1);
   expect(reads).toEqual([[1, null], [2, "next"]]);

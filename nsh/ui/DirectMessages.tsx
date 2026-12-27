@@ -1,5 +1,5 @@
 import { cleanup, Image, List, signal, Text, View, type JSX } from "nsh";
-import { openTimeline, type Contact, type Direct } from "./DirectSession";
+import { messageViewport, openTimeline, type Contact, type Direct } from "./DirectSession";
 import { Button, Input } from "nsh/base";
 import { Action, color, Loading } from "./Controls";
 import { ContactSettings } from "./ContactSettings";
@@ -36,19 +36,20 @@ function Avatar(props: { contact: Contact; size: number }) {
 function Conversation(props: DirectProps & { contact: Contact }) {
   const { direct, contact } = props;
   const peer = contact.peer;
-  const timeline = openTimeline(direct, contact);
+  const timeline = openTimeline(direct, contact, props.visible);
   cleanup(timeline.dispose);
-  const { items, loading, failure, cursor, load, state } = timeline;
+  const { items, loading, failure, load, state } = timeline;
+  const loadOlder = messageViewport(items, timeline, props.visible);
   return (
     <View style={{ flex: 1, flexDirection: "column", minWidth: 0, gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ flex: 1 }} />
-        {cursor() && <Action label="更早记录" disabled={loading()} run={() => void load(false)} />}
         <Action label="刷新记录" disabled={loading()} run={() => void load(true)} />
       </View>
       <List testID="conversation" each={items()} inverted keyboardDismissMode="on-drag" keyExtractor={(message) => message.id} estimatedItemSize={92}
-        style={{ flex: 1 }} onViewableItemsChange={({ viewableItems }) => {
-          if (props.visible()) timeline.rendered(viewableItems.map(({ item }) => item));
+        style={{ flex: 1 }} onViewableItemsChange={(event) => {
+          timeline.rendered(event.viewableItems.map(({ item }) => item));
+          loadOlder(event);
         }}>
         {(message) => (
           <View style={{ width: "100%", paddingVertical: 8, gap: 10 }}>
@@ -123,6 +124,7 @@ export function DirectMessages(props: DirectProps & { header: JSX.Element; refre
   const wide = signal(false);
   const split = () => wide() && !!direct.selected();
   const hidden = () => (!!direct.selected() && !wide()) || !!direct.management.contact();
+  const onViewableItemsChange = messageViewport(list.contacts, list, () => props.visible() && !hidden());
   const manage = (contact: Contact) => {
     if (direct.management.pending()) return;
     direct.selected.set(null);
@@ -137,7 +139,7 @@ export function DirectMessages(props: DirectProps & { header: JSX.Element; refre
         flexDirection: "column", gap: 8, display: hidden() ? "none" : "flex",
       }}>
         <List testID="sessions" header={props.header} onRefresh={props.refresh} refreshing={props.refreshing}
-          onLoadMore={() => { if (!list.failure() && !hidden()) void list.load(false); }}
+          onViewableItemsChange={onViewableItemsChange}
           each={list.contacts()} estimatedItemSize={80} keyExtractor={(item) => item.peer} style={{ flex: 1 }}>
           {(item) => (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, width: "100%",
@@ -173,8 +175,7 @@ export function DirectMessages(props: DirectProps & { header: JSX.Element; refre
         {list.loading() ? <Loading label="正在读取会话…" />
           : list.failure() ? <Action label={`${list.failure()!.message}，重试`}
               run={() => void list.load(list.failure()!.first)} />
-            : list.cursor() ? <Action label="更多会话" run={() => void list.load(false)} />
-              : !list.contacts().length && <Text style={{ color: color.secondary }}>暂无一对一私信</Text>}
+            : !list.contacts().length && <Text style={{ color: color.secondary }}>暂无一对一私信</Text>}
       </View>
       {direct.management.contact() && <ContactSettings panel={direct.management} />}
       <Each of={direct.selected() ? [direct.selected()!] : []}>

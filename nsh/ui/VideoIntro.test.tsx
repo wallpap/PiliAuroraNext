@@ -3,7 +3,7 @@ import { expect, open, test } from "nsh/test";
 const video = { bvid: "BV1Kb411W75N", title: "很长的视频标题，测试简介未展开时两行文字是否影响其他控件的布局", author: "作者甲", cover: null };
 const parts = [{ cid: "11", number: 1, title: "第一节" }, { cid: "22", number: 2, title: "第二节" }];
 
-async function launch(entries = parts, selected = "11", withCollection = false) {
+async function launch(entries = parts, selected = "11", withCollection = false, relatedCount = 1) {
   const media: string[] = [];
   const relations: unknown[] = [];
   const downloads: unknown[] = [];
@@ -20,7 +20,10 @@ async function launch(entries = parts, selected = "11", withCollection = false) 
               title, entries: [{ title: title + "课程", cid: parts[i].cid, bvid: video.bvid, address: video.bvid + i }],
             })) } : undefined,
             intro: { views: 123456, danmaku: 0, replies: 15000 }, description: "展开后的正文" };
-          case "related": return [{ ...video, title: "推荐视频", bvid: "BV1xx411c7mD", duration: 81, views: 300, danmaku: 7 }];
+          case "related": return Array.from({ length: relatedCount }, (_, index) => ({
+            ...video, title: index ? "推荐视频" + index : "推荐视频", bvid: index ? "related-" + index : "BV1xx411c7mD",
+            duration: 81, views: 300, danmaku: 7,
+          }));
           case "creator":
             if (q.mid === "1") return { name: "主账号", avatar: null };
             reads.push(q.action);
@@ -72,6 +75,16 @@ test("collection follows the current cid and recommendation cards expose the ori
   expect(app.count("text:300")).toBe(1);
   expect(app.count("text:7")).toBe(1);
   expect(media).toEqual(["22"]);
+});
+
+test("the video intro scrolls through all recommendations without an extra action", async () => {
+  const { app } = await launch(parts, "11", false, 25);
+  await app.press("label:相关推荐");
+  await app.waitFor("label:推荐视频");
+  await app.scroll("id:vod-intro", 3400);
+  await app.waitFor("label:推荐视频24");
+  expect(app.layout("label:推荐视频24")?.clipped).toBe(false);
+  expect(app.count("label:加载更多")).toBe(0);
 });
 
 test("narrow intro keeps owner, statistics and six tools in bounds; comments preserve the expanded title", async () => {

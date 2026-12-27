@@ -12,7 +12,7 @@ import { LibraryTool } from "./LibraryRow";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
-import { createFilteredList } from "./FilteredList";
+import { createFilteredList, listViewport } from "./FilteredList";
 import { VideoRow, type Video } from "./VideoRow";
 
 type Like = { liked: boolean; count: number | null };
@@ -277,7 +277,7 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
           {!props.hidden && <BackButton run={props.goBack} />}
           <View style={{ flex: 1, minWidth: 0 }}><Tabs /></View>
         </View>
-        {panel() === "comments" && discussion() && <Comments session={discussion()!} preview={props.preview} />}
+        {!props.hidden && panel() === "comments" && discussion() && <Comments session={discussion()!} preview={props.preview} />}
         <Each of={listTabs()}>
           {(kind) => <ActivityRows activity={activity} kind={kind()} preview={props.preview}
             openCreator={props.openCreator} openRepost={(id) => { if (id !== props.id) child.set(id); }} />}
@@ -407,24 +407,26 @@ export function TimelineRows(props: CreatorLink & {
   refresh?: () => void;
   select: (id: string) => void;
 }) {
-  const { items, loading, error, more, loadPage, visibleItems, refreshing, prefetch } = props.timeline;
+  const { items, loading, error, loadPage, visibleItems, refreshing, position } = props.timeline;
   return (
     <>
-      <List ref={props.register} each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210}
-        viewport={props.embedded ? "parent" : "own"} style={props.embedded ? undefined : { flex: 1 }}
-        refreshing={refreshing()} onRefresh={props.refresh} onLoadMore={prefetch}
-        contentStyle={{ gap: 10 }}>
-        {(post) => <>{post().checkAuthors?.length
-          ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
-          : <PostRow preview={props.preview} post={post()} openCreator={props.openCreator} select={props.select} />}</>}
-      </List>
+      <Each of={[position()]}>{() => {
+        const viewport = listViewport(props.timeline);
+        return <List ref={props.register} each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210}
+          viewport={props.embedded ? "parent" : "own"} style={props.embedded ? undefined : { flex: 1 }}
+          refreshing={refreshing()} onRefresh={props.refresh} onViewableItemsChange={viewport.onViewableItemsChange}
+          contentStyle={{ gap: 10 }}>
+          {(post) => <>{post().checkAuthors?.length
+            ? <Text style={{ color: color.secondary, padding: 16 }}>正在核对合作作者…</Text>
+            : <PostRow preview={props.preview} post={post()} openCreator={props.openCreator} select={props.select} />}</>}
+        </List>;
+      }}</Each>
       {error() ? (
         <View style={{ alignItems: "flex-start", gap: 8 }}>
           <Text style={{ color: color.text }}>{error()}</Text>
           <Action label="重试" run={() => void loadPage()} />
         </View>
       ) : loading() ? !refreshing() && <Loading label="正在加载动态…" />
-        : more() ? <Action label="加载更多" run={() => void loadPage()} />
         : !items().length && <Text style={{ color: color.secondary }}>{props.empty ?? "暂无动态"}</Text>}
     </>
   );
@@ -432,6 +434,7 @@ export function TimelineRows(props: CreatorLink & {
 
 function DynamicTimeline(props: CreatorLink & {
   mode: Feed;
+  visible: () => boolean;
   revision: number;
   checks: AuthorChecks;
   setFilter: (mode: Feed) => void;
@@ -442,6 +445,8 @@ function DynamicTimeline(props: CreatorLink & {
   const { mode, revision, checks } = props;
   const posts = createTimeline(mode, revision, checks, props.editor);
   const { loadPage, loading, visibleItems } = posts;
+  posts.setVisible(props.visible());
+  effect(() => posts.setVisible(props.visible()));
   void loadPage(true);
   const refresh = () => {
     if (loading()) return;
@@ -636,7 +641,8 @@ export function Dynamics(props: CreatorLink & DetailNavigation & {
   open: (address: string) => void;
 }) {
   const feed = props.editor.feed;
-  const authors = createDynamicAuthors(props.revision);
+  const visible = () => !props.covered && !props.selected && !props.editor.composing();
+  const authors = createDynamicAuthors(props.revision, visible);
   const selectedMid = () => {
     const current = feed();
     return typeof current === "string" ? undefined : current.mid;
@@ -655,7 +661,7 @@ export function Dynamics(props: CreatorLink & DetailNavigation & {
       }}>
         <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
           {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
-            editor={props.editor} authors={authors} setFilter={feed.set} select={props.select} />}
+            editor={props.editor} authors={authors} visible={visible} setFilter={feed.set} select={props.select} />}
         </Each>
       </View>
       <Each of={props.selected ? [props.selected] : []}>

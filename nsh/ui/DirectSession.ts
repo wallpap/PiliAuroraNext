@@ -1,5 +1,6 @@
-import { signal } from "nsh";
+import { effect, signal, untracked } from "nsh";
 import { createContactManagement } from "./ContactManagement";
+import { listViewport, maxEmptyPages, paginationActive } from "./FilteredList";
 
 export type Request = <Result>(data: Record<string, unknown>) => Promise<Result>;
 export type Contact = {
@@ -15,6 +16,45 @@ export type VideoShare = { aid: string; title: string; author: string; authorId:
 type ShareDraft = { card: VideoShare; cardSent: boolean };
 type Receipt = { state: "sent" | "unknown" } | { state: "rejected"; message: string };
 type Failure = { first: boolean; message: string };
+
+// Filtered sessions, recalls and notices can advance a cursor without adding
+// a row. Track progress on committed pages, independently of view remounts.
+export function createMessageCursor<T>(key: (value: T) => string) {
+  const cursor = signal<T | null>(null);
+  const failure = signal<Failure | null>(null);
+  const seen = new Set<string>();
+  let emptyPages = 0;
+  function commit(first: boolean, next: T | null, grew: boolean) {
+    if (first) seen.clear();
+    if (first || grew) emptyPages = 0;
+    const id = next && key(next);
+    if (!id || seen.has(id)) return cursor.set(null);
+    seen.add(id);
+    cursor.set(next);
+    if (!grew && ++emptyPages >= maxEmptyPages) {
+      emptyPages = 0;
+      failure.set({ first: false, message: "连续多页没有新增内容" });
+    }
+  }
+  return { cursor, failure, commit };
+}
+
+export function messageViewport(items: () => readonly unknown[], reader: {
+  cursor: () => unknown; loading: () => boolean; failure: () => Failure | null;
+  load: (first: boolean) => Promise<void>;
+}, visible: () => boolean) {
+  const position = { firstVisible: 0 };
+  const prefetch = () => {
+    if (!visible() || reader.loading() || reader.failure() || !reader.cursor()) return;
+    untracked(() => void reader.load(false));
+  };
+  // A page of group sessions or recall events can advance the cursor without rendering a row.
+  effect(() => {
+    if (!items().length && paginationActive()) prefetch();
+  });
+  return listViewport({ position: () => position, items, prefetch }, undefined, 0).onViewableItemsChange;
+}
+
 const compare = (left: string, right: string) =>
   left.length - right.length || (left === right ? 0 : left < right ? -1 : 1);
 const failed = (error: unknown, first: boolean) => ({
@@ -58,6 +98,7 @@ function chatState() {
     ackError: signal(false),
     confirmed: "0", rendered: "0", acknowledging: false, recalled: new Set<string>(),
     refresh: null as (() => void) | null,
+    visible: (): boolean => false,
   };
 }
 
@@ -67,9 +108,7 @@ function contactPages(request: Request, project: (row: Contact) => Contact) {
   let active = false;
   const contacts = signal<Contact[]>([]);
   const loading = signal(false);
-  const failure = signal<Failure | null>(null);
-  const cursor = signal<string | null>(null);
-  const seen = new Set<string>();
+  const { failure, cursor, commit } = createMessageCursor<string>(value => value);
   const load = async (first: boolean) => {
     if (!active || (!first && (loading() || !cursor()))) return;
     const ticket = ++generation;
@@ -79,13 +118,12 @@ function contactPages(request: Request, project: (row: Contact) => Contact) {
       const result = await request<Page<Contact>>({ kind: "sessions", cursor: first ? null : cursor() });
       if (ticket !== generation) return;
       const merged = new Map((first ? [] : contacts()).map((item) => [item.peer, item]));
+      const previous = merged.size;
       for (const item of result.items) {
         if (!merged.has(item.peer)) merged.set(item.peer, project(item));
       }
       contacts.set([...merged.values()]);
-      if (first) seen.clear();
-      cursor.set(result.cursor && !seen.has(result.cursor) ? result.cursor : null);
-      if (result.cursor) seen.add(result.cursor);
+      commit(first, result.cursor, merged.size > previous);
     } catch (error) {
       if (ticket === generation) failure.set(failed(error, first));
     } finally {
@@ -171,7 +209,7 @@ export function createDirectMessages(request: Request) {
   const acknowledge = async (peer: string, retry = false) => {
     const state = chat(peer);
     const sequence = state.rendered;
-    if (!alive || !state.refresh || state.acknowledging || compare(sequence, state.confirmed) <= 0 ||
+    if (!alive || !state.refresh || !state.visible() || state.acknowledging || compare(sequence, state.confirmed) <= 0 ||
         (state.ackError() && !retry)) return;
     state.acknowledging = true;
     state.ackError.set(false);
@@ -275,19 +313,19 @@ export function createDirectMessages(request: Request) {
 export type Direct = ReturnType<typeof createDirectMessages>;
 
 // A timeline belongs to the visible chat. Drafts, receipts and watermarks outlive this view.
-export function openTimeline(direct: Direct, contact: Contact) {
+export function openTimeline(direct: Direct, contact: Contact, visible: () => boolean) {
   const peer = contact.peer;
   const state = direct.chat(peer);
   if (state.phase() === "review") state.phase.set("unknown");
   const items = signal<Message[]>([]);
-  const failure = signal<Failure | null>(null);
-  const cursor = signal<string | null>(null);
+  const { failure, cursor, commit } = createMessageCursor<string>(value => value);
   const loading = signal(false);
   const recalled = state.recalled;
-  const seen = new Set<string>();
+  const viewable = signal<Message[]>([]);
+  const retryAck = signal(false);
   let generation = 0;
   const load = async (first: boolean) => {
-    if (!first && (loading() || !cursor())) return;
+    if (state.refresh !== refresh || (!first && (loading() || !cursor()))) return;
     const ticket = ++generation;
     loading.set(true);
     failure.set(null);
@@ -297,6 +335,7 @@ export function openTimeline(direct: Direct, contact: Contact) {
       });
       if (ticket !== generation) return;
       const merged = new Map((first ? [] : items()).map((message) => [message.id, message]));
+      const previous = merged.size;
       for (const key of result.recalls) recalled.add(key);
       for (const message of result.items) {
         if (message.recalled) recalled.add(message.id);
@@ -306,11 +345,9 @@ export function openTimeline(direct: Direct, contact: Contact) {
       items.set([...merged.values()].map((message) => recalled.has(message.id)
         ? { ...message, text: "消息已撤回", image: undefined, media: undefined, recalled: true } : message)
         .sort((left, right) => compare(right.sequence, left.sequence)));
-      if (first) seen.clear();
-      cursor.set(result.cursor && !seen.has(result.cursor) ? result.cursor : null);
-      if (result.cursor) seen.add(result.cursor);
+      commit(first, result.cursor, merged.size > previous);
       if (first && state.phase() === "unknown") state.phase.set("review");
-      if (first && state.ackError()) void direct.acknowledge(peer, true);
+      if (first && state.ackError()) retryAck.set(true);
     } catch (error) {
       if (ticket === generation) failure.set(failed(error, first));
     } finally {
@@ -319,21 +356,28 @@ export function openTimeline(direct: Direct, contact: Contact) {
   };
   const refresh = () => void load(true);
   state.refresh = refresh;
+  state.visible = () => paginationActive() && visible();
+  effect(() => {
+    if (state.refresh !== refresh || !state.visible()) return;
+    for (const item of viewable()) {
+      if (compare(item.sequence, state.rendered) > 0) state.rendered = item.sequence;
+    }
+    const retry = retryAck();
+    if (retry) retryAck.set(false);
+    if (retry || contact.unread || (contact.sequence && compare(state.rendered, contact.sequence) > 0)) {
+      untracked(() => void direct.acknowledge(peer, retry));
+    }
+  });
   refresh();
   return {
     items, loading, cursor, failure, load, state,
-    rendered(messages: Message[]) {
-      if (state.refresh !== refresh) return;
-      for (const item of messages) {
-        if (compare(item.sequence, state.rendered) > 0) state.rendered = item.sequence;
-      }
-      if (contact.unread || (contact.sequence && compare(state.rendered, contact.sequence) > 0)) {
-        void direct.acknowledge(peer);
-      }
-    },
+    rendered: viewable.set,
     dispose() {
       ++generation;
-      if (state.refresh === refresh) state.refresh = null;
+      if (state.refresh === refresh) {
+        state.refresh = null;
+        state.visible = () => false;
+      }
     },
   };
 }

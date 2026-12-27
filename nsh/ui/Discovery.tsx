@@ -4,7 +4,7 @@ import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
-import { listViewport } from "./FilteredList";
+import { listViewport, paginationActive } from "./FilteredList";
 import { creatorUid, filterSummary, userSummary } from "./SearchFilters";
 import { RankingTabs, rankingRailWidth } from "./RankingTabs";
 import { PopularLinks } from "./PopularLinks";
@@ -150,7 +150,7 @@ function Results(props: {
 }
 
 function DiscoveryFooter(props: { session: Session; inset: number; columns: () => number; height: () => number }) {
-  const { search, tab, error, loading, more, empty, loadMore, feed } = props.session;
+  const { search, tab, error, loading, empty, loadMore, feed } = props.session;
   const label = () => tabs.find((entry) => entry.id === tab())!.label;
   const isWeekly = () => !search() && feed() === "weekly";
   return (
@@ -176,13 +176,6 @@ function DiscoveryFooter(props: { session: Session; inset: number; columns: () =
         </View>
       ) : loading() ? (
         <Loading inset={props.inset} label={`正在加载${label()}…`} />
-      ) : more() ? (
-        <View style={{ padding: 10, alignItems: "center", gap: 6 }}>
-          {!!search() && empty() && (
-            <Text style={{ color: color.secondary }}>{`前几页暂无匹配${label()}，可继续查找。`}</Text>
-          )}
-          <Action label="加载更多" run={loadMore} />
-        </View>
       ) : empty() ? (
         <Text style={{ padding: props.inset, color: color.secondary }}>
           {isWeekly() && !props.session.issues().length ? "暂无每周必看期数" : `没有找到${label()}`}
@@ -210,7 +203,7 @@ export function Discovery(props: {
     reload, editing, tab, selectTab } = props.session;
   const { setVisible, landing, searchHelp } = props.session;
   const closeHelp = () => searchHelp.set(false);
-  effect(() => setVisible(!landing()));
+  effect(() => setVisible(paginationActive() && !landing()));
   cleanup(() => {
     setVisible(false);
     assist.cancel();

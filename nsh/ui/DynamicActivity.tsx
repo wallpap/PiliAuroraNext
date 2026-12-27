@@ -39,9 +39,10 @@ function createReader(id: string, kind: Kind, revision?: number) {
       action: "dynamicActivity", id, kind, page, offset, roleRevision: revision ?? null,
     }));
   };
+  const refreshing = () => list.loading() && !list.items().length;
   return {
-    ...list, key, total,
-    refresh() { if (!list.loading()) reload(); },
+    ...list, key, total, refreshing,
+    refresh() { if (!refreshing()) reload(); },
     show(visible: boolean) {
       list.setVisible(visible);
       if (visible && !list.started()) reload();
@@ -94,7 +95,7 @@ export function ActivityTabs(props: {
       selected={props.selected === "likes"} disabled={props.disabled} run={() => select("likes")} />
     {props.selected && props.selected !== "comments" && <>
       <View style={{ flex: 1 }} />
-      <LibraryTool name="refresh" label="刷新互动列表" disabled={active().loading()} run={() => active().refresh()} />
+      <LibraryTool name="refresh" label="刷新互动列表" disabled={active().refreshing()} run={() => active().refresh()} />
     </>}
   </View>;
 }
@@ -145,7 +146,7 @@ export function ActivityRows(props: Links & { activity: Activity; kind: Kind }) 
       return <List ref={props.activity.register} testID="dynamic-activity-list" each={reader.items()}
         keyExtractor={reader.key} estimatedItemSize={repost ? 114 : 68} style={{ flex: 1 }}
         {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined}
-        onRefresh={reader.refresh} refreshing={reader.loading() && !!reader.items().length}>
+        onRefresh={reader.refresh} refreshing={reader.refreshing()}>
         {(entry) => <ActivityRow row={entry()} repost={repost} preview={props.preview}
           openCreator={props.openCreator} openRepost={props.openRepost} />}
       </List>;

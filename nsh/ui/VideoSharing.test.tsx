@@ -52,7 +52,6 @@ test("paginates recipients independently and retries only a rejected note", asyn
     return writes.length === 2 ? { state: "rejected", message: "请修改" } : { state: "sent" };
   });
   await openPicker(app);
-  await app.press("label:更多联系人");
   await app.press("label:下一页失败，重试");
   expect(pages).toEqual([null, "990", "990"]);
   expect(app.count("label:分享给收件人")).toBe(1);
@@ -66,7 +65,6 @@ test("paginates recipients independently and retries only a rejected note", asyn
   expect(app.value("label:分享附言")).toBe("试试这个");
   await app.host.send("vod.back");
   await app.press("label:私信分享");
-  await app.press("label:更多联系人");
   await app.press("label:分享给收件人");
   await app.press("label:仅发送附言");
   await app.waitFor("text:分享已发送");
@@ -75,6 +73,25 @@ test("paginates recipients independently and retries only a rejected note", asyn
     [{ kind: "sendText", peer: "42", text: "试试这个" }, 8],
     [{ kind: "sendText", peer: "42", text: "试试这个" }, 8],
   ]);
+});
+
+test("pauses recipient pagination while confirming and resumes at the next cursor", async () => {
+  const pages: unknown[] = [];
+  let finish!: (value: unknown) => void;
+  const app = await launch((request) => {
+    pages.push(request.cursor);
+    if (!request.cursor) return { items: [contact], cursor: "990" };
+    if (request.cursor === "990") return new Promise((resolve) => { finish = resolve; });
+    return { items: [{ ...contact, name: "另一位", peer: "43" }], cursor: null };
+  });
+  await openPicker(app);
+  await app.press("label:分享给收件人");
+  finish({ items: [contact], cursor: "980" });
+  await app.type("label:分享附言", "稍候");
+  expect(pages).toEqual([null, "990"]);
+  await app.press("label:更换收件人");
+  await app.waitFor("label:分享给另一位");
+  expect(pages).toEqual([null, "990", "980"]);
 });
 
 test("does not send a note after a lost card receipt until the chat is reviewed", async () => {

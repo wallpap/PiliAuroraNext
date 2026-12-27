@@ -1,4 +1,16 @@
-import { signal } from "nsh";
+import { effect, signal, untracked } from "nsh";
+
+// Resume only after Vod has reconciled the account revisions. Readers may
+// outlive a mounted list, including one with no visible cells to wake it.
+const active = signal(true);
+const suspended = new Set<() => void>();
+const backfillBatch = 5;
+export const maxEmptyPages = backfillBatch * 2;
+export const paginationActive = () => active();
+export function setPaginationActive(value: boolean) {
+  active.set(value);
+  if (value) for (const resume of suspended) resume();
+}
 
 type Verification<Item> = {
   pending: (item: Item) => boolean;
@@ -14,21 +26,30 @@ export function listViewport(list: {
   prefetch?: () => void;
 }, columns?: () => number, prefetchRows = 1) {
   const position = list.position();
+  const lastVisible = signal(-1);
+  // Cells may be laid out before their cursor (or an author check) commits.
+  // Re-evaluate the same visible tail when the reader is ready, including a
+  // short first page and a list uncovered by returning from a detail.
+  const prefetch = list.prefetch;
+  if (prefetch) effect(() => {
+    const last = lastVisible();
+    if (last < 0 || position !== list.position() || !paginationActive()) return;
+    const remaining = list.items().length - last - 1;
+    const ahead = position.firstVisible ? prefetchRows * (columns?.() ?? 1) : 0;
+    if (remaining <= ahead) prefetch();
+  });
   return {
     initialScrollIndex: Math.min(position.firstVisible, Math.max(0, list.items().length - 1)),
     onViewableItemsChange({ viewableItems }: { viewableItems: readonly { index: number }[] }) {
-      if (position !== list.position() || !viewableItems.length) return;
+      if (position !== list.position()) return;
       let first = Infinity;
       let last = -1;
       for (const { index } of viewableItems) {
         first = Math.min(first, index);
         last = Math.max(last, index);
       }
-      const advancing = first > position.firstVisible;
-      position.firstVisible = first;
-      // A short page or a restored list is not a request for another page.
-      const remaining = list.items().length - last - 1;
-      if (advancing && remaining <= prefetchRows * (columns?.() ?? 1)) list.prefetch?.();
+      if (viewableItems.length) position.firstVisible = first;
+      lastVisible.set(last);
     },
   };
 }
@@ -53,14 +74,14 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   const visited = new Set<Cursor>();
   const committedKeys = new Set<string>();
   let committed: Item[] = [];
-  let canPrefetch = false;
-  let visible = true;
+  const visible = signal(true);
   let playbackRead: number | undefined;
   let inFlight: Promise<void> | undefined;
   let pending: (() => void) | undefined;
   const { key, verify } = options;
 
   const resume = () => {
+    suspended.delete(resume);
     const wake = pending;
     pending = undefined;
     wake?.();
@@ -80,7 +101,6 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
       if (generation > 1) position.set({ firstVisible: 0 });
     } else if (loading() || (!more() && !error())) return;
     if (!reader) return;
-    canPrefetch = false;
     const owner = generation;
     const current = () => generation === owner;
     loading.set(true);
@@ -89,13 +109,27 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
       // Keep provisional keys local. A failed verification must allow the
       // same items on retry, without re-indexing all previous pages.
       const seen = new Set<string>();
-      for (let attempt = 0; attempt < 5; ++attempt) {
-        // Allow an in-flight page to finish, but defer the next host call
-        // while a detail route covers the list. Keep the same read budget.
-        while (!visible && playbackRead !== owner && current()) {
-          await new Promise<void>((wake) => { pending = wake; });
+      for (let attempt = 0; current(); ++attempt) {
+        // Allow a second batch for a filtered feed. A player waiting for the
+        // next track gets one batch. Keep the cursor for an explicit retry
+        // if the source keeps producing duplicates with fresh cursors.
+        if (attempt === backfillBatch && playbackRead !== owner) {
+          await new Promise<void>((resolve) => {
+            const timeout = setTimeout(resume, 250);
+            pending = () => { clearTimeout(timeout); resolve(); };
+          });
+        }
+        while (current() && playbackRead !== owner && (!visible() || !paginationActive())) {
+          await new Promise<void>((wake) => {
+            pending = wake;
+            if (!paginationActive()) suspended.add(resume);
+          });
         }
         if (!current()) return;
+        if (attempt >= (playbackRead === owner ? backfillBatch : maxEmptyPages)) {
+          error.set("连续多页没有新增内容，请重试");
+          break;
+        }
         const page = await reader(cursor);
         if (!current()) return;
         const added = page.items.filter((item) => {
@@ -132,10 +166,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
         }
         cursor = next;
         more.set(true);
-        if (added.length) {
-          canPrefetch = true;
-          break;
-        }
+        if (added.length) break;
       }
     } catch (failure) {
       if (!current()) return;
@@ -144,7 +175,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
         const accepted = items().slice(committed.length).filter((item) => !verify.pending(item));
         items.set([...committed, ...accepted]);
       }
-      error.set(failure instanceof Error ? failure.message : "读取列表失败，请重试");
+      error.set(failure instanceof Error && failure.message || "读取列表失败，请重试");
       loading.set(false);
     } finally {
       if (current()) loading.set(false);
@@ -152,7 +183,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   };
   const load = (replace?: Reader) => {
     if (!replace && loading()) return Promise.resolve();
-    inFlight = readPage(replace);
+    inFlight = untracked(() => readPage(replace));
     return inFlight;
   };
   // A player at a page boundary can join the covered list's current read.
@@ -169,10 +200,12 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
   };
   return {
     items, loading, more, error, load, loadForPlayback, position,
-    // Errors and five pages without growth require an explicit user action.
-    prefetch: () => { if (visible && canPrefetch) void load(); },
+    prefetch() {
+      if (paginationActive() && visible() && !loading() && more() && !error() && reader) void load();
+    },
     setVisible(value: boolean) {
-      visible = value;
+      if (value === untracked(visible)) return;
+      visible.set(value);
       if (value) resume();
     },
     started: () => reader !== undefined,

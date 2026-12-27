@@ -1,4 +1,4 @@
-import { cleanup, host, signal, Text, View } from "nsh";
+import { cleanup, host, List, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color, Loading } from "./Controls";
 import { PendingAuthors } from "./Discovery";
@@ -35,7 +35,6 @@ export const relatedVideos = (bvid: string) =>
 
 export function RelatedVideos(props: { bvid: string; checks: AuthorChecks; open: (bvid: string) => void }) {
   const { items, error, loading, load, dispose } = createDiscoveryList(props.checks);
-  const visible = signal(6);
   cleanup(dispose);
   void load(async () => ({
     items: await relatedVideos(props.bvid),
@@ -45,15 +44,14 @@ export function RelatedVideos(props: { bvid: string; checks: AuthorChecks; open:
   return (
     <View style={{ width: "100%", gap: 8 }}>
       <Text style={{ color: color.text, fontSize: 15, fontWeight: "600" }}>相关推荐</Text>
-      <Each of={items().slice(0, visible())} key={(item) => item.bvid}>
+      <List each={items()} keyExtractor={(item) => item.bvid} viewport="parent" estimatedItemSize={101}>
         {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={101} />
           : <RelatedCard video={item()} open={() => props.open(item().bvid)} />}</>}
-      </Each>
+      </List>
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {error() ? <Action label="重试" run={() => void load()} />
         : loading() ? <Loading label="正在加载相关推荐…" />
-        : !items().length ? <Text style={{ color: color.secondary }}>暂无相关推荐</Text>
-        : visible() < items().length && <Action label="查看更多推荐" run={() => visible.set(visible() + 6)} />}
+        : !items().length && <Text style={{ color: color.secondary }}>暂无相关推荐</Text>}
     </View>
   );
 }

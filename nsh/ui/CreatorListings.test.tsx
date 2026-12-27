@@ -51,7 +51,6 @@ test("guest bangumi adapts its grid and retries after a duplicate page until the
   await app.longPress("label:夏日来信");
   await app.waitFor("id:gallery-image");
   await app.host.send("vod.back");
-  await app.press("label:加载更多");
   await app.waitFor("text:追番分页中断");
   expect(app.count("label:秋日来信")).toBe(1);
   await app.press("label:重试");
@@ -161,7 +160,6 @@ test("articles keep earlier pages on retry and route matching cv and opus IDs in
   await app.longPress("label:旅行手记");
   await app.waitFor("id:gallery-image");
   await app.press("label:关闭图片");
-  await app.press("label:加载更多");
   await app.waitFor("text:专栏分页中断");
   expect(app.count("label:旅行手记")).toBe(1);
   await app.press("label:重试");

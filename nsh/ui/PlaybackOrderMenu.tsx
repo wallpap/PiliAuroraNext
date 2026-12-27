@@ -1,6 +1,7 @@
-import { computed, List, signal, Text, View } from "nsh";
+import { computed, List, signal, Text, untracked, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, Loading } from "./Controls";
+import { listViewport } from "./FilteredList";
 import { repeatLabels, type PlaybackOrder } from "./PlaybackOrder";
 import { PlaybackSheet } from "./PlaybackSheet";
 
@@ -8,18 +9,24 @@ export function PlaylistPanel(props: { order: PlaybackOrder; side: boolean; clos
   const order = props.order;
   const queue = order.currentQueue()!;
   const active = computed(order.currentIndex);
-  const initial = Math.max(0, active() - 1);
+  const position = { firstVisible: Math.max(0, active() - 1) };
   const loading = signal(false);
   const more = async () => {
-    if (loading() || !queue.current()) return;
+    if (loading() || !queue.current() || !queue.hasMore()) return;
     loading.set(true);
     try { await queue.load(); }
     finally { loading.set(false); }
   };
+  const viewport = listViewport({
+    position: () => position, items: queue.videos,
+    prefetch() {
+      if (!loading() && queue.current() && queue.hasMore() && !queue.error?.()) untracked(() => void more());
+    },
+  });
   return <PlaybackSheet name="playlist" title={queue.title} dismiss="关闭播放列表" side={props.side}
     height={70 + queue.videos().length * 62 + (queue.hasMore() ? 48 : 0)} close={props.close}>
-    <List each={queue.videos()} keyExtractor={(item) => item.bvid} estimatedItemSize={62}
-      initialScrollIndex={initial} style={{ flex: 1, minHeight: 0 }}>
+    <List {...viewport} each={queue.videos()} keyExtractor={(item) => item.bvid} estimatedItemSize={62}
+      style={{ flex: 1, minHeight: 0 }}>
       {(item, index) => {
         const selected = () => active() === index();
         return <Button accessibilityLabel={"播放第 " + (index() + 1) + " 条 " + item().title} selected={selected()}
@@ -36,8 +43,8 @@ export function PlaylistPanel(props: { order: PlaybackOrder; side: boolean; clos
         </Button>;
       }}
     </List>
-    {queue.hasMore() && <Action quiet label={loading() ? "加载中…" : queue.error?.() ? "加载失败，重试" : "加载更多视频"}
-      disabled={loading()} run={() => void more()} />}
+    {loading() ? <Loading label="加载中…" />
+      : queue.hasMore() && !!queue.error?.() && <Action quiet label="加载失败，重试" run={() => void more()} />}
   </PlaybackSheet>;
 }
 

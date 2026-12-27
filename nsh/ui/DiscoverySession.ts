@@ -133,7 +133,9 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const activate = (id: Tab | Feed) => {
     assist.cancel();
     const next = panel(id);
+    active().list.setVisible(false);
     active.set(next);
+    next.list.setVisible(visible);
     if (next.list.started()) wake(next);
     else start(next);
   };
@@ -237,6 +239,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     active, issue, weeklyInfo, issues: () => directory()?.issues ?? [],
     setVisible(value: boolean) {
       visible = value;
+      active().list.setVisible(visible);
       if (visible) wake(active());
     },
     selectTab: (id: Tab) => { if (search()) activate(id); },

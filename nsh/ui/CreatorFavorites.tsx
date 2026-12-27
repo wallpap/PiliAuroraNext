@@ -3,7 +3,7 @@ import { Button } from "nsh/base";
 import { Action, color, Loading } from "./Controls";
 import { FolderSummary } from "./Favorites";
 import { folderKey, type Folder } from "./FavoritesSession";
-import { createRouteList } from "./FilteredList";
+import { createRouteList, listViewport } from "./FilteredList";
 import type { Preview } from "./Gallery";
 import { LineIcon } from "./HomeIcon";
 
@@ -27,14 +27,14 @@ export function createCreatorFavorites(mid: string, revision?: number) {
   const folders = section(false);
   const subscriptions = section(true);
   const sections = [folders, subscriptions];
-  const loading = () => sections.some((part) => part.list.loading());
+  const loading = () => sections.some((part) => part.expanded() && part.list.loading());
   const refresh = () => {
     if (loading()) return;
     for (const part of sections) part.reload();
   };
   return {
     label: "刷新空间收藏", loading, refreshing: loading, refresh, sections,
-    setVisible(visible: boolean) { for (const part of sections) part.setVisible(visible); },
+    setVisible(visible: boolean) { for (const part of sections) part.setVisible(visible && part.expanded()); },
     changed(section: "favorites" | "subscriptions") {
       (section === "favorites" ? folders : subscriptions).reload();
     },
@@ -45,6 +45,7 @@ export function CreatorFavorites(props: {
   session: ReturnType<typeof createCreatorFavorites>; width: number; preview: Preview;
   select: (folder: Folder) => void;
 }) {
+  const columns = () => props.width >= 660 ? 2 : 1;
   return <Each of={props.session.sections}>{(section) => {
     const { name, expanded, list, total, collected } = section();
     return <>
@@ -56,9 +57,10 @@ export function CreatorFavorites(props: {
         <Text style={{ fontSize: 14, color: color.text }}>{name}</Text>
         {total() != null && <Text style={{ fontSize: 13, color: color.secondary }}>{String(total())}</Text>}
       </Button>
-      {expanded() && <>
-        <List each={list.items()} viewport="parent" numColumns={props.width >= 660 ? 2 : 1}
-          keyExtractor={folderKey} estimatedItemSize={94} contentStyle={{ columnGap: 16 }}>
+      <Each of={expanded() ? [list.position()] : []}>{() => {
+        const viewport = listViewport(list, columns);
+        return <List each={list.items()} viewport="parent" numColumns={columns()} keyExtractor={folderKey}
+          onViewableItemsChange={viewport.onViewableItemsChange} estimatedItemSize={94} contentStyle={{ columnGap: 16 }}>
           {(row) => {
             const preview = () => { if (row().cover) props.preview([row().cover!], 0); };
             const kind = () => row().kind === "season" ? "合集" : "收藏夹";
@@ -70,12 +72,13 @@ export function CreatorFavorites(props: {
               <FolderSummary row={row()} space subscribed={collected} />
             </View>;
           }}
-        </List>
+        </List>;
+      }}</Each>
+      {expanded() && <>
         {list.error() ? <>
           <Text style={{ color: color.secondary }}>{list.error()}</Text>
           <Action quiet label="重试" accessibilityLabel={"重试加载" + name} run={() => void list.load()} />
         </> : list.loading() ? <Loading label={"正在读取" + name + "…"} />
-          : list.more() ? <Action quiet label="查看更多内容" accessibilityLabel={"查看更多" + name} run={() => void list.load()} />
           : !list.items().length && <Text style={{ color: color.secondary, textAlign: "center" }}>{"暂无" + name}</Text>}
       </>}
     </>;

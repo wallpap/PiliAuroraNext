@@ -61,7 +61,6 @@ test("submission retries reuse the cursor, sort resets it and web queries omit i
     if (reads.length === 2) throw new Error("投稿分页中断");
     return { ...page(clip, nextClip), cursor: null, count: null, playAll: true };
   });
-  await app.press("label:加载更多");
   await app.waitFor("text:投稿分页中断");
   expect(app.count("text:第一集")).toBe(1);
   await app.press("label:重试");
@@ -79,7 +78,7 @@ test("submission retries reuse the cursor, sort resets it and web queries omit i
     ["42", 7, "pubdate", "", 1, ""], ["42", 7, "pubdate", "", 2, cursor],
     ["42", 7, "pubdate", "", 2, cursor], ["42", 7, "click", "", 1, ""],
     ["42", 7, "stow", "", 1, "web"], ["42", 7, "pubdate", "", 1, ""],
-    ["42", 7, "pubdate", "山川", 1, "web"],
+    ["42", 7, "pubdate", "", 2, cursor], ["42", 7, "pubdate", "山川", 1, "web"],
   ]);
 });
 
@@ -102,7 +101,6 @@ test("guest overview loads on demand and keeps the retried coin list across tab 
   await app.waitFor("label:查看更多最近投币的视频");
   expect(reads).toEqual([["81", null]]);
   await app.press("label:查看更多最近投币的视频");
-  await app.press("label:加载更多");
   await app.waitFor("text:投币列表中断");
   expect(app.count("label:第一集")).toBe(1);
   await app.press("label:重试");
@@ -192,7 +190,6 @@ test("guest collections keep mixed IDs separate and retain the archive and direc
   await app.longPress("label:合集 · 山川");
   await app.waitFor("id:gallery-image");
   await app.host.send("vod.back");
-  await app.press("label:加载更多");
   await app.waitFor("text:合集加载中断");
   await app.press("label:重试");
   await app.waitFor("label:列表 · 河流");
@@ -291,8 +288,32 @@ test("play all follows the displayed collection order across a page boundary and
   await app.host.send("vod.back");
   await app.waitFor("label:合集 · 山川");
   expect(pages).toEqual([
-    ["42", 7, "season", id, 1, false], ["42", 7, "season", id, 1, true], ["42", 7, "season", id, 2, true],
+    ["42", 7, "season", id, 1, false], ["42", 7, "season", id, 2, false],
+    ["42", 7, "season", id, 1, true], ["42", 7, "season", id, 2, true],
   ]);
+});
+
+test("a collapsed folder section pauses duplicate-page reads until reopened", async () => {
+  const pages: number[] = [];
+  let finish!: (value: unknown) => void;
+  const app = await space((q) => {
+    if (q.action !== "folderDirectory" || q.collected) return;
+    pages.push(q.page);
+    if (q.page === 1) return { items: [folder], hasMore: true };
+    if (q.page === 2) return new Promise((resolve) => { finish = resolve; });
+    return page({ ...folder, id: "82", title: "远方" });
+  });
+  await app.press("label:收藏");
+  await app.waitFor("label:收藏夹 · 旅途");
+  await app.press("label:收藏夹");
+  finish({ items: [folder], hasMore: true });
+  await app.clock!.runFor(50);
+  expect(pages).toEqual([1, 2]);
+  expect(app.enabled("label:刷新空间收藏")).toBe(true);
+  await app.press("label:收藏夹");
+  await app.waitFor("label:收藏夹 · 远方");
+  expect(app.count("label:收藏夹 · 旅途")).toBe(1);
+  expect(pages).toEqual([1, 2, 3]);
 });
 
 test("space favorites keep independent sections and restore folder search, order and nested creators", async () => {
@@ -324,7 +345,6 @@ test("space favorites keep independent sections and restore folder search, order
   expect(app.count("text:2个视频 · 42播放")).toBe(1);
   await app.press("label:收藏夹");
   expect(app.count("label:收藏夹 · 旅途")).toBe(0);
-  await app.press("label:查看更多订阅");
   await app.waitFor("text:订阅分页中断");
   await app.press("label:重试加载订阅");
   await app.waitFor("label:收藏夹 · 旧收藏");
@@ -350,7 +370,6 @@ test("space favorites keep independent sections and restore folder search, order
   await app.press("label:搜索");
   await app.type("label:搜索当前收藏夹", "新输入");
   await app.press("label:最多播放");
-  await app.press("label:加载更多");
   await app.waitFor("label:第二集");
   expect(app.count("label:第一集")).toBe(1);
   await app.host.send("vod.back");
@@ -363,8 +382,9 @@ test("space favorites keep independent sections and restore folder search, order
   expect(directory).toEqual([["42", 7, false, 1], ["42", 7, true, 1], ["42", 7, true, 2], ["42", 7, true, 2]]);
   expect(videos).toEqual([
     ["season", id, 7, 1, "mtime", ""], ["folder", id, 7, 1, "mtime", ""],
-    ["folder", id, 7, 1, "mtime", "音乐"], ["folder", id, 7, 1, "view", "音乐"],
-    ["folder", id, 7, 2, "view", "音乐"], ["folder", id, 7, 1, "view", ""],
+    ["folder", id, 7, 1, "mtime", "音乐"], ["folder", id, 7, 2, "mtime", "音乐"],
+    ["folder", id, 7, 1, "view", "音乐"], ["folder", id, 7, 2, "view", "音乐"],
+    ["folder", id, 7, 1, "view", ""],
   ]);
 });
 

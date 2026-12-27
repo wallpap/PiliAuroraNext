@@ -14,7 +14,7 @@ type Query = { action: string; keyword: string; page: number; input: string; mid
 
 async function start(query: (q: Query) => unknown, status = () => profile) {
   const app = await open("./App.tsx", {
-    width: 360, height: 800,
+    width: 360, height: 800, clock: {},
     host: { handlers: {
       "profile.command": status,
       "vod.query": (data: unknown) => query(data as Query) ?? page(),
@@ -143,6 +143,7 @@ test("a filtered live page retries its own cursor across tabs, not the edited in
     if (q.action !== "search") return;
     if (!q.target) return page(video);
     reads.push(q);
+    if (q.keyword !== keyword) return page({ ...room, title: "新直播" });
     if (q.page === 1) return { items: [room], hasMore: true };
     if (q.page === 2) return { items: [room], hasMore: true };
     if (reads.length === 3) throw new Error("直播翻页中断");
@@ -152,7 +153,6 @@ test("a filtered live page retries its own cursor across tabs, not the edited in
   await app.waitFor("text:直播甲");
   await app.type("id:vod-input", "编辑中");
   const draft = app.value("id:vod-input");
-  await app.press("label:加载更多");
   await app.waitFor("text:直播翻页中断");
   await app.press("label:视频");
   await app.waitFor("text:视频甲");
@@ -163,6 +163,7 @@ test("a filtered live page retries its own cursor across tabs, not the edited in
   expect(app.count("text:直播甲")).toBe(1);
   expect(reads).toEqual([1, 2, 3, 3].map((page) => ({ action: "search", keyword, page, target: { kind: "live" } })));
   await app.press("id:vod-submit");
+  await app.waitFor("text:新直播");
   expect(reads[4]).toEqual({ action: "search", keyword: draft, page: 1, target: { kind: "live" } });
   expect(app.count("text:直播乙")).toBe(0);
 });
@@ -225,7 +226,7 @@ test("only the front tab acquires a free read slot, including during automatic b
   session.dispose();
 });
 
-test("five empty user pages offer manual continuation before a confirmed end", async () => {
+test("five empty user pages automatically continue before a confirmed end", async () => {
   const pages: number[] = [];
   const app = await start((q) => {
     if (q.target?.kind !== "user") return;
@@ -233,9 +234,10 @@ test("five empty user pages offer manual continuation before a confirmed end", a
     return { items: [], hasMore: q.page < 6 };
   });
   await app.press("label:用户");
-  await app.waitFor("label:加载更多");
+  await app.waitFor("text:正在加载用户…");
   expect(pages).toEqual([1, 2, 3, 4, 5]);
-  await app.press("label:加载更多");
+  expect(app.count("text:没有找到用户")).toBe(0);
+  await app.clock!.runFor(300);
   await app.waitFor("text:没有找到用户");
   expect(pages).toEqual([1, 2, 3, 4, 5, 6]);
 });

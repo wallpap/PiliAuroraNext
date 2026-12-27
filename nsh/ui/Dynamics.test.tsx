@@ -152,6 +152,7 @@ test("author links return to the retained timeline or the original repost detail
 
 test("followed author selection scopes pagination and can be cleared", async () => {
   const feeds: unknown[] = [];
+  const authors: unknown[] = [];
   const mid = "9007199254740999";
   const app = await open("./App.tsx", { width: 360, height: 640, host: { handlers: {
     "profile.command": mainProfile,
@@ -159,7 +160,10 @@ test("followed author selection scopes pagination and can be cleared", async () 
       const q = data as Record<string, unknown>;
       if (q.action === "dynamicAuthors") {
         expect(q.roleRevision).toBe(8);
-        return { items: [{ mid, name: "星河", updated: true }], offset: null };
+        authors.push(q.offset);
+        if (!q.offset) return { items: [{ mid, name: "星河", updated: true }], offset: "next" };
+        if (authors.length === 2) throw new Error("作者读取失败");
+        return { items: [{ mid: "2", name: "流星" }], offset: "next" };
       }
       if (q.action === "dynamics") {
         feeds.push([q.feed, q.offset]);
@@ -171,11 +175,41 @@ test("followed author selection scopes pagination and can be cleared", async () 
     },
   } } });
   await app.press("label:动态");
+  await app.waitFor("label:重新加载关注作者");
+  await app.press("label:重新加载关注作者");
+  await app.waitFor("label:筛选流星的动态");
   await app.press("label:筛选星河的动态");
   await app.waitFor("text:下一条");
   await app.press("label:取消筛选");
   await app.waitFor("text:动态首条");
+  expect(authors).toEqual([null, "next", "next"]);
   expect(feeds).toEqual([["all", null], [{ up: mid }, null], [{ up: mid }, "下一条"], ["all", null]]);
+});
+
+test("covered timelines and followed authors resume a short page when returning", async () => {
+  const reads: string[] = [];
+  const pending: (() => void)[] = [];
+  const app = await open("./App.tsx", { width: 1180, height: 800, clock: {}, host: { handlers: {
+    "profile.command": mainProfile,
+    "vod.query": (data: unknown) => {
+      const { action, offset } = data as { action: string; offset: string | null };
+      if (action !== "dynamics" && action !== "dynamicAuthors") return { items: [], hasMore: false };
+      reads.push(action + ":" + offset);
+      const item = action === "dynamicAuthors" ? { mid: offset ?? "1", name: offset ? "乙" : "甲" }
+        : { id: offset ?? "1", author: "甲", text: offset ? "第二条" : "第一条", pictures: [] };
+      if (offset) return { items: [item], offset: null };
+      return new Promise(resolve => pending.push(() => resolve({ items: [item], offset: "2" })));
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:我的");
+  for (const finish of pending) finish();
+  await app.clock!.runFor(50);
+  expect(reads.length).toBe(2);
+  await app.press("label:动态");
+  await app.waitFor("text:第二条");
+  await app.waitFor("label:筛选乙的动态");
+  expect(reads.sort()).toEqual(["dynamicAuthors:2", "dynamicAuthors:null", "dynamics:2", "dynamics:null"]);
 });
 
 test("guest dynamics opens account setup and returns without requesting a private feed", async () => {
@@ -425,6 +459,7 @@ test("checks the whole repost, retries its raw offset and stops at a cursor cycl
   const post = { id: "1", author: "甲", text: "可见动态", pictures: [] };
   const offsets: unknown[] = [];
   const checks: unknown[] = [];
+  let verified!: (blocked: boolean) => void;
   const app = await open("./App.tsx", {
     width: 420, height: 850,
     host: { handlers: {
@@ -433,7 +468,7 @@ test("checks the whole repost, retries its raw offset and stops at a cursor cycl
         const q = data as Record<string, unknown>;
         if (q.action === "dynamics") {
           offsets.push(q.offset);
-          if (!q.offset) return { items: [post], offset: "20_+/" };
+          if (!q.offset) return { items: [{ ...post, checkAuthors: [first] }], offset: "20_+/" };
           if (q.offset === "20_+/") return { items: [post, {
             ...post, id: "2", text: "被屏蔽的转发", checkAuthors: [first, second],
           }], offset: "30" };
@@ -441,7 +476,8 @@ test("checks the whole repost, retries its raw offset and stops at a cursor cycl
         }
         if (q.action === "checkAuthors") {
           checks.push([q.bvid, q.roleRevision]);
-          if (checks.length === 2) throw new Error("作者补查中断");
+          if (checks.length === 1) return new Promise<boolean>(resolve => { verified = resolve; });
+          if (checks.length === 3) throw new Error("作者补查中断");
           return q.bvid === second;
         }
         return { items: [], hasMore: false };
@@ -449,6 +485,9 @@ test("checks the whole repost, retries its raw offset and stops at a cursor cycl
     } },
   });
   await app.press("label:动态");
+  await app.waitFor("text:正在核对合作作者…");
+  expect(offsets).toEqual([null]);
+  verified(false);
   await app.waitFor("text:作者补查中断");
   expect(app.count("text:可见动态")).toBe(1);
   expect(app.count("text:被屏蔽的转发")).toBe(0);
@@ -458,7 +497,7 @@ test("checks the whole repost, retries its raw offset and stops at a cursor cycl
   expect(app.count("text:被屏蔽的转发")).toBe(0);
   expect(app.count("label:加载更多")).toBe(0);
   expect(offsets).toEqual([null, "20_+/", "20_+/", "30"]);
-  expect(checks).toEqual([[first, 8], [second, 8], [first, 8], [second, 8], [first, 8]]);
+  expect(checks).toEqual([[first, 8], [first, 8], [second, 8], [first, 8], [second, 8], [first, 8]]);
 });
 
 test("refreshes the discovery feed on filter changes without dropping an uncertain draft", async () => {

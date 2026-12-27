@@ -64,7 +64,6 @@ test("searches a creator's videos and posts independently and restores both resu
   await app.waitFor("text:视频 2");
   await app.waitFor("text:动态 2");
   expect(app.layout("label:刷新搜索结果")?.clipped).toBe(false);
-  await app.press("label:加载更多");
   await app.waitFor("text:夜航下集");
   await app.press("id:vod-card-" + clip.bvid);
   await app.waitFor("text:视频入口 " + clip.bvid);

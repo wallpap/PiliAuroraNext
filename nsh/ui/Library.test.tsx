@@ -26,15 +26,17 @@ const launch = (query: (q: Request) => unknown) => open("./App.tsx", {
 });
 
 test("the subscription playlist retries a failed page in place and keeps its folder on return", async () => {
+  const videos = [video, ...Array.from({ length: 19 }, (_, i) => ({ ...video, bvid: "extra" + i }))];
   const pages: number[] = [];
   const opened: string[] = [];
   const app = await launch((q) => {
-    if (q.action === "folderDirectory") return page({ ...folder, kind: "season" });
+    if (q.action === "folderDirectory") return page({ ...folder, kind: "season", count: 21 });
     if (q.action === "subscriptionSeason") {
       pages.push(q.page);
-      if (q.page === 1) return { items: [video], hasMore: true };
+      if (q.page === 1) return { items: videos, hasMore: true };
       if (pages.length === 2) throw new Error("分页中断");
-      return page(next);
+      if (q.page === 2) return { items: [next], hasMore: true };
+      return page();
     }
     if (q.action === "detail") {
       opened.push(q.input);
@@ -44,7 +46,7 @@ test("the subscription playlist retries a failed page in place and keeps its fol
   });
   await app.press("label:我的");
   await app.press("label:我的订阅");
-  await app.press("label:音乐夹，2 项");
+  await app.press("label:音乐夹，21 项");
   await app.press("id:library-" + video.bvid);
   await app.waitFor("text:正在缓冲…");
   await app.host.send("preview.player-state", {
@@ -53,16 +55,23 @@ test("the subscription playlist retries a failed page in place and keeps its fol
   });
   await app.press("label:更多播放选项");
   await app.press("label:播放顺序");
+  await app.waitFor("text:播放列表 · 1 / 20+");
   await app.press("label:播放列表");
-  await app.press("label:加载更多视频");
+  expect(pages).toEqual([1]);
+  await app.scroll("label:播放第 1 条 第一条", 1500);
+  await app.waitFor("label:加载失败，重试");
+  expect(pages).toEqual([1, 2]);
   await app.press("label:加载失败，重试");
-  expect(app.layout("label:播放第 2 条 第二条")?.clipped).toBe(false);
-  await app.press("label:播放第 2 条 第二条");
+  await app.scroll("label:播放第 20 条 第一条", 150);
+  expect(app.layout("label:播放第 21 条 第二条")?.clipped).toBe(false);
+  expect(pages).toEqual([1, 2, 2, 3]);
+  await app.press("label:播放第 21 条 第二条");
   await app.waitFor("text:正在缓冲…");
   await app.press("id:vod-back");
+  await app.scroll("id:library-" + video.bvid, 2500);
   await app.waitFor("id:library-" + next.bvid);
   expect(opened).toEqual([video.bvid, next.bvid]);
-  expect(pages).toEqual([1, 2, 2]);
+  expect(pages).toEqual([1, 2, 2, 3]);
 });
 
 test("subscriptions keep same-id folders and seasons distinct and never offer directory writes", async () => {
@@ -95,7 +104,7 @@ test("subscriptions keep same-id folders and seasons distinct and never offer di
   await app.waitFor("text:共2条视频");
   await app.waitFor("id:library-" + video.bvid);
   expect(app.count("label:搜索当前收藏夹")).toBe(0);
-  await app.press("label:加载更多");
+  await app.waitFor("id:library-" + next.bvid);
   await app.press("id:library-" + next.bvid);
   await app.waitFor("text:进入合集视频");
   await app.press("id:vod-back");
@@ -152,6 +161,29 @@ test("video collection keeps section order independent and refreshes my subscrip
   await app.press("label:订阅列表");
   await app.waitFor("text:暂无订阅");
   expect(directories).toBe(2);
+});
+
+test("a duplicate subscription page waits for the confirmation screen to close before backfilling", async () => {
+  const pages: number[] = [];
+  const row = { ...folder, kind: "season" };
+  let finish!: (value: unknown) => void;
+  const app = await launch((q) => {
+    if (q.action !== "folderDirectory") return;
+    pages.push(q.page);
+    if (q.page === 1) return { items: [row], hasMore: true };
+    if (q.page === 2) return new Promise((resolve) => { finish = resolve; });
+    return page({ ...row, id: "22", title: "摄影" });
+  });
+  await app.press("label:我的");
+  await app.press("label:我的订阅");
+  await app.press("label:取消订阅 音乐夹");
+  await app.waitFor("label:确认取消订阅");
+  finish({ items: [row], hasMore: true });
+  await app.clock!.runFor(50);
+  expect(pages).toEqual([1, 2]);
+  await app.press("label:取消");
+  await app.waitFor("label:摄影，2 项");
+  expect(pages).toEqual([1, 2, 3]);
 });
 
 test("unsubscribe requires confirmation and only refreshes after an uncertain receipt", async () => {
@@ -223,7 +255,6 @@ test("history groups adjacent dates across pages and preserves rows with missing
   await app.press("label:我的");
   await app.press("label:历史");
   await app.waitFor("text:02:00");
-  await app.press("label:加载更多");
   await app.waitFor("id:library-archive:55");
   expect(app.count("text:" + dateLabel(first))).toBe(1);
   expect(app.count("text:" + dateLabel(first - 86400))).toBe(1);
@@ -257,7 +288,7 @@ test("folder directory appends the next page and retains it after browsing", asy
   });
   await app.press("label:我的");
   await app.press("label:收藏");
-  await app.press("label:加载更多");
+  await app.waitFor("label:摄影，2 项");
   await app.press("label:摄影，2 项");
   await app.press("label:收藏夹列表");
   await app.waitFor("label:摄影，2 项");
@@ -661,7 +692,6 @@ test("history retries an opaque cursor, stops on a cycle, and keeps the requeste
   await app.press("label:我的");
   await app.press("label:历史");
   await app.waitFor("text:上次看到 1:00");
-  await app.press("label:加载更多");
   await app.waitFor("text:中断");
   await app.press("label:重试");
   await app.waitFor("text:已看完");
@@ -726,7 +756,7 @@ test("folder sort and retries freeze the submitted term, and back unwinds search
     if (q.action === "folderDirectory") return page(folder);
     if (q.action === "folder") {
       requests.push(q);
-      if (!q.keyword) return page(video);
+      if (!q.keyword || q.order !== "view") return page(video);
       if (q.page === 1) return { items: [video], hasMore: true };
       if (!attempts++) throw new Error("收藏翻页中断");
       return page(video, next);
@@ -741,7 +771,6 @@ test("folder sort and retries freeze the submitted term, and back unwinds search
   await app.type("label:搜索当前收藏夹", "输入中");
   const draft = app.value("label:搜索当前收藏夹");
   await app.press("label:最多播放");
-  await app.press("label:加载更多");
   await app.waitFor("text:收藏翻页中断");
   await app.press("label:重试");
   await app.waitFor("text:第二条");
@@ -939,7 +968,7 @@ test("history removes across search pages and invalidates the covered timeline o
   await app.press("label:管理");
   expect(app.count("label:清空历史")).toBe(0);
   await app.press("label:选择 第一条");
-  await app.press("label:加载更多");
+  await app.waitFor("id:library-pgc:33");
   await app.press("id:library-pgc:33");
   await app.press("id:library-archive:av77");
   await app.waitFor("text:已选 2 条");

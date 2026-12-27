@@ -65,7 +65,6 @@ export function LibraryFooter(props: {
           <Action label="重试" run={load} />
         </>
       ) : props.list.loading() ? <Loading label={props.loading ?? "正在加载…"} />
-        : props.list.more() ? <Action label="加载更多" run={load} />
         : !props.list.items().length && (props.centerEmpty ? <LibraryEmpty message={props.empty} />
           : <Text style={{ color: color.secondary }}>{props.empty}</Text>)}
     </>

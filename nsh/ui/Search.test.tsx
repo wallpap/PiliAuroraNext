@@ -12,9 +12,10 @@ type Query = { action: string; mid?: string; keyword?: string; page: number; fil
 
 test("search applies a draft once, freezes dates and retries against the submitted expression", async () => {
   const requests: Query[] = [];
+  const matches = Array.from({ length: 12 }, (_, i) => ({ ...video, bvid: `match-${i}`, title: `匹配视频${i}` }));
   let retries = 0;
   const app = await open("./App.tsx", {
-    width: 900, height: 900,
+    width: 900, height: 900, clock: {},
     host: { handlers: {
       "profile.command": profile,
       "vod.query": (data: unknown) => {
@@ -22,7 +23,7 @@ test("search applies a draft once, freezes dates and retries against the submitt
         if (q.action === "detail") throw new Error("进入搜索视频");
         if (q.action !== "search") return empty;
         requests.push(q);
-        if (q.page === 1) return { items: [video], hasMore: true };
+        if (q.page === 1) return { items: [...matches, video], hasMore: true };
         if (++retries === 1) throw new Error("搜索翻页失败");
         return { items: [{ ...video, title: "第二项", bvid: "BV1Kb411W75M" }], hasMore: false };
       },
@@ -31,7 +32,7 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.press("label:搜索");
   await app.type("id:vod-input", keyword);
   await app.press("id:vod-submit");
-  await app.waitFor("text:第一项");
+  await app.waitFor("text:匹配视频0");
   await app.press("label:筛选");
   await app.press("label:播放多");
   await app.press("id:vod-back");
@@ -50,7 +51,8 @@ test("search applies a draft once, freezes dates and retries against the submitt
   expect(filters).toEqual({ order: "pubdate", titleOnly: true, duration: 2, tids: 188,
     pubBegin: filters.pubBegin, pubEnd: filters.pubEnd });
   await app.type("id:vod-input", "尚未提交");
-  await app.press("label:加载更多");
+  expect(requests.length).toBe(2);
+  await app.scroll("id:vod-card-match-0", 1500);
   await app.waitFor("text:搜索翻页失败");
   await app.press("label:重试");
   await app.waitFor("text:第二项");
@@ -129,7 +131,6 @@ test("numeric search and guest space navigation keep separate, retryable query s
   await app.waitFor("text:投稿搜索 · C++");
   await app.type("label:作者投稿关键词", "编辑中");
   const input = app.value("label:作者投稿关键词");
-  await app.press("label:加载更多");
   await app.waitFor("text:投稿分页中断");
   await app.press("label:重试");
   await app.waitFor("text:另一条投稿");
@@ -204,7 +205,6 @@ test("following searches the submitted name across pages and can restore the ful
   await app.press("label:搜索");
   await app.waitFor("text:关注搜索 · 星河");
   await app.type("label:搜索关注的用户", "编辑中");
-  await app.press("label:加载更多");
   await app.waitFor("text:星河2");
   expect(app.layout("label:查看 星河2 的投稿")?.clipped).toBe(false);
   expect(app.count("text:UID 2")).toBe(1);

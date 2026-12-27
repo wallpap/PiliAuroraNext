@@ -231,6 +231,39 @@ test("replaces the grid placeholder with an accessible card after a passing chec
   expect(app.count("text:正在核对合作作者…")).toBe(0);
 });
 
+test("popular waits for author verification before continuing a short page and retries the same cursor", async () => {
+  const pages: number[] = [];
+  let checks = 0;
+  const app = await open("./App.tsx", {
+    width: 400, height: 850,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action, page } = data as { action: string; page: number };
+        if (action === "checkAuthors") {
+          if (++checks === 1) throw new Error("作者核验中断");
+          return true;
+        }
+        if (action !== "popular") return { items: [], hasMore: false };
+        pages.push(page);
+        if (page === 1) return { items: [video], hasMore: true };
+        if (page === 2) return { items: [video, collab], hasMore: true };
+        return { items: [last], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:热门");
+  await app.waitFor("text:作者核验中断");
+  expect(pages).toEqual([1, 2]);
+  expect(app.count("text:合作视频")).toBe(0);
+  await app.press("label:重试");
+  await app.waitFor("text:最后一条");
+  expect(pages).toEqual([1, 2, 2, 3]);
+  expect(checks).toBe(2);
+  expect(app.count("text:普通视频")).toBe(1);
+  expect(app.count("text:合作视频")).toBe(0);
+});
+
 test("cards and rows keep real zero plays, omit unknown stats and announce the exact view count", async () => {
   const app = await open("./App.tsx", {
     width: 400, height: 800,
@@ -299,10 +332,10 @@ test("ranking restores category readers across resize and reselection", async ()
   expect(categories).toEqual([0, 1005]);
 });
 
-test("limits empty-page reads and retries only the failed search page", async () => {
+test("pauses empty-page backfill in the background and retries only the failed search page", async () => {
   const pages: unknown[] = [];
   const app = await open("./App.tsx", {
-    width: 420, height: 760,
+    width: 420, height: 760, clock: {},
     host: { handlers: {
       "profile.command": profile,
       "vod.query": (data: unknown) => {
@@ -317,9 +350,12 @@ test("limits empty-page reads and retries only the failed search page", async ()
   });
   await app.type("id:vod-input", "搜索内容");
   await app.press("id:vod-submit");
-  await app.waitFor("label:加载更多");
+  await app.waitFor("text:正在加载视频…");
   expect(pages).toEqual([1, 2, 3, 4, 5]);
-  await app.press("label:加载更多");
+  await app.setLifecycle("background");
+  await app.clock!.runFor(1000);
+  expect(pages).toEqual([1, 2, 3, 4, 5]);
+  await app.setLifecycle("active");
   await app.waitFor("text:补页失败");
   await app.press("label:重试");
   await app.waitFor("text:最后一条");
@@ -330,7 +366,7 @@ test("live rooms skip filtered and duplicate pages, then retry from the failed p
   const pages: number[] = [];
   const first = { id: "42", title: "第一间", author: "主播", cover: null };
   const app = await open("./App.tsx", {
-    width: 420, height: 850,
+    width: 420, height: 850, clock: {},
     host: { handlers: {
       "profile.command": profile,
       "vod.query": (data: unknown) => {
@@ -345,20 +381,77 @@ test("live rooms skip filtered and duplicate pages, then retry from the failed p
   });
   await app.press("label:直播");
   await app.waitFor("label:第一间");
-  await app.press("label:加载更多");
-  await app.waitFor("label:加载更多");
   expect(pages).toEqual([1, 2, 3, 4, 5, 6, 7]);
-  await app.press("label:加载更多");
+  await app.clock!.runFor(300);
   await app.waitFor("text:直播补页失败");
   expect(app.count("label:第一间")).toBe(1);
   await app.press("label:重试");
   await app.waitFor("label:第二间");
   expect(pages.slice(-2)).toEqual([8, 8]);
   expect(app.count("label:加载更多")).toBe(0);
+  const beforeRefresh = pages.length;
   await app.press("label:刷新推荐");
   await app.waitFor("label:第一间");
-  expect(pages.slice(-2)).toEqual([1, 2]);
+  expect(pages.slice(beforeRefresh)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   expect(app.count("label:第二间")).toBe(0);
+});
+
+test("bounds empty live pages and resumes from the next unread page on retry", async () => {
+  const pages: number[] = [];
+  const app = await open("./App.tsx", {
+    width: 380, height: 820, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action, page } = data as { action: string; page: number };
+        if (action !== "liveRooms") return { items: [], hasMore: false };
+        pages.push(page);
+        if (page === 11) return { items: [{ id: "42", title: "新直播", author: "主播", cover: null }], hasMore: false };
+        return { items: [], hasMore: true };
+      },
+    } },
+  });
+  await app.press("label:直播");
+  expect(pages).toEqual([1, 2, 3, 4, 5]);
+  await app.clock!.runFor(300);
+  await app.waitFor("text:连续多页没有新增内容，请重试");
+  await app.clock!.runFor(2500);
+  expect(pages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  await app.press("label:重试");
+  await app.waitFor("label:新直播");
+  expect(pages.slice(10)).toEqual([11]);
+});
+
+test("reconciles the main role before resuming a suspended followed-room read", async () => {
+  const pages: unknown[] = [];
+  let changeAccount = false;
+  let first!: (data: unknown) => void;
+  let status!: (data: unknown) => void;
+  const app = await open("./App.tsx", {
+    width: 380, height: 820, clock: {},
+    host: { handlers: {
+      "profile.command": () => changeAccount ? new Promise(resolve => { status = resolve; }) : profile,
+      "vod.query": (data: unknown) => {
+        const q = data as Record<string, unknown>;
+        if (q.action !== "followedLiveRooms") return { items: [], hasMore: false };
+        pages.push([q.roleRevision, q.page]);
+        if (pages.length === 1) return new Promise(resolve => { first = resolve; });
+        return { items: [{ id: "42", title: "新账号关注的主播", author: "主播", cover: null }], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:直播");
+  await app.press("label:关注直播");
+  await app.setLifecycle("background");
+  first({ items: [], hasMore: true });
+  await app.clock!.runFor(500);
+  changeAccount = true;
+  await app.setLifecycle("active");
+  await app.clock!.runFor(500);
+  expect(pages).toEqual([[8, 1]]);
+  status({ ...profile, revision: 2, accounts: ["1", "2"], roles: ["2", null, null, null], roleRevisions: [9, 0, 0, 0] });
+  await app.waitFor("label:新账号关注的主播");
+  expect(pages).toEqual([[8, 1], [9, 1]]);
 });
 
 test("followed rooms are independent of recommendations and stop at the distinct live count", async () => {
@@ -390,14 +483,13 @@ test("followed rooms are independent of recommendations and stop at the distinct
   await app.waitFor("text:推荐暂不可用");
   expect(pages).toEqual([]);
   await app.press("label:关注直播");
-  await app.waitFor("text:2 人正在直播");
+  await app.waitFor("text:关注翻页失败");
   expect(app.accessibility("label:关注直播")?.selected).toBe(true);
   expect(app.accessibility("label:直播甲")?.description).toBe("主播甲，音乐，2万人看过");
   expect(app.count("text:2万人看过")).toBe(1);
-  await app.press("label:加载更多");
-  await app.waitFor("text:关注翻页失败");
   await app.press("label:重试");
   await app.waitFor("label:直播乙");
+  await app.waitFor("text:2 人正在直播");
   expect(app.count("label:直播甲")).toBe(1);
   expect(app.count("label:加载更多")).toBe(0);
   await app.press("label:直播乙");

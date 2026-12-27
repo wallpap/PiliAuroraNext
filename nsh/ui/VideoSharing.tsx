@@ -2,7 +2,7 @@ import { cleanup, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { HomeIcon } from "./HomeIcon";
 import { Action, color, Loading } from "./Controls";
-import type { Contact, Direct, VideoShare } from "./DirectSession";
+import { messageViewport, type Contact, type Direct, type VideoShare } from "./DirectSession";
 
 type Chat = ReturnType<Direct["chat"]>;
 
@@ -93,6 +93,7 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
   const list = props.direct.recipients();
   cleanup(list.start());
   const selected = signal<Contact | null>(null);
+  const onViewableItemsChange = messageViewport(list.contacts, list, () => !selected());
   return (
     <View style={{ width: "100%", maxWidth: 520, gap: 8, paddingVertical: 8 }}>
       {!selected() && <>
@@ -105,7 +106,7 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
         </View>
         <Text style={{ color: color.secondary, fontSize: 13 }}>选择最近的私信联系人</Text>
         {!!list.contacts().length && (
-          <List each={list.contacts()} keyExtractor={(row) => row.peer} estimatedItemSize={64}
+          <List each={list.contacts()} onViewableItemsChange={onViewableItemsChange} keyExtractor={(row) => row.peer} estimatedItemSize={64}
             style={{ height: Math.min(240, list.contacts().length * 64) }}>
             {(row) => (
               <Button accessibilityLabel={`分享给${row().name || row().peer}`} disabled={props.direct.management.pending() === row().peer}
@@ -119,7 +120,6 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
         )}
         {list.loading() ? <Loading label="正在读取联系人…" />
           : list.failure() ? <Action label={`${list.failure()!.message}，重试`} run={() => void list.load(list.failure()!.first)} />
-          : list.cursor() ? <Action label="更多联系人" run={() => void list.load(false)} />
           : !list.contacts().length && <Text style={{ color: color.secondary }}>暂无一对一私信联系人</Text>}
       </>}
       <Each of={selected() ? [selected()!] : []}>

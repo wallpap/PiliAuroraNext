@@ -13,7 +13,7 @@ type Rows = { preview: Preview; session: CommentSession; reader: Reader };
 function CommentRows(props: Rows) {
   const { reader, session } = props;
   const viewport = listViewport({ ...reader, prefetch: () => {
-    if (!session.writing() && !session.deleting() && !session.uncertain()) reader.prefetch();
+    if (!session.writing() && !session.deleting() && !session.needsReview()) reader.prefetch();
   } });
   const root = session.thread()?.root;
   return (
@@ -29,8 +29,6 @@ function CommentRows(props: Rows) {
           <Action label="重试" disabled={session.writing()} run={() => void (session.needsReview() || reader.previous()
             ? session.refresh() : reader.load())} />
         </> : reader.loading() ? <Loading label="正在加载评论…" />
-          : reader.more() ? <Action label="加载更多评论" disabled={session.writing() || session.uncertain()}
-            run={() => void reader.load()} />
           : !reader.items().length && <Text style={{ color: color.secondary }}>{root ? "暂无回复" : "暂无评论"}</Text>}
       </View>}>
       {(item) => <CommentRow preview={props.preview} session={session} reader={reader} item={item()} />}
@@ -83,7 +81,8 @@ export function Comments(props: { session: CommentSession; preview: Preview }) {
           <Tab label="最新" selected={!hot()} disabled={writing()} run={() => session.switchSort(false)} />
         </>}
         <View style={{ flex: 1 }} />
-        <Action quiet label={needsReview() ? "刷新并核对" : "刷新评论"} disabled={session.busy()}
+        <Action quiet label={needsReview() ? "刷新并核对" : "刷新评论"}
+          disabled={writing() || (active().loading() && (!!active().previous() || !active().items().length))}
           run={() => void session.refresh()} />
       </View>
       {active().count() !== null && <Text style={{ color: color.secondary }}>

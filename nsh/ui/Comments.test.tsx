@@ -170,6 +170,28 @@ test("comments open lazily and keep the main viewport across replies, ordering a
   expect(reads).toEqual(["hot", selected!.id, "new"]);
 });
 
+test("refreshing a short reply thread replaces a pending next page without losing its draft", async () => {
+  const reads: number[] = [];
+  let late!: (result: unknown) => void;
+  const app = await launch(q => {
+    if (q.action !== "comments") throw new Error("unexpected write");
+    if (!q.root) return page([top]);
+    reads.push(q.page);
+    if (q.page === 2) return new Promise(resolve => { late = resolve; });
+    return reads.length === 1 ? page([reply], true) : page([row("42", "刷新后回复")]);
+  });
+  await app.press("label:评论");
+  await app.press(`id:comment-thread-${root}`);
+  await app.type("label:回复评论", "保留草稿");
+  await app.press("label:刷新评论");
+  await app.waitFor("text:刷新后回复");
+  late(page([reply], true));
+  await app.clock!.runFor(50);
+  expect(reads).toEqual([1, 2, 1]);
+  expect(app.count("text:楼中楼回复")).toBe(0);
+  expect(app.value("label:回复评论")).toBe("保留草稿");
+});
+
 test("nested replies submit the selected parent and keep independent drafts and the main count", async () => {
   const requests: Query[] = [];
   const app = await launch((q) => {
@@ -326,8 +348,8 @@ test("guest pagination retries the exact offset, preserves pinned rows and stops
     return page([reply], true, "token-a");
   }, false);
   await app.press("label:评论");
-  await app.press("label:加载更多评论");
-  expect(app.count("text:翻页失败")).toBe(1);
+  await app.waitFor("text:翻页失败");
+  expect(reads).toEqual([[1, ""], [2, "token-a"]]);
   await app.press("label:重试");
   expect(reads).toEqual([[1, ""], [2, "token-a"], [2, "token-a"], [3, "token-b"]]);
   expect(app.count("text:主评论")).toBe(1);
@@ -337,7 +359,7 @@ test("guest pagination retries the exact offset, preserves pinned rows and stops
   expect(app.count("label:加载更多评论")).toBe(0);
 });
 
-test("only forward scrolling prefetches and five empty pages require a manual continuation", async () => {
+test("scrolling to the comment tail continues automatically through five empty pages", async () => {
   const reads: number[] = [];
   const app = await launch((q) => {
     if (q.action !== "comments") throw new Error("unexpected write");
@@ -348,8 +370,7 @@ test("only forward scrolling prefetches and five empty pages require a manual co
   await app.press("label:评论");
   expect(reads).toEqual([1]);
   await app.scroll("id:comment-list", 4200);
-  expect(reads).toEqual([1, 2, 3, 4, 5, 6]);
-  await app.press("label:加载更多评论");
+  await app.waitFor("text:主评论");
   expect(reads).toEqual([1, 2, 3, 4, 5, 6, 7]);
 });
 

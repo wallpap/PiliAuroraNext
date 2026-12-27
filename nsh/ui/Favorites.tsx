@@ -83,9 +83,7 @@ function ConfirmUnsubscribe(props: { session: FavoritesSession }) {
 }
 
 export function Favorites(props: Props) {
-  const { editor, setVisible } = props.session;
-  setVisible(true);
-  cleanup(() => setVisible(false));
+  const { editor } = props.session;
   return (
     <View style={{ flex: 1, padding: 12, gap: 10, width: "100%", maxWidth: 940, alignSelf: "center" }}>
       {props.session.cleanup.phase() !== "closed" ? <SubscriptionReview cleanup={props.session.cleanup} />
@@ -96,6 +94,9 @@ export function Favorites(props: Props) {
 }
 
 function BrowseFavorites(props: Props) {
+  const { setVisible } = props.session;
+  setVisible(true);
+  cleanup(() => setVisible(false));
   const subscribed = props.session.mode === "subscriptions";
   const { directory, folder, browse, input, keyword, submit, order, sort, reload, active, editor } = props.session;
   return (

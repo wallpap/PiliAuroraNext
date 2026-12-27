@@ -1,4 +1,5 @@
-import { cleanup, host, List, signal, Text, View } from "nsh";
+import { cleanup, effect, host, List, signal, Text, untracked, View } from "nsh";
+import { listViewport, maxEmptyPages, paginationActive } from "./FilteredList";
 import { Button } from "nsh/base";
 import { Action, color, dateLabel, Loading } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -36,17 +37,19 @@ export function ConfirmBlock(props: {
   );
 }
 
-export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; open: (mid: string) => void }) {
+export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; open: (mid: string) => void; visible: () => boolean }) {
   const entries = signal<Author[]>([]);
   const total = signal<number | null>(null);
   const selected = signal<Author | null>(null);
   const busy = signal(false);
   const refreshing = signal(false);
   const more = signal(false);
+  const replay = signal(false);
   const error = signal("");
   const notice = signal("");
   const uncertain = signal(false);
   let nextPage = 1;
+  let emptyPages = 0;
   let retryReset = false;
   let alive = true;
   cleanup(() => { alive = false; });
@@ -55,6 +58,7 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
     if (busy() || selected() || !alive) return;
     refreshing.set(reset);
     busy.set(true);
+    replay.set(false);
     error.set("");
     try {
       const result = await host.call<Page>("vod.query", { action: "blockedAuthors", page, roleRevision: props.revision });
@@ -64,8 +68,15 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
       for (const item of result.items) merged.set(item.mid, item);
       entries.set([...merged.values()]);
       total.set(result.total ?? (reset ? null : total()));
-      more.set(result.hasMore && merged.size > previous);
+      // A repeated page can still precede unseen authors. Match the host's page limit.
+      more.set(result.hasMore && page < 100);
       nextPage = page + 1;
+      if (reset || merged.size > previous) emptyPages = 0;
+      if (merged.size === previous && more() && ++emptyPages >= maxEmptyPages) {
+        emptyPages = 0;
+        retryReset = false;
+        error.set("连续多页没有新增内容，请重试");
+      }
       if (reset) {
         uncertain.set(false);
         notice.set("");
@@ -85,11 +96,10 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
   const remove = async () => {
     const author = selected();
     if (!author || busy() || uncertain() || error() || !alive) return;
-    selected.set(null);
     busy.set(true);
+    selected.set(null);
     const result = await props.changeBlock(author.mid, false, props.revision);
     if (!alive) return;
-    busy.set(false);
     if (result.state === "rejected") {
       notice.set(result.message);
     } else if (result.state === "saved") {
@@ -97,13 +107,26 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
       if (total() !== null) total.set(Math.max(0, total()! - 1));
       notice.set("已解除拉黑");
       // A deletion shifts the next unseen author onto the last loaded page.
-      if (more()) void load(nextPage - 1);
+      if (more()) {
+        --nextPage;
+        emptyPages = 0;
+        replay.set(true);
+      }
     } else {
       uncertain.set(true);
       notice.set("操作结果待确认，请刷新黑名单核对");
     }
+    busy.set(false);
   };
   void load();
+  const position = { firstVisible: 0 };
+  const prefetch = () => {
+    if (props.visible() && more() && !busy() && !selected() && !uncertain() && !error()) untracked(() => void load());
+  };
+  effect(() => {
+    if ((replay() || !entries().length) && paginationActive()) prefetch();
+  });
+  const viewport = listViewport({ position: () => position, items: entries, prefetch });
 
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 }}>
@@ -111,7 +134,7 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
         <Text style={{ flex: 1, color: color.secondary }}>{total() === null ? "主账号" : `主账号 · ${total()} 人`}</Text>
         <Action label="刷新黑名单" disabled={busy() || !!selected()} run={() => void load(1, true)} />
       </View>
-      <List refreshing={refreshing()} onRefresh={() => void load(1, true)} each={entries()} keyExtractor={(item) => item.mid} estimatedItemSize={76} style={{ flex: 1 }}>
+      <List {...viewport} refreshing={refreshing()} onRefresh={() => void load(1, true)} each={entries()} keyExtractor={(item) => item.mid} estimatedItemSize={76} style={{ flex: 1 }}>
         {(item) => (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 76,
             borderBottomWidth: 1, borderBottomColor: color.divider }}>
@@ -140,8 +163,7 @@ export function Blacklist(props: { revision: number; changeBlock: ChangeBlock; o
           <Action label="重试" run={() => void load(nextPage, retryReset)} />
         </View>
       ) : busy() ? <Loading label="正在处理…" />
-        : !entries().length ? <Text style={{ color: color.secondary }}>黑名单为空</Text>
-        : more() && !selected() && !uncertain() && <Action label="加载更多" run={() => void load()} />}
+        : !entries().length && <Text style={{ color: color.secondary }}>黑名单为空</Text>}
     </View>
   );
 }

@@ -14,6 +14,7 @@ import { Action, BackButton, color, Loading } from "./Controls";
 import { pureBlack } from "./Paint";
 import { Discovery, DiscoveryMenu } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
+import { paginationActive, setPaginationActive } from "./FilteredList";
 import { createAuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
 import { createDynamicEditor, Dynamics, GuestDynamics, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
 import { createFollowingSession, InlineCreator, Following } from "./Following";
@@ -185,7 +186,7 @@ export function Vod() {
   const inbox = signal<Inbox | null>(null);
   effect(() => {
     const owner = inbox();
-    if (!owner || lifecycle() !== "active" || owner.pending()) return;
+    if (!owner || !paginationActive() || owner.pending()) return;
     const timer = setTimeout(() => void owner.refresh(), owner.nextCheck());
     cleanup(() => clearTimeout(timer));
   });
@@ -670,10 +671,19 @@ export function Vod() {
     }
   };
   let foreground = lifecycle() === "active";
+  let resumeRevision = 0;
+  setPaginationActive(foreground);
   effect(() => {
     const active = lifecycle() === "active";
-    if (active && !foreground) void profileStatus().then(updateProfile, () => {});
+    if (active === foreground) return;
     foreground = active;
+    const owner = ++resumeRevision;
+    if (!active) return setPaginationActive(false);
+    void profileStatus().then((status) => {
+      if (owner === resumeRevision) updateProfile(status);
+    }, () => {}).finally(() => {
+      if (alive && owner === resumeRevision) setPaginationActive(true);
+    });
   });
   const { startVideo, startCid, startPositionMs } = host.params;
   void profileStatus().then(updateProfile, () => {}).then(() => {
@@ -1086,7 +1096,8 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: creator() || route() ? "none" : "flex",
         }}>
           <Each of={[`${mainRevision()}:${blacklistVersion()}`]}>
-            {() => <Blacklist revision={mainRevision()!} changeBlock={changeFromList} open={creator.set} />}
+            {() => <Blacklist revision={mainRevision()!} changeBlock={changeFromList} open={creator.set}
+              visible={() => !creator() && !route()} />}
           </Each>
         </View>
       )}
