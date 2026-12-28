@@ -146,7 +146,11 @@ impl Catalog {
         let banner = ["l_img", "s_img"]
             .into_iter()
             .find_map(|key| thumbnail(data["space"][key].as_str()?, "1280w"));
-        let peer = credentials(&session).filter(|account| account.uid() != mid);
+        let account = credentials(&session);
+        let vip = account
+            .filter(|account| account.uid() == mid && card.get("mid").is_some())
+            .map(|_| &card["vip"]);
+        let peer = account.filter(|account| account.uid() != mid);
         let relation = peer.and_then(|account| self.relation(mid, account).ok());
         let following = peer.and_then(|_| {
             relation
@@ -162,6 +166,8 @@ impl Catalog {
             "likes": data["like_num"].as_u64(),
             "archives": data["archive_count"].as_u64(),
             "followingCount": card["attention"].as_u64(),
+            "vipStatus": vip.and_then(|v| v["status"].as_u64().or_else(|| v["vipStatus"].as_u64())),
+            "vipType": vip.and_then(|v| v["type"].as_u64().or_else(|| v["vipType"].as_u64())),
             "signature": card["sign"].as_str().unwrap_or_default(),
             "fans": data["follower"].as_u64().or_else(|| card["fans"].as_u64()),
             "following": following,
@@ -424,6 +430,48 @@ mod tests {
         assert_eq!(card["fans"], 0);
         assert!(card["following"].is_null());
         assert!(catalog.creator("10001", SpaceReader::Legacy).unwrap()["avatar"].is_null());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn creator_membership_requires_the_confirmed_main_card() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut catalog = Catalog {
+            profile: Some(sample_profile()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let revision = catalog.main_account().unwrap().0;
+        let server = thread::spawn(move || {
+            let member = json!({"mid":10001,"name":"用户","vip":{"status":1,"type":2}});
+            for mut card in [
+                member.clone(),
+                json!({"mid":"10001","vip":{"vipStatus":0,"vipType":0}}),
+                json!({"mid":10001}),
+                json!({"vip":{"status":1,"type":2}}),
+                json!({"mid":10002,"vip":{"status":1,"type":2}}),
+            ] {
+                card["name"] = json!("用户");
+                let response = json!({"code":0,"data":{"card":card}});
+                serve(&listener, &response.to_string(), || {});
+            }
+            let response = json!({"code":0,"data":{"card":member}});
+            test_http::serve_for(&listener, "", &response.to_string(), || {});
+        });
+        let read = || catalog.creator("10001", SpaceReader::SignedIn(revision));
+        for (status, kind) in [(1, 2), (0, 0)] {
+            let card = read().unwrap();
+            assert_eq!(card["vipStatus"], status);
+            assert_eq!(card["vipType"], kind);
+        }
+        for _ in 0..2 {
+            let card = read().unwrap();
+            assert!(card["vipStatus"].is_null() && card["vipType"].is_null());
+        }
+        assert!(read().unwrap_err().contains("用户与请求不符"));
+        catalog.profile = None;
+        let guest = catalog.creator("10001", SpaceReader::Guest).unwrap();
+        assert!(guest["vipStatus"].is_null() && guest["vipType"].is_null());
         server.join().unwrap();
     }
 

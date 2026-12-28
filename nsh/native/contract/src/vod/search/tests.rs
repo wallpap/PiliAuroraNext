@@ -430,6 +430,23 @@ fn late_suggestions_are_invalidated_by_consent_or_account_changes() {
 }
 
 #[test]
+fn malformed_video_highlights_fall_back_to_plain_text() {
+    for (raw, plain, date) in [
+        ("中<em class='keyword'>文&amp;", "中文&", 0_i64),
+        ("🚀</em>&lt;em&gt;", "🚀<em>", -1),
+        ("<em>甲<em>乙</em></em>", "甲乙", 1700000000000),
+        ("<em></em>&amp;lt;&#xD800;", "&lt;&#xD800;", 0),
+    ] {
+        let row = json!({"bvid":"BV1Kb411W75A", "title":raw, "pubdate":date});
+        let card = Catalog::video_cards([&row], None).pop().unwrap();
+        let result = json!(video::SearchCard::from_rows(card, &[&row]).unwrap());
+        assert_eq!(result["title"], plain);
+        assert!(result.get("titleList").is_none());
+        assert!(result.get("published").is_none());
+    }
+}
+
+#[test]
 fn sends_only_positive_words_as_recommend_and_filters_as_main_before_pagination() {
     let (catalog, listener) = setup();
     let server = thread::spawn(move || {
@@ -438,7 +455,7 @@ fn sends_only_positive_words_as_recommend_and_filters_as_main_before_pagination(
             {"type":"video_ad_82","title":"Rust 语言","bvid":"BV1Kb411W75B"},
             {"mid":42,"title":"Rust 语言","bvid":"BV1Kb411W75C"},
             {"title":"Rust 语言 Test","bvid":"BV1Kb411W75D"},
-            {"title":"学习 Rust 语言","bvid":"BV1Kb411W75E","is_union_video":1},
+            {"title":"学习 <em class='keyword'>Rust</em> 语言","bvid":"BV1Kb411W75E","is_union_video":1,"pubdate":1700012345},
             {"title":"Rust 语言","bvid":"BV1Kb411W75F"}
         ]}});
         let (path, _) = serve_for(&listener, "sample-b", &data.to_string(), || {});
@@ -462,8 +479,18 @@ fn sends_only_positive_words_as_recommend_and_filters_as_main_before_pagination(
     let first = read(1);
     assert_eq!(first["items"].as_array().unwrap().len(), 2);
     assert_eq!(first["items"][0]["bvid"], "BV1Kb411W75E");
+    assert_eq!(first["items"][0]["published"], 1700012345);
+    assert_eq!(first["items"][0]["title"], "学习 Rust 语言");
+    assert_eq!(
+        first["items"][0]["titleList"],
+        json!([
+            {"text":"学习 ","isEm":false}, {"text":"Rust","isEm":true}, {"text":" 语言","isEm":false}
+        ])
+    );
     assert_eq!(first["items"][0]["checkAuthors"], 1);
     assert_eq!(first["items"][1]["bvid"], "BV1Kb411W75F");
+    assert!(first["items"][1].get("published").is_none());
+    assert!(first["items"][1].get("titleList").is_none());
     assert_eq!(read(2), json!({"items":[],"hasMore":true,"numResults":50}));
     let path = server.join().unwrap();
     for part in [
@@ -707,7 +734,7 @@ fn combined_search_projects_groups_and_filters_users_and_videos_together() {
             {"result_type":"video","data":[
                 {"bvid":"BV1Kb411W75A","title":"Test","mid":42},
                 {"bvid":"BV1Kb411W75B","title":"Test skip","mid":7},
-                {"bvid":"BV1Kb411W75C","title":"Test","mid":7,"is_union_video":1}
+                {"bvid":"BV1Kb411W75C","title":"<em class=\"keyword\">Test</em>&nbsp;<em>&#x1F680;&amp;</em>","mid":7,"is_union_video":1,"pubdate":1700000000}
             ]},
             {"result_type":"bili_user","data":[{"mid":42,"uname":"blocked"},{"mid":9007199254740993_u64,"uname":"作者"}]},
             {"result_type":"media_bangumi","data":[{"season_id":3,"title":"番剧"}]},
@@ -747,6 +774,14 @@ fn combined_search_projects_groups_and_filters_users_and_videos_together() {
     assert_eq!(result["items"].as_array().unwrap().len(), 1);
     assert_eq!(result["items"][0]["checkAuthors"], 1);
     assert_eq!(result["users"].as_array().unwrap().len(), 1);
+    assert_eq!(result["items"][0]["published"], 1700000000);
+    assert_eq!(result["items"][0]["title"], "Test 🚀&");
+    assert_eq!(
+        result["items"][0]["titleList"],
+        json!([
+            {"text":"Test","isEm":true}, {"text":" ","isEm":false}, {"text":"🚀&","isEm":true}
+        ])
+    );
     assert_eq!(result["users"][0]["id"], "9007199254740993");
     assert_eq!(result["media"].as_array().unwrap().len(), 2);
     assert_eq!(result["media"][1]["id"], "4");

@@ -7,6 +7,7 @@ mod relevance;
 mod suggestions;
 #[cfg(test)]
 mod tests;
+mod video;
 
 pub use boards::Board;
 pub use categories::Target;
@@ -25,7 +26,7 @@ pub(super) struct Results {
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Page {
-    Videos(VideoPage),
+    Videos(VideoPage<video::SearchCard>),
     Category(VideoPage<categories::Entry>),
 }
 
@@ -162,17 +163,20 @@ impl Catalog {
         let page = if let Some(filters) = video {
             let direct = keyword.parse::<i64>().is_ok() || video_id(keyword);
             let rank = !direct && matches!(filters.order.as_str(), "" | "totalrank");
-            let rows = expression.order(&entries, !direct && filters.title_only, rank);
+            let mut rows = expression.order(&entries, !direct && filters.title_only, rank);
             // A public keyword match is not proof of authorship. Never match by
             // nickname, reuse the search text as an id, or accept a missing mid.
             let creator = filters
                 .creator_uid
                 .as_deref()
                 .and_then(|id| id.parse::<u64>().ok());
-            let rows = rows
+            if let Some(id) = creator {
+                rows.retain(|row| blacklist::uid(&row["mid"]) == Some(id));
+            }
+            let items = Self::video_cards(rows.iter().copied(), filter.as_ref())
                 .into_iter()
-                .filter(|row| creator.is_none_or(|id| blacklist::uid(&row["mid"]) == Some(id)));
-            let items = Self::video_cards(rows, filter.as_ref());
+                .filter_map(|card| video::SearchCard::from_rows(card, &rows))
+                .collect();
             Page::Videos(VideoPage { items, has_more })
         } else {
             let items = target.entries(&entries, filter.as_ref());
