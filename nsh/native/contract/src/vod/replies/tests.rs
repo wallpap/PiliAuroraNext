@@ -281,6 +281,52 @@ fn sends_exact_parent_and_accepts_only_an_echo_for_the_current_thread_and_author
 }
 
 #[test]
+fn archive_only_reflects_confirmed_replies_and_deletions() {
+    let (catalog, listener, revision) = setup();
+    let server = thread::spawn(move || {
+        let response = json!({"code":0,"data":{"reply":{
+            "rpid":CHILD,"oid":AID,"type":1,"mid":10001,"content":{"message":"收到"}
+        }}});
+        for body in [
+            "broken",
+            r#"{"code":-1}"#,
+            r#"{"code":0}"#,
+            &response.to_string(),
+            "broken",
+            r#"{"code":0}"#,
+        ] {
+            serve(&listener, body, || {});
+        }
+    });
+    let saved = || {
+        catalog
+            .profile
+            .as_ref()
+            .unwrap()
+            .command(
+                serde_json::from_value(json!({"action":"savedReplies","roleRevision":revision}))
+                    .unwrap(),
+            )
+            .unwrap()
+    };
+    let publish = json!({"kind":"publish","message":"收到"});
+    let delete = json!({"kind":"delete","id":CHILD,"author":"10001"});
+    for _ in 0..3 {
+        catalog.query(write(revision, publish.clone())).unwrap();
+        assert_eq!(saved(), json!([]));
+    }
+    catalog.query(write(revision, publish)).unwrap();
+    let rows = saved();
+    assert_eq!(rows[0]["id"], CHILD);
+    assert_eq!(rows[0]["subject"], json!({"video":AID}));
+    catalog.query(write(revision, delete.clone())).unwrap();
+    assert_eq!(saved(), rows);
+    catalog.query(write(revision, delete)).unwrap();
+    assert_eq!(saved(), json!([]));
+    server.join().unwrap();
+}
+
+#[test]
 fn binds_votes_and_deletion_to_the_same_account_and_never_retries_an_uncertain_write() {
     let (catalog, listener, revision) = setup();
     let server = thread::spawn(move || {

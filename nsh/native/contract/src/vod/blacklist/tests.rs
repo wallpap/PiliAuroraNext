@@ -314,7 +314,9 @@ fn filters_dynamic_sources_before_projection_and_preserves_the_own_feed() {
 fn author_portal_paginates_and_filters_feed_by_exact_uid() {
     let (catalog, revision, listener) = setup();
     let server = thread::spawn(move || {
-        let portal = json!({"code":0,"data":{"up_list":{"items":[
+        let portal = json!({"code":0,"data":{"live_users":{"count":"4","items":[
+            {"mid":MID,"uname":"甲","room_id":"9527"}, {"mid":MID,"room_id":0}
+        ]},"up_list":{"items":[
             {"mid":MID,"uname":"甲","face":"https://example.test/a.jpg","has_update":true},
             {"mid":0}
         ],"offset":"a+/","has_more":true}}});
@@ -339,7 +341,11 @@ fn author_portal_paginates_and_filters_feed_by_exact_uid() {
                 json!([{"mid":MID,"name":"甲","avatar":null,"updated":true}])
             );
             assert_eq!(result["offset"], "a+/");
+            assert_eq!(result["live"]["count"], 4);
+            assert_eq!(result["live"]["items"].as_array().unwrap().len(), 1);
+            assert_eq!(result["live"]["items"][0]["room"], "9527");
         } else {
+            assert!(result.get("live").is_none());
             assert!(result["offset"].is_null());
         }
     }

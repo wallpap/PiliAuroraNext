@@ -270,7 +270,7 @@ impl Catalog {
             Some(Value::Null) => &[],
             _ => return Err("追番列表响应缺少条目".into()),
         };
-        let items: Vec<_> = list.iter().filter_map(season_card).collect();
+        let items: Vec<_> = list.iter().filter_map(followed_card).collect();
         let has_more = has_next_page(page, list.len(), data["total"].as_u64());
         Ok(json!({ "items": items, "hasMore": has_more, "itemCount": data["total"].as_u64() }))
     }
@@ -548,14 +548,32 @@ fn season_card(item: &Value) -> Option<Value> {
     let title = item["title"].as_str()?;
     let cover = item["cover"]
         .as_str()
-        .and_then(|path| thumbnail(path, "224w_300h_1c"));
+        .and_then(|path| thumbnail(path, "360w_480h_1c"));
     let status = item["index_show"]
         .as_str()
         .or_else(|| item["new_ep"]["desc"].as_str());
     Some(json!({
         "id": id, "title": title, "cover": cover,
+        "time": item["order"].as_str().unwrap_or_default(),
         "status": status.unwrap_or_default(), "badge": item["badge"].as_str().unwrap_or_default(),
     }))
+}
+
+fn followed_card(item: &Value) -> Option<Value> {
+    let mut card = season_card(item)?;
+    if let Some(status) = item["progress"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .or_else(|| item["new_ep"]["index_show"].as_str())
+    {
+        card["status"] = json!(status);
+    }
+    card["time"] = if item["is_finish"] == 0 {
+        json!(item["renewal_time"].as_str().unwrap_or_default())
+    } else {
+        json!("")
+    };
+    Some(card)
 }
 
 fn decode_pgc(bytes: Vec<u8>) -> Result<Value> {
@@ -566,4 +584,30 @@ fn decode_pgc(bytes: Vec<u8>) -> Result<Value> {
         Some(code) => Err(format!("番剧服务暂未返回内容（{code}）")),
         None => Err("番剧响应缺少状态".into()),
     }
+}
+
+#[test]
+fn season_cards_show_catalog_order_and_follow_progress() {
+    let mut item = json!({
+        "season_id": 42, "title": "剧集", "cover": "//i0.hdslb.com/bfs/archive/a.jpg",
+        "order": "9.1分", "index_show": "连载中", "progress": "看到第3集",
+        "is_finish": 0, "renewal_time": "周四更新", "new_ep": {"index_show": "更新至第6集"}
+    });
+    let catalog = season_card(&item).unwrap();
+    assert_eq!(
+        catalog["cover"],
+        "https://i0.hdslb.com/bfs/archive/a.jpg@360w_480h_1c.webp"
+    );
+    assert_eq!(catalog["time"], "9.1分");
+    assert_eq!(catalog["status"], "连载中");
+    let follow = followed_card(&item).unwrap();
+    assert_eq!(follow["time"], "周四更新");
+    assert_eq!(follow["status"], "看到第3集");
+    item["progress"] = json!("");
+    item["is_finish"] = json!(1);
+    item["cover"] = json!("https://invalid.example/a.jpg");
+    let finished = followed_card(&item).unwrap();
+    assert_eq!(finished["status"], "更新至第6集");
+    assert_eq!(finished["time"], "");
+    assert!(finished["cover"].is_null());
 }

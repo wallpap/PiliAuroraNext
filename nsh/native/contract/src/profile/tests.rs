@@ -7,6 +7,7 @@ struct Disk {
     bytes: Option<Vec<u8>>,
     searches: Option<Vec<u8>>,
     hidden: Option<Vec<u8>>,
+    replies: Option<Vec<u8>>,
     fail: bool,
 }
 
@@ -20,6 +21,7 @@ impl Storage for Memory {
             Document::Profile => &disk.bytes,
             Document::SearchHistory => &disk.searches,
             Document::SubscriptionMedia => &disk.hidden,
+            Document::SavedReplies => &disk.replies,
         };
         Ok(bytes.clone().map(Zeroizing::new))
     }
@@ -33,6 +35,7 @@ impl Storage for Memory {
             Document::Profile => &mut disk.bytes,
             Document::SearchHistory => &mut disk.searches,
             Document::SubscriptionMedia => &mut disk.hidden,
+            Document::SavedReplies => &mut disk.replies,
         };
         *bytes = Some(plaintext.to_vec());
         Ok(())
@@ -126,6 +129,56 @@ fn history(profile: &Profile, edit: Value) -> Result<Value> {
     let mut request = edit;
     request["action"] = json!("searchHistory");
     profile.command(serde_json::from_value(request).unwrap())
+}
+
+#[test]
+fn saved_replies_are_durable_scoped_and_respect_settings_and_storage_errors() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    profile.command(Command::Commit { id }).unwrap();
+    let row = |id, created| json!({"id":id,"created":created,"ownUid":"10001"});
+    profile.record_reply(1, row("10", 9)).unwrap();
+    profile.record_reply(1, row("10", 10)).unwrap();
+    profile.record_reply(1, row("11", 8)).unwrap();
+    let profile = Profile::new(disk.clone());
+    let archive = |role_revision, clear| {
+        profile.command(Command::SavedReplies {
+            role_revision,
+            remove: None,
+            clear,
+        })
+    };
+    let expected = json!([row("10", 10), row("11", 8)]);
+    assert_eq!(archive(1, false).unwrap(), expected);
+    disk.0.lock().unwrap().fail = true;
+    assert!(archive(1, true).is_err());
+    disk.0.lock().unwrap().fail = false;
+    let settings = br#"{"setting":{"saveReply":false},"video":{}}"#;
+    let id = inspect(&profile, Kind::Settings, settings);
+    profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap(),
+        serde_json::from_slice::<Value>(settings).unwrap()
+    );
+    profile.record_reply(1, row("12", 11)).unwrap();
+    assert_eq!(archive(1, false).unwrap(), expected);
+    let switch = |revision, uid: &str| {
+        profile
+            .command(Command::Assign {
+                revision,
+                role: Role::Main,
+                uid: Some(uid.to_owned()),
+            })
+            .unwrap()
+    };
+    switch(2, "9007199254740999");
+    assert!(archive(1, true).is_err());
+    assert_eq!(archive(2, true).unwrap(), json!([]));
+    switch(3, "10001");
+    assert_eq!(archive(3, false).unwrap(), expected);
+    assert_eq!(archive(3, true).unwrap(), json!([]));
+    assert_eq!(archive(3, false).unwrap(), json!([]));
 }
 
 #[test]

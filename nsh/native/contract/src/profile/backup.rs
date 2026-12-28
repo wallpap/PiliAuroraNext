@@ -155,6 +155,7 @@ impl Backup {
                 &mut preferences.record_search_history,
             ),
             ("searchSuggestion", &mut preferences.search_suggestion),
+            ("saveReply", &mut preferences.save_reply),
             ("enableHotKey", &mut preferences.enable_hot_key),
             ("enableSearchRcmd", &mut preferences.enable_search_rcmd),
             (
@@ -283,6 +284,7 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         ("autoPlayEnable", preferences.autoplay),
         ("continuePlayingPart", preferences.resume_part),
         ("recordSearchHistory", preferences.record_search_history),
+        ("saveReply", preferences.save_reply),
         ("searchSuggestion", preferences.search_suggestion),
         ("enableHotKey", preferences.enable_hot_key),
         ("enableSearchRcmd", preferences.enable_search_rcmd),

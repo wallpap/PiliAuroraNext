@@ -3,6 +3,7 @@ mod backup;
 mod controls;
 mod danmaku;
 pub use danmaku::DanmakuPreferences;
+mod saved_replies;
 mod search_history;
 mod subscription_media;
 
@@ -34,6 +35,7 @@ pub enum Document {
     Profile,
     SearchHistory,
     SubscriptionMedia,
+    SavedReplies,
 }
 
 pub trait Storage: Send + Sync {
@@ -89,6 +91,7 @@ pub struct Preferences {
     pub hide_invalid_subscription_videos: Option<bool>,
     pub check_cooperative_authors: Option<bool>,
     pub record_search_history: Option<bool>,
+    pub save_reply: Option<bool>,
     pub search_suggestion: Option<bool>,
     pub enable_hot_key: Option<bool>,
     pub enable_search_rcmd: Option<bool>,
@@ -144,6 +147,7 @@ impl Preferences {
             self.hide_invalid_subscription_videos.is_some(),
             self.check_cooperative_authors.is_some(),
             self.record_search_history.is_some(),
+            self.save_reply.is_some(),
             self.search_suggestion.is_some(),
             self.enable_hot_key.is_some(),
             self.enable_search_rcmd.is_some(),
@@ -188,6 +192,7 @@ impl Preferences {
         self.record_search_history = imported
             .record_search_history
             .or(self.record_search_history);
+        self.save_reply = imported.save_reply.or(self.save_reply);
         self.search_suggestion = imported.search_suggestion.or(self.search_suggestion);
         self.enable_hot_key = imported.enable_hot_key.or(self.enable_hot_key);
         self.enable_search_rcmd = imported.enable_search_rcmd.or(self.enable_search_rcmd);
@@ -410,6 +415,13 @@ struct Runtime {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
     Status,
+    #[serde(rename_all = "camelCase")]
+    SavedReplies {
+        role_revision: u32,
+        remove: Option<String>,
+        #[serde(default)]
+        clear: bool,
+    },
     SetIncognito {
         revision: u32,
         mode: IncognitoMode,
@@ -525,6 +537,11 @@ impl Profile {
         let snapshot = self.load(&mut state)?;
         match command {
             Command::Status => Ok(snapshot.overview()),
+            Command::SavedReplies {
+                role_revision,
+                remove,
+                clear,
+            } => self.saved_replies(snapshot, role_revision, remove.as_deref(), clear),
             Command::SetIncognito { revision, mode } => {
                 if snapshot.revision != revision {
                     return Err("账号已变更，请刷新后重试".into());

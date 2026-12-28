@@ -206,7 +206,28 @@ impl Catalog {
                     Ok(data) => {
                         let item =
                             published_item(&change, oid, kind, &data["reply"], account.uid());
-                        Ok(json!({"state":"confirmed", "item":item}))
+                        // Local storage failures must never turn a confirmed POST into a retry.
+                        let mut receipt = json!({"state":"confirmed", "item":item});
+                        if let Some(profile) = &self.profile {
+                            let saved = match (&change, item) {
+                                (_, Some(mut row)) => {
+                                    row["subject"] = json!(subject);
+                                    profile.record_reply(revision, row)
+                                }
+                                (Change::Delete { id, .. }, _) => profile
+                                    .command(crate::profile::Command::SavedReplies {
+                                        role_revision: revision,
+                                        remove: Some(id.clone()),
+                                        clear: false,
+                                    })
+                                    .map(|_| ()),
+                                _ => Ok(()),
+                            };
+                            if saved.is_err() {
+                                receipt["archiveError"] = json!("本机评论记录更新失败");
+                            }
+                        }
+                        Ok(receipt)
                     }
                     Err(MutationError::Rejected(message)) => Err(message),
                     Err(MutationError::Unknown) => Ok(json!({"state":"unknown"})),

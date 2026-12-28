@@ -21,6 +21,7 @@ struct Vault {
     profile: GlobalRef,
     searches: GlobalRef,
     subscriptions: GlobalRef,
+    replies: GlobalRef,
 }
 
 impl Vault {
@@ -29,6 +30,7 @@ impl Vault {
             Document::Profile => self.profile.as_obj(),
             Document::SearchHistory => self.searches.as_obj(),
             Document::SubscriptionMedia => self.subscriptions.as_obj(),
+            Document::SavedReplies => self.replies.as_obj(),
         }
     }
 }
@@ -108,13 +110,15 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_ProfileHost_in
     profile: JObject<'_>,
     searches: JObject<'_>,
     subscriptions: JObject<'_>,
+    replies: JObject<'_>,
 ) {
     if PROFILE.get().is_none()
-        && let (Ok(vm), Ok(profile), Ok(searches), Ok(subscriptions)) = (
+        && let (Ok(vm), Ok(profile), Ok(searches), Ok(subscriptions), Ok(replies)) = (
             env.get_java_vm(),
             env.new_global_ref(&profile),
             env.new_global_ref(&searches),
             env.new_global_ref(&subscriptions),
+            env.new_global_ref(&replies),
         )
     {
         let _ = PROFILE.set(Arc::new(Profile::new(Vault {
@@ -122,6 +126,7 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_ProfileHost_in
             profile,
             searches,
             subscriptions,
+            replies,
         })));
     }
 }

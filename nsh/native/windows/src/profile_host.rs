@@ -74,6 +74,7 @@ impl ProfileFile {
             Document::Profile => "profile.dat",
             Document::SearchHistory => "search.dat",
             Document::SubscriptionMedia => "subscriptions.dat",
+            Document::SavedReplies => "replies.dat",
         })
     }
 }

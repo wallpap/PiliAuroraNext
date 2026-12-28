@@ -6,6 +6,7 @@ mod curated;
 mod danmaku;
 mod danmaku_actions;
 mod danmaku_rules;
+mod dashboard;
 pub use danmaku_actions::DanmakuAction;
 mod discovery;
 mod dynamics;
@@ -65,6 +66,10 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Query {
+    #[serde(rename_all = "camelCase")]
+    AccountDashboard {
+        role_revision: u32,
+    },
     Recommendations {
         page: u32,
     },
@@ -391,8 +396,12 @@ pub enum Query {
     SubtitleCues {
         token: u32,
     },
+    LiveAreas,
     LiveRooms {
         page: u32,
+        #[serde(default)]
+        channel: bool,
+        area: Option<live::Area>,
     },
     #[serde(rename_all = "camelCase")]
     FollowedLiveRooms {
@@ -795,6 +804,9 @@ impl Catalog {
 
     pub fn query(&self, query: Query) -> Result<Value> {
         let response = match query {
+            Query::AccountDashboard { role_revision } => {
+                return self.account_dashboard(role_revision);
+            }
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
             Query::SearchBoard { board, revision } => {
                 serde_json::to_value(self.search_board(board, revision)?)
@@ -1098,7 +1110,12 @@ impl Catalog {
                     .tracks,
             ),
             Query::SubtitleCues { token } => serde_json::to_value(self.subtitle_cues(token)?),
-            Query::LiveRooms { page } => return self.live_rooms(page),
+            Query::LiveAreas => return self.live_areas(),
+            Query::LiveRooms {
+                page,
+                channel,
+                area,
+            } => return self.live_rooms(page, channel, area),
             Query::FollowedLiveRooms {
                 page,
                 role_revision,

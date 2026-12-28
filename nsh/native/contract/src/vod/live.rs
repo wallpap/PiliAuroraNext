@@ -1,9 +1,18 @@
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use super::{library::number_string, *};
 
 const FOLLOW_PAGE_SIZE: u64 = 9;
 pub(super) const REFERER: &str = "https://live.bilibili.com/";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Area {
+    id: u32,
+    parent_id: u32,
+    sort_type: Option<String>,
+}
 
 #[derive(Serialize)]
 pub(super) struct Room {
@@ -12,21 +21,122 @@ pub(super) struct Room {
 }
 
 impl Catalog {
-    pub(super) fn live_rooms(&self, page: u32) -> Result<Value> {
+    pub(super) fn live_rooms(&self, page: u32, channel: bool, area: Option<Area>) -> Result<Value> {
         let page = valid_page(page)?;
         let session = self.role_account(Role::Recommend);
         let scope = self.discovery_account();
-        let path = format!(
-            "/xlive/web-interface/v1/second/getUserRecommend?page={page}&page_size={PAGE_SIZE}&platform=web"
-        );
-        let result = self.live_data(&path, credentials(&session));
+        let result = if channel || area.is_some() {
+            self.channel_data(page, area.as_ref(), credentials(&session))
+        } else {
+            let path = format!(
+                "/xlive/web-interface/v1/second/getUserRecommend?page={page}&page_size={PAGE_SIZE}&platform=web"
+            );
+            self.live_data(&path, credentials(&session))
+        };
         self.check_role(Role::Recommend, role_revision(&session))?;
         let data = result?;
         let filter = self.author_filter(&scope)?;
-        let page = room_page(&data, |uid| filter.contains(uid))?;
+        let page = if area.is_some() {
+            area_page(&data, page, |uid| filter.contains(uid))?
+        } else if channel {
+            channel_page(&data, |uid| filter.contains(uid))?
+        } else {
+            room_page(&data, |uid| filter.contains(uid))?
+        };
         self.check_discovery_account(&scope)?;
         self.check_role(Role::Recommend, role_revision(&session))?;
         Ok(page)
+    }
+
+    fn channel_data(
+        &self,
+        page: u32,
+        area: Option<&Area>,
+        account: Option<&Credentials>,
+    ) -> Result<Value> {
+        let page = page.to_string();
+        let mut fields = vec![
+            ("device_name", "android"),
+            ("device_type", "0"),
+            ("fnval", "912"),
+            ("https_url_req", "1"),
+            ("network", "wifi"),
+            ("page", page.as_str()),
+            ("scale", "2"),
+        ];
+        let (id, parent);
+        let path = if let Some(area) = area {
+            id = area.id.to_string();
+            parent = area.parent_id.to_string();
+            fields.extend([
+                ("area_id", id.as_str()),
+                ("parent_area_id", parent.as_str()),
+                ("module_select", "0"),
+                ("page_size", "20"),
+                ("qn", "0"),
+                ("tag_version", "1"),
+            ]);
+            if let Some(sort) = &area.sort_type {
+                fields.push(("sort_type", sort));
+            }
+            "second/getList"
+        } else {
+            "index/feed"
+        };
+        self.live_app_data(path, fields, account)
+    }
+
+    fn live_app_data(
+        &self,
+        path: &str,
+        mut fields: Vec<(&str, &str)>,
+        account: Option<&Credentials>,
+    ) -> Result<Value> {
+        fields.extend([
+            ("actionKey", "appkey"),
+            ("channel", "master"),
+            ("build", "8430300"),
+            ("version", "8.43.0"),
+            ("c_locale", "zh_CN"),
+            ("device", "android"),
+            ("disable_rcmd", "0"),
+            ("mobi_app", "android"),
+            ("platform", "android"),
+            ("s_locale", "zh_CN"),
+            (
+                "statistics",
+                r#"{"appId":1,"platform":3,"version":"8.43.0","abtest":""}"#,
+            ),
+        ]);
+        let query = Credentials::app_query(account, fields)?;
+        let url = Zeroizing::new(format!(
+            "{}/xlive/app-interface/v2/{path}?{}",
+            self.live_origin,
+            query.as_str()
+        ));
+        Self::decode_data(self.get_url(&url, REFERER, None, REQUEST_TIMEOUT)?)
+    }
+
+    pub(super) fn live_areas(&self) -> Result<Value> {
+        let session = self.role_account(Role::Recommend);
+        let result = self.live_app_data("index/getAreaList", vec![], credentials(&session));
+        self.check_role(Role::Recommend, role_revision(&session))?;
+        let data = result?;
+        let list = data["list"].as_array().ok_or("直播分区响应缺少分区目录")?;
+        let mut groups = Vec::new();
+        for group in list {
+            let Some(name) = group["name"].as_str() else {
+                continue;
+            };
+            let Some(entries) = group["area_list"].as_array() else {
+                continue;
+            };
+            let areas: Vec<_> = entries.iter().filter_map(directory_area).collect();
+            if !areas.is_empty() {
+                groups.push(json!({"name":name, "areas":areas}));
+            }
+        }
+        Ok(json!({"items":groups,"hasMore":false}))
     }
 
     pub(super) fn followed_live_rooms(&self, page: u32, revision: u32) -> Result<Value> {
@@ -177,7 +287,9 @@ impl Catalog {
 }
 
 fn room_card(room: &Value) -> Option<Value> {
-    let id = number_string(&room["roomid"]).or_else(|| number_string(&room["room_id"]))?;
+    let id = number_string(&room["roomid"])
+        .or_else(|| number_string(&room["room_id"]))
+        .or_else(|| number_string(&room["id"]))?;
     let title = room["title"].as_str()?;
     let cover = room["cover"]
         .as_str()
@@ -186,10 +298,76 @@ fn room_card(room: &Value) -> Option<Value> {
         .and_then(|path| thumbnail(path, "480w_270h_1c"));
     Some(json!({
         "id": id, "title": title, "cover": cover,
+        "mid": number_string(&room["uid"]),
+        "avatar": room["face"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
+        "systemCover": room["system_cover"].as_str().and_then(|path| thumbnail(path, "480w_300h_1c")),
         "author": room["uname"].as_str().unwrap_or_default(),
         "area": room["area_name"].as_str().or_else(|| room["area_v2_name"].as_str()),
         "watched": room["watched_show"]["text_large"].as_str(),
     }))
+}
+
+fn directory_area(area: &Value) -> Option<Value> {
+    let id = |value: &Value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str()?.parse().ok())
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    Some(json!({
+        "id": id(&area["id"])?, "parentId": id(&area["parent_id"])?,
+        "name": area["name"].as_str()?,
+        "pic": area["pic"].as_str().and_then(image_source),
+    }))
+}
+
+fn channel_page(data: &Value, blocked: impl Fn(&Value) -> bool) -> Result<Value> {
+    let cards = data["card_list"]
+        .as_array()
+        .ok_or("直播推荐响应缺少卡片列表")?;
+    let mut items = Vec::new();
+    let mut areas = Vec::new();
+    for card in cards {
+        let content = &card["card_data"];
+        match card["card_type"].as_str() {
+            Some("small_card_v1") => {
+                let room = &content["small_card_v1"];
+                if !blocked(&room["uid"]) {
+                    items.extend(room_card(room));
+                }
+            }
+            Some("area_entrance_v3") => {
+                if let Some(list) = content["area_entrance_v3"]["list"].as_array() {
+                    areas.extend(list.iter().filter_map(|area| {
+                        Some(json!({
+                            "id": area["area_v2_id"].as_u64()?,
+                            "parentId": area["area_v2_parent_id"].as_u64()?,
+                            "name": area["title"].as_str()?,
+                        }))
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    let has_more = !cards.is_empty() && data["has_more"] != 0 && data["has_more"] != false;
+    Ok(json!({"items":items, "areas":areas, "hasMore":has_more}))
+}
+
+fn area_page(data: &Value, page: u32, blocked: impl Fn(&Value) -> bool) -> Result<Value> {
+    let list = data["list"].as_array().ok_or("直播分区响应缺少房间列表")?;
+    let mut result = room_page(data, blocked)?;
+    result["hasMore"] = has_next_page(page, list.len(), data["count"].as_u64()).into();
+    let tags: Vec<_> = data["new_tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tag| {
+            Some(json!({"name": tag["name"].as_str()?, "sortType": tag["sort_type"].as_str()}))
+        })
+        .collect();
+    result["tags"] = tags.into();
+    Ok(result)
 }
 
 fn followed_room_page(data: &Value, page: u64) -> Result<Value> {
@@ -310,6 +488,78 @@ mod tests {
     use std::{net::TcpListener, thread};
 
     #[test]
+    fn directory_keeps_group_order_and_decodes_numeric_and_text_ids() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            live_origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let data = json!({"code":0,"data":{"list":[
+                {"name":"音乐","area_list":[{"id":"0","parent_id":4,"name":"全部"}, {"id":"x","name":"无效"}]},
+                {"name":"游戏","area_list":[{"id":5,"parent_id":"3","name":"电竞","pic":"//i0.hdslb.com/icon.png"}]}
+            ]}});
+            let (path, _) = test_http::serve_for(&listener, "", &data.to_string(), || {});
+            assert!(path.starts_with("GET /xlive/app-interface/v2/index/getAreaList?"));
+        });
+        let directory = catalog.query(Query::LiveAreas).unwrap();
+        assert_eq!(
+            directory["items"],
+            json!([
+                {"name":"音乐","areas":[{"id":0,"parentId":4,"name":"全部","pic":null}]},
+                {"name":"游戏","areas":[{"id":5,"parentId":3,"name":"电竞","pic":"https://i0.hdslb.com/icon.png"}]}
+            ])
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn channel_areas_and_sorting_preserve_filtered_page_boundaries() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            live_origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let room = json!({"roomid":42,"uid":12,"title":"琴房","system_cover":"//i0.hdslb.com/frame.jpg"});
+            let home = json!({"code":0,"data":{"has_more":0,"card_list":[
+                {"card_type":"area_entrance_v3","card_data":{"area_entrance_v3":{"list":[
+                    {"title":"音乐","area_v2_id":5,"area_v2_parent_id":2}]}}},
+                {"card_type":"small_card_v1","card_data":{"small_card_v1":room}}
+            ]}});
+            let (path, _) = test_http::serve_for(&listener, "", &home.to_string(), || {});
+            assert!(path.starts_with("GET /xlive/app-interface/v2/index/feed?"));
+            let area = json!({"code":0,"data":{"count":41,"list":[room],"new_tags":[{"name":"最新","sort_type":"new"}]}});
+            let (path, _) = test_http::serve_for(&listener, "", &area.to_string(), || {});
+            assert!(path.starts_with("GET /xlive/app-interface/v2/second/getList?"));
+            for field in ["area_id=5", "parent_area_id=2", "page=2", "sort_type=new"] {
+                assert!(path.contains(field));
+            }
+            let filtered = area_page(&area["data"], 2, |_| true).unwrap();
+            assert_eq!(filtered["items"], json!([]));
+            assert_eq!(filtered["hasMore"], true);
+        });
+        let query = |value| {
+            catalog
+                .query(serde_json::from_value(value).unwrap())
+                .unwrap()
+        };
+        let home = query(json!({"action":"liveRooms","channel":true,"page":1}));
+        assert_eq!(home["areas"], json!([{"id":5,"parentId":2,"name":"音乐"}]));
+        assert_eq!(
+            home["items"][0]["systemCover"],
+            "https://i0.hdslb.com/frame.jpg@480w_300h_1c.webp"
+        );
+        assert_eq!(home["hasMore"], false);
+        let page = query(
+            json!({"action":"liveRooms","channel":true,"area":{"id":5,"parentId":2,"sortType":"new"},"page":2}),
+        );
+        assert_eq!(page["tags"], json!([{"name":"最新","sortType":"new"}]));
+        assert_eq!(page["items"], home["items"]);
+        server.join().unwrap();
+    }
+
+    #[test]
     fn followed_rooms_use_the_supplied_main_revision_and_reject_late_pages() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let profile = sample_profile();
@@ -329,7 +579,7 @@ mod tests {
             let body = json!({"code":0,"data":{"live_count":2,"totalPage":3,"list":[
                 {"roomid":41,"live_status":0,"title":"离线"},
                 {"roomid":9007199254740993_u64,"live_status":1,"title":"已开播","uname":"甲",
-                    "area_name":"音乐","room_cover":"//i0.hdslb.com/cover.jpg"}
+                    "uid":42,"face":"//i0.hdslb.com/face.jpg","area_name":"音乐","room_cover":"//i0.hdslb.com/cover.jpg"}
             ]}});
             let (path, _) = test_http::serve(&listener, &body.to_string(), || {});
             assert!(path.starts_with(
@@ -349,6 +599,7 @@ mod tests {
         assert_eq!(
             first["items"],
             json!([{"id":"9007199254740993","title":"已开播","author":"甲","area":"音乐","watched":null,
+            "mid":"42","avatar":"https://i0.hdslb.com/face.jpg@96w_96h_1c.webp","systemCover":null,
             "cover":"https://i0.hdslb.com/cover.jpg@480w_270h_1c.webp"}])
         );
         assert_eq!(first["hasMore"], true);

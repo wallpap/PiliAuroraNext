@@ -120,20 +120,21 @@ impl Catalog {
         } else {
             &data
         };
+        let author = |item: &Value| {
+            let mid = blacklist::uid(&item["mid"])?.to_string();
+            let avatar = item["face"]
+                .as_str()
+                .and_then(|url| thumbnail(url, "96w_96h_1c"));
+            Some(json!({
+                "mid": mid, "name": nonempty_text(&item["uname"]).unwrap_or(&mid),
+                "avatar": avatar, "updated": item["has_update"] == true,
+            }))
+        };
         let items: Vec<_> = list["items"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|item| {
-                let mid = blacklist::uid(&item["mid"])?.to_string();
-                let avatar = item["face"]
-                    .as_str()
-                    .and_then(|url| thumbnail(url, "96w_96h_1c"));
-                Some(json!({
-                    "mid": mid, "name": nonempty_text(&item["uname"]).unwrap_or(&mid),
-                    "avatar": avatar, "updated": item["has_update"] == true,
-                }))
-            })
+            .filter_map(author)
             .collect();
         let next = if list["has_more"] == true {
             let cursor = list["offset"]
@@ -144,7 +145,23 @@ impl Catalog {
         } else {
             None
         };
-        Ok(json!({"items":items,"offset":next}))
+        let mut page = json!({"items":items,"offset":next});
+        if offset.is_none() {
+            let live = &data["live_users"];
+            let rooms: Vec<_> = live["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let mut user = author(item)?;
+                    user["room"] = Value::String(blacklist::uid(&item["room_id"])?.to_string());
+                    Some(user)
+                })
+                .collect();
+            page["live"] =
+                json!({"count":stat_count(live).unwrap_or(rooms.len() as u64),"items":rooms});
+        }
+        Ok(page)
     }
 
     pub(super) fn dynamics(
