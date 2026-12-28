@@ -145,9 +145,8 @@ impl Backup {
                 .map_err(|_| "弹幕设置格式无效")?,
             ..Default::default()
         };
-        preferences.danmaku.validate()?;
-        preferences.controls.validate()?;
         for (key, target) in [
+            ("dynamicColor", &mut preferences.dynamic_color),
             ("isPureBlackTheme", &mut preferences.is_pure_black_theme),
             ("autoPlayEnable", &mut preferences.autoplay),
             ("continuePlayingPart", &mut preferences.resume_part),
@@ -179,22 +178,36 @@ impl Backup {
                 );
             }
         }
-        for (key, target, max, message) in [
+        for (key, target) in [
+            ("customColor", &mut preferences.custom_color),
+            ("customThemeSlot", &mut preferences.custom_theme_slot),
+        ] {
+            if let Some(value) = setting.get(key) {
+                *target = Some(value.as_i64().ok_or("主题颜色格式无效")?);
+            }
+        }
+        for (partition, key, target, message) in [
             (
+                setting,
+                "themeMode",
+                &mut preferences.theme_mode,
+                "主题模式无效",
+            ),
+            (
+                video,
                 "playRepeat",
                 &mut preferences.play_repeat,
-                4,
                 "播放顺序无效",
             ),
             (
+                video,
                 "cacheVideoFit",
                 &mut preferences.cache_video_fit,
-                8,
                 "画面比例无效",
             ),
         ] {
-            if let Some(value) = video.get(key) {
-                *target = Some(value.as_u64().filter(|mode| *mode <= max).ok_or(message)? as u8);
+            if let Some(value) = partition.get(key) {
+                *target = Some(u8::deserialize(value).map_err(|_| message)?);
             }
         }
         for (key, target) in [
@@ -208,7 +221,7 @@ impl Backup {
                 *target = Some(value.as_f64().ok_or("播放倍速格式无效")?);
             }
         }
-        preferences.validate_speeds()?;
+        preferences.validate()?;
         let skipped = setting.len() + video.len() - preferences.count();
         Ok(Self::Settings {
             preferences: Box::new(preferences),
@@ -253,7 +266,19 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         setting.insert("subtitleBgOpaticy".into(), opacity);
     }
     let mut video = Map::new();
+    if let Some(mode) = preferences.theme_mode {
+        setting.insert("themeMode".into(), json!(mode));
+    }
+    for (key, color) in [
+        ("customColor", preferences.custom_color),
+        ("customThemeSlot", preferences.custom_theme_slot),
+    ] {
+        if let Some(value) = color {
+            setting.insert(key.into(), json!(value));
+        }
+    }
     for (key, value) in [
+        ("dynamicColor", preferences.dynamic_color),
         ("isPureBlackTheme", preferences.is_pure_black_theme),
         ("autoPlayEnable", preferences.autoplay),
         ("continuePlayingPart", preferences.resume_part),

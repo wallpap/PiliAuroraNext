@@ -72,6 +72,11 @@ pub struct Preferences {
     pub controls: ControlPreferences,
     #[serde(flatten)]
     pub danmaku: DanmakuPreferences,
+    // Flutter's ThemeType.index: light, dark, system.
+    pub theme_mode: Option<u8>,
+    pub dynamic_color: Option<bool>,
+    pub custom_color: Option<i64>,
+    pub custom_theme_slot: Option<i64>,
     pub is_pure_black_theme: Option<bool>,
     pub autoplay: Option<bool>,
     pub resume_part: Option<bool>,
@@ -90,7 +95,27 @@ pub struct Preferences {
 }
 
 impl Preferences {
-    fn validate_speeds(&self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
+        self.danmaku.validate()?;
+        self.controls.validate()?;
+        if self.theme_mode.is_some_and(|mode| mode > 2) {
+            return Err("主题模式无效".into());
+        }
+        // Legacy signed ARGB and Flutter's unsigned Color.toARGB32() share the same bits.
+        for color in [self.custom_color, self.custom_theme_slot]
+            .into_iter()
+            .flatten()
+        {
+            if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&color) {
+                return Err("主题颜色无效".into());
+            }
+        }
+        if self.cache_video_fit.is_some_and(|mode| mode > 8) {
+            return Err("画面比例无效".into());
+        }
+        if self.play_repeat.is_some_and(|mode| mode > 4) {
+            return Err("播放顺序无效".into());
+        }
         for (name, speed) in [
             ("默认播放", self.speed),
             ("长按", self.long_press_speed_default),
@@ -104,6 +129,10 @@ impl Preferences {
 
     fn count(&self) -> usize {
         [
+            self.theme_mode.is_some(),
+            self.dynamic_color.is_some(),
+            self.custom_color.is_some(),
+            self.custom_theme_slot.is_some(),
             self.is_pure_black_theme.is_some(),
             self.autoplay.is_some(),
             self.resume_part.is_some(),
@@ -126,9 +155,27 @@ impl Preferences {
             + self.controls.values().len()
     }
 
+    fn apply_edit(&mut self, mut edit: Self) {
+        // Match ThemePreferences.saveColor without synthesizing keys on backup import.
+        if let Some(selection) = edit.custom_color {
+            let is_custom = |value: &i64| !(0..19).contains(value);
+            let slot = if is_custom(&selection) {
+                Some(selection)
+            } else {
+                self.custom_color.filter(is_custom)
+            };
+            edit.custom_theme_slot = edit.custom_theme_slot.or(slot);
+        }
+        self.merge(edit);
+    }
+
     fn merge(&mut self, imported: Self) {
         self.controls.merge(imported.controls);
         self.danmaku.merge(imported.danmaku);
+        self.theme_mode = imported.theme_mode.or(self.theme_mode);
+        self.dynamic_color = imported.dynamic_color.or(self.dynamic_color);
+        self.custom_color = imported.custom_color.or(self.custom_color);
+        self.custom_theme_slot = imported.custom_theme_slot.or(self.custom_theme_slot);
         self.is_pure_black_theme = imported.is_pure_black_theme.or(self.is_pure_black_theme);
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
@@ -527,17 +574,9 @@ impl Profile {
                 if snapshot.revision != revision {
                     return Err("设置已更新，请刷新后重试".into());
                 }
-                preferences.danmaku.validate()?;
-                preferences.controls.validate()?;
-                if preferences.cache_video_fit.is_some_and(|mode| mode > 8) {
-                    return Err("画面比例无效".into());
-                }
-                if preferences.play_repeat.is_some_and(|mode| mode > 4) {
-                    return Err("播放顺序无效".into());
-                }
-                preferences.validate_speeds()?;
+                preferences.validate()?;
                 let mut next = snapshot.clone();
-                next.preferences.merge(*preferences);
+                next.preferences.apply_edit(*preferences);
                 self.save(&mut state, next)
             }
             Command::AssignRoles {

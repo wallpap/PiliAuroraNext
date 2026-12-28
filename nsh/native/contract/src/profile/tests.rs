@@ -367,6 +367,115 @@ fn search_boards_round_trip_independently_and_reject_non_boolean_settings() {
 }
 
 #[test]
+fn sparse_theme_updates_preserve_legacy_settings_and_account_revisions() {
+    let disk = Memory::default();
+    let mut legacy = json!(Snapshot::default());
+    legacy["preferences"] = json!({"isPureBlackTheme":true});
+    disk.replace(Document::Profile, legacy.to_string().as_bytes())
+        .unwrap();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    let before = profile.command(Command::Commit { id }).unwrap();
+    let export = |profile: &Profile| {
+        serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap()
+    };
+    assert_eq!(export(&profile)["setting"], legacy["preferences"]);
+    let preview = profile
+        .inspect(
+            Kind::Settings,
+            br#"{"setting":{"themeMode":1,"dynamicColor":false},"video":{}}"#,
+        )
+        .unwrap();
+    assert_eq!(preview["summary"]["imported"], 2);
+    assert_eq!(preview["summary"]["skipped"], 0);
+    let id = preview["id"].as_u64().unwrap().try_into().unwrap();
+    let imported = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(imported["preferences"]["themeMode"], 1);
+    let update = |revision: &Value| {
+        let request =
+            json!({"action":"setPreferences", "revision":revision, "preferences":{"themeMode":0}});
+        profile.command(serde_json::from_value(request).unwrap())
+    };
+    assert!(update(&before["revision"]).is_err());
+    let updated = update(&imported["revision"]).unwrap();
+    for key in ["accounts", "roles", "roleRevisions"] {
+        assert_eq!(updated[key], before[key]);
+    }
+    let reopened = Profile::new(disk);
+    assert_eq!(reopened.command(Command::Status).unwrap(), updated);
+    assert_eq!(
+        export(&reopened),
+        json!({"setting":{
+        "themeMode":0,"dynamicColor":false,"isPureBlackTheme":true
+    },"video":{}})
+    );
+}
+
+#[test]
+fn legacy_argb_is_remembered_when_switching_presets_and_round_trips_with_its_slot() {
+    let profile = Profile::new(Memory::default());
+    let legacy = json!({"setting":{"customColor":i32::MIN},"video":{}});
+    let id = inspect(&profile, Kind::Settings, legacy.to_string().as_bytes());
+    let mut status = profile.command(Command::Commit { id }).unwrap();
+    let export =
+        || serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(export(), legacy);
+    for (selection, slot) in [
+        (18, i64::from(i32::MIN)),
+        (0, i64::from(i32::MIN)),
+        (19, 19),
+        (-1, -1),
+        (i64::from(u32::MAX), i64::from(u32::MAX)),
+        (1, i64::from(u32::MAX)),
+    ] {
+        let request = json!({"action":"setPreferences", "revision":status["revision"], "preferences":{"customColor":selection}});
+        status = profile
+            .command(serde_json::from_value(request).unwrap())
+            .unwrap();
+        assert_eq!(status["preferences"]["customColor"], selection);
+        assert_eq!(status["preferences"]["customThemeSlot"], slot);
+    }
+    let saved = export();
+    let restored = Profile::new(Memory::default());
+    let preview = restored
+        .inspect(Kind::Settings, saved.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(preview["summary"]["imported"], 2);
+    assert_eq!(preview["summary"]["skipped"], 0);
+    let id = preview["id"].as_u64().unwrap().try_into().unwrap();
+    let restored = restored.command(Command::Commit { id }).unwrap();
+    assert_eq!(restored["preferences"], status["preferences"]);
+}
+
+#[test]
+fn invalid_theme_edits_and_imports_leave_the_profile_intact() {
+    let profile = Profile::new(Memory::default());
+    let before = profile.command(Command::Status).unwrap();
+    for invalid in [
+        json!({"themeMode":3}),
+        json!({"themeMode":-1}),
+        json!({"themeMode":256}),
+        json!({"themeMode":1.5}),
+        json!({"dynamicColor":1}),
+        json!({"customColor":1.5}),
+        json!({"customColor":i64::from(i32::MIN) - 1}),
+        json!({"customThemeSlot":i64::from(u32::MAX) + 1}),
+    ] {
+        let request = json!({"action":"setPreferences", "revision":0, "preferences":invalid});
+        if let Ok(command) = serde_json::from_value(request) {
+            assert!(profile.command(command).is_err());
+        }
+        let backup = json!({"setting":invalid,"video":{}});
+        assert!(
+            profile
+                .inspect(Kind::Settings, backup.to_string().as_bytes())
+                .is_err()
+        );
+    }
+    assert_eq!(profile.command(Command::Status).unwrap(), before);
+}
+
+#[test]
 fn pure_black_theme_round_trips_the_flutter_setting_without_resetting_other_keys() {
     let profile = Profile::new(Memory::default());
     for key in ["isPureBlackTheme", "autoPlayEnable"] {
