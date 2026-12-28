@@ -16,6 +16,48 @@ test("custom publication bounds include the full local day and reject invalid ca
   expect(() => query("2024-02-29", "2024-02-28")).toThrow("不能晚于");
 });
 
+test("video sheet keeps the footer visible and discards uncommitted edits on dismissal", async () => {
+  let loads = 0;
+  const app = await open("./App.tsx", {
+    width: 320, height: 360,
+    host: { handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        if ((data as { action: string }).action === "search") loads++;
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  await app.type("id:vod-input", "草稿");
+  await app.press("id:vod-submit");
+  await app.press("label:筛选");
+  await app.press("label:最近半年");
+  expect(app.layout("label:应用筛选")?.clipped).toBe(false);
+  expect(app.layout("label:取消筛选")?.clipped).toBe(false);
+  await app.press("label:自定义");
+  await app.press("label:选择开始日期");
+  expect(app.layout("label:上一页")?.clipped).toBe(false);
+  await app.keyboard.press("escape");
+  expect(app.count("id:search-filter-sheet")).toBe(1);
+  await app.host.send("vod.back");
+  expect(app.count("id:search-filter-sheet")).toBe(0);
+  await app.setViewport(1280, 800);
+  await app.press("label:筛选");
+  expect(app.accessibility("label:不限")?.selected).toBe(true);
+  expect(app.layout("id:search-filter-sheet")!.width).toBe(640);
+  await app.press("label:科技");
+  await app.keyboard.press("escape");
+  expect(app.count("id:search-filter-sheet")).toBe(0);
+  await app.press("label:筛选");
+  expect(app.accessibility("label:科技")?.selected).toBe(false);
+  await app.press("label:取消筛选");
+  await app.press("label:筛选");
+  await app.press("id:search-filter-backdrop", { position: { x: 20, y: 24 } });
+  expect(app.count("id:search-filter-sheet")).toBe(0);
+  expect(app.accessibility("label:综合")?.selected).toBe(true);
+  expect(loads).toBe(1);
+});
+
 test("phone date pickers constrain each other and preserve the filter draft across presets", async () => {
   const requests: unknown[] = [];
   const app = await open("./App.tsx", {

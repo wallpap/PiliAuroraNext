@@ -12,7 +12,7 @@ type Query = { action: string; mid?: string; keyword?: string; page: number; fil
 
 test("search applies a draft once, freezes dates and retries against the submitted expression", async () => {
   const requests: Query[] = [];
-  const matches = Array.from({ length: 12 }, (_, i) => ({ ...video, bvid: `match-${i}`, title: `匹配视频${i}` }));
+  const matches = Array.from({ length: 24 }, (_, i) => ({ ...video, bvid: `match-${i}`, title: `匹配视频${i}` }));
   let retries = 0;
   const app = await open("./App.tsx", {
     width: 900, height: 900, clock: {},
@@ -35,7 +35,7 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.waitFor("text:匹配视频0");
   await app.press("label:筛选");
   await app.press("label:播放多");
-  await app.press("id:vod-back");
+  await app.host.send("vod.back");
   await app.waitFor("text:匹配视频0");
   expect(app.count("text:播放多")).toBe(0);
   await app.press("label:筛选");
@@ -294,6 +294,39 @@ test("archive errors never switch roles automatically; public results are visibl
   expect(requests[1]).toEqual({ action: "search", page: 1, keyword: "已提交", filters: initial });
   await app.press("id:vod-back");
   await app.waitFor("label:推荐");
+});
+
+test("leaving incognito with a filter sheet open clears the private search and releases system back", async () => {
+  let incognito = true;
+  const searches: Query[] = [];
+  const app = await open("./App.tsx", { width: 390, height: 780, host: { handlers: {
+    "vod.has-back": () => null,
+    "profile.command": (data: unknown) => (data as Query).action === "searchHistory" ? [] : {
+      ...profile, incognito, revision: incognito ? 1 : 2, roleRevisions: [8, 0, incognito ? 4 : 5, 0],
+    },
+    "vod.query": (data: unknown) => {
+      const query = data as Query;
+      if (query.action === "search") searches.push(query);
+      return empty;
+    },
+  } } });
+  await app.type("id:vod-input", "私人词");
+  await app.press("id:vod-submit");
+  await app.press("label:筛选");
+  await app.press("label:播放多");
+  await app.setLifecycle("background");
+  incognito = false;
+  await app.setLifecycle("active");
+  await app.waitFor("label:推荐");
+  expect(app.count("id:search-filter-sheet")).toBe(0);
+  expect(app.value("id:vod-input")).toBe("");
+  expect(app.host.posts().filter((event) => event.name === "vod.has-back").at(-1)?.data).toBe(false);
+  await app.type("id:vod-input", "普通词");
+  await app.press("id:vod-submit");
+  expect(searches).toEqual([
+    { action: "search", keyword: "私人词", page: 1, target: { kind: "all" }, privateRevision: 4 },
+    { action: "search", keyword: "普通词", page: 1, target: { kind: "all" } },
+  ]);
 });
 
 test("uses complete local calendar days across a year boundary", () => {

@@ -105,8 +105,9 @@ export function createSearchAssist(
     if (remote().length) remote.set([]);
   };
   const change = (value: string, immediate = false) => {
-    cancel();
     const keyword = value.trim();
+    if (!immediate && draft()?.keyword === keyword) return;
+    cancel();
     if (!alive || !profile || !keyword || keyword.length > 240 || Array.from(keyword).length > 120) return;
     const owner = { keyword, revision: profile.revision };
     draft.set(owner);

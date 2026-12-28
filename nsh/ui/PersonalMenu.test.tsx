@@ -6,6 +6,43 @@ const profile = {
 };
 const empty = { items: [], hasMore: false };
 
+test("guest shortcuts open login except for local downloads", async () => {
+  const guest = { ...profile, accounts: [], roles: [null, null, null, null] };
+  const restricted: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 640, platform: "android",
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "setIncognito" || action === "assignRoles") restricted.push(action);
+        return guest;
+      },
+      "vod.query": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "downloadJobs") return [];
+        if (["creator", "dynamics", "fans", "following", "history", "folderDirectory", "watchLater"].includes(action)) restricted.push(action);
+        return empty;
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.waitFor("text:点击登录");
+  const row = app.layout("label:下载")!.y;
+  for (const label of ["离线缓存", "观看记录", "我的订阅", "稍后再看"]) {
+    expect(app.layout("text:" + label)?.clipped).toBe(false);
+  }
+  for (const label of ["历史", "我的订阅", "稍后再看"]) expect(app.layout("label:" + label)!.y).toBe(row);
+  for (const label of ["登录或选择主账号", "我的动态", "关注", "粉丝", "历史", "我的订阅", "稍后再看", "进入无痕模式", "切换账号"]) {
+    await app.press("label:" + label);
+    await app.waitFor("label:扫码登录");
+    await app.press("id:vod-back");
+    await app.waitFor("text:点击登录");
+  }
+  await app.press("label:下载");
+  await app.waitFor("text:从视频或剧集详情添加下载");
+  expect(restricted).toEqual([]);
+});
+
 test("my space sorts the submitted search and returns to the dashboard", async () => {
   const reads: string[] = [];
   const app = await open("./App.tsx", {
@@ -131,6 +168,10 @@ test("desktop toolbar hints follow the hovered button", async () => {
   });
   await app.press("label:我的");
   await app.waitFor("label:切换账号");
+  for (const label of ["我的动态", "关注", "粉丝", "下载", "历史", "我的订阅", "稍后再看"]) {
+    expect(app.layout("label:" + label)?.clipped).toBe(false);
+    expect(app.layout("label:" + label)!.width <= 80).toBe(true);
+  }
   expect(app.count("text:切换账号")).toBe(0);
   await app.hover("label:切换账号");
   await app.clock!.runFor(1000);
@@ -177,12 +218,14 @@ test("personal retries the main card, keeps zero fans and reloads after settings
 test("personal hides the previous card after clearing the main role and keeps the history account", async () => {
   let status: typeof profile = profile;
   const reads: string[] = [];
+  const owners: unknown[] = [];
   const app = await open("./App.tsx", {
     width: 400, height: 760,
     host: { handlers: {
       "profile.command": () => status,
       "vod.query": (request: unknown) => {
         const { action, mid } = request as { action: string; mid: string };
+        if (action === "history") owners.push((request as { owner: unknown }).owner);
         if (action !== "creator") return empty;
         reads.push(mid);
         return { name: "旧账号", fans: 9 };
@@ -199,6 +242,72 @@ test("personal hides the previous card after clearing the main role and keeps th
   expect(app.count("text:旧账号")).toBe(0);
   expect(app.count("label:历史")).toBe(1);
   expect(app.count("label:收藏")).toBe(0);
-  expect(app.count("label:我的订阅")).toBe(0);
+  await app.press("label:我的订阅");
+  await app.waitFor("label:主账号，匿名");
+  await app.press("id:vod-back");
+  await app.press("label:历史");
+  expect(owners).toEqual([[2, null]]);
   expect(reads).toEqual(["11"]);
+});
+
+test("a resumed anonymous profile discards a stale switch and requires a main account to exit incognito", async () => {
+  let status = { ...profile, incognito: false };
+  const changes: string[] = [];
+  const app = await open("./App.tsx", {
+    width: 320, height: 640, platform: "android",
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "assignRoles" || action === "setIncognito") changes.push(action);
+        return status;
+      },
+      "vod.query": empty,
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:切换账号");
+  await app.press("label:UID 22");
+  await app.setLifecycle("background");
+  status = { ...profile, revision: 2, incognito: true, roles: [null, null, null, null], roleRevisions: [3, 4, 0, 0] };
+  await app.setLifecycle("active");
+  await app.waitFor("text:选择主账号");
+  expect(app.count("label:确认切换")).toBe(0);
+  await app.press("label:退出无痕");
+  await app.waitFor("label:主账号，匿名");
+  expect(changes).toEqual([]);
+});
+
+test("a late member card cannot replace the active identity after switching accounts", async () => {
+  let late!: (value: unknown) => void;
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 360, height: 720, platform: "android", clock: {},
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "assignRoles") return { ...profile, revision: 2, roles: ["22", "22", null, null], roleRevisions: [3, 2, 0, 0] };
+        return profile;
+      },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; mid: string; roleRevision: number };
+        if (q.action !== "creator") return empty;
+        reads.push([q.mid, q.roleRevision]);
+        if (q.mid === "11") return new Promise(resolve => { late = resolve; });
+        return { name: "新账号", vipStatus: 0, vipType: 2, fans: 0 };
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:切换账号");
+  await app.press("label:UID 22");
+  await app.press("label:确认切换");
+  await app.waitFor("text:新账号");
+  late({ name: "旧账号", vipStatus: 1, vipType: 2, fans: 500 });
+  await app.clock!.runFor(50);
+  expect(reads).toEqual([["11", 1], ["22", 3]]);
+  expect(app.count("text:旧账号")).toBe(0);
+  expect(app.count("label:大会员")).toBe(0);
+  expect(app.count("text:0")).toBe(1);
+  await app.longPress("label:我的空间 UID 22");
+  await app.waitFor("text:本机账号");
 });

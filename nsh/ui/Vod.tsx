@@ -127,7 +127,6 @@ export function Vod() {
       searchOrigin = source;
       selectLibrary(null);
     }
-    host.post("vod.has-back", true);
   };
   const playback = createPlaybackSession(accountStatus);
   const { plan, speed, volume, resolving: resolvingMedia, status: playbackStatus, failed: playbackFailed,
@@ -146,10 +145,7 @@ export function Vod() {
   const profileOpen = signal(false);
   const menuVideo = signal<DiscoveryVideo>();
   let cardBack: (() => void) | undefined;
-  const closeCard = () => {
-    menuVideo.set(undefined);
-    host.post("vod.has-back", hasSearchBack());
-  };
+  const closeCard = () => menuVideo.set(undefined);
   let profileBack: (() => boolean) | undefined;
   let accountSwitchBack: (() => void) | undefined;
   let playerBack: (() => void) | null = null;
@@ -224,7 +220,11 @@ export function Vod() {
     const timer = setTimeout(() => void owner.refresh(), owner.nextCheck());
     cleanup(() => clearTimeout(timer));
   });
-  const creator = signal<string | null>(null);
+  const hasBack = computed(() => !!route() || profileOpen() || !!settingsOpen() || !!library() || !!menuVideo() ||
+    hasSearchBack() || discovery.hasChannelBack());
+  effect(() => host.post("vod.has-back", hasBack()));
+  const creator = signal<{ mid: string; initialPosts: boolean } | null>(null);
+  const openCreator = (mid: string, initialPosts = false) => creator.set({ mid, initialPosts });
   const gallery = createGallery();
   const selectedDynamic = signal<string | null>(null);
   const dynamicsVisited = signal(false);
@@ -386,6 +386,8 @@ export function Vod() {
     profileOpen.set(false);
     if (!keepLibrary) settingsOpen.set(false);
     discovery.editing.set(false);
+    discovery.sorting.set(false);
+    discovery.searchHelp.set(false);
     if (!keepLibrary) {
       pages.set([]);
       selectLibrary(address.startsWith("offline:") ? "downloads" : null);
@@ -409,7 +411,6 @@ export function Vod() {
     pipError.set("");
     content.set(null);
     detailError.set("");
-    host.post("vod.has-back", true);
     try {
       const cached = pages().findIndex(page => readingAddress(page) === address);
       if (cached >= 0) return showPages(pages().slice(0, cached + 1));
@@ -518,7 +519,6 @@ export function Vod() {
     if (profileOpen()) {
       if (profileBack?.()) return;
       profileOpen.set(false);
-      host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
       return;
     }
     const page = reading();
@@ -539,7 +539,6 @@ export function Vod() {
         return;
       }
       settingsOpen.set(false);
-      host.post("vod.has-back", !!library() || hasSearchBack());
       return;
     }
     if (library() && !route()) {
@@ -564,7 +563,6 @@ export function Vod() {
       }
       if (fromPersonal) return openLibrary("personal");
       selectLibrary(null);
-      host.post("vod.has-back", hasSearchBack());
       return;
     }
     if (!route()) {
@@ -574,7 +572,6 @@ export function Vod() {
         searchOrigin = null;
         return;
       }
-      host.post("vod.has-back", hasSearchBack());
       return;
     }
     if (fullScreen()) {
@@ -594,7 +591,6 @@ export function Vod() {
       return;
     }
     closeDetail(page ? pages().slice(0, -1) : pages());
-    if (!route()) host.post("vod.has-back", !!settingsOpen() || !!library() || hasSearchBack());
   };
   const closeDetail = (remaining: ReadingPage[]) => {
     order.cancel();
@@ -618,7 +614,6 @@ export function Vod() {
       void open(text);
     } else {
       discovery.submit(text);
-      host.post("vod.has-back", true);
     }
   };
   cleanup(host.on("vod.open", (data) => {
@@ -658,6 +653,7 @@ export function Vod() {
       }
       avatar.set(null);
       const mid = status.roles[0];
+      if (library() === "personal" && creator()?.mid !== mid) creator.set(null);
       const revision = status.roleRevisions[0];
       initialCard = mid ? fetchCard(mid, revision) : undefined;
       gallery.close();
@@ -760,7 +756,6 @@ export function Vod() {
     creator.set(null);
     selectLibrary(mode);
     if (mode === "dynamics") dynamicsVisited.set(true);
-    host.post("vod.has-back", true);
   };
   const openChat = (owner: Inbox, contact: Contact) => {
     if (videoPanel() !== "share" || inbox() !== owner) return;
@@ -816,8 +811,8 @@ export function Vod() {
     resetComments();
     visit({ mid, navigation: signal<SpaceNavigation | null>(null) });
   };
-  function Space(props: { mid: string; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
-    return <CreatorSpace goBack={back} mid={props.mid} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
+  function Space(props: { mid: string; initialPosts?: boolean; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
+    return <CreatorSpace goBack={back} mid={props.mid} initialPosts={props.initialPosts} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
       viewer={accountStatus()?.roles[0] ?? undefined}
       checks={checks} filterRevision={filterRevision()} topicScope={topicScope} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
       register={props.register} editor={editor()} viewOwn={() => {
@@ -848,11 +843,9 @@ export function Vod() {
       settingsQuery.set("");
       settingsSection.set("all");
       settingsOpen.set("settings");
-      host.post("vod.has-back", true);
     },
     profile: () => {
       profileOpen.set(true);
-      host.post("vod.has-back", true);
     },
   };
   const link = (page: "history" | "favorites" | "subscriptions" | "later" | "following" | "downloads" | "searchHistory" | "messages",
@@ -865,14 +858,13 @@ export function Vod() {
     home: () => {
       if (!library()) return discovery.topOrRefresh();
       selectLibrary(null);
-      host.post("vod.has-back", hasSearchBack());
     },
     dynamics: () => { if (library() !== "dynamics") openLibrary("dynamics"); },
     mine: () => { if (library() !== "personal") openLibrary("personal"); },
   });
   const homeTools = () => {
     const unread = inbox()?.total();
-    return { ...tools, avatar: avatar(),
+    return { ...tools, avatar: avatar(), mine: accountStatus()?.roles[0] ? navigation().mine : undefined,
       messages: accountStatus()?.roles[0]
       ? { ...link("messages", badge("消息", unread)), unread } : undefined };
   };
@@ -884,6 +876,10 @@ export function Vod() {
       link("downloads"), link("searchHistory"),
     ];
   };
+  const filterPage = computed(() => {
+    const tab = discovery.tab();
+    return (tab === "article" || tab === "user") && discovery.editing() && discovery.search() ? tab : null;
+  });
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
@@ -899,10 +895,7 @@ export function Vod() {
     const page = library();
     if (page === "messages") return inbox()?.title() ?? "消息";
     if (page && page !== "personal" && page !== "dynamics") return libraryTitles[page];
-    if (discovery.editing()) {
-      if (discovery.tab() === "article") return "专栏筛选";
-      return discovery.tab() === "user" ? "用户筛选" : "视频筛选";
-    }
+    if (filterPage()) return filterPage() === "article" ? "专栏筛选" : "用户筛选";
   };
   let introScroll: ScrollRef | undefined;
   let relatedScroll: ScrollRef | undefined;
@@ -1161,7 +1154,7 @@ export function Vod() {
           <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
             {(revision) => <Dynamics goBack={back} registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} topicScope={topicScope} selected={selectedDynamic()}
               select={selectedDynamic.set} editor={editor()!} covered={!!creator() || !!route() || profileOpen() || library() !== "dynamics"}
-              open={openFromLibrary} openCreator={creator.set} />}
+              open={openFromLibrary} openCreator={openCreator} />}
           </Each>
           {mainRevision() === undefined && (
             <GuestDynamics profile={tools.profile} />
@@ -1170,8 +1163,8 @@ export function Vod() {
       )}
       {creator() && (
         <View accessibilityElementsHidden={!!route()} style={{ flex: 1, flexDirection: "column", display: route() ? "none" : "flex" }}>
-            <Each of={[`${creator()}:${mainRevision()}`]} key={(key) => key}>
-              {() => <Space mid={creator()!} hidden={!!route()} register={librarySpace.set} />}
+            <Each of={[`${creator()!.mid}:${mainRevision()}:${creator()!.initialPosts}`]} key={(key) => key}>
+              {() => <Space mid={creator()!.mid} initialPosts={creator()!.initialPosts} hidden={!!route()} register={librarySpace.set} />}
             </Each>
         </View>
       )}
@@ -1204,7 +1197,7 @@ export function Vod() {
           flex: 1, flexDirection: "column", display: creator() || route() ? "none" : "flex",
         }}>
           <Each of={[`${mainRevision()}:${blacklistVersion()}`]}>
-            {() => <Blacklist revision={mainRevision()!} changeBlock={changeFromList} open={creator.set}
+            {() => <Blacklist revision={mainRevision()!} changeBlock={changeFromList} open={openCreator}
               visible={() => !creator() && !route()} />}
           </Each>
         </View>
@@ -1216,7 +1209,7 @@ export function Vod() {
         : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
           section={settingsSection} manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" && !creator() ? (
-          <PersonalMenu status={accountStatus()} tools={tools} readCard={readCard} open={openLibrary} openSpace={creator.set} onChange={updateProfile}
+          <PersonalMenu status={accountStatus()} tools={tools} readCard={readCard} open={openLibrary} openSpace={openCreator} onChange={updateProfile}
             registerBack={(handler) => { accountSwitchBack = handler; }} />
         )
         : !route() && library() === "searchHistory" ? (
@@ -1231,34 +1224,34 @@ export function Vod() {
             switch (owner.mode) {
               case "downloads": return <Downloads session={owner} open={openFromLibrary} />;
               case "fans":
-              case "following": return <Following session={owner} open={creator.set} />;
-              case "live": return <LiveRooms session={owner} open={openFromLibrary} openCreator={creator.set} />;
+              case "following": return <Following session={owner} open={openCreator} />;
+              case "live": return <LiveRooms session={owner} open={openFromLibrary} openCreator={openCreator} />;
               case "seasons": return <Seasons session={owner} signedIn={mainRevision() !== undefined} open={openFromLibrary} />;
               case "later": return <WatchLater session={owner} open={fromPlaylist} />;
               case "history": return <History session={owner} open={openFromLibrary} />;
               case "subscriptions":
-              case "favorites": return <Favorites session={owner} open={fromPlaylist} openCreator={creator.set} />;
+              case "favorites": return <Favorites session={owner} open={fromPlaylist} openCreator={openCreator} />;
             }
           }}</Each>
         )
-        : !route() && discovery.editing() && discovery.search() ? (
-          discovery.tab() === "user"
+        : !route() && filterPage() ? (
+          filterPage() === "user"
             ? <UserSearchFilters keyword={discovery.search()!.keyword} current={discovery.search()!.users}
                 apply={(users) => discovery.apply({ users })} />
-            : discovery.tab() === "article" ? <ArticleSearchFilters keyword={discovery.search()!.keyword}
+            : <ArticleSearchFilters keyword={discovery.search()!.keyword}
                 current={discovery.search()!.articles} apply={(articles) => discovery.apply({ articles })} />
-            : <SearchFilters keyword={discovery.search()!.keyword} current={discovery.videoFilters()}
-                apply={(filters) => discovery.apply({ filters })} />
         )
         : route() === null ? (
-          <View style={{ flex: 1, flexDirection: rail() ? "row" : "column" }}>
-            <Discovery desktop={desktopHome()} more={(video) => { menuVideo.set(video); host.post("vod.has-back", true); }} session={discovery} submit={submit} tools={rootTab() ? homeTools() : undefined}
+          <View accessibilityElementsHidden={discovery.editing()} style={{ flex: 1, flexDirection: rail() ? "row" : "column",
+            pointerEvents: discovery.editing() ? "none" : "auto" }}>
+            <Discovery desktop={desktopHome()} more={menuVideo.set} session={discovery} submit={submit} tools={rootTab() ? homeTools() : undefined}
+              setRecording={setRecording} recordingDisabled={!accountStatus() || savingRecording()} recordingError={recordingError()}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               live={() => openLibrary("live")} seasons={(movies) => {
                 if (movies !== undefined) cinema.set(movies);
                 openLibrary("seasons");
               }}
-              openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }}
+              openCreator={(mid) => { openLibrary("creator"); openCreator(mid); }}
               open={(bvid) => void open(bvid)} />
           </View>
         )
@@ -1323,9 +1316,13 @@ export function Vod() {
       {rootTab() && !rail() && <HomeBar nav={navigation()} />}
       </View>
       </View>
+      {discovery.search() && discovery.editing() && !filterPage() && (
+        <SearchFilters keyword={discovery.search()!.keyword} current={discovery.videoFilters()} cancel={back}
+          apply={(filters) => discovery.apply({ filters })} />
+      )}
       {menuVideo() && <DiscoveryMenu video={menuVideo()!} revision={mainRevision()} close={closeCard}
         registerBack={(handler) => { cardBack = handler; }} preview={(url) => gallery.preview([url], 0)}
-        openCreator={(mid) => { openLibrary("creator"); creator.set(mid); }} />}
+        openCreator={(mid) => { openLibrary("creator"); openCreator(mid); }} />}
       <Gallery gallery={gallery} />
     </View>
   );

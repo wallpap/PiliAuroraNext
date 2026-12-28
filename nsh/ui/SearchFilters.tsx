@@ -1,18 +1,21 @@
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { computed, Overlay, Scroll, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Button, DatePicker, Input, type CalendarEntry } from "nsh/base";
 import { Action, color } from "./Controls";
 
 import { Surface, SwitchArt } from "./Paint";
+import { LineIcon } from "./HomeIcon";
+import { Hint } from "./Hint";
+import type { createDiscoverySession } from "./DiscoverySession";
 
 const orders = [
   ["totalrank", "默认排序"], ["click", "播放多"], ["pubdate", "新发布"],
   ["dm", "弹幕多"], ["stow", "收藏多"], ["scores", "评论多"],
 ] as const;
 const durations = ["全部时长", "0–10 分钟", "10–30 分钟", "30–60 分钟", "60 分钟以上"];
-const periods = [[0, "不限时间"], [1, "最近一天"], [7, "最近一周"], [180, "最近半年"]] as const;
+const periods = [[0, "不限"], [1, "最近一天"], [7, "最近一周"], [180, "最近半年"]] as const;
 // Search uses the legacy tids, not the ranking category ids.
 const zones = [
-  [0, "全部分区"], [1, "动画"], [13, "番剧"], [167, "国创"], [3, "音乐"], [129, "舞蹈"],
+  [0, "全部"], [1, "动画"], [13, "番剧"], [167, "国创"], [3, "音乐"], [129, "舞蹈"],
   [4, "游戏"], [36, "知识"], [188, "科技"], [234, "运动"], [223, "汽车"], [160, "生活"],
   [221, "美食"], [217, "动物"], [119, "鬼畜"], [115, "时尚"], [202, "资讯"], [5, "娱乐"],
   [181, "影视"], [177, "记录"], [23, "电影"], [11, "电视"],
@@ -106,7 +109,7 @@ function FilterChip(props: { label: string; selected: boolean; run: () => void }
       style={{ height: 44, justifyContent: "center", borderRadius: 18, borderWidth: 2, borderColor: "transparent" }}
       focusVisibleStyle={{ borderColor: color.accent }} activeStyle={{ opacity: 0.75 }}
       hoverStyle={{ backgroundColor: color.divider }}>
-      <View style={{ height: 34, justifyContent: "center", paddingHorizontal: 13 }}>
+      <View style={{ height: 32, justifyContent: "center", paddingHorizontal: 8 }}>
         <Surface kind={props.selected ? "selection" : "field"} />
         <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14,
           fontWeight: props.selected ? "600" : "400" }}>{props.label}</Text>
@@ -115,7 +118,7 @@ function FilterChip(props: { label: string; selected: boolean; run: () => void }
   );
 }
 
-const row = { flexDirection: "row", flexWrap: "wrap", gap: 4 } as const;
+const row = { flexDirection: "row", flexWrap: "wrap", columnGap: 4, rowGap: 0 } as const;
 const heading = { color: color.text, fontSize: 16, fontWeight: "600" } as const;
 const field = { minHeight: 44, paddingHorizontal: 12, borderRadius: 8,
   color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary } as const;
@@ -240,8 +243,63 @@ function DateField(props: {
   );
 }
 
+// Match the native search reader's direct IDs without rounding 64-bit values.
+function directQuery(keyword: string) {
+  if (/^BV[a-zA-Z0-9]{10}$/.test(keyword)) return true;
+  if (keyword.startsWith("av")) return !!creatorUid(keyword.slice(2).replace(/^0+/, ""));
+  if (!/^[+-]?[0-9]+$/.test(keyword)) return false;
+  const digits = keyword.replace(/^[+-]?0*/, "");
+  const limit = keyword.startsWith("-") ? "9223372036854775808" : "9223372036854775807";
+  return digits.length < limit.length || (digits.length === limit.length && digits <= limit);
+}
+const tool = { height: 44, justifyContent: "center", alignItems: "center", borderRadius: 10 } as const;
+const highlight = { backgroundColor: color.divider };
+
+export function VideoSearchBar(props: { session: ReturnType<typeof createDiscoverySession> }) {
+  const { search, videoFilters, editing, quickFilter, sorting: expanded } = props.session;
+  const close = () => expanded.set(false);
+  const orderLabel = () => orders.find(([key]) => key === videoFilters().order)![1];
+  let anchor: ViewRef | undefined;
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+    <Button ref={node => { anchor = node; }} accessibilityLabel="排序" accessibilityDescription={orderLabel()}
+      hasPopup expanded={expanded()} tooltip={<Hint label="排序" />} onPress={() => expanded.set(!expanded())}
+      style={{ ...tool, flexDirection: "row", gap: 4, paddingHorizontal: 8 }} hoverStyle={highlight} focusVisibleStyle={highlight}>
+      <Text style={{ fontSize: 14, fontWeight: "500", color: color.accent }}>{orderLabel()}</Text>
+      <LineIcon size={16} stroke={color.accent} path="M6 9L12 15L18 9" />
+    </Button>
+    {expanded() && <Overlay anchor={anchor} align="start" margin={8} offset={2} onCancel={close} onPressOutside={close}
+      style={{ width: 144, maxHeight: "90%", padding: 6, borderRadius: 12, borderWidth: 1,
+        borderColor: color.divider, backgroundColor: color.surface }}>
+      <Scroll style={{ flexShrink: 1, minHeight: 0 }}>
+        {orders.map(([order, label]) => <Button accessibilityLabel={label} selected={videoFilters().order === order}
+          style={{ ...tool, flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 12 }}
+          hoverStyle={highlight} focusVisibleStyle={highlight} onPress={() => { close(); quickFilter({ order }); }}>
+          <Text style={{ fontSize: 14, color: videoFilters().order === order ? color.accent : color.text }}>{label}</Text>
+          {videoFilters().order === order && <LineIcon size={18} stroke={color.accent} path="M4 12L9 17L20 6" />}
+        </Button>)}
+      </Scroll>
+    </Overlay>}
+    <View style={{ flexDirection: "row", gap: 4 }}>
+      {!directQuery(search()!.keyword) && <Button accessibilityLabel={editing() ? undefined : "仅匹配标题"}
+        accessible={!editing()} disabled={editing()} selected={videoFilters().titleOnly}
+        style={tool} hoverStyle={highlight} focusVisibleStyle={highlight}
+        onPress={() => quickFilter({ titleOnly: !videoFilters().titleOnly })}>
+        <View style={{ height: 34, justifyContent: "center", paddingHorizontal: 12, borderRadius: 8, borderWidth: 1,
+          borderColor: videoFilters().titleOnly ? color.accent : color.divider }}>
+          <Text style={{ fontSize: 14, color: videoFilters().titleOnly ? color.accent : color.text }}>仅匹配标题</Text>
+        </View>
+      </Button>}
+      <Button accessibilityLabel="筛选" hasPopup expanded={editing()} tooltip={<Hint label="筛选" />}
+        style={{ ...tool, width: 44 }} onPress={() => editing.set(true)} hoverStyle={highlight} focusVisibleStyle={highlight}>
+        <LineIcon size={20} stroke={videoFiltered(videoFilters()) ? color.accent : color.secondary} path="M3 7H21M6 12H18M10 17H14" />
+      </Button>
+    </View>
+  </View>;
+}
+
 export function SearchFilters(props: {
   keyword: string;
+  cancel: () => void;
   current: VideoFilters;
   apply: (filters: VideoFilters) => void;
 }) {
@@ -251,78 +309,93 @@ export function SearchFilters(props: {
   const dateError = () => rangeError(draft().range, new Date());
   // Keep both inputs mounted while typing, even when the date is incomplete.
   const editingRange = computed(() => !!draft().range);
-  let previousRange: VideoFilters["range"];
+  const now = new Date();
+  const initialRange = { begin: localDay(new Date(now.getFullYear(), now.getMonth(), 1)), end: localDay(now) };
+  const previousRange = signal(initialRange);
   const preset = (days: VideoFilters["days"]) => {
-    if (draft().range) previousRange = draft().range;
+    if (draft().range) previousRange.set(draft().range!);
     change({ days, range: undefined });
   };
-  const custom = () => {
-    if (draft().range) return;
-    const now = new Date();
-    const begin = localDay(new Date(now.getFullYear(), now.getMonth(), 1));
-    change({ days: 0, range: previousRange ?? { begin, end: localDay(now) } });
-  };
+  const custom = () => change({ days: 0, range: previousRange() });
   const bound = (day: string, fallback: string) =>
     parseDay(day) && day >= firstDay && day <= localDay(new Date()) ? day : fallback;
   return (
-    <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
-      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
-        <Text style={{ color: color.accent, fontSize: 16 }}>{`搜索结果 · ${props.keyword}`}</Text>
-        {/^[+-]?[0-9]+$/.test(props.keyword) ? (
-          <Text style={{ color: color.secondary }}>数字搜索沿用服务端顺序，不限制标题。</Text>
-        ) : (
-          <>
-            <Button accessibilityLabel="仅匹配标题" selected={draft().titleOnly}
-              onPress={() => change({ titleOnly: !draft().titleOnly })}
-              style={{ minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-                paddingHorizontal: 10, borderRadius: 12, backgroundColor: color.surface }}
-              focusVisibleStyle={{ backgroundColor: color.divider }} hoverStyle={{ backgroundColor: color.divider }}>
-              <Text style={heading}>仅匹配标题</Text>
-              <SwitchArt checked={draft().titleOnly} disabled={false} />
-            </Button>
-            <Text style={{ color: color.secondary, fontSize: 14 }}>
-              开启后，标题须包含所有检索词。无论是否开启，都可用“引号短语”要求连续匹配，用 -词语 排除标题。
-            </Text>
-          </>
-        )}
-        <Text style={heading}>排序</Text>
-        <View style={row}>
-          {orders.map(([order, label]) => <FilterChip label={label} selected={draft().order === order}
-            run={() => change({ order })} />)}
+    <Overlay onCancel={props.cancel} style={{ top: 0, bottom: 0, left: 0, right: 0,
+      paddingTop: "calc(env(safe-area-inset-top) + 8px)", paddingBottom: "env(keyboard-inset-height)",
+      alignItems: "center", justifyContent: "flex-end", backgroundColor: "#05060a99" }}>
+      <Button testID="search-filter-backdrop" accessible={false} focusable={false} onPress={props.cancel}
+        style={{ position: "absolute", top: 0, left: 0, bottom: 0, right: 0 }} />
+      <View testID="search-filter-sheet" style={{ width: "100%", maxWidth: Math.min(640, windowSize().height), maxHeight: "84%", minHeight: 0,
+        borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingBottom: "env(safe-area-inset-bottom)",
+        backgroundColor: color.surface, borderWidth: 1, borderColor: color.divider }}>
+        <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ padding: 14, gap: 8 }}>
+          <Text style={heading}>发布时间</Text>
+          <View style={row}>
+            {periods.map(([days, label]) => <FilterChip label={label} selected={!draft().range && draft().days === days}
+              run={() => preset(days)} />)}
+          </View>
+          {editingRange() ? <View style={row}>
+            <DateField label="开始日期" value={draft().range!.begin} min={firstDay}
+              max={bound(draft().range!.end, localDay(new Date()))}
+              change={begin => change({ range: { ...draft().range!, begin } })} />
+            <DateField label="结束日期" value={draft().range!.end} max={localDay(new Date())}
+              min={bound(draft().range!.begin, firstDay)}
+              change={end => change({ range: { ...draft().range!, end } })} />
+          </View> : <Button accessibilityLabel="自定义" onPress={custom} style={{ flexDirection: "row", gap: 8,
+            minHeight: 44, alignItems: "center" }} focusVisibleStyle={highlight} hoverStyle={highlight}>
+            <Text style={{ flex: 1, textAlign: "center", color: color.secondary, paddingVertical: 8,
+              backgroundColor: color.divider, borderRadius: 8 }}>{previousRange().begin}</Text>
+            <Text style={{ color: color.text, fontSize: 13 }}>至</Text>
+            <Text style={{ flex: 1, textAlign: "center", color: color.secondary, paddingVertical: 8,
+              backgroundColor: color.divider, borderRadius: 8 }}>{previousRange().end}</Text>
+          </Button>}
+          {!!dateError() && <Text style={{ color: color.secondary }}>{dateError()}</Text>}
+          <Text style={heading}>内容时长</Text>
+          <View style={row}>
+            {durations.map((label, duration) => <FilterChip label={label} selected={draft().duration === duration}
+              run={() => change({ duration })} />)}
+          </View>
+          <Text style={heading}>内容分区</Text>
+          <View style={row}>
+            {zones.map(([tids, label]) => <FilterChip label={label} selected={draft().tids === tids}
+              run={() => change({ tids })} />)}
+          </View>
+          <Text style={heading}>投稿者 UID</Text>
+          <Input accessibilityLabel="限定投稿者 UID" placeholder="留空不限，只在搜索结果内匹配"
+            value={draft().creatorUid ?? ""} onChange={({ value }) => change({ creatorUid: value.trim() || undefined })}
+            style={field} />
+          {invalidUid() && <Text style={{ color: color.secondary }}>请输入有效的数字 UID</Text>}
+          {directQuery(props.keyword) ? (
+            <Text style={{ color: color.secondary }}>数字或视频编号搜索沿用服务端顺序，不限制标题。</Text>
+          ) : (
+            <>
+              <Button accessibilityLabel="仅匹配标题" selected={draft().titleOnly}
+                onPress={() => change({ titleOnly: !draft().titleOnly })}
+                style={{ minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+                  paddingHorizontal: 10, borderRadius: 12, backgroundColor: color.surface }}
+                focusVisibleStyle={{ backgroundColor: color.divider }} hoverStyle={{ backgroundColor: color.divider }}>
+                <Text style={heading}>仅匹配标题</Text>
+                <SwitchArt checked={draft().titleOnly} disabled={false} />
+              </Button>
+              <Text style={{ color: color.secondary, fontSize: 14 }}>
+                开启后，标题须包含所有检索词。无论是否开启，都可用“引号短语”要求连续匹配，用 -词语 排除标题。
+              </Text>
+            </>
+          )}
+          <Text style={heading}>排序</Text>
+          <View style={row}>
+            {orders.map(([order, label]) => <FilterChip label={label} selected={draft().order === order}
+              run={() => change({ order })} />)}
+          </View>
+        </Scroll>
+        <View style={{ flexDirection: "row", alignItems: "center", padding: 8, gap: 8,
+          borderTopWidth: 1, borderTopColor: color.divider }}>
+          <Action label="取消" accessibilityLabel="取消筛选" quiet run={props.cancel} />
+          <View style={{ flex: 1 }} />
+          <Action label="重置" run={() => { previousRange.set(initialRange); draft.set(defaults); }} />
+          <Action label="应用筛选" primary disabled={invalidUid() || !!dateError()} run={() => props.apply(draft())} />
         </View>
-        <Text style={heading}>发布时间</Text>
-        <View style={row}>
-          {periods.map(([days, label]) => <FilterChip label={label} selected={!draft().range && draft().days === days}
-            run={() => preset(days)} />)}
-          <FilterChip label="自定义" selected={!!draft().range} run={custom} />
-        </View>
-        {editingRange() && <View style={row}>
-          <DateField label="开始日期" value={draft().range!.begin} min={firstDay}
-            max={bound(draft().range!.end, localDay(new Date()))}
-            change={begin => change({ range: { ...draft().range!, begin } })} />
-          <DateField label="结束日期" value={draft().range!.end} max={localDay(new Date())}
-            min={bound(draft().range!.begin, firstDay)}
-            change={end => change({ range: { ...draft().range!, end } })} />
-        </View>}
-        {!!dateError() && <Text style={{ color: color.secondary }}>{dateError()}</Text>}
-        <Text style={heading}>视频时长</Text>
-        <View style={row}>
-          {durations.map((label, duration) => <FilterChip label={label} selected={draft().duration === duration}
-            run={() => change({ duration })} />)}
-        </View>
-        <Text style={heading}>投稿者 UID</Text>
-        <Input accessibilityLabel="限定投稿者 UID" placeholder="留空不限，只在搜索结果内匹配"
-          value={draft().creatorUid ?? ""} onChange={({ value }) => change({ creatorUid: value.trim() || undefined })}
-          style={field} />
-        {invalidUid() && <Text style={{ color: color.secondary }}>请输入有效的数字 UID</Text>}
-        <Text style={heading}>分区</Text>
-        <View style={row}>
-          {zones.map(([tids, label]) => <FilterChip label={label} selected={draft().tids === tids}
-            run={() => change({ tids })} />)}
-        </View>
-      </Scroll>
-      <FilterActions reset={() => { previousRange = undefined; draft.set(defaults); }}
-        apply={() => props.apply(draft())} invalid={invalidUid() || !!dateError()} />
-    </View>
+      </View>
+    </Overlay>
   );
 }

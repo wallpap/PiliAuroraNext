@@ -25,6 +25,46 @@ async function start(query: (q: Query) => unknown, status = () => profile) {
   return app;
 }
 
+test("inline sorting and title matching use the submitted tab and only reload on a change", async () => {
+  const reads: Query[] = [];
+  const app = await start(q => {
+    if (q.action === "search") reads.push(q);
+    return page();
+  });
+  await app.setViewport(320, 420);
+  expect(app.layout("label:排序")!.y).toBe(app.layout("label:筛选")!.y);
+  await app.press("label:排序");
+  await app.host.send("vod.back");
+  expect(app.count("label:新发布")).toBe(0);
+  await app.press("label:排序");
+  await app.press("label:默认排序");
+  await app.press("label:排序");
+  await app.press("label:新发布");
+  await app.press("label:仅匹配标题");
+  await app.press("label:筛选");
+  await app.press("label:应用筛选");
+  expect(reads.length).toBe(3);
+  const filters = { order: "pubdate", duration: 0, tids: 0, titleOnly: false };
+  expect(reads[1]).toEqual({ action: "search", keyword, page: 1, filters });
+  expect(reads[2].filters).toEqual({ ...filters, titleOnly: true });
+  await app.press("label:视频");
+  expect(app.accessibility("label:排序")?.description).toBe("默认排序");
+  expect(app.accessibility("label:仅匹配标题")?.selected).toBe(false);
+  await app.press("label:综合");
+  expect(app.accessibility("label:排序")?.description).toBe("新发布");
+  expect(app.accessibility("label:仅匹配标题")?.selected).toBe(true);
+  await app.clear("id:vod-input");
+  await app.type("id:vod-input", "1234");
+  await app.submit("id:vod-input");
+  expect(app.accessibility("label:排序")?.description).toBe("默认排序");
+  expect(app.count("label:仅匹配标题")).toBe(0);
+  expect(reads.length).toBe(5);
+  await app.clear("id:vod-input");
+  await app.type("id:vod-input", "18446744073709551615");
+  await app.submit("id:vod-input");
+  expect(app.count("label:仅匹配标题")).toBe(1);
+});
+
 test("user and video filters are independent drafts, and space navigation keeps both lists", async () => {
   const reads: Query[] = [];
   const spaces: string[] = [];

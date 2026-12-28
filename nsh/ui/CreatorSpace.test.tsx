@@ -49,6 +49,45 @@ async function space(query: (request: Query) => unknown, guest = false, mid = "4
   return app;
 }
 
+test("my dynamics opens the main account timeline even in incognito and does not change other space defaults", async () => {
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    platform: "android", width: 360, height: 780,
+    host: { handlers: {
+      "profile.command": { revision: 1, accounts: ["42"], roles: ["42", null, null, null], incognito: true,
+        roleRevisions: [7, 0, 0, 0], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as Query & { feed: unknown };
+        if (q.action === "creator") return { name: "旅人", fans: 1, vipStatus: 1, vipType: 2 };
+        if (q.action === "fans") return page({ mid: "81", name: "星河", signature: "" });
+        if (q.action === "dynamics") {
+          reads.push([q.feed, q.roleRevision]);
+          return { items: [{ id: "75", author: "旅人", text: "近况", pictures: [] }], offset: null };
+        }
+        if (q.action === "creatorVideos") reads.push([q.mid, q.roleRevision]);
+        return page();
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.waitFor("label:大会员");
+  expect(app.layout("label:大会员")?.clipped).toBe(false);
+  expect(reads).toEqual([]);
+  await app.press("label:我的动态");
+  await app.waitFor("label:旅人的动态，近况");
+  expect(reads).toEqual([[{ space: "42" }, 7]]);
+  await app.press("label:查看粉丝");
+  await app.press("label:查看 星河 的投稿");
+  await app.waitFor("label:作者投稿关键词");
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.waitFor("label:旅人的动态，近况");
+  await app.press("id:vod-back");
+  await app.press("label:我的空间 UID 42");
+  await app.waitFor("label:作者投稿关键词");
+  expect(reads).toEqual([[{ space: "42" }, 7], ["81", 7], ["42", 7]]);
+});
+
 test("submission retries reuse the cursor, sort resets it and web queries omit it", async () => {
   const reads: unknown[] = [];
   const cursor = id + ":456";

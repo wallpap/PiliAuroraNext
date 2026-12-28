@@ -4,6 +4,34 @@ const guest = { revision: 1, accounts: [], roles: [null, null, null, null], role
 const saved = { ...guest, revision: 2, accounts: ["42"] };
 type Command = { action: string; id?: number };
 
+test("the rail avatar follows the main role and leaving an old personal timeline restores mine", async () => {
+  let status = { ...saved, roles: ["42", null, null, null], roleRevisions: [9, 0, 0, 0] };
+  const app = await open("./App.tsx", { width: 1024, height: 740, host: { handlers: {
+    "profile.command": () => status,
+    "vod.has-back": () => null,
+    "vod.query": () => ({ items: [], hasMore: false }),
+  } } });
+  const hasBack = () => app.host.posts().filter((event) => event.name === "vod.has-back").at(-1)?.data;
+  await app.press("label:个人中心");
+  await app.press("label:我的动态");
+  await app.waitFor("label:刷新空间动态");
+  expect(hasBack()).toBe(true);
+  await app.setLifecycle("background");
+  status = { ...saved, revision: 3, roles: [null, null, null, null], roleRevisions: [10, 0, 0, 0] };
+  await app.setLifecycle("active");
+  await app.waitFor("label:登录或选择主账号");
+  expect(app.count("label:刷新空间动态")).toBe(0);
+  await app.host.send("vod.back");
+  await app.waitFor("label:推荐");
+  expect(hasBack()).toBe(false);
+  await app.press("label:账号与备份");
+  await app.waitFor("label:扫码登录");
+  expect(hasBack()).toBe(true);
+  await app.host.send("vod.back");
+  await app.waitFor("label:推荐");
+  expect(hasBack()).toBe(false);
+});
+
 test("login check uses the main revision and distinguishes failure from expiry", async () => {
   let calls = 0;
   const app = await open("./App.tsx", { width: 385, height: 837, host: { handlers: {
@@ -15,7 +43,9 @@ test("login check uses the main revision and distinguishes failure from expiry",
       return calls === 3;
     },
   } } });
-  await app.press("id:profile-open");
+  await app.press("label:个人中心");
+  await app.waitFor("label:我的空间 UID 42");
+  await app.press("label:账号与备份");
   for (const text of ["请求超时", "主账号登录已失效，请在本机账号中更新凭据。", "主账号登录有效"]) {
     await app.press("label:检查主账号登录状态");
     await app.waitFor("text:" + text);
@@ -40,7 +70,8 @@ test("account removal and backup inspection are exclusive and back only discards
     if (q.action !== "status") commands.push(q);
     return { ...saved, roles: ["42", null, "42", null] };
   }, () => ({ id: ++id, summary: { imported: 2, skipped: 1, recordSearchHistory: true } }));
-  await app.press("id:profile-open");
+  await app.press("label:个人中心");
+  await app.press("label:账号与备份");
   await app.waitFor("text:主账号 · 推荐");
   await app.press("label:移除");
   expect(app.enabled("id:profile-role-main")).toBe(false);

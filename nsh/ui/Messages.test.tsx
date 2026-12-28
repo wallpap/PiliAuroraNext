@@ -541,10 +541,13 @@ test("discards the old draft and history on main account change", async () => {
   await app.type("label:私信正文", "原账号草稿");
   await app.press("id:vod-back");
   await app.press("id:vod-back");
-  await app.press("id:profile-open");
+  await app.press("label:个人中心");
+  await app.press("label:账号与备份");
   await app.press("id:profile-role-main");
   await app.press("label:使用 2");
   await app.press("id:vod-back");
+  await app.waitFor("label:我的空间 UID 2");
+  await app.host.send("vod.back");
   await app.press("label:消息");
   await app.press("label:与收件人的私信");
   await app.waitFor("text:聊天内容");

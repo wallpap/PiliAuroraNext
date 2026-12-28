@@ -9,13 +9,15 @@ import { UserAvatar } from "./UserAvatar";
 export type HomeActions = {
   settings: () => void;
   profile: () => void;
+  mine?: () => void;
   avatar?: string | null;
   messages?: Destination;
 };
 
 export const toolStyle = { width: 44, height: 44, justifyContent: "center", alignItems: "center", borderRadius: 22 } as const;
 
-export function HomeTools(props: { actions: HomeActions; search?: () => void; mine?: () => void }) {
+export function HomeTools(props: { actions: HomeActions; search?: () => void }) {
+  const avatarLabel = () => props.actions.mine ? "个人中心" : "账号与备份";
   return (
     <View style={{ flexDirection: props.search ? "column-reverse" : "row", alignItems: "center" }}>
       {!props.search && <Button accessibilityLabel="设置" tooltip={<Hint label="设置" />} onPress={props.actions.settings} style={toolStyle}>
@@ -32,8 +34,8 @@ export function HomeTools(props: { actions: HomeActions; search?: () => void; mi
           {props.actions.messages.unread > 99 ? "99+" : props.actions.messages.unread}
         </Text>}
       </Button>}
-      <Button accessibilityLabel={props.mine ? "个人中心" : "账号与备份"} tooltip={<Hint label={props.mine ? "个人中心" : "账号与备份"} />}
-        testID="profile-open" onPress={props.mine ?? props.actions.profile} style={toolStyle}>
+      <Button accessibilityLabel={avatarLabel()} tooltip={<Hint label={avatarLabel()} />}
+        testID={props.actions.mine ? "avatar-open" : "profile-open"} onPress={props.actions.mine ?? props.actions.profile} style={toolStyle}>
         <UserAvatar src={props.actions.avatar} size={34} />
       </Button>
     </View>
@@ -95,7 +97,7 @@ export function HomeRail(props: { nav: Navigation; personal: Destination[]; tool
   if (props.tools) return (
     <Scroll testID="home-rail" style={{ width: 130, borderRightWidth: 1, borderRightColor: color.surface }}
       contentStyle={{ flexGrow: 1, paddingHorizontal: 12, paddingTop: 20 }}>
-      <HomeTools actions={props.tools} search={props.search} mine={props.nav.mine} />
+      <HomeTools actions={props.tools} search={props.search} />
       <View style={{ flexGrow: 1, justifyContent: "center", gap: 10 }}>
         <Destinations nav={props.nav} rail />
       </View>

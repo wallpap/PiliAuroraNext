@@ -37,6 +37,7 @@ async function start(options: {
       },
       "vod.query": (data: unknown) => {
         const q = data as Request;
+        if (q.action === "searchBoard") return [];
         if (q.action === "searchSuggestions") {
           suggestions.push(q);
           return options.suggest?.(q.keyword) ?? [q.keyword + " 联想"];
@@ -136,19 +137,40 @@ test("editing a submitted word restores it and immediately requests allowed sugg
 });
 
 test("search landing trims suggestions and preserves local matches before online duplicates", async () => {
-  const { app, wait, searches } = await start({
+  const { app, wait, searches, suggestions } = await start({
     preferences: { searchSuggestion: true }, history: [" Rust 教程 ", "Rust 教程"],
     suggest: () => ["  ", " rust ", "RUST 教程", " Rust 入门  "],
   });
   await app.press("id:vod-submit");
   await app.type("id:vod-input", "Rust");
   await wait(250);
+  await app.type("id:vod-input", " ");
+  await wait(250);
+  expect(suggestions.length).toBe(1);
   expect(app.count("label:历史：Rust 教程")).toBe(1);
   expect(app.count("label:联想：RUST 教程")).toBe(0);
   expect(app.count("label:联想：rust")).toBe(0);
   expect(app.layout("label:搜索：Rust")!.height >= 48).toBe(true);
   await app.press("label:联想：Rust 入门");
   expect(searches).toEqual(["Rust 入门"]);
+});
+
+test("landing keeps the confirmed setting after a failed save, and recovers from a failed history read", async () => {
+  let failRead = true;
+  const { app, searches } = await start({ history: ["历史搜索"],
+    fail: (op) => op === "setPreferences" || (op === "list" && failRead) });
+  await app.press("id:vod-submit");
+  await app.waitFor("text:读取搜索历史失败");
+  failRead = false;
+  await app.press("label:重新读取");
+  await app.waitFor("label:重新搜索：历史搜索");
+  const toggle = "label:记录本机搜索历史";
+  await app.press(toggle);
+  await app.waitFor("text:搜索记录设置未保存，请重试");
+  expect(app.accessibility(toggle)?.checked).toBe("true");
+  await app.type("id:vod-input", "历史");
+  await app.press("label:历史：历史搜索");
+  expect(searches).toEqual(["历史搜索"]);
 });
 
 test("routes complete title rules only when a positive search term remains", () => {

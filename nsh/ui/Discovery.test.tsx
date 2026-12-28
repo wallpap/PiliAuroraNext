@@ -137,6 +137,60 @@ test("video card shortcuts use the selected entry and close before home on Andro
   expect(app.count("label:普通视频")).toBe(1);
 });
 
+test("home fits six distinct channels and a usable UID field on narrow phones and desktop", async () => {
+  const app = await open("./App.tsx", {
+    width: 320, height: 480, clock: {},
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": () => ({ items: [video], hasMore: false }),
+    } },
+  });
+  await app.waitFor("label:普通视频");
+  for (const width of [320, 360, 390, 759, 760, 1080]) {
+    await app.setViewport(width, 480);
+    let right = 0;
+    for (const label of ["直播", "推荐", "热门", "分区", "番剧", "影视", "刷新"]) {
+      const button = app.layout("label:" + label)!;
+      expect(button.clipped).toBe(false);
+      expect(button.x >= right).toBe(true);
+      right = button.x + button.width;
+    }
+    expect(app.accessibility("label:推荐")?.selected).toBe(true);
+    if (width >= 760) continue;
+    await app.type("id:vod-input", "123456789");
+    expect(app.layout("id:vod-input")!.width >= 48).toBe(true);
+    expect(app.layout("label:打开 UID 123456789 的空间")?.clipped).toBe(false);
+    await app.press("label:清除搜索输入");
+  }
+});
+
+test("home search keeps the first character through focus, full ranking and return to the channel", async () => {
+  const app = await open("./App.tsx", {
+    width: 320, height: 480,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => (data as { action: string }).action === "searchBoard"
+        ? [{ title: "榜单词", keyword: "榜单词" }] : { items: [video], hasMore: false },
+    } },
+  });
+  await app.waitFor("label:普通视频");
+  await app.press("label:热门");
+  await app.type("id:vod-input", "i");
+  expect(app.value("id:vod-input")).toBe("i");
+  await app.type("id:vod-input", "Phone");
+  expect(app.value("id:vod-input")).toBe("iPhone");
+  await app.press("label:清除搜索输入");
+  await app.press("id:vod-submit");
+  await app.waitFor("label:完整榜单");
+  await app.press("label:完整榜单");
+  expect(app.count("id:vod-input")).toBe(0);
+  await app.press("id:vod-back");
+  await app.type("id:vod-input", "测试");
+  expect(app.value("id:vod-input")).toBe("测试");
+  await app.press("id:vod-back");
+  expect(app.accessibility("label:热门")?.selected).toBe(true);
+});
+
 test("home adapts from the personal menu to a rail without reloading or losing the search draft", async () => {
   let reads = 0;
   const app = await open("./App.tsx", {
@@ -155,7 +209,7 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   await app.waitFor("label:普通视频");
   await app.type("id:vod-input", "草稿");
   expect(app.layout("label:我的")?.clipped).toBe(false);
-  expect(app.layout("id:profile-open")!.y).toBe(app.layout("id:vod-submit")!.y);
+  expect(app.layout("id:avatar-open")!.y).toBe(app.layout("id:vod-submit")!.y);
   expect(app.layout("label:消息")!.y).toBe(app.layout("id:vod-submit")!.y);
   expect(app.layout("label:刷新")!.y).toBe(app.layout("label:直播")!.y);
   expect(app.layout("label:首页")!.y).toBe(app.layout("label:动态")!.y);
@@ -171,8 +225,8 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   await app.setViewport(760, 800);
   await app.waitFor("id:home-rail");
   expect(app.count("id:home-bar")).toBe(0);
-  expect(app.count("id:profile-open")).toBe(1);
-  expect(app.layout("id:profile-open")!.y).toBe(app.layout("id:vod-submit")!.y);
+  expect(app.count("id:avatar-open")).toBe(1);
+  expect(app.layout("id:avatar-open")!.y).toBe(app.layout("id:vod-submit")!.y);
   expect(app.layout("id:vod-input")?.clipped).toBe(false);
   expect(app.layout("label:收藏")?.clipped).toBe(false);
   expect(app.value("id:vod-input")).toBe("草稿");
@@ -180,6 +234,7 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   await app.press("id:vod-submit");
   expect(app.count("id:home-rail")).toBe(0);
   expect(app.count("id:profile-open")).toBe(0);
+  expect(app.count("id:avatar-open")).toBe(0);
   expect(app.count("id:page-heading")).toBe(0);
   expect(app.layout("id:vod-back")!.y).toBe(app.layout("id:vod-submit")!.y);
   await app.press("id:vod-back");

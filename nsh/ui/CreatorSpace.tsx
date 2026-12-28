@@ -26,6 +26,7 @@ export type SpaceNavigation = {
 
 type SpaceProps = {
   mid: string;
+  initialPosts?: boolean;
   goBack: () => void;
   viewer?: string;
   revision?: number;
@@ -74,7 +75,7 @@ export function CreatorSpace(props: SpaceProps) {
     posts: { label: "刷新空间动态", refresh: () => void timeline.loadPage(true), loading: timeline.loading,
       refreshing: timeline.refreshing },
   };
-  const tab = signal<keyof typeof tabs>("archive");
+  const tab = signal<keyof typeof tabs>(props.initialPosts ? "posts" : "archive");
   let lastContribution: "archive" | "opus" | "articles" = "archive";
   const contributions = () => tab() === lastContribution;
   const compact = () => width() < 396;
@@ -235,6 +236,6 @@ export function CreatorSpace(props: SpaceProps) {
     </Each>
     {props.editor && !child() && !relations() && !playlist() && !recent() && <DynamicEditorPanel editor={props.editor}
       select={selected.set} viewOwn={props.viewOwn} />}
-    {child() && <CreatorSpace {...props} mid={child()!} register={nested.set} />}
+    {child() && <CreatorSpace {...props} initialPosts={false} mid={child()!} register={nested.set} />}
   </View>;
 }

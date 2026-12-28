@@ -513,8 +513,8 @@ test("cinema index keeps independent category filters and returns to recommendat
       return page({ id: "1", title: "索引结果" });
     }
   });
-  await app.press("label:番剧与影视");
   await app.press("label:影视");
+  expect(app.accessibility("label:影视")?.selected).toBe(true);
   await app.press("label:影视索引");
   await app.waitFor("label:索引结果");
   await app.press("label:中国大陆");
@@ -546,7 +546,7 @@ test("timeline starts today, retries partial results and opens the selected epis
       return detail;
     }
   });
-  await app.press("label:番剧与影视");
+  await app.press("label:番剧");
   await app.waitFor("label:动画");
   expect(app.accessibility("label:动画")?.description).toBe("已追番，10:00，第六集");
   await app.press("label:部分时间表加载失败，点击重试");
@@ -581,7 +581,7 @@ test("season intro and discussion follow the active episode and edition", async 
     if (q.action === "comments") subjects.push((q as Request & { subject: unknown }).subject);
     if (q.action === "seasonFollow") return false;
   });
-  await app.press("label:番剧与影视");
+  await app.press("label:番剧");
   await app.press("label:系列");
   await app.waitFor("text:9.5");
   await app.press("label:展开剧集简介");
@@ -621,7 +621,8 @@ test("season catalogs and subscriptions retain independent scroll positions and 
       return false;
     }
   });
-  await app.press("label:番剧与影视");
+  await app.press("label:番剧");
+  expect(app.accessibility("label:番剧")?.selected).toBe(true);
   await app.waitFor("label:番剧目录");
   await app.press("label:影视");
   await app.waitFor("label:影视目录");

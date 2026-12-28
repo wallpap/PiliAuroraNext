@@ -1,12 +1,14 @@
 import { Hint } from "./Hint";
 import { Image, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color, playbackTime } from "./Controls";
+import { color, dateLabel, playbackTime } from "./Controls";
 import { LineIcon } from "./HomeIcon";
 
 export type Video = {
   bvid: string;
   title: string;
+  titleList?: { text: string; isEm: boolean }[];
+  published?: number;
   author: string;
   cover: string | null;
   duration?: number;
@@ -33,12 +35,15 @@ export function description(video: Video) {
 const medals = ["#ffda80", "#d6e2ef", "#f6b791"];
 
 export function Cover(props: {
-  video: Pick<Video, "cover" | "duration">; grid?: boolean; compact?: boolean; rank?: number; related?: boolean;
-  progress?: number; badge?: string; marker?: string;
+  video: Pick<Video, "cover" | "duration" | "badge">; grid?: boolean; compact?: boolean; rank?: number; related?: boolean;
+  progress?: number; badge?: string; marker?: string; searchWidth?: number;
 }) {
   return (
     <View style={{
-      width: props.related ? "41%" : props.compact ? 116 : "100%", maxWidth: props.related ? 150 : undefined,
+      // Reserve the count labels, menu and gap before shrinking the 160 × 100 cover.
+      width: props.searchWidth ? Math.min(160, Math.max(props.searchWidth * 0.32, props.searchWidth - 172))
+        : props.related ? "41%" : props.compact ? 116 : "100%",
+      maxWidth: props.related && !props.searchWidth ? 150 : undefined,
       aspectRatio: props.grid || props.compact ? 16 / 10 : 16 / 9,
       borderRadius: props.compact || props.related ? 9 : 0, overflow: "hidden", backgroundColor: color.divider,
       alignItems: "center", justifyContent: "center",
@@ -46,6 +51,9 @@ export function Cover(props: {
       <LineIcon path={playPath} stroke={color.secondary} size={26} />
       {props.video.cover && <Image src={props.video.cover} style={{ position: "absolute", top: 0, left: 0,
         width: "100%", height: "100%", objectFit: "cover" }} />}
+      {!!props.searchWidth && !!props.video.badge && <Text style={{ position: "absolute", top: 6, right: 6,
+        maxWidth: "90%", numberOfLines: 1, fontSize: 11, paddingHorizontal: 4, paddingVertical: 2,
+        color: color.background, backgroundColor: color.accent, borderRadius: 4 }}>{props.video.badge}</Text>}
       {props.rank !== undefined && (
         <Text style={{
           position: "absolute", top: 4, left: 4, minWidth: 22, textAlign: "center",
@@ -75,22 +83,22 @@ export function Cover(props: {
 
 const playPath = "M3 4H21V20H3Z M10 9L15 12 10 15Z";
 const danmakuPath = "M3 4H21V20H3Z M7 9H11 M15 9H17 M10 15H17";
-export function Stat(props: { path: string; count: number }) {
+export function Stat(props: { path: string; count: number; small?: boolean }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-      <LineIcon path={props.path} stroke={color.secondary} size={13} />
-      <Text style={{ color: color.secondary, fontSize: 12, lineHeight: 15, numberOfLines: 1 }}>
+      <LineIcon path={props.path} stroke={color.secondary} size={props.small ? 10 : 13} />
+      <Text style={{ color: color.secondary, fontSize: props.small ? 10 : 12, lineHeight: 15, numberOfLines: 1 }}>
         {compactCount(props.count)}
       </Text>
     </View>
   );
 }
 
-export function VideoStats(props: { views?: number | null; danmaku?: number | null }) {
+export function VideoStats(props: { views?: number | null; danmaku?: number | null; small?: boolean }) {
   return (
-    <View style={{ flexDirection: "row", gap: 5, minHeight: 15 }}>
-      {props.views != null && <Stat path={playPath} count={props.views} />}
-      {props.danmaku != null && <Stat path={danmakuPath} count={props.danmaku} />}
+    <View style={{ flexDirection: "row", gap: props.small ? 2 : 5, minHeight: 15 }}>
+      {props.views != null && <Stat path={playPath} count={props.views} small={props.small} />}
+      {props.danmaku != null && <Stat path={danmakuPath} count={props.danmaku} small={props.small} />}
     </View>
   );
 }
@@ -149,10 +157,26 @@ export function VideoCard(props: { video: Video; open: () => void; more: () => v
 }
 
 export const rowTitle = { numberOfLines: 2, color: color.text, fontSize: 15, lineHeight: 20, fontWeight: "500" } as const;
+export const searchRowHeight = 110;
+
+function publishedLabel(seconds?: number) {
+  if (!seconds) return "";
+  const now = new Date();
+  const date = new Date(seconds * 1000);
+  const minutes = Math.floor((now.getTime() - date.getTime()) / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return minutes + "分钟前";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "小时前";
+  const midnight = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = (midnight(now) - midnight(date)) / 86_400_000;
+  if (days === 1) return "昨天 " + date.toTimeString().slice(0, 5);
+  if (days < 4) return days + "天前";
+  return now.getFullYear() === date.getFullYear() ? dateLabel(seconds).slice(5) : dateLabel(seconds);
+}
 
 export function VideoRow(props: {
   video: Video; open: () => void; more?: () => void; rank?: number; responsive?: boolean; note?: string; testID?: string;
-  history?: { progress: number; duration: number }; marker?: string;
+  history?: { progress: number; duration: number }; marker?: string; searchWidth?: number;
 }) {
   const watched = () => {
     const history = props.history;
@@ -167,15 +191,25 @@ export function VideoRow(props: {
       onLongPress={props.more} onContextMenu={props.more}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ borderBottomColor: color.accent }}
       activeStyle={{ opacity: 0.75 }}
-      style={{ minWidth: 0, height: 101, flexDirection: "row", alignItems: "center", gap: 10,
-        borderBottomColor: color.divider, borderBottomWidth: 1 }}>
-      <Cover video={props.video} compact related={props.responsive} rank={props.rank} marker={props.marker}
+      style={{ minWidth: 0, height: props.searchWidth ? searchRowHeight : 101, flexDirection: "row", alignItems: "center", gap: 10,
+        borderBottomColor: props.searchWidth ? "transparent" : color.divider, borderBottomWidth: 1 }}>
+      <Cover video={props.video} compact related={props.responsive} searchWidth={props.searchWidth} rank={props.rank} marker={props.marker}
         progress={props.history ? props.history.progress / props.history.duration * 100 : undefined} badge={watched()} />
-      <View style={{ flex: 1, minWidth: 0, height: props.note ? 96 : 78, gap: 3 }}>
-        <Text style={{ ...rowTitle, flexGrow: 1 }}>{props.video.title}</Text>
-        <Byline video={props.video} more={!!props.more} />
+      <View style={{ flex: 1, minWidth: 0, height: props.searchWidth ? 100 : props.note ? 96 : 78, gap: 3 }}>
+        {props.searchWidth ? <>
+          <Text style={{ ...rowTitle, fontWeight: "400", fontSize: 14, letterSpacing: 0.3, flexGrow: 1 }}>
+            {props.video.titleList?.length ? props.video.titleList.map(part =>
+              <Text style={{ color: part.isEm ? color.accent : color.text }}>{part.text}</Text>) : props.video.title}
+          </Text>
+          <Text style={{ numberOfLines: 1, color: color.secondary, fontSize: 12, lineHeight: 15, paddingRight: 28 }}>
+            {[publishedLabel(props.video.published), props.video.author].filter(Boolean).join("  ")}
+          </Text>
+        </> : <>
+          <Text style={{ ...rowTitle, flexGrow: 1 }}>{props.video.title}</Text>
+          <Byline video={props.video} more={!!props.more} />
+        </>}
         {(props.video.views != null || props.video.danmaku != null) && (
-          <VideoStats views={props.video.views} danmaku={props.video.danmaku} />
+          <VideoStats views={props.video.views} danmaku={props.video.danmaku} small={!!props.searchWidth && props.searchWidth < 252} />
         )}
         {!!props.note && <Text style={{ numberOfLines: 1, color: color.accent, fontSize: 12, lineHeight: 15,
           paddingRight: props.more ? 28 : 0 }}>{props.note}</Text>}

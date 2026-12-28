@@ -24,7 +24,8 @@ test("weekly uses directory order, skips gaps, and retries an issue without refe
       },
     } },
   });
-  await app.press("label:每周必看");
+  await app.press("label:热门");
+  await app.press("label:打开每周必看");
   await app.waitFor("text:周刊 53");
   expect(app.enabled("label:下期")).toBe(false);
   expect(app.count("text:精选 53 · 周五更新")).toBe(1);
@@ -41,8 +42,9 @@ test("weekly uses directory order, skips gaps, and retries an issue without refe
   expect(app.enabled("label:上期")).toBe(false);
   await app.press("label:下期");
   await app.waitFor("text:周刊 51");
-  await app.press("label:热门");
-  await app.press("label:每周必看");
+  await app.press("id:vod-back");
+  expect(app.accessibility("label:热门")?.selected).toBe(true);
+  await app.press("label:打开每周必看");
   await app.waitFor("text:周刊 51");
   expect(queries).toEqual([{ action: "weeklyIssues" },
     ...[53, 51, 51, 50, 51].map((number) => ({ action: "weekly", number, revision: 17 }))]);
@@ -69,8 +71,9 @@ test("directory errors retry the directory; refresh retains a valid selection an
       },
     } },
   });
-  expect(app.layout("label:推荐")!.y).toBe(app.layout("label:入站必刷")!.y);
-  await app.press("label:每周必看");
+  await app.press("label:热门");
+  expect(app.layout("label:打开排行榜")!.y).toBe(app.layout("label:打开入站必刷")!.y);
+  await app.press("label:打开每周必看");
   await app.waitFor("text:目录暂时不可用");
   expect(app.count("label:选择期数")).toBe(0);
   await app.press("label:重试");
@@ -103,9 +106,11 @@ test("home readers retain pagination through a search, but never across recommen
     } },
   });
   await app.waitFor("text:1:recommendations:1");
-  await app.press("label:入站必刷");
+  await app.press("label:热门");
+  await app.press("label:打开入站必刷");
   await app.press("label:推荐");
-  await app.press("label:入站必刷");
+  await app.press("label:热门");
+  await app.press("label:打开入站必刷");
   await app.waitFor("text:1:precious:2");
   await app.type("id:vod-input", "搜索");
   await app.press("id:vod-submit");
@@ -113,18 +118,21 @@ test("home readers retain pagination through a search, but never across recommen
   await app.press("id:vod-back");
   await app.waitFor("text:1:precious:2");
   expect(app.count("label:加载更多")).toBe(0);
+  await app.host.send("vod.back");
+  await app.waitFor("label:打开入站必刷");
   await app.press("label:推荐");
   await app.press("label:刷新");
   ++revision;
   await app.press("label:设置");
   await app.press("id:vod-back");
   await app.waitFor("text:2:recommendations:1");
-  await app.press("label:入站必刷");
+  await app.press("label:热门");
+  await app.press("label:打开入站必刷");
   await app.waitFor("text:2:precious:2");
   expect(app.count("text:2:precious:1")).toBe(1);
   expect(app.count("text:1:precious:2")).toBe(0);
-  expect(reads).toEqual(["1:recommendations:1", "1:precious:1", "1:precious:2", "1:search:1",
-    "1:recommendations:1", "2:recommendations:1", "2:precious:1", "2:precious:2"]);
+  expect(reads).toEqual(["1:recommendations:1", "1:popular:1", "1:precious:1", "1:precious:2", "1:search:1",
+    "1:recommendations:1", "2:recommendations:1", "2:popular:1", "2:precious:1", "2:precious:2"]);
 });
 
 const many = (prefix: string) => Array.from({ length: 60 }, (_, i) => video(`${prefix}-${i}`));
@@ -134,6 +142,7 @@ test("popular rows adapt to available width and the shortcut opens the cached ra
   const app = await open("./App.tsx", {
     width: 360, height: 740,
     host: { handlers: {
+      "vod.has-back": () => null,
       "profile.command": profile,
       "vod.query": (data: unknown) => {
         const { action } = data as { action: string };
@@ -152,6 +161,16 @@ test("popular rows adapt to available width and the shortcut opens the cached ra
   expect(row(1).x > row(0).x).toBe(true);
   await app.press("label:打开排行榜");
   await app.waitFor("label:第 1 名 ranking-0");
+  const hasBack = () => app.host.posts().filter((event) => event.name === "vod.has-back").at(-1)?.data;
+  expect(hasBack()).toBe(true);
+  expect(app.accessibility("label:热门")?.selected).toBe(true);
+  expect(app.accessibility("label:分区")?.selected).toBe(false);
+  await app.host.send("vod.back");
+  await app.waitFor("label:打开排行榜");
+  expect(hasBack()).toBe(false);
+  await app.press("label:分区");
+  expect(app.accessibility("label:分区")?.selected).toBe(true);
+  expect(app.count("id:vod-back")).toBe(0);
   await app.press("label:热门");
   await app.press("label:打开排行榜");
   expect(reads).toEqual(["recommendations", "popular", "ranking"]);
@@ -191,12 +210,18 @@ test("a grid and a search reader restore their own visible rows after navigation
   await app.scroll("id:vod-card-search-0", 1010);
   expect(shown("search-11")).toBe(true);
   await app.press("label:筛选");
-  await app.press("id:vod-back");
+  await app.waitFor("id:search-filter-backdrop");
+  await app.host.send("vod.back");
+  expect(app.count("id:search-filter-backdrop")).toBe(0);
   expect(shown("search-11")).toBe(true);
   await app.press("id:vod-back");
   expect(shown("recommendations-20")).toBe(true);
   await app.press("label:热门");
   expect(shown("popular-10")).toBe(true);
+  await app.press("label:热门");
+  expect(shown("popular-0")).toBe(true);
+  expect(app.layout("label:打开排行榜")?.clipped).toBe(false);
+  await app.scroll("id:vod-card-popular-0", 930);
   await app.press("label:刷新");
   expect(shown("popular-0")).toBe(true);
   expect(reads).toEqual(["recommendations", "popular", "search", "popular"]);
@@ -251,13 +276,15 @@ test("scrolling near the end stops at errors and resumes empty pages only on the
       },
     } },
   });
-  await app.press("label:入站必刷");
+  await app.press("label:热门");
+  await app.press("label:打开入站必刷");
   await app.scroll("id:vod-card-精选-0", 1600);
   expect(pages).toEqual([1]);
   await app.scroll("id:vod-card-精选-18", 6000);
   expect(pages).toEqual([1, 2]);
   await app.press("label:推荐");
-  await app.press("label:入站必刷");
+  await app.press("label:热门");
+  await app.press("label:打开入站必刷");
   expect(pages).toEqual([1, 2]);
   await app.scroll("id:vod-card-精选-58", -820);
   await app.scroll("id:vod-card-精选-50", 820);
@@ -267,7 +294,8 @@ test("scrolling near the end stops at errors and resumes empty pages only on the
   await app.press("label:推荐");
   await app.clock!.runFor(1000);
   expect(pages.length).toBe(7);
-  await app.press("label:入站必刷");
+  await app.press("label:热门");
+  await app.press("label:打开入站必刷");
   expect(pages.slice(7)).toEqual([7, 8, 9, 10, 11]);
 });
 

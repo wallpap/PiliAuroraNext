@@ -61,6 +61,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   let profile: AccountStatus | null = null;
   let privateRevision: number | undefined;
   const editing = signal(false);
+  const sorting = signal(false);
   const searchHelp = signal(false);
   const directory = signal<Directory | null>(null);
   const issue = signal<number | null>(null);
@@ -188,6 +189,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     else if (!current().loading()) reload();
   };
   const resetSearch = () => {
+    sorting.set(false);
+    editing.set(false);
     for (const { id } of tabs) {
       const page = panels.get(id);
       if (page) discard(page);
@@ -210,7 +213,6 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       resetSearch();
       input.set("");
       search.set(null);
-      editing.set(false);
       lastTab = "all";
       const home = panel(feed());
       active.set(home);
@@ -218,8 +220,9 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     }
     privateRevision = status.incognito ? status.roleRevisions[2] : undefined;
     assist.configure(status);
-    if (boards()) {
-      boards()!.dispose();
+    const owner = boards();
+    if (owner && !owner.updateProfile(status)) {
+      owner.dispose();
       boards.set(createBoards(status));
     }
   };
@@ -235,25 +238,42 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     lastTab = id;
     input.set(keyword);
     search.set({ keyword, all: defaults, video: filters, users: userDefaults, articles: articleDefaults });
-    editing.set(false);
     resetSearch();
     activate(id);
+  };
+  const updateVideo = (filters: VideoFilters) => {
+    const selected = search();
+    const key = tab();
+    if (!selected || (key !== "all" && key !== "video")) return;
+    const current = selected[key];
+    if (current.order === filters.order && current.titleOnly === filters.titleOnly &&
+        current.days === filters.days && current.duration === filters.duration && current.tids === filters.tids &&
+        current.creatorUid === filters.creatorUid && current.range?.begin === filters.range?.begin &&
+        current.range?.end === filters.range?.end) return;
+    search.set({ ...selected, [key]: filters });
+    reload();
   };
   const apply = (patch: { filters: VideoFilters } | Pick<Search, "users"> | Pick<Search, "articles">) => {
     const selected = search();
     if (!selected || !editing()) return;
-    if ("filters" in patch) search.set({ ...selected, [tab()]: patch.filters });
-    else search.set({ ...selected, ...patch });
     editing.set(false);
+    if ("filters" in patch) return updateVideo(patch.filters);
+    if ("users" in patch && patch.users.order === selected.users.order && patch.users.group === selected.users.group) return;
+    if ("articles" in patch && patch.articles.order === selected.articles.order &&
+        patch.articles.categoryId === selected.articles.categoryId) return;
+    search.set({ ...selected, ...patch });
     reload();
   };
-  const selectFeed = (next: Feed) => {
+  // The ranking reader is shared by 分区 and the shortcut under 热门.
+  const hasChannelBack = signal(false);
+  const selectFeed = (next: Feed, fromPopular = false) => {
     if (search()) {
       resetSearch();
       lastTab = "all";
       input.set("");
       search.set(null);
     }
+    hasChannelBack.set(fromPopular);
     feed.set(next);
     activate(next);
   };
@@ -271,17 +291,28 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     if (suggest) assist.change(submitted.keyword, true);
   };
   return {
-    input, assist, feed, category, search, editing, tab, counts, highlights, videoFilters, apply, refresh, selectFeed, dispose,
-    browse, configure, hasSearchBack, landing, topOrRefresh, searchHelp,
+    input, assist, feed, category, search, editing, sorting, tab, counts, highlights, videoFilters, apply, refresh, selectFeed, dispose,
+    browse, configure, hasSearchBack, hasChannelBack, landing, topOrRefresh, searchHelp,
+    selectPopular: (next: Feed) => selectFeed(next, true),
     editKeyword: () => editKeyword(true),
-    bindScroll(handler?: () => void) { scrollToTop = handler; },
+    quickFilter(patch: Partial<Pick<VideoFilters, "order" | "titleOnly">>) {
+      if (search() && !editing()) updateVideo({ ...videoFilters(), ...patch });
+    },
+    scrollToTop: () => scrollToTop?.(),
+    bindScroll(handler: () => void) {
+      scrollToTop = handler;
+      return () => {
+        if (scrollToTop === handler) scrollToTop = undefined;
+      };
+    },
     back() {
       const owner = boards();
       if (searchHelp()) searchHelp.set(false);
+      else if (sorting()) sorting.set(false);
       else if (editing()) editing.set(false);
       else if (search()) {
         if (owner) editKeyword(false);
-        else selectFeed(feed());
+        else selectFeed(feed(), hasChannelBack());
       }
       else if (owner?.full()) owner.full.set(false);
       else if (owner) {
@@ -290,7 +321,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
         input.set("");
         owner.dispose();
         boards.set(null);
-      }
+      } else if (hasChannelBack()) selectFeed("popular");
     },
     active, issue, weeklyInfo, issues: () => directory()?.issues ?? [],
     setVisible(value: boolean) {
@@ -299,7 +330,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       if (visible) wake(active());
     },
     selectTab: (id: Tab) => {
-      if (!search()) return;
+      if (!search() || editing()) return;
+      sorting.set(false);
       if (id === tab()) return scrollToTop?.();
       lastTab = id;
       activate(id);

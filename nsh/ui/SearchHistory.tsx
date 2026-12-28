@@ -3,35 +3,36 @@ import { Button, Switch } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { SearchAssist } from "./SearchAssist";
-
 import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import { Surface, SwitchArt } from "./Paint";
 
 const recent = icon("M3 11a9 9 0 1 1 2 7 M3 5V11H9 M12 7V12L16 14", color.secondary);
-const suggest = icon("M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15L21 21", color.accent);
+const suggest = icon("M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15L21 21", color.secondary);
 
 type Props = { assist: SearchAssist; submit: (keyword: string) => void };
 
-export function SearchHints(props: Props) {
+export function SearchHints(props: Props & { landing?: boolean }) {
   const { hints, cancel } = props.assist;
   return (
     <>
       {hints().length > 0 && (
-        <View style={{ flexDirection: "row", alignItems: "flex-start", borderRadius: 16, backgroundColor: color.surface }}>
-          <List each={hints()} keyExtractor={(item) => item.word} estimatedItemSize={44}
-            style={{ flex: 1, minWidth: 0, height: Math.min(4, hints().length) * 44 }}>
+        <View style={{ flexDirection: "row", flex: props.landing ? 1 : undefined, minHeight: 0,
+          marginHorizontal: props.landing ? 4 : 0, borderRadius: 16,
+          backgroundColor: props.landing ? "transparent" : color.surface }}>
+          <List testID="search-hints" each={hints()} keyExtractor={(item) => item.word} estimatedItemSize={48}
+            style={{ flex: 1, minWidth: 0, height: props.landing ? undefined : Math.min(4, hints().length) * 48 }}>
             {(item) => (
               <Button accessibilityLabel={`${item().source}：${item().word}`} onPress={() => props.submit(item().word)}
-                style={{ height: 44, paddingHorizontal: 12, borderRadius: 16,
-                  flexDirection: "row", alignItems: "center", gap: 10 }}
+                style={{ height: 48, paddingHorizontal: 12, borderRadius: 12,
+                  flexDirection: "row", alignItems: "center", gap: 12 }}
                 hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
                 <SymbolIcon source={item().source === "历史" ? recent : suggest} size={20} />
-                <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, color: color.text }}>{item().word}</Text>
+                <Text style={{ flex: 1, minWidth: 0, numberOfLines: 1, fontSize: 16, color: color.text }}>{item().word}</Text>
               </Button>
             )}
           </List>
-          <Action quiet label="收起" accessibilityLabel="收起搜索提示" run={cancel} />
+          {!props.landing && <View><Action quiet label="收起" accessibilityLabel="收起搜索提示" run={cancel} /></View>}
         </View>
       )}
     </>
@@ -42,7 +43,7 @@ export function HistoryChips(props: Props & { preview?: boolean; disabled?: bool
   const { history, busy, remove } = props.assist;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      <Each of={props.preview ? history()?.slice(0, 8) ?? [] : history() ?? []}>
+      <Each of={history() ?? []}>
         {(word) => (
           <View style={{ flexDirection: "row", maxWidth: "100%", alignItems: "center" }}>
             <Surface kind="field" />
@@ -50,10 +51,10 @@ export function HistoryChips(props: Props & { preview?: boolean; disabled?: bool
               onPress={() => props.submit(word())}
               onLongPress={() => remove(word())}
               disabled={props.disabled || busy()}
-              style={{ flexShrink: 1, minWidth: 44, height: 44, justifyContent: "center",
-                paddingLeft: 14, paddingRight: props.preview ? 14 : 4, borderRadius: 22 }}
+              style={{ flexShrink: 1, minWidth: 0, height: props.preview ? 30 : 44, justifyContent: "center",
+                paddingLeft: props.preview ? 11 : 14, paddingRight: props.preview ? 11 : 4, borderRadius: 22 }}
               hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-              <Text style={{ color: color.text, numberOfLines: 1 }}>{word()}</Text>
+              <Text style={{ color: color.text, fontSize: 14, numberOfLines: 1 }}>{word()}</Text>
             </View>
             {!props.preview && <Action quiet label="×" accessibilityLabel={`删除搜索：${word()}`} disabled={props.disabled || busy()}
               run={() => remove(word())} />}
@@ -64,9 +65,11 @@ export function HistoryChips(props: Props & { preview?: boolean; disabled?: bool
   );
 }
 
-export function SearchHistory(props: Props & {
+export type RecordingProps = {
   setRecording: (value: boolean) => void; recordingDisabled: boolean; recordingError: string;
-}) {
+};
+
+export function SearchHistory(props: Props & RecordingProps) {
   const { history, busy, error, recording, clear, load } = props.assist;
   const confirming = signal(false);
   const disabled = () => props.recordingDisabled || confirming() || props.assist.incognito();
