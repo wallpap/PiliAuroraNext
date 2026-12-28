@@ -5,7 +5,11 @@ import type { DanmakuOptions } from "./Danmaku";
 import type { ControlPreferences } from "./PlayerSettings";
 
 export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
-  isPureBlackTheme: boolean | null;
+  themeMode?: number | null;
+  dynamicColor?: boolean | null;
+  customColor?: number | null;
+  customThemeSlot?: number | null;
+  isPureBlackTheme?: boolean | null;
   autoplay: boolean | null;
   resumePart: boolean | null;
   speed: number | null;
@@ -15,6 +19,7 @@ export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
   hideInvalidSubscriptionVideos: boolean | null;
   checkCooperativeAuthors: boolean | null;
   recordSearchHistory: boolean | null;
+  saveReply?: boolean | null;
   searchSuggestion: boolean | null;
   enableHotKey?: boolean | null;
   enableSearchRcmd?: boolean | null;

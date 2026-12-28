@@ -42,7 +42,7 @@ test("inline sorting and title matching use the submitted tab and only reload on
   await app.press("label:新发布");
   await app.press("label:仅匹配标题");
   await app.press("label:筛选");
-  await app.press("label:应用筛选");
+  await app.press("label:不限");
   expect(reads.length).toBe(3);
   const filters = { order: "pubdate", duration: 0, tids: 0, titleOnly: false };
   expect(reads[1]).toEqual({ action: "search", keyword, page: 1, filters });
@@ -78,9 +78,7 @@ test("user and video filters are independent drafts, and space navigation keeps 
     return page(q.target?.kind === "user" ? user : video);
   });
   await app.press("label:视频");
-  await app.press("label:筛选");
   await app.press("label:仅匹配标题");
-  await app.press("label:应用筛选");
   await app.press("label:用户");
   await app.waitFor(`text:UID ${user.id}`);
   await app.waitFor("text:0 粉丝 · 7 投稿 · 签名");
@@ -100,7 +98,7 @@ test("user and video filters are independent drafts, and space navigation keeps 
   await app.press("id:vod-back");
   await app.waitFor("text:用户甲");
   await app.press("label:视频");
-  await app.waitFor("text:默认排序 · 仅匹配标题");
+  expect(app.accessibility("label:仅匹配标题")?.selected).toBe(true);
   await app.waitFor("text:视频甲");
   await app.press("label:用户");
   await app.waitFor("text:认证用户 · 粉丝从少到多");
@@ -299,18 +297,16 @@ test("mixed first page keeps its count and highlights while later pages use the 
   await app.waitFor("text:用户甲");
   expect(app.count("text:视频甲")).toBe(1);
   expect(reads.length).toBe(3);
-  await app.press("label:筛选");
   await app.press("label:仅匹配标题");
-  await app.press("label:应用筛选");
   await app.waitFor("text:视频甲");
   expect(app.count("text:用户甲")).toBe(0);
   expect(app.accessibility("label:综合")?.description).toBe("7 条结果");
   expect(reads[3].filters?.titleOnly).toBe(true);
   await app.press("label:视频");
   expect(reads[4].filters?.titleOnly).toBe(false);
-  expect(app.count("text:默认排序 · 仅匹配标题")).toBe(0);
+  expect(app.accessibility("label:仅匹配标题")?.selected).toBe(false);
   await app.press("label:综合");
-  expect(app.count("text:默认排序 · 仅匹配标题")).toBe(1);
+  expect(app.accessibility("label:仅匹配标题")?.selected).toBe(true);
   expect(reads.length).toBe(5);
 });
 

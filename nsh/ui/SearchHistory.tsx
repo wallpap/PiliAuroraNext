@@ -7,8 +7,8 @@ import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 import { Surface, SwitchArt } from "./Paint";
 
-const recent = icon("M3 11a9 9 0 1 1 2 7 M3 5V11H9 M12 7V12L16 14", color.secondary);
-const suggest = icon("M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15L21 21", color.secondary);
+const recent = icon("M3 11a9 9 0 1 1 2 7 M3 5V11H9 M12 7V12L16 14", "secondary");
+const suggest = icon("M3 10a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M15 15L21 21", "secondary");
 
 type Props = { assist: SearchAssist; submit: (keyword: string) => void };
 

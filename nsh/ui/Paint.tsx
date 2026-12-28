@@ -1,15 +1,6 @@
-import { Canvas, signal } from "nsh";
-
-export const pureBlack = signal(false);
-
-export const color = {
-  get background() { return pureBlack() ? "#000000" : "#050505"; },
-  get surface() { return pureBlack() ? "#141414" : "#141412"; },
-  divider: "#2b2b26",
-  text: "#efefe5",
-  secondary: "#adad9f",
-  accent: "#c2d27c",
-};
+import { Canvas } from "nsh";
+import { color } from "./Theme";
+export { applyTheme, color, hasDynamicColors } from "./Theme";
 
 export const likePath = "M3 10 H7 V21 H3 Z M7 11 Q11 8 12 3 Q16 2 15 9 H20 Q22 9 21 13 L19 19 Q18 21 16 21 H7";
 
@@ -19,43 +10,43 @@ const overlay = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0, po
 export function Surface(props: { kind: "primary" | "tonal" | "field" | "selection"; disabled?: boolean }) {
   return <Canvas accessible={false} style={overlay} draw={(cx, { width, height }) => {
     if (width < 2 || height < 2) return;
-    const primary = props.kind === "primary";
-    const field = props.kind === "field";
-    const selected = props.kind === "selection";
     cx.beginPath();
-    cx.roundRect(0.5, 0.5, width - 1, height - 1, field || selected ? height / 2 : Math.min(height / 2, 16));
-    cx.fillStyle = props.disabled ? color.surface : primary ? color.accent
-      : selected ? "#41452f" : field ? "#282924" : color.divider;
+    cx.roundRect(0, 0, width, height, Math.min(width, height) / 2);
+    if (props.disabled) cx.fillStyle = color.onSurface + "1f";
+    else if (props.kind === "primary") cx.fillStyle = color.primary;
+    else if (props.kind === "field") cx.fillStyle = color.surfaceContainerHigh;
+    else cx.fillStyle = color.secondaryContainer;
     cx.fill();
-    cx.lineWidth = 1;
-    cx.strokeStyle = props.disabled ? color.divider : primary ? color.accent : selected ? "#585d40" : "#ffffff12";
-    cx.stroke();
   }} />;
 }
 
 export function SwitchArt(props: { checked: boolean; disabled: boolean }) {
-  return <Canvas accessible={false} style={{ width: 46, height: 28, pointerEvents: "none", opacity: props.disabled ? 0.45 : 1 }}
+  return <Canvas accessible={false} style={{ width: 52, height: 32, flexShrink: 0, pointerEvents: "none" }}
     draw={(cx) => {
       const on = props.checked;
       cx.beginPath();
-      cx.roundRect(1, 1, 44, 26, 13);
-      cx.fillStyle = on ? color.accent : color.divider;
+      cx.roundRect(0, 0, 52, 32, 16);
+      cx.fillStyle = on ? (props.disabled ? color.onSurface + "1f" : color.primary)
+        : color.surfaceContainerHighest + (props.disabled ? "1f" : "");
       cx.fill();
       if (!on) {
-        cx.strokeStyle = color.secondary;
-        cx.lineWidth = 1.5;
+        cx.beginPath();
+        cx.roundRect(1, 1, 50, 30, 15);
+        cx.strokeStyle = props.disabled ? color.onSurface + "1f" : color.outline;
+        cx.lineWidth = 2;
         cx.stroke();
       }
       cx.beginPath();
-      cx.arc(on ? 32 : 14, 14, on ? 10 : 7, 0, 2 * Math.PI);
-      cx.fillStyle = on ? "#313817" : color.secondary;
+      cx.arc(on ? 36 : 16, 16, on ? 12 : 8, 0, 2 * Math.PI);
+      cx.fillStyle = on ? (props.disabled ? color.background : color.onPrimary)
+        : props.disabled ? color.onSurface + "61" : color.outline;
       cx.fill();
       if (on) {
         cx.beginPath();
-        cx.moveTo(27.5, 14);
-        cx.lineTo(31, 17);
-        cx.lineTo(36.5, 11);
-        cx.strokeStyle = color.accent;
+        cx.moveTo(30, 16);
+        cx.lineTo(34, 20);
+        cx.lineTo(42, 12);
+        cx.strokeStyle = props.disabled ? color.onSurface + "61" : color.primary;
         cx.lineWidth = 1.8;
         cx.lineCap = "round";
         cx.lineJoin = "round";
@@ -77,14 +68,16 @@ export function TabMark() {
   }} />;
 }
 
-export function BackArrow() {
+export function BackArrow(props: { stroke?: string }) {
   return <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
     cx.beginPath();
-    cx.moveTo(15, 4);
-    cx.lineTo(7, 12);
-    cx.lineTo(15, 20);
-    cx.strokeStyle = color.text;
-    cx.lineWidth = 2.2;
+    cx.moveTo(20, 12);
+    cx.lineTo(5, 12);
+    cx.moveTo(12, 5);
+    cx.lineTo(5, 12);
+    cx.lineTo(12, 19);
+    cx.strokeStyle = props.stroke ?? color.text;
+    cx.lineWidth = 2;
     cx.lineJoin = "round";
     cx.lineCap = "round";
     cx.stroke();

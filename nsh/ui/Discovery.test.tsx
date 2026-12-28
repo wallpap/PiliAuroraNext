@@ -149,7 +149,7 @@ test("home fits six distinct channels and a usable UID field on narrow phones an
   for (const width of [320, 360, 390, 759, 760, 1080]) {
     await app.setViewport(width, 480);
     let right = 0;
-    for (const label of ["直播", "推荐", "热门", "分区", "番剧", "影视", "刷新"]) {
+    for (const label of ["直播", "推荐", "热门", "分区", "番剧", "影视"]) {
       const button = app.layout("label:" + label)!;
       expect(button.clipped).toBe(false);
       expect(button.x >= right).toBe(true);
@@ -162,6 +162,37 @@ test("home fits six distinct channels and a usable UID field on narrow phones an
     expect(app.layout("label:打开 UID 123456789 的空间")?.clipped).toBe(false);
     await app.press("label:清除搜索输入");
   }
+});
+
+test("swiping channels keeps the home frame and search returns to the embedded feed", async () => {
+  let liveReads = 0;
+  const app = await open("./App.tsx", {
+    width: 390, height: 740,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const { action } = data as { action: string };
+        if (action === "liveRooms") {
+          liveReads++;
+          return { items: [{ id: "42", title: "房间", author: "主播", cover: null }], hasMore: false };
+        }
+        return { items: action === "followedLiveRooms" ? [] : [video], hasMore: false };
+      },
+    } },
+  });
+  await app.waitFor("label:普通视频");
+  await app.drag("label:普通视频", { x: 130 });
+  await app.waitFor("label:房间");
+  expect(app.accessibility("label:直播")?.selected).toBe(true);
+  expect(app.count("id:home-bar")).toBe(1);
+  await app.type("id:vod-input", "测试");
+  await app.press("id:vod-submit");
+  await app.waitFor("label:普通视频");
+  await app.press("id:vod-back");
+  await app.waitFor("label:房间");
+  expect(liveReads).toBe(1);
+  await app.press("label:推荐");
+  await app.waitFor("label:普通视频");
 });
 
 test("home search keeps the first character through focus, full ranking and return to the channel", async () => {
@@ -211,7 +242,8 @@ test("home adapts from the personal menu to a rail without reloading or losing t
   expect(app.layout("label:我的")?.clipped).toBe(false);
   expect(app.layout("id:avatar-open")!.y).toBe(app.layout("id:vod-submit")!.y);
   expect(app.layout("label:消息")!.y).toBe(app.layout("id:vod-submit")!.y);
-  expect(app.layout("label:刷新")!.y).toBe(app.layout("label:直播")!.y);
+  expect(app.layout("label:直播")!.height).toBe(42);
+  expect(app.layout("id:home-bar")!.height).toBe(80);
   expect(app.layout("label:首页")!.y).toBe(app.layout("label:动态")!.y);
   expect(app.accessibility("label:首页")?.selected).toBe(true);
   await app.press("label:我的");
@@ -536,7 +568,7 @@ test("followed rooms are independent of recommendations and stop at the distinct
   });
   await app.press("label:直播");
   await app.waitFor("text:推荐暂不可用");
-  expect(pages).toEqual([]);
+  expect(pages).toEqual([1, 2]);
   await app.press("label:关注直播");
   await app.waitFor("text:关注翻页失败");
   expect(app.accessibility("label:关注直播")?.selected).toBe(true);
@@ -611,6 +643,7 @@ test("live room back restores the input and viewport and continues from the next
     } },
   });
   await app.press("label:直播");
+  await app.press("label:直播搜索");
   await app.type("label:直播间链接或房间号", "123");
   const top = app.layout("label:房间0")!.y;
   expect(app.layout("label:房间1")!.y).toBe(top);
@@ -622,10 +655,10 @@ test("live room back restores the input and viewport and continues from the next
   await app.press("id:vod-back");
   expect(app.layout("label:房间16")?.clipped).toBe(false);
   expect(app.value("label:直播间链接或房间号")).toBe("123");
-  expect(pages).toEqual([1]);
+  expect(pages).toEqual([1, 1]);
   await app.scroll("label:房间16", 3600);
   await app.waitFor("label:最后一间");
-  expect(pages).toEqual([1, 2]);
+  expect(pages).toEqual([1, 1, 2]);
 });
 
 test("shows ordinary cards immediately, resolves in place and backfills pages with no growth", async () => {

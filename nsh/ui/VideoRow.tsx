@@ -53,13 +53,13 @@ export function Cover(props: {
         width: "100%", height: "100%", objectFit: "cover" }} />}
       {!!props.searchWidth && !!props.video.badge && <Text style={{ position: "absolute", top: 6, right: 6,
         maxWidth: "90%", numberOfLines: 1, fontSize: 11, paddingHorizontal: 4, paddingVertical: 2,
-        color: color.background, backgroundColor: color.accent, borderRadius: 4 }}>{props.video.badge}</Text>}
+        color: color.onPrimary, backgroundColor: color.accent, borderRadius: 4 }}>{props.video.badge}</Text>}
       {props.rank !== undefined && (
         <Text style={{
           position: "absolute", top: 4, left: 4, minWidth: 22, textAlign: "center",
           paddingHorizontal: 5, borderRadius: 5, fontSize: 13, lineHeight: 21, fontWeight: "700",
           backgroundColor: medals[props.rank - 1] ?? "#000000bf",
-          color: props.rank <= medals.length ? color.background : "#ffffff",
+          color: props.rank <= medals.length ? "#191919" : "#ffffff",
         }}>{props.rank}</Text>
       )}
       {!!props.marker && <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
@@ -67,7 +67,7 @@ export function Cover(props: {
         <Text style={{ color: "#ffffff", fontWeight: "600", fontSize: 14 }}>{props.marker}</Text>
       </View>}
       {!!props.progress && (
-        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 3, backgroundColor: "#00000080" }}>
+        <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 3, backgroundColor: color.secondaryContainer }}>
           <View style={{ height: 3, width: `${props.progress}%`, backgroundColor: color.accent }} />
         </View>
       )}
@@ -107,7 +107,7 @@ function Byline(props: { video: Video; more?: boolean }) {
   return <>{(!!props.video.author || !!props.video.badge) && (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingRight: props.more ? 28 : 0 }}>
       {!!props.video.badge && <Text style={{ maxWidth: props.video.author ? "45%" : "100%",
-        color: color.accent, backgroundColor: color.divider, paddingHorizontal: 3, borderRadius: 3,
+        color: color.onPrimaryContainer, backgroundColor: color.primaryContainer, paddingHorizontal: 3, borderRadius: 3,
         fontSize: 10, lineHeight: 15, numberOfLines: 1 }}>{props.video.badge}</Text>}
       {!!props.video.author && <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 12,
         lineHeight: 15, numberOfLines: 1 }}>{props.video.author}</Text>}
@@ -134,7 +134,7 @@ function MoreButton(props: { video: Video; run: () => void }) {
   return <Button accessibilityLabel={`更多操作 · ${props.video.title}`} tooltip={<Hint label="更多操作" />} onPress={props.run}
     style={{ position: "absolute", right: 0, bottom: 0, width: 44, height: 44, borderRadius: 12,
       alignItems: "flex-end", justifyContent: "flex-end", paddingRight: 4, paddingBottom: 3 }}
-    hoverStyle={{ backgroundColor: "#ffffff12" }} activeStyle={{ backgroundColor: color.divider }}
+    hoverStyle={{ backgroundColor: color.onSurface + "14" }} activeStyle={{ backgroundColor: color.divider }}
     focusVisibleStyle={{ backgroundColor: color.divider }}>
     <LineIcon path="M12 5v.5 M12 11.75v.5 M12 18.5v.5" stroke={color.secondary} size={19} />
   </Button>;
@@ -156,7 +156,7 @@ export function VideoCard(props: { video: Video; open: () => void; more: () => v
   </View>;
 }
 
-export const rowTitle = { numberOfLines: 2, color: color.text, fontSize: 15, lineHeight: 20, fontWeight: "500" } as const;
+export const rowTitle = () => ({ numberOfLines: 2, color: color.text, fontSize: 15, lineHeight: 20, fontWeight: "500" } as const);
 export const searchRowHeight = 110;
 
 function publishedLabel(seconds?: number) {
@@ -197,7 +197,7 @@ export function VideoRow(props: {
         progress={props.history ? props.history.progress / props.history.duration * 100 : undefined} badge={watched()} />
       <View style={{ flex: 1, minWidth: 0, height: props.searchWidth ? 100 : props.note ? 96 : 78, gap: 3 }}>
         {props.searchWidth ? <>
-          <Text style={{ ...rowTitle, fontWeight: "400", fontSize: 14, letterSpacing: 0.3, flexGrow: 1 }}>
+          <Text style={{ ...rowTitle(), fontWeight: "400", fontSize: 14, letterSpacing: 0.3, flexGrow: 1 }}>
             {props.video.titleList?.length ? props.video.titleList.map(part =>
               <Text style={{ color: part.isEm ? color.accent : color.text }}>{part.text}</Text>) : props.video.title}
           </Text>
@@ -205,7 +205,7 @@ export function VideoRow(props: {
             {[publishedLabel(props.video.published), props.video.author].filter(Boolean).join("  ")}
           </Text>
         </> : <>
-          <Text style={{ ...rowTitle, flexGrow: 1 }}>{props.video.title}</Text>
+          <Text style={{ ...rowTitle(), flexGrow: 1 }}>{props.video.title}</Text>
           <Byline video={props.video} more={!!props.more} />
         </>}
         {(props.video.views != null || props.video.danmaku != null) && (

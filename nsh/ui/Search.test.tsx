@@ -10,7 +10,7 @@ const initial = { order: "totalrank", duration: 0, tids: 0, titleOnly: false };
 const keyword = 'AV1 “编码 教程” -"性能 测试"';
 type Query = { action: string; mid?: string; keyword?: string; page: number; filters?: typeof initial & { pubBegin?: number; pubEnd?: number } };
 
-test("search applies a draft once, freezes dates and retries against the submitted expression", async () => {
+test("search applies each change once, freezes dates and retries against the submitted expression", async () => {
   const requests: Query[] = [];
   const matches = Array.from({ length: 24 }, (_, i) => ({ ...video, bvid: `match-${i}`, title: `匹配视频${i}` }));
   let retries = 0;
@@ -33,26 +33,32 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.type("id:vod-input", keyword);
   await app.press("id:vod-submit");
   await app.waitFor("text:匹配视频0");
-  await app.press("label:筛选");
-  await app.press("label:播放多");
+  await app.waitFor("text:包含「编码 教程」");
+  await app.waitFor("text:排除「性能 测试」");
+  await app.press("label:排序");
   await app.host.send("vod.back");
   await app.waitFor("text:匹配视频0");
   expect(app.count("text:播放多")).toBe(0);
-  await app.press("label:筛选");
-  for (const label of ["仅匹配标题", "新发布", "最近一周", "10–30 分钟", "科技"]) {
-    await app.press(`label:${label}`);
-    expect(app.accessibility(`label:${label}`)?.selected).toBe(true);
-  }
-  expect(app.accessibility("label:默认排序")?.selected).toBe(false);
   expect(requests).toEqual([{ action: "search", keyword, page: 1, target: { kind: "all" } }]);
-  await app.press("label:应用筛选");
-  await app.waitFor("text:新发布 · 仅匹配标题 · 最近一周 · 10–30 分钟 · 科技");
-  const filters = requests[1].filters!;
+  await app.press("label:仅匹配标题");
+  await app.press("label:排序");
+  expect(app.accessibility("label:默认排序")?.selected).toBe(true);
+  await app.press("label:新发布");
+  for (const label of ["最近一周", "10-30分钟", "科技"]) {
+    await app.press("label:筛选");
+    await app.press("label:" + label);
+    expect(app.count("id:search-filter-sheet")).toBe(0);
+    await app.press("label:筛选");
+    expect(app.accessibility("label:" + label)?.selected).toBe(true);
+    await app.host.send("vod.back");
+  }
+  expect(app.accessibility("label:筛选")?.description).toBe("新发布 · 仅匹配标题 · 最近一周 · 10-30分钟 · 科技");
+  const filters = requests[5].filters!;
   expect(filters.pubBegin! < filters.pubEnd!).toBe(true);
   expect(filters).toEqual({ order: "pubdate", titleOnly: true, duration: 2, tids: 188,
     pubBegin: filters.pubBegin, pubEnd: filters.pubEnd });
   await app.type("id:vod-input", "尚未提交");
-  expect(requests.length).toBe(2);
+  expect(requests.length).toBe(6);
   await app.scroll("id:vod-card-match-0", 1500);
   await app.waitFor("text:搜索翻页失败");
   await app.press("label:重试");
@@ -61,13 +67,12 @@ test("search applies a draft once, freezes dates and retries against the submitt
   await app.waitFor("text:进入搜索视频");
   await app.press("id:vod-back");
   await app.waitFor("text:第二项");
-  expect(requests.slice(1)).toEqual([1, 2, 2].map((page) => ({ action: "search", keyword, filters, page })));
-  await app.press("label:筛选");
-  await app.press("label:重置");
-  await app.press("label:应用筛选");
+  expect(requests.slice(5)).toEqual([1, 2, 2].map((page) => ({ action: "search", keyword, filters, page })));
+  await app.press("label:排序");
+  await app.press("label:重置筛选");
   await app.waitFor("text:匹配视频0");
-  expect(app.count("text:新发布 · 仅匹配标题 · 最近一周 · 10–30 分钟 · 科技")).toBe(0);
-  expect(requests[4]).toEqual(requests[0]);
+  expect(app.accessibility("label:筛选")?.description).toBe("默认排序");
+  expect(requests[8]).toEqual(requests[0]);
   expect(app.count("text:第二项")).toBe(0);
   await app.press("id:vod-back");
   expect(app.value("id:vod-input")).toBe(keyword);
@@ -284,13 +289,14 @@ test("archive errors never switch roles automatically; public results are visibl
   await app.press("label:转到视频搜索");
   await app.waitFor(`text:UID ${mid} · 默认排序`);
   expect(requests).toEqual([{ action: "search", page: 1, keyword: "已提交", filters: { ...initial, creatorUid: mid } }]);
-  await app.press("label:筛选");
+  await app.press("label:排序");
+  await app.press("label:投稿者 UID");
   expect(app.value("label:限定投稿者 UID")).toBe(mid);
-  await app.press("label:重置");
+  await app.clear("label:限定投稿者 UID");
   await app.type("label:限定投稿者 UID", "0");
-  expect(app.enabled("label:应用筛选")).toBe(false);
-  await app.press("label:重置");
-  await app.press("label:应用筛选");
+  expect(app.enabled("label:确定")).toBe(false);
+  await app.clear("label:限定投稿者 UID");
+  await app.press("label:确定");
   expect(requests[1]).toEqual({ action: "search", page: 1, keyword: "已提交", filters: initial });
   await app.press("id:vod-back");
   await app.waitFor("label:推荐");
@@ -313,7 +319,7 @@ test("leaving incognito with a filter sheet open clears the private search and r
   await app.type("id:vod-input", "私人词");
   await app.press("id:vod-submit");
   await app.press("label:筛选");
-  await app.press("label:播放多");
+  await app.press("label:选择开始日期");
   await app.setLifecycle("background");
   incognito = false;
   await app.setLifecycle("active");
@@ -354,9 +360,7 @@ test("changing the recommendation role replaces a filtered page, not the unsubmi
   });
   await app.type("id:vod-input", "测试");
   await app.press("id:vod-submit");
-  await app.press("label:筛选");
   await app.press("label:仅匹配标题");
-  await app.press("label:应用筛选");
   await app.waitFor("text:账号 1");
   await app.type("id:vod-input", "修改中");
   const draft = app.value("id:vod-input");

@@ -14,22 +14,29 @@ type HistoryEdit =
 type Hint = { word: string; source: "历史" | "联想" };
 type Draft = { keyword: string; revision: number };
 
-// Match Flutter's SearchExpression only to pick a tab. Rust parses the original
-// input for the request, ranking, and title matching.
-export function hasTitleRules(input: string) {
+// Mirror Flutter for the tab and labels. Rust parses the original query for matching.
+export function titleRules(input: string) {
   const tokens = input.match(/[-－]?(?:"[^"\r\n]+"|“[^”\r\n]+”)(?=\s|$)|\S+/g) ?? [];
   let positive = false;
-  let exclusion = false;
+  const phrases: string[] = [];
+  const excluded: string[] = [];
   for (const token of tokens) {
     const negative = /^[-－]/.test(token);
     const value = negative ? token.slice(1) : token;
     const quoted = /^(?:"[^"\r\n]+"|“[^”\r\n]+”)$/.test(value);
     if (!/[\p{L}\p{N}]/u.test(value)) continue;
-    if (negative && (quoted || /^[\p{L}\p{N}]/u.test(value))) exclusion = true;
-    else if (quoted) return true;
-    else positive = true;
+    const text = quoted ? value.slice(1, -1).trim() : value;
+    if (negative && (quoted || /^[\p{L}\p{N}]/u.test(value))) excluded.push("排除「" + text + "」");
+    else {
+      positive = true;
+      if (quoted) phrases.push("包含「" + text + "」");
+    }
   }
-  return positive && exclusion;
+  return positive ? [...phrases, ...excluded] : [];
+}
+
+export function hasTitleRules(input: string) {
+  return titleRules(input).length > 0;
 }
 
 // This is only a cheap bridge prefilter. Rust owns the privacy rules, including

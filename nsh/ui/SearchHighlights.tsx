@@ -86,7 +86,7 @@ export function SearchHighlights(props: {
                 backgroundColor: color.accent, fontSize: 12, lineHeight: 18, paddingHorizontal: 5, borderRadius: 5 }}>直播</Text>}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={rowTitle}>{activity().title}</Text>
+              <Text style={rowTitle()}>{activity().title}</Text>
               {!!activity().description && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 3 }}>{activity().description}</Text>}
             </View>
           </Button>

@@ -79,11 +79,11 @@ test("directory errors retry the directory; refresh retains a valid selection an
   await app.press("label:重试");
   await app.waitFor("text:精选 53");
   await app.press("label:上期");
-  await app.press("label:刷新");
+  await app.press("label:首页");
   await app.waitFor("text:精选 51");
-  await app.press("label:刷新");
+  await app.press("label:首页");
   await app.waitFor("text:精选 50");
-  await app.press("label:刷新");
+  await app.press("label:首页");
   await app.waitFor("text:暂无每周必看期数");
   expect(app.count("label:选择期数")).toBe(0);
   expect(app.count("text:精选 50")).toBe(0);
@@ -121,7 +121,7 @@ test("home readers retain pagination through a search, but never across recommen
   await app.host.send("vod.back");
   await app.waitFor("label:打开入站必刷");
   await app.press("label:推荐");
-  await app.press("label:刷新");
+  await app.press("label:首页");
   ++revision;
   await app.press("label:设置");
   await app.press("id:vod-back");
@@ -222,7 +222,9 @@ test("a grid and a search reader restore their own visible rows after navigation
   expect(shown("popular-0")).toBe(true);
   expect(app.layout("label:打开排行榜")?.clipped).toBe(false);
   await app.scroll("id:vod-card-popular-0", 930);
-  await app.press("label:刷新");
+  await app.press("label:首页");
+  expect(shown("popular-0")).toBe(true);
+  await app.press("label:首页");
   expect(shown("popular-0")).toBe(true);
   expect(reads).toEqual(["recommendations", "popular", "search", "popular"]);
 });

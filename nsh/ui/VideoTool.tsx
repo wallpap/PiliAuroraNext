@@ -19,7 +19,8 @@ export function VideoTool(props: {
   hold?: () => void;
   compact?: boolean; icon: keyof typeof paths; label: string; caption: string; selected?: boolean; disabled?: boolean; run: () => void;
 }) {
-  const ink = () => props.selected ? color.accent : props.compact ? "#ffffff" : color.secondary;
+  const accent = () => props.compact ? color.playerAccent : color.accent;
+  const ink = () => props.selected ? accent() : props.compact ? "#ffffff" : color.secondary;
   return (
     <View role="button" focusable accessibilityLabel={props.label} accessibilityState={{ selected: props.selected }}
       accessibilityHint={props.hold ? "长按打开三连确认" : undefined}
@@ -28,8 +29,9 @@ export function VideoTool(props: {
       disabled={props.disabled} onPress={props.run}
       style={{ flex: 1, minWidth: 44, minHeight: props.compact ? 44 : 56, gap: 5, alignItems: "center", justifyContent: "center",
         borderRadius: 12, borderWidth: 1, borderColor: "transparent" }}
-      hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ backgroundColor: color.divider }}
-      focusVisibleStyle={{ borderColor: color.accent }} disabledStyle={{ opacity: props.selected ? 0.85 : 0.5 }}>
+      hoverStyle={{ backgroundColor: props.compact ? "#ffffff18" : color.surface }}
+      activeStyle={{ backgroundColor: props.compact ? "#ffffff30" : color.divider }}
+      focusVisibleStyle={{ borderColor: accent() }} disabledStyle={{ opacity: props.selected ? 0.85 : 0.5 }}>
       <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
         const path = new Path2D(paths[props.icon]);
         if (props.selected && (props.icon === "like" || props.icon === "dislike" || props.icon === "star" || props.icon === "triple")) {

@@ -271,6 +271,31 @@ test("nested replies submit the selected parent and keep independent drafts and 
     request: { kind: "publish", root, parent: child, message: "我的回复" } });
 });
 
+test("archive failures preserve the confirmed post and deletion refresh without resubmitting", async () => {
+  const operations: string[] = [];
+  const item = row("99", "已发送的评论", { ownUid: "1" });
+  const app = await launch((q) => {
+    if (q.action === "comments") {
+      operations.push("read");
+      return page([]);
+    }
+    operations.push(q.request.kind);
+    return { state: "confirmed", item: q.request.kind === "publish" ? item : null, archiveError: "本机评论记录更新失败" };
+  }, true, 320);
+  await app.press("label:评论");
+  await app.type("label:评论内容", item.message);
+  await app.press("label:发表评论");
+  expect(app.layout("text:已发布，本机记录保存失败")?.clipped).toBe(false);
+  expect(app.value("label:评论内容")).toBe("");
+  expect(app.count("text:已发送的评论")).toBe(1);
+  expect(app.count("label:刷新并核对")).toBe(0);
+  await app.press("id:comment-delete-99");
+  await app.press("label:确认删除评论");
+  await app.waitFor("text:暂无评论");
+  expect(app.layout("text:已删除评论，本机记录清理失败")?.clipped).toBe(false);
+  expect(operations).toEqual(["read", "publish", "delete", "read"]);
+});
+
 test("votes synchronize both orders and deletion is confirmed before invalidating their numbered pages", async () => {
   const requests: unknown[] = [];
   let removed = false;
@@ -489,7 +514,7 @@ test("a stale role cannot publish a late receipt or trigger a follow-up read", a
   session.edit("忽略迟到输入");
   expect(requests.length).toBe(2);
   session.dispose();
-  await resolve(1, { state: "confirmed", item: null });
+  await resolve(1, { state: "confirmed", item: null, archiveError: "本机评论记录更新失败" });
   await send;
   session.setVisible(true);
   expect(session.notice()).toBe("");

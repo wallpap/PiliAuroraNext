@@ -368,38 +368,38 @@ export function Player(props: {
     if (row) cleanup(() => surface?.command("hold-danmaku", { generation: row.generation, request: 0 }));
   });
 
-  function FitButton() {
-    return <PlayerButton label="画面比例" icon="fit" disabled={!ready()} selected={panel() === "fit"}
+  function FitButton(button: { overlay?: boolean }) {
+    return <PlayerButton overlay={button.overlay} label="画面比例" icon="fit" disabled={!ready()} selected={panel() === "fit"}
       run={() => togglePanel("fit")} />;
   }
-  function SecondaryControls() {
+  function SecondaryControls(controls: { overlay?: boolean }) {
     return <>
-      {supportsOrder() && <PlayerButton label="播放顺序" icon={narrow() ? undefined : "order"} text="播放顺序"
+      {supportsOrder() && <PlayerButton overlay={controls.overlay} label="播放顺序" icon={narrow() ? undefined : "order"} text="播放顺序"
         disabled={!ready()} selected={panel() === "order"} run={() => togglePanel("order")} />}
-      {supportsDanmaku() && <PlayerButton label="弹幕设置" icon={narrow() ? undefined : "tune"}
+      {supportsDanmaku() && <PlayerButton overlay={controls.overlay} label="弹幕设置" icon={narrow() ? undefined : "tune"}
         text="弹幕设置" disabled={!ready()} selected={panel() === "danmaku"}
         run={() => togglePanel("danmaku")} />}
       {narrow() && supportsDanmaku() && target() &&
         <PlayerButton label="快捷发弹幕" text="发弹幕" disabled={!ready()} run={compose} />}
       {props.plan?.quality !== undefined &&
-        <PlayerButton label="选择画质" text={qualityLabel(props.plan.quality)} disabled={!ready()}
+        <PlayerButton overlay={controls.overlay} label="选择画质" text={qualityLabel(props.plan.quality)} disabled={!ready()}
           selected={panel() === "quality"} run={() => togglePanel("quality")} />}
       {!!chapters().length && <ChapterButton compact={narrow()} visible={!!marked()} toggle={toggleMarks}
         open={() => togglePanel("chapters")} />}
-      {target() && <PlayerButton label={props.metadata?.active() ? "字幕已开" : "字幕"} icon="captions"
+      {target() && <PlayerButton overlay={controls.overlay} label={props.metadata?.active() ? "字幕已开" : "字幕"} icon="captions"
         selected={panel() === "subtitles" || !!props.metadata?.active()} disabled={!ready()} run={() => {
           togglePanel("subtitles");
           if (panel() === "subtitles" && !props.metadata?.data()) void props.metadata?.refresh();
         }} />}
-      <PlayerButton label="播放音量" icon={volume() === 0 ? "mute" : "volume"}
+      <PlayerButton overlay={controls.overlay} label="播放音量" icon={volume() === 0 ? "mute" : "volume"}
         selected={panel() === "volume"} disabled={!ready()} run={() => togglePanel("volume")} />
-      <FitButton />
-      {props.sleep && <PlayerButton label="定时暂停" icon={narrow() ? undefined : "timer"} text="定时暂停"
+      <FitButton overlay={controls.overlay} />
+      {props.sleep && <PlayerButton overlay={controls.overlay} label="定时暂停" icon={narrow() ? undefined : "timer"} text="定时暂停"
         disabled={!ready()} selected={panel() === "sleep" || props.sleep.active()} run={() => togglePanel("sleep")} />}
-      <PlayerButton label="播放信息" icon={narrow() ? undefined : "info"} text="播放信息" disabled={!ready()}
+      <PlayerButton overlay={controls.overlay} label="播放信息" icon={narrow() ? undefined : "info"} text="播放信息" disabled={!ready()}
         selected={panel() === "info"} run={() => togglePanel("info")} />
-      {props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
-      {props.detach && <PlayerButton label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
+      {props.enterPip && <PlayerButton overlay={controls.overlay} label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
+      {props.detach && <PlayerButton overlay={controls.overlay} label="独立播放" icon="detach" disabled={!ready()} run={props.detach} />}
     </>;
   }
   const sourceLabel = () => player().source === "primary" ? "样片 A" : "样片 B";
@@ -468,17 +468,17 @@ export function Player(props: {
         {undo.offer() && !props.compact && !locked() && !menuOpen() && ready() &&
           <View style={{ position: "absolute", bottom: 78, right: 12, borderRadius: 16, backgroundColor: "#00000099",
             marginRight: "env(safe-area-inset-right)", marginBottom: fullscreen() ? "env(safe-area-inset-bottom)" : 0 }}>
-            <PlayerButton label="撤销跳转" text={`撤销跳转 · ${playbackTime(undo.offer()!.from)}`} run={undoSeek} />
+            <PlayerButton overlay label="撤销跳转" text={`撤销跳转 · ${playbackTime(undo.offer()!.from)}`} run={undoSeek} />
           </View>}
         {zoom() !== 1 && !undo.offer() && !props.compact && !locked() && !menuOpen() && ready() &&
           <View style={{ position: "absolute", top: "50%", marginTop: -22, right: 12,
             marginRight: "env(safe-area-inset-right)", borderRadius: 16, backgroundColor: "#00000099" }}>
-            <PlayerButton label="还原画面" text={`还原 · ${Math.round(zoom() * 100)}%`} run={() => zoom.set(1)} />
+            <PlayerButton overlay label="还原画面" text={`还原 · ${Math.round(zoom() * 100)}%`} run={() => zoom.set(1)} />
           </View>}
         {showProgress() && <CompactProgress position={position()} duration={duration()} buffered={player().bufferedMs} chapters={marked()} />}
         {canLock() && visible() && !menuOpen() && <View style={{ position: "absolute", top: "50%", marginTop: -22,
           left: 20, marginLeft: "env(safe-area-inset-left)", borderRadius: 12, backgroundColor: "#00000060" }}>
-          <PlayerButton label={locked() ? "解锁" : "锁定"} icon={locked() ? "lock" : "unlock"} run={toggleLock} />
+          <PlayerButton overlay label={locked() ? "解锁" : "锁定"} icon={locked() ? "lock" : "unlock"} run={toggleLock} />
         </View>}
         {showControls() && (props.back || props.windowTools || (props.fixture && props.enterPip)) && <View testID="player-header" style={{
           position: "absolute", top: 0, left: 0, right: 0, pointerEvents: "box-none",
@@ -487,7 +487,7 @@ export function Player(props: {
           paddingRight: fullscreen() ? "calc(env(safe-area-inset-right) + 12px)" : 4,
           paddingTop: fullscreen() ? "env(safe-area-inset-top)" : 0 }}>
           <ControlShade top />
-          {props.back && <BackButton run={props.back} />}
+          {props.back && <BackButton overlay run={props.back} />}
           {props.windowTools?.()}
           {fullscreen() && <View style={{ flex: 1, minWidth: 0, pointerEvents: "none" }}>
             <Text style={{ color: "#ffffff", fontSize: 15, numberOfLines: 1 }}>{props.plan?.title ?? ""}</Text>
@@ -498,7 +498,7 @@ export function Player(props: {
               top: 46, marginTop: "env(safe-area-inset-top)", backgroundColor: "#00000066", borderRadius: 12 } : {}}>
               {props.actions()}
             </View>}
-          {props.fixture && props.enterPip && <PlayerButton label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
+          {props.fixture && props.enterPip && <PlayerButton overlay label="画中画" icon="pip" disabled={!ready()} run={props.enterPip} />}
         </View>}
         {!props.compact && (!!props.message || props.retry) && <View style={{ position: "absolute", top: 0, bottom: 0,
           left: 12, right: 12, alignItems: "center", justifyContent: "center", pointerEvents: "box-none" }}>
@@ -525,14 +525,14 @@ export function Player(props: {
               {(item) => {
                 // A new native load must retire even a gesture still held on the old thumb.
                 const generation = item();
-                return <MediaSlider label={props.fixture ? "样片进度" : "视频进度"}
+                return <MediaSlider overlay label={props.fixture ? "样片进度" : "视频进度"}
                   value={position()} max={duration()} buffered={player().bufferedMs} chapters={marked()}
                   commit={(positionMs) => seek(generation, positionMs)} />;
               }}
             </Each>
           </View>}
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <PlayerButton icon={playing() ? "pause" : "play"} disabled={!ready()} run={() => command("toggle")}
+            <PlayerButton overlay icon={playing() ? "pause" : "play"} disabled={!ready()} run={() => command("toggle")}
               label={props.fixture ? (playing() ? "暂停样片" : "播放样片")
                 : props.live ? (playing() ? "暂停直播" : "播放直播") : (playing() ? "暂停视频" : "播放视频")} />
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -540,35 +540,35 @@ export function Player(props: {
                 disabled={seekGeneration() === undefined} selected={panel() === "time"}
                 onPress={() => { extras.set(false); togglePanel("time"); }}
                 style={{ minHeight: 44, justifyContent: "center", borderRadius: 10 }}
-                hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-                <Text style={{ color: panel() === "time" ? color.accent : color.text, fontSize: 12, numberOfLines: 1,
+                hoverStyle={{ backgroundColor: "#ffffff12" }} focusVisibleStyle={{ backgroundColor: "#ffffff30" }}>
+                <Text style={{ color: panel() === "time" ? color.playerAccent : "#ffffff", fontSize: 12, numberOfLines: 1,
                   fontVariant: ["tabular-nums"] }}>{`${playbackTime(position())} / ${playbackTime(player().durationMs)}`}</Text>
-                {!!currentChapter() && <Text style={{ color: color.secondary, fontSize: 11, numberOfLines: 1 }}>
+                {!!currentChapter() && <Text style={{ color: "#ffffffde", fontSize: 11, numberOfLines: 1 }}>
                   {currentChapter()}
                 </Text>}
               </Button>}
             </View>
-            {props.fixture && <PlayerButton label="播放信息" icon="info" disabled={!ready()} run={() => togglePanel("info")} />}
-            {props.fixture && <FitButton />}
-            {hasAlternate && <PlayerButton label="切换样片" text="切换样片"
+            {props.fixture && <PlayerButton overlay label="播放信息" icon="info" disabled={!ready()} run={() => togglePanel("info")} />}
+            {props.fixture && <FitButton overlay />}
+            {hasAlternate && <PlayerButton overlay label="切换样片" text="切换样片"
               disabled={!ready()} run={() => command("switch-source")} />}
             {supportsDanmaku() &&
-              <PlayerButton label={enabled() ? "关闭弹幕" : "开启弹幕"} icon="danmaku"
+              <PlayerButton overlay label={enabled() ? "关闭弹幕" : "开启弹幕"} icon="danmaku"
                 disabled={!ready()} selected={enabled()} run={toggleDanmaku} />}
             {!props.fixture && !props.live && showSpeed() &&
-              <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} disabled={!ready()}
+              <PlayerButton overlay label="播放倍速" text={`${props.speed ?? 1}×`} disabled={!ready()}
                 selected={panel() === "speed"} run={() => togglePanel("speed")} />}
             {!props.fixture && (narrow() ?
-              <PlayerButton label="更多播放选项" icon="more" disabled={!ready()}
+              <PlayerButton overlay label="更多播放选项" icon="more" disabled={!ready()}
                 selected={extras()} run={() => { panel.set(null); extras.set(!extras()); }} />
-              : <SecondaryControls />)}
+              : <SecondaryControls overlay />)}
             {canFullscreen() &&
-              <PlayerButton label={fullscreen() ? "退出全屏" : "全屏播放"} icon={fullscreen() ? "collapse" : "expand"}
+              <PlayerButton overlay label={fullscreen() ? "退出全屏" : "全屏播放"} icon={fullscreen() ? "collapse" : "expand"}
                 run={toggleFullscreen} />}
           </View>
-          {!!props.settings?.error() && <Text style={{ color: color.secondary }}>{props.settings!.error()}</Text>}
+          {!!props.settings?.error() && <Text style={{ color: "#ffffffde" }}>{props.settings!.error()}</Text>}
           {props.order?.pending() && <Action label="取消自动连播" run={props.order!.cancel} />}
-          {!!props.order?.error() && <Text style={{ color: color.secondary }}>{props.order!.error()}</Text>}
+          {!!props.order?.error() && <Text style={{ color: "#ffffffde" }}>{props.order!.error()}</Text>}
         </View>}
       </View>
       {props.fixture && !fullscreen() && !props.compact && <Text style={{ color: color.secondary }}>

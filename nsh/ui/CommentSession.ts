@@ -14,7 +14,10 @@ type Change =
   | { kind: "publish"; root: string | null; parent: string | null; message: string }
   | { kind: Vote; id: string; enabled: boolean }
   | { kind: "delete"; id: string; author: string };
-type Receipt = { state: "confirmed"; item: Comment | null } | { state: "rejected"; message: string } | { state: "unknown" };
+type Receipt =
+  | { state: "confirmed"; item: Comment | null; archiveError?: string }
+  | { state: "rejected"; message: string }
+  | { state: "unknown" };
 export type Subject = { video: string } | { article: string } | { draw: string } | { dynamic: string } | { course: string };
 type Target = { subject: Subject; roleRevision: number | null };
 type Read = Target & { action: "comments"; root: string | null; page: number; offset: string; hot: boolean };
@@ -248,7 +251,7 @@ export function createCommentSession(subject: Subject, revision?: number,
         invalidateOther();
         void refresh(false);
       }
-      notice.set("已发布");
+      notice.set(result.archiveError ? "已发布，本机记录保存失败" : "已发布");
     } else if (change.kind === "delete") {
       drafts.delete(change.id);
       if (parent()?.id === change.id) changeParent(thread()?.root ?? null);
@@ -256,7 +259,7 @@ export function createCommentSession(subject: Subject, revision?: number,
       // Numbered pages shift after removal. Restart affected readers only.
       invalidateOther();
       void refresh(false);
-      notice.set("已删除评论");
+      notice.set(result.archiveError ? "已删除评论，本机记录清理失败" : "已删除评论");
     } else if (item) {
       const vote = change.enabled ? change.kind : "none";
       const likes = Math.max(0, item.likes + Number(vote === "like") - Number(item.vote === "like"));

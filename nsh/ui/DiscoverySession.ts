@@ -61,6 +61,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   let profile: AccountStatus | null = null;
   let privateRevision: number | undefined;
   const editing = signal(false);
+  const picker = signal<"begin" | "end" | "uid" | null>(null);
   const sorting = signal(false);
   const searchHelp = signal(false);
   const directory = signal<Directory | null>(null);
@@ -184,12 +185,15 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     activate(key);
   };
   let scrollToTop: (() => void) | undefined;
+  const offsets = new WeakMap<object, number>();
   const topOrRefresh = () => {
-    if (current().position().firstVisible > 0 && scrollToTop) scrollToTop();
+    const position = current().position();
+    if ((position.firstVisible > 0 || offsets.get(position)) && scrollToTop) scrollToTop();
     else if (!current().loading()) reload();
   };
   const resetSearch = () => {
     sorting.set(false);
+    picker.set(null);
     editing.set(false);
     for (const { id } of tabs) {
       const page = panels.get(id);
@@ -246,17 +250,18 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     const key = tab();
     if (!selected || (key !== "all" && key !== "video")) return;
     const current = selected[key];
-    if (current.order === filters.order && current.titleOnly === filters.titleOnly &&
+    const unchanged = current.order === filters.order && current.titleOnly === filters.titleOnly &&
         current.days === filters.days && current.duration === filters.duration && current.tids === filters.tids &&
         current.creatorUid === filters.creatorUid && current.range?.begin === filters.range?.begin &&
-        current.range?.end === filters.range?.end) return;
+        current.range?.end === filters.range?.end;
+    if (unchanged && current.picked === filters.picked) return;
     search.set({ ...selected, [key]: filters });
-    reload();
+    if (!unchanged) reload();
   };
-  const apply = (patch: { filters: VideoFilters } | Pick<Search, "users"> | Pick<Search, "articles">) => {
+  const apply = (patch: { filters: VideoFilters; keepOpen?: boolean } | Pick<Search, "users"> | Pick<Search, "articles">) => {
     const selected = search();
     if (!selected || !editing()) return;
-    editing.set(false);
+    if (!("filters" in patch && patch.keepOpen)) editing.set(false);
     if ("filters" in patch) return updateVideo(patch.filters);
     if ("users" in patch && patch.users.order === selected.users.order && patch.users.group === selected.users.group) return;
     if ("articles" in patch && patch.articles.order === selected.articles.order &&
@@ -291,10 +296,11 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     if (suggest) assist.change(submitted.keyword, true);
   };
   return {
-    input, assist, feed, category, search, editing, sorting, tab, counts, highlights, videoFilters, apply, refresh, selectFeed, dispose,
-    browse, configure, hasSearchBack, hasChannelBack, landing, topOrRefresh, searchHelp,
+    input, assist, feed, category, search, editing, picker, sorting, tab, counts, highlights, videoFilters, apply, refresh, selectFeed, dispose,
+    browse, configure, hasSearchBack, hasChannelBack, landing, topOrRefresh, offsets, searchHelp,
     selectPopular: (next: Feed) => selectFeed(next, true),
     editKeyword: () => editKeyword(true),
+    resetVideo: () => updateVideo(defaults),
     quickFilter(patch: Partial<Pick<VideoFilters, "order" | "titleOnly">>) {
       if (search() && !editing()) updateVideo({ ...videoFilters(), ...patch });
     },
@@ -309,6 +315,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       const owner = boards();
       if (searchHelp()) searchHelp.set(false);
       else if (sorting()) sorting.set(false);
+      else if (editing() && (picker() === "begin" || picker() === "end")) picker.set(null);
       else if (editing()) editing.set(false);
       else if (search()) {
         if (owner) editKeyword(false);

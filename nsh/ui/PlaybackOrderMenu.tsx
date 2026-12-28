@@ -32,7 +32,7 @@ export function PlaylistPanel(props: { order: PlaybackOrder; side: boolean; clos
         return <Button accessibilityLabel={"播放第 " + (index() + 1) + " 条 " + item().title} selected={selected()}
           onPress={() => { order.choose(queue, item().bvid); props.close(); }}
           style={{ flexDirection: "row", height: 62, alignItems: "center", gap: 8, paddingHorizontal: 8,
-            borderRadius: 12, backgroundColor: selected() ? "#ff99b818" : "transparent" }}
+            borderRadius: 12, backgroundColor: selected() ? color.primary + "18" : "transparent" }}
           hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
           <Text style={{ color: selected() ? color.accent : color.secondary, fontSize: 13, minWidth: 28 }}>
             {String(index() + 1)}

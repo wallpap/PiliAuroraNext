@@ -98,7 +98,7 @@ test("category tabs request distinct feeds from the first page", async () => {
     } },
   });
   await app.press("label:动态");
-  for (const tab of ["投稿", "番剧", "专栏", "我的动态", "全部"]) await app.press("label:" + tab);
+  for (const tab of ["投稿", "番剧", "专栏", "UP", "全部"]) await app.press("label:" + tab);
   expect(reads).toEqual(["all", "video", "pgc", "article", "own", "all"].map(feed => [feed, null, 8]));
 });
 
@@ -117,11 +117,11 @@ test("refresh failure keeps this feed visible until a successful empty retry", a
   });
   await app.press("label:动态");
   await app.waitFor("text:上次内容");
-  await app.press("label:刷新");
+  await app.press("label:全部动态");
   await app.waitFor("text:刷新失败");
   expect(app.count("text:上次内容")).toBe(1);
   await app.press("label:重试");
-  await app.waitFor("text:暂无动态");
+  await app.waitFor("text:没有数据");
   expect(app.count("text:上次内容")).toBe(0);
   expect(reads).toBe(3);
 });
@@ -140,6 +140,9 @@ test("author links return to the retained timeline or the original repost detail
     },
   } } });
   await app.press("label:动态");
+  await app.longPress("label:我的动态");
+  await app.waitFor("text:作者1");
+  await app.press("id:vod-back");
   await app.press("label:进入甲的空间");
   await app.waitFor("text:作者42");
   await app.press("id:vod-back");
@@ -473,7 +476,10 @@ test("followed author selection scopes pagination and can be cleared", async () 
       if (q.action === "dynamicAuthors") {
         expect(q.roleRevision).toBe(8);
         authors.push(q.offset);
-        if (!q.offset) return { items: [{ mid, name: "星河", updated: true }], offset: "next" };
+        if (!q.offset) return {
+          live: { count: 4, items: [{ mid, name: "星河", room: "9527" }] },
+          items: [{ mid, name: "星河", updated: true }], offset: "next",
+        };
         if (authors.length === 2) throw new Error("作者读取失败");
         return { items: [{ mid: "2", name: "流星" }], offset: "next" };
       }
@@ -490,12 +496,21 @@ test("followed author selection scopes pagination and can be cleared", async () 
   await app.waitFor("label:重新加载关注作者");
   await app.press("label:重新加载关注作者");
   await app.waitFor("label:筛选流星的动态");
+  expect(app.count("text:Live(4)")).toBe(1);
+  expect(app.count("label:观看星河的直播")).toBe(0);
+  await app.press("label:关注直播");
+  await app.waitFor("label:观看星河的直播");
   await app.press("label:筛选星河的动态");
   await app.waitFor("text:下一条");
-  await app.press("label:取消筛选");
+  expect(app.accessibility("label:UP")?.selected).toBe(true);
+  expect(app.count("label:观看星河的直播")).toBe(1);
+  await app.press("label:全部动态");
   await app.waitFor("text:动态首条");
+  await app.press("label:UP");
+  await app.waitFor("text:下一条");
   expect(authors).toEqual([null, "next", "next"]);
-  expect(feeds).toEqual([["all", null], [{ up: mid }, null], [{ up: mid }, "下一条"], ["all", null]]);
+  const sequence = [["all", null], [{ up: mid }, null], [{ up: mid }, "下一条"]];
+  expect(feeds).toEqual([...sequence, ...sequence]);
 });
 
 test("covered timelines and followed authors resume a short page when returning", async () => {
@@ -539,12 +554,21 @@ test("guest dynamics opens account setup and returns without requesting a privat
   await app.press("label:动态");
   await app.waitFor("text:账号未登录");
   expect(app.accessibility("label:全部")?.selected).toBe(true);
+  for (const tab of ["投稿", "番剧", "专栏", "UP"]) {
+    expect(app.layout("label:" + tab)?.clipped).toBe(false);
+    await app.press("label:" + tab);
+    expect(app.accessibility("label:" + tab)?.selected).toBe(true);
+  }
+  expect(app.count("text:点击重试")).toBe(1);
+  expect(app.layout("label:重新加载关注作者")!.x).toBe(8);
+  expect(app.layout("label:刷新关注作者")!.y).toBeGreaterThan(app.layout("label:重新加载关注作者")!.y);
   expect(app.layout("label:写动态")?.clipped).toBe(false);
   expect(app.layout("label:前往账号与备份")?.clipped).toBe(false);
   await app.press("label:前往账号与备份");
   await app.waitFor("text:账号与备份");
   await app.press("id:vod-back");
   await app.waitFor("label:前往账号与备份");
+  expect(app.accessibility("label:UP")?.selected).toBe(true);
   await app.setViewport(1080, 360);
   expect(app.layout("label:前往账号与备份")?.clipped).toBe(false);
   await app.press("label:写动态");
@@ -989,7 +1013,7 @@ test("keeps a draft and waits for an own-feed read before resubmission", async (
   await app.press("label:继续草稿");
   expect(app.count("label:已核对，继续编辑")).toBe(0);
   await app.press("label:查看我的动态");
-  await app.waitFor("text:暂无动态");
+  await app.waitFor("text:没有数据");
   await app.press("label:继续草稿");
   await app.press("label:已核对，继续编辑");
   expect(app.value("label:动态正文")).toBe(message);

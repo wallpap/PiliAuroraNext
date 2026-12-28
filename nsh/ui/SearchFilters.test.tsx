@@ -16,7 +16,7 @@ test("custom publication bounds include the full local day and reject invalid ca
   expect(() => query("2024-02-29", "2024-02-28")).toThrow("不能晚于");
 });
 
-test("video sheet keeps the footer visible and discards uncommitted edits on dismissal", async () => {
+test("video sheet applies chips immediately and closes the calendar before dismissing", async () => {
   let loads = 0;
   const app = await open("./App.tsx", {
     width: 320, height: 360,
@@ -32,36 +32,60 @@ test("video sheet keeps the footer visible and discards uncommitted edits on dis
   await app.press("id:vod-submit");
   await app.press("label:筛选");
   await app.press("label:最近半年");
-  expect(app.layout("label:应用筛选")?.clipped).toBe(false);
-  expect(app.layout("label:取消筛选")?.clipped).toBe(false);
-  await app.press("label:自定义");
+  expect(app.count("id:search-filter-sheet")).toBe(0);
+  expect(loads).toBe(2);
+  await app.press("label:筛选");
+  expect(app.count("label:应用筛选")).toBe(0);
+  expect(app.count("label:取消筛选")).toBe(0);
+  expect(app.accessibility("label:最近半年")?.selected).toBe(true);
   await app.press("label:选择开始日期");
   expect(app.layout("label:上一页")?.clipped).toBe(false);
   await app.keyboard.press("escape");
+  expect(app.count("label:上一页")).toBe(0);
+  expect(app.count("id:search-filter-sheet")).toBe(1);
+  await app.press("label:选择结束日期");
+  await app.host.send("vod.back");
+  expect(app.count("label:上一页")).toBe(0);
   expect(app.count("id:search-filter-sheet")).toBe(1);
   await app.host.send("vod.back");
   expect(app.count("id:search-filter-sheet")).toBe(0);
+  await app.setViewport(412, 732);
+  await app.press("label:筛选");
+  const sheet = app.layout("id:search-filter-sheet")!;
+  const period = app.layout("label:不限")!;
+  expect(period).toMatchObject({ x: 16, width: 50, height: 30, y: sheet.y + 63 });
+  expect(app.layout("label:最近一天")).toMatchObject({ x: 74, width: 78, height: 30, y: period.y });
+  expect(app.layout("label:选择开始日期")?.y).toBe(period.y + 38);
+  expect(app.layout("label:60分钟+")?.y).toBe(app.layout("label:30-60分钟")!.y + 38);
+  const zone = app.layout("label:全部")!;
+  expect(app.layout("label:舞蹈")?.y).toBe(zone.y);
+  expect(app.layout("label:游戏")).toMatchObject({ x: 16, y: zone.y + 38 });
+  expect(app.layout("label:电视")!.y + 30).toBe(sheet.y + sheet.height - 100);
+  await app.host.send("vod.back");
   await app.setViewport(1280, 800);
   await app.press("label:筛选");
-  expect(app.accessibility("label:不限")?.selected).toBe(true);
+  expect(app.accessibility("label:不限")?.selected).toBe(false);
   expect(app.layout("id:search-filter-sheet")!.width).toBe(640);
   await app.press("label:科技");
+  expect(app.count("id:search-filter-sheet")).toBe(0);
+  await app.press("label:筛选");
+  expect(app.accessibility("label:科技")?.selected).toBe(true);
   await app.keyboard.press("escape");
   expect(app.count("id:search-filter-sheet")).toBe(0);
   await app.press("label:筛选");
-  expect(app.accessibility("label:科技")?.selected).toBe(false);
-  await app.press("label:取消筛选");
-  await app.press("label:筛选");
   await app.press("id:search-filter-backdrop", { position: { x: 20, y: 24 } });
   expect(app.count("id:search-filter-sheet")).toBe(0);
+  await app.press("label:筛选");
+  await app.drag("id:search-filter-drag", { y: 96 });
+  expect(app.count("id:search-filter-sheet")).toBe(0);
   expect(app.accessibility("label:综合")?.selected).toBe(true);
-  expect(loads).toBe(1);
+  expect(loads).toBe(3);
 });
 
 test("phone date pickers constrain each other and preserve the filter draft across presets", async () => {
   const requests: unknown[] = [];
   const app = await open("./App.tsx", {
-    width: 320, height: 740,
+    width: 320, height: 740, clock: { time: new Date(2024, 1, 29, 12) },
     host: { handlers: {
       "profile.command": { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: {} },
       "vod.query": (data: unknown) => {
@@ -73,42 +97,41 @@ test("phone date pickers constrain each other and preserve the filter draft acro
   });
   await app.type("id:vod-input", "日期测试");
   await app.press("id:vod-submit");
-  await app.press("label:筛选");
+  await app.press("label:排序");
   await app.press("label:新发布");
-  await app.press("label:自定义");
-  const initialBegin = app.value("label:开始日期");
-  await app.clear("label:开始日期");
-  await app.type("label:开始日期", "2023-02-29");
-  expect(app.accessibility("label:应用筛选")?.disabled).toBe(true);
-  await app.clear("label:开始日期");
-  await app.type("label:开始日期", "2024-02-28");
-  await app.clear("label:结束日期");
-  await app.type("label:结束日期", "2024-02-29");
-  expect(app.layout("label:选择开始日期")!.x + app.layout("label:选择开始日期")!.width).toBeLessThanOrEqual(320);
+  await app.press("label:筛选");
+  expect(app.count("label:自定义")).toBe(0);
+  expect(app.count("text:2024-02-01")).toBe(1);
+  const first = app.layout("label:选择开始日期")!;
+  const last = app.layout("label:选择结束日期")!;
+  expect(Math.abs(first.width - last.width)).toBeLessThanOrEqual(1);
+  expect(first.x).toBe(16);
+  expect(last.x + last.width).toBe(304);
   await app.press("label:选择开始日期");
   expect(app.layout("label:2024-02-29")?.clipped).toBe(false);
   expect(app.accessibility("label:2024-03-01")?.disabled).toBe(true);
-  await app.press("label:2024-02-29");
-  expect(app.value("label:开始日期")).toBe("2024-02-29");
+  await app.press("label:2024-02-28");
+  expect(app.count("label:上一页")).toBe(0);
+  expect(app.count("id:search-filter-sheet")).toBe(1);
+  expect(requests[2]).toEqual({ order: "pubdate", titleOnly: false, duration: 0, tids: 0,
+    pubBegin: new Date(2024, 1, 28).getTime() / 1000, pubEnd: new Date(2024, 2, 1).getTime() / 1000 - 1 });
   await app.press("label:选择结束日期");
-  expect(app.accessibility("label:2024-02-28")?.disabled).toBe(true);
-  await app.press("label:2024-02-29");
+  expect(app.accessibility("label:2024-02-27")?.disabled).toBe(true);
+  await app.press("label:2024-02-28");
+  expect(requests[3]).toEqual({ order: "pubdate", titleOnly: false, duration: 0, tids: 0,
+    pubBegin: new Date(2024, 1, 28).getTime() / 1000, pubEnd: new Date(2024, 1, 29).getTime() / 1000 - 1 });
+  await app.press("label:选择开始日期");
+  expect(app.accessibility("label:2024-02-29")?.disabled).toBe(true);
+  await app.keyboard.press("escape");
   await app.press("label:最近一周");
-  await app.press("label:自定义");
-  expect(app.value("label:结束日期")).toBe("2024-02-29");
-  expect(requests.length).toBe(1);
-  await app.press("label:应用筛选");
-  await app.waitFor("text:新发布 · 2024-02-29 至 2024-02-29");
-  expect(requests[1]).toEqual({ order: "pubdate", titleOnly: false, duration: 0, tids: 0,
-    pubBegin: new Date(2024, 1, 29).getTime() / 1000, pubEnd: new Date(2024, 2, 1).getTime() / 1000 - 1 });
   await app.press("label:筛选");
-  expect(app.value("label:开始日期")).toBe("2024-02-29");
-  await app.press("label:重置");
-  expect(app.count("label:开始日期")).toBe(0);
-  await app.press("label:自定义");
-  expect(app.value("label:开始日期")).toBe(initialBegin);
-  await app.press("label:重置");
-  await app.press("label:应用筛选");
-  expect(requests.length).toBe(3);
-  expect(requests[2]).toBe(undefined);
+  expect(app.count("text:2024-02-28")).toBe(2);
+  expect(app.accessibility("label:最近一周")?.selected).toBe(true);
+  await app.host.send("vod.back");
+  await app.press("label:排序");
+  await app.press("label:重置筛选");
+  expect(requests.length).toBe(6);
+  expect(requests[5]).toBe(undefined);
+  await app.press("label:筛选");
+  expect(app.count("text:2024-02-01")).toBe(1);
 });

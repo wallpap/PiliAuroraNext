@@ -21,7 +21,12 @@ const launch = (query: (q: Request) => unknown, width = 380) => open("./App.tsx"
   host: { handlers: {
     "profile.command": { revision: 1, accounts: ["1", "2"], roles: ["1", "2", null, null],
       roleRevisions: [1, 2, 0, 0], preferences: {} },
-    "vod.query": (data: unknown) => query(data as Request) ?? page(),
+    "vod.query": (data: unknown) => {
+      const request = data as Request;
+      // The personal dashboard reads the member's folder preview before entering the library.
+      if (request.action === "folderDirectory" && request.collected === undefined) return page();
+      return query(request) ?? page();
+    },
   } },
 });
 

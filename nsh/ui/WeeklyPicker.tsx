@@ -7,7 +7,7 @@ import { Surface } from "./Paint";
 import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
 
-const chevron = icon("M5 9L12 16 19 9", color.accent);
+const chevron = icon("M5 9L12 16 19 9", "accent");
 
 type Session = ReturnType<typeof createDiscoverySession>;
 

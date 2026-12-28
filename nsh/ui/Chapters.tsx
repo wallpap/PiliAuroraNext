@@ -7,17 +7,18 @@ import { chapterAt, type Chapter } from "./PlaybackMetadata";
 import { PlaybackSheet } from "./PlaybackSheet";
 
 export function ChapterButton(props: { open: () => void; visible: boolean; toggle: () => void; compact: boolean }) {
+  const foreground = () => props.compact ? color.text : "#ffffff";
   return <View role="button" focusable accessibilityLabel="分段信息" accessibilityState={{ selected: props.visible }}
     accessibilityHint="长按切换进度条分段标记" tooltip={<Hint label="分段信息 · 右键切换标记" />}
     onPress={props.open} onLongPress={props.toggle} onContextMenu={props.toggle}
     style={{ minWidth: 44, height: 44, borderRadius: 16, alignItems: "center", justifyContent: "center",
       borderWidth: 1, borderColor: "transparent", paddingHorizontal: 6 }}
-    activeStyle={{ backgroundColor: "#ffffff30" }} hoverStyle={{ backgroundColor: "#ffffff18" }}
-    focusVisibleStyle={{ borderColor: color.accent }}>
+    activeStyle={{ backgroundColor: foreground() + "30" }} hoverStyle={{ backgroundColor: foreground() + "18" }}
+    focusVisibleStyle={{ borderColor: props.compact ? color.accent : color.playerAccent }}>
     {props.compact ? <Text style={{ fontSize: 14, fontWeight: "600", color: props.visible ? color.text : color.secondary }}>
       分段信息
     </Text> : <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
-      cx.strokeStyle = props.visible ? color.text : color.secondary;
+      cx.strokeStyle = props.visible ? "#ffffff" : "#ffffffbf";
       cx.lineWidth = 1.8;
       cx.beginPath();
       cx.roundRect(2, 5, 20, 14, 2);

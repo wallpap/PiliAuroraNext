@@ -70,7 +70,7 @@ test("subtitle settings preview both sizes and persist only the changed slider",
   expect(app.count("label:描边宽度")).toBe(0);
 });
 
-test("chapter and subtitle search applies sparse Flutter defaults and preserves explicit zero values", async () => {
+test("settings search applies sparse Flutter defaults and preserves explicit zero values", async () => {
   const edits: unknown[] = [];
   let preferences = { subtitlePreferenceV2: 3 };
   const app = await open("./App.tsx", { width: 320, height: 640, platform: "android", host: { handlers: {
@@ -96,7 +96,12 @@ test("chapter and subtitle search applies sparse Flutter defaults and preserves 
   await app.type("label:搜索设置", "章节");
   expect(app.accessibility("label:显示视频分段信息")?.checked).toBe("true");
   await app.press("label:显示视频分段信息");
-  expect(edits).toEqual([{ subtitlePreferenceV2: 0 }, { inheritSubtitleState: true }, { showViewPoints: false }]);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "记录评论");
+  expect(app.accessibility("label:记录评论")?.checked).toBe("true");
+  await app.press("label:记录评论");
+  expect(app.accessibility("label:记录评论")?.checked).toBe("false");
+  expect(edits).toEqual([{ subtitlePreferenceV2: 0 }, { inheritSubtitleState: true }, { showViewPoints: false }, { saveReply: false }]);
 });
 
 test("settings search narrows individual controls and survives a round trip to accounts", async () => {
@@ -123,6 +128,138 @@ test("settings search narrows individual controls and survives a round trip to a
   await app.waitFor("text:没有匹配的设置");
   await app.press("label:清除设置搜索");
   await app.waitFor("label:打开视频时自动播放");
+});
+
+for (const platform of ["windows", "android"] as const)
+test(platform + " appearance saves Flutter modes and dynamic colors, then refreshes after settings import", async () => {
+  let preferences = {};
+  const edits: unknown[] = [];
+  let revision = 3;
+  const app = await open("./App.tsx", { width: 320, height: 680, platform, host: { handlers: {
+    "profile.command": (data: unknown) => {
+      const q = data as { action: string; revision: number; preferences: object };
+      if (q.action === "setPreferences") {
+        edits.push([q.revision, q.preferences]);
+        preferences = { ...preferences, ...q.preferences };
+        revision++;
+      } else if (q.action === "commit") {
+        preferences = { themeMode: 1, isPureBlackTheme: true };
+        revision++;
+      }
+      return { revision, accounts: [], roles: [], roleRevisions: [], preferences };
+    },
+    "profile.import": { id: 1, summary: { imported: 2, skipped: 0 } },
+    "vod.query": () => ({ items: [], hasMore: false }),
+  } } });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "跟随系统");
+  expect(app.count("label:纯黑主题")).toBe(0);
+  await app.press("label:主题模式");
+  expect(app.accessibility("label:跟随系统")?.selected).toBe(true);
+  expect(app.layout("label:浅色")?.clipped).toBe(false);
+  await app.press("label:跟随系统");
+  await app.press("label:主题模式");
+  await app.press("label:浅色");
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "动态取色");
+  await app.press("label:应用主题");
+  await app.waitFor("text:选择应用主题");
+  expect(app.accessibility("label:动态取色")?.checked).toBe("true");
+  expect(app.count("label:默认绿")).toBe(0);
+  await app.press("label:动态取色");
+  expect(app.accessibility("label:默认绿")?.selected).toBe(true);
+  expect(app.layout("label:粉红色")?.clipped).toBe(false);
+  await app.press("label:动态取色");
+  await app.waitFor("text:暂时无法获取系统颜色，请稍后重试");
+  expect(app.accessibility("label:动态取色")?.checked).toBe("false");
+  await app.press("label:粉红色");
+  expect(app.accessibility("label:粉红色")?.selected).toBe(true);
+  expect(edits).toEqual([[3, { themeMode: 0 }], [4, { dynamicColor: false }], [5, { customColor: 1 }]]);
+  await app.press("id:vod-back");
+  expect(app.value("label:搜索设置")).toBe("动态取色");
+  await app.waitFor("text:当前主题：指定颜色");
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.press("label:设置");
+  await app.waitFor("text:浅色");
+  await app.press("label:应用主题");
+  expect(app.accessibility("label:粉红色")?.selected).toBe(true);
+  await app.press("id:vod-back");
+  await app.press("label:管理账号与备份");
+  await app.press("id:profile-import-settings");
+  await app.press("id:profile-confirm-import");
+  await app.waitFor("text:备份已导入");
+  await app.press("id:vod-back");
+  await app.waitFor("text:深色");
+  expect(app.accessibility("label:纯黑主题")?.checked).toBe("true");
+  await app.waitFor("text:当前主题：动态取色");
+  await app.press("label:主题模式");
+  await app.press("label:跟随系统");
+  expect(edits[3]).toEqual([7, { themeMode: 2 }]);
+});
+
+test("custom theme validates hex, previews both modes, and remembers the saved seed across presets", async () => {
+  const preferences = { themeMode: 0, dynamicColor: false, customColor: 0, customThemeSlot: 0 };
+  let failOnce = true;
+  const edits: unknown[] = [];
+  const app = await open("./App.tsx", { width: 320, height: 640, platform: "android", host: { handlers: {
+    "profile.command": (data: unknown) => {
+      const q = data as { preferences?: { customColor?: number } };
+      if (q.preferences) {
+        if (q.preferences.customColor && failOnce) {
+          failOnce = false;
+          throw new Error("保存主题色失败");
+        }
+        edits.push(q.preferences);
+        Object.assign(preferences, q.preferences);
+        if (preferences.customColor > 18) preferences.customThemeSlot = preferences.customColor;
+      }
+      return { revision: edits.length, accounts: [], roles: [], roleRevisions: [], preferences };
+    },
+    "vod.query": () => ({ items: [], hasMore: false }),
+  } } });
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "自定义主题色");
+  await app.press("label:应用主题");
+  await app.press("label:自定义");
+  expect(app.value("label:色值")).toBe("#5CB67B");
+  await app.press("label:饱和度与明度调色盘");
+  expect(app.value("label:色值") === "#5CB67B").toBe(false);
+  const before = app.value("label:色值");
+  await app.drag("label:色相", { x: 80 });
+  expect(app.value("label:色值") === before).toBe(false);
+  expect(app.accessibility("label:浅色")?.selected).toBe(true);
+  await app.press("label:深色");
+  expect(app.accessibility("label:深色")?.selected).toBe(true);
+  await app.clear("label:色值");
+  await app.type("label:色值", "#12345G");
+  expect(app.enabled("label:应用")).toBe(false);
+  await app.setKeyboardHeight(276);
+  expect(app.layout("label:取消")?.clipped).toBe(false);
+  expect(app.layout("label:应用")!.y + app.layout("label:应用")!.height <= 640 - 276).toBe(true);
+  await app.press("label:取消");
+  await app.setKeyboardHeight(0);
+  await app.press("label:自定义");
+  await app.host.send("vod.back");
+  expect(app.count("label:色值")).toBe(0);
+  expect(edits).toEqual([]);
+  await app.press("label:主题模式");
+  await app.press("label:深色");
+  await app.press("label:自定义");
+  expect(app.accessibility("label:深色")?.selected).toBe(true);
+  await app.clear("label:色值");
+  await app.type("label:色值", "abcdef");
+  await app.press("label:应用");
+  await app.waitFor("text:保存主题色失败");
+  expect(app.value("label:色值")).toBe("abcdef");
+  await app.press("label:应用");
+  expect(app.accessibility("label:自定义")?.selected).toBe(true);
+  await app.press("label:默认绿");
+  await app.press("id:vod-back");
+  await app.press("label:应用主题");
+  await app.press("label:自定义");
+  expect(app.value("label:色值")).toBe("#ABCDEF");
+  expect(edits).toEqual([{ themeMode: 1 }, { customColor: 0xffabcdef }, { customColor: 0 }]);
 });
 
 test("order search exposes the imported Flutter index and writes just the selected mode", async () => {

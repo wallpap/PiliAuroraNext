@@ -2,9 +2,16 @@ import { Hint } from "./Hint";
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { color } from "./Controls";
-import { Surface } from "./Paint";
-import { HomeIcon, type libraryIcons } from "./HomeIcon";
+import { HomeIcon, NavigationIcon, type libraryIcons } from "./HomeIcon";
 import { UserAvatar } from "./UserAvatar";
+
+// A nested horizontal strip sees touch capture after the home pager does.
+// Its own gesture takes precedence for the rest of that touch sequence.
+let swipeGeneration = 0;
+export const channelSwipeGeneration = () => swipeGeneration;
+export function cancelChannelSwipe() {
+  swipeGeneration++;
+}
 
 export type HomeActions = {
   settings: () => void;
@@ -30,13 +37,17 @@ export function HomeTools(props: { actions: HomeActions; search?: () => void }) 
         onPress={props.actions.messages.run} style={toolStyle}>
         <HomeIcon name={props.search ? "notifications" : "mail"} />
         {!!props.actions.messages.unread && <Text style={{ position: "absolute", top: 0, right: 0,
-          backgroundColor: color.accent, color: color.background, borderRadius: 9, paddingHorizontal: 4, fontSize: 11 }}>
+          backgroundColor: color.error, color: color.onError, borderRadius: 9, paddingHorizontal: 4, fontSize: 11 }}>
           {props.actions.messages.unread > 99 ? "99+" : props.actions.messages.unread}
         </Text>}
       </Button>}
       <Button accessibilityLabel={avatarLabel()} tooltip={<Hint label={avatarLabel()} />}
         testID={props.actions.mine ? "avatar-open" : "profile-open"} onPress={props.actions.mine ?? props.actions.profile} style={toolStyle}>
-        <UserAvatar src={props.actions.avatar} size={34} />
+        {props.actions.avatar ? <UserAvatar src={props.actions.avatar} size={38} /> :
+          <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: color.surface,
+            alignItems: "center", justifyContent: "center" }}>
+            <NavigationIcon name="mine" selected tint={color.accent} />
+          </View>}
       </Button>
     </View>
   );
@@ -78,15 +89,15 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
     <Button accessibilityLabel={item().label} selected={item().icon === props.nav.selected} onPress={item().run}
       hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
       activeStyle={{ backgroundColor: color.divider }}
-      style={{ flex: props.rail ? undefined : 1, minHeight: props.rail ? 56 : 60, alignItems: "center", justifyContent: "center",
-        backgroundColor: props.rail && item().icon === props.nav.selected ? "#41452f" : "transparent",
-        borderRadius: 16, gap: 2, flexDirection: props.rail ? "row" : "column" }}>
-      <View style={{ width: props.rail ? 36 : 48, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 15 }}>
-        {!props.rail && item().icon === props.nav.selected && <Surface kind="selection" />}
-        <HomeIcon name={item().icon} stroke={item().icon === props.nav.selected ? color.accent : color.secondary} />
+      style={{ flex: props.rail ? undefined : 1, minHeight: props.rail ? 56 : 80, alignItems: "center", justifyContent: "center",
+        backgroundColor: props.rail && item().icon === props.nav.selected ? color.secondaryContainer : "transparent",
+        borderRadius: 28, gap: 4, flexDirection: props.rail ? "row" : "column" }}>
+      <View style={{ width: props.rail ? 36 : 64, height: 32, alignItems: "center", justifyContent: "center",
+        backgroundColor: !props.rail && item().icon === props.nav.selected ? color.secondaryContainer : "transparent", borderRadius: 16 }}>
+        <NavigationIcon name={item().icon} selected={item().icon === props.nav.selected} />
       </View>
-      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "600",
-        color: item().icon === props.nav.selected ? color.accent : color.secondary }}>
+      <Text style={{ fontSize: props.rail ? 14 : 12, fontWeight: "500", lineHeight: 16,
+        color: item().icon === props.nav.selected ? color.text : color.secondary }}>
         {item().label}
       </Text>
     </Button>
@@ -115,7 +126,7 @@ export function HomeRail(props: { nav: Navigation; personal: Destination[]; tool
 
 export function HomeBar(props: { nav: Navigation }) {
   return (
-    <View testID="home-bar" style={{ flexDirection: "row", alignItems: "center", backgroundColor: color.surface }}>
+    <View testID="home-bar" style={{ flexDirection: "row", alignItems: "center", backgroundColor: color.navBase }}>
       <Destinations nav={props.nav} />
     </View>
   );

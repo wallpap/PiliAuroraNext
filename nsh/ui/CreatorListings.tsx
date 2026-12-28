@@ -104,7 +104,7 @@ export function ArticleCard(props: {
     {!!props.item.cover && <Image src={props.item.cover} style={{ width: "41%", maxWidth: 150, aspectRatio: 16 / 9,
       borderRadius: 9, objectFit: "cover", backgroundColor: color.divider }} />}
     <View style={{ flex: 1, minWidth: 0, minHeight: 84, gap: 3 }}>
-      {!!props.item.title && <Text style={{ ...rowTitle, fontSize: 14 }}>{props.item.title}</Text>}
+      {!!props.item.title && <Text style={{ ...rowTitle(), fontSize: 14 }}>{props.item.title}</Text>}
       {!!props.caption && <Text style={{ color: color.secondary, fontSize: 12, numberOfLines: 1 }}>{props.caption}</Text>}
       <View style={{ flexGrow: 1, alignItems: "flex-end", flexDirection: "row", flexWrap: "wrap", columnGap: props.likes == null ? 16 : 6 }}>
         {props.views != null && <Stat count={props.views} path={viewPath} />}

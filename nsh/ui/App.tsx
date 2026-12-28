@@ -1,6 +1,7 @@
 import { cleanup, host, mount, nativeComponent, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { createFullscreen } from "./Fullscreen";
+import { color } from "./Paint";
 import { Player } from "./Player";
 import { Vod } from "./Vod";
 
@@ -44,14 +45,14 @@ function App() {
       onLayout={({ bounds }) => size.set(bounds.size)}
       style={{
         flex: 1,
-        backgroundColor: "#141821",
+        backgroundColor: color.background,
         padding: fill() ? 0 : 24,
         paddingTop: fill() ? 0 : "calc(env(safe-area-inset-top) + 24px)",
         gap: fill() ? 0 : 16,
       }}
     >
-      {!fill() && <Text style={{ color: "#f4f6fb", fontSize: 24 }}>PiliAurora NSH 预览</Text>}
-      {!fill() && <Text style={{ color: "#c8d2e4", fontSize: 16 }}>{status()}</Text>}
+      {!fill() && <Text style={{ color: color.text, fontSize: 24 }}>PiliAurora NSH 预览</Text>}
+      {!fill() && <Text style={{ color: color.secondary, fontSize: 16 }}>{status()}</Text>}
       {host.params.fixturePlayer === true
         ? <Player width={fixtureVideoWidth()} height={fill() ? size().height : undefined} fixture
             compact={screen.inPip()} enterPip={host.params.androidPip === true ? enterPip : undefined}

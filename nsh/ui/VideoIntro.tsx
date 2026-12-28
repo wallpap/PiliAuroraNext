@@ -69,13 +69,13 @@ export function PartArt(props: { current: boolean }) {
     if (width < 2 || height < 2) return;
     cx.beginPath();
     cx.roundRect(0.5, 0.5, width - 1, height - 1, 7);
-    cx.fillStyle = props.current ? "#402438" : color.surface;
+    cx.fillStyle = props.current ? color.primaryContainer : color.surface;
     cx.fill();
     if (!props.current) return;
-    cx.strokeStyle = "#a95c77";
+    cx.strokeStyle = color.primary;
     cx.lineWidth = 1;
     cx.stroke();
-    cx.fillStyle = color.accent;
+    cx.fillStyle = color.onPrimaryContainer;
     for (const [i, h] of [8, 16, 11].entries()) cx.fillRect(9 + 4 * i, (height - h) / 2, 2.5, h);
   }} />;
 }
@@ -127,7 +127,7 @@ export function VideoParts(props: {
                 paddingLeft: selected() ? 26 : 8, borderWidth: 2, borderColor: "transparent" }}
               focusVisibleStyle={{ borderColor: color.accent }} activeStyle={{ opacity: 0.7 }} hoverStyle={{ opacity: 0.85 }}>
               <PartArt current={selected()} />
-              <Text style={{ numberOfLines: 2, fontSize: 13, lineHeight: 17, color: selected() ? color.accent : color.text }}>
+              <Text style={{ numberOfLines: 2, fontSize: 13, lineHeight: 17, color: selected() ? color.onPrimaryContainer : color.text }}>
                 {partTitle(part())}
               </Text>
             </Button>

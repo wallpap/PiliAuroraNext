@@ -1,9 +1,9 @@
 import { Hint } from "./Hint";
-import { cleanup, computed, effect, host, Image, List, type ListRef, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, host, Image, List, type ListRef, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { LineIcon } from "./HomeIcon";
 import { Button, TextView } from "nsh/base";
 import { dynamicText, type PostLinks, type PostSpan } from "./DynamicText";
-import { createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
+import { AuthorError, createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { ActivityRows, ActivityTabs, createDynamicActivity, type ActivityTab } from "./DynamicActivity";
 import { PictureGrid, type Preview } from "./Gallery";
 import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
@@ -637,25 +637,61 @@ function TopicPanel(props: CreatorLink & {
   );
 }
 
-const feedTabs = [["all", "全部"], ["video", "投稿"], ["pgc", "番剧"], ["article", "专栏"]] as const;
+const feedTabs = [["all", "全部"], ["video", "投稿"], ["pgc", "番剧"], ["article", "专栏"], ["up", "UP"]] as const;
+type FeedTab = typeof feedTabs[number][0];
+
+function FeedHeader(props: { selected: FeedTab; choose: (tab: FeedTab) => void; compose: () => void; resume?: boolean }) {
+  const width = signal(360);
+  return <View style={{ flexDirection: "row", height: 50, alignItems: "center" }}
+    onLayout={({ bounds }) => width.set(bounds.size.width)}>
+    <Scroll horizontal style={{ flex: 1, minWidth: 0, height: 48 }} contentStyle={{ flexDirection: "row" }}>
+      {feedTabs.map(([id, label]) => (
+        <Button accessibilityLabel={label} selected={props.selected === id} onPress={() => props.choose(id)}
+          hoverStyle={{ backgroundColor: color.onSurface + "14" }} focusVisibleStyle={{ backgroundColor: color.onSurface + "1a" }}
+          style={{ height: 48, alignItems: "center", justifyContent: "center", minWidth: id === "up" ? 48 : width() < 332 ? 50 : 58,
+            paddingHorizontal: width() < 332 ? 12 : 16 }}>
+          <Text style={{ color: props.selected === id ? color.primary : color.onSurface, fontSize: 13, fontWeight: "500" }}>{label}</Text>
+          {props.selected === id && <View style={{ position: "absolute", bottom: 0, width: id === "up" ? 18 : 26,
+            height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: color.primary }} />}
+        </Button>
+      ))}
+    </Scroll>
+    <ComposeButton resume={props.resume} run={props.compose} />
+  </View>;
+}
+
+function FeedError(props: { message: string; retry: () => void; refresh: () => void; guest?: boolean }) {
+  const height = signal(400);
+  return <Scroll style={{ flex: 1, minWidth: 0 }} onRefresh={props.refresh} onLayout={({ bounds }) => height.set(bounds.size.height)}>
+    <EmptyState scrollHeight={height()} message={props.message || "没有数据"}
+      action={{ label: "点击重试", accessibilityLabel: props.guest ? "前往账号与备份" : "重试", run: props.retry }} />
+    {!!props.message && <Button accessibilityLabel={props.message + " · 重试"} onPress={props.retry}
+      style={{ alignSelf: "center", minHeight: 48, justifyContent: "center", marginTop: 100 + safeArea().bottom }}>
+      <Text style={{ color: color.primary, textAlign: "center", fontSize: 14, fontWeight: "500" }}>{props.message + " · 重试"}</Text>
+    </Button>}
+  </Scroll>;
+}
 
 function ComposeButton(props: { resume?: boolean; run: () => void }) {
   return <Button accessibilityLabel={props.resume ? "继续草稿" : "写动态"}
     tooltip={<Hint label={props.resume ? "继续草稿" : "发布动态"} />}
     onPress={props.run} hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}
-    style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}>
-    <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: "#41452f", alignItems: "center", justifyContent: "center" }}>
-      <LineIcon path={props.resume ? "M4 20L5 15 16 4 20 8 9 19Z M14 6L18 10" : "M4 12H20 M12 4V20"} stroke={color.text} size={18} />
+    style={{ width: 44, height: 44, marginRight: 11, borderRadius: 22, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: color.secondaryContainer, alignItems: "center", justifyContent: "center" }}>
+      <LineIcon path={props.resume ? "M4 20L5 15 16 4 20 8 9 19Z M14 6L18 10" : "M6 12H18 M12 6V18"} stroke={color.onSecondaryContainer} size={18} />
     </View>
   </Button>;
 }
 
-function DynamicTimeline(props: CreatorLink & {
+type FeedOwner = { avatar?: string | null; ownMid?: string; open: (address: string) => void };
+
+function DynamicTimeline(props: CreatorLink & FeedOwner & {
   mode: Feed;
   visible: () => boolean;
   revision: number;
   checks: AuthorChecks;
   setFilter: (mode: Feed) => void;
+  lastAuthor: () => DynamicAuthor | "own";
   authors: ReturnType<typeof createDynamicAuthors>;
   editor: DynamicEditor;
   select: (id: string) => void;
@@ -676,45 +712,44 @@ function DynamicTimeline(props: CreatorLink & {
     if (mode !== next) props.setFilter(next);
     else if (visibleItems().length) timeline?.scrollToIndex({ index: 0, animated: true });
   };
-  const tabs = [...feedTabs, ["own", "我的动态"]] as const;
-  const selectedMid = typeof mode === "string" ? undefined : mode.mid;
-
+  const category = typeof mode === "object" || mode === "own" ? "up" : mode;
+  const selected = typeof mode === "object" ? mode.mid : mode === "own" ? "own" : "all";
+  const selectAuthor = (author: DynamicAuthor | "own" | "all") => {
+    const id = typeof author === "string" ? author : author.mid;
+    if (id !== selected || (category !== "up" && category !== "all")) return choose(author);
+    if (visibleItems().length) timeline?.scrollToIndex({ index: 0, animated: true });
+    if (id === "all") refresh();
+    else void loadPage(true);
+  };
   return (
     <>
-      <View style={{ flexDirection: "row", height: 50, alignItems: "center", paddingRight: 6 }}>
-        <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
-          {tabs.map(([id, label]) => <Tab label={label} selected={mode === id} run={() => choose(id)} />)}
-        </Scroll>
-        <LibraryTool name="refresh" label="刷新" disabled={loading()} run={refresh} />
-        <ComposeButton resume={!!props.editor.draft()} run={() => props.editor.beginDraft(null)} />
-      </View>
-      <DynamicAuthors authors={props.authors} selected={selectedMid}
-        select={author => choose(selectedMid === author.mid ? "all" : author)} />
-      {typeof mode !== "string" && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ flex: 1, color: color.accent, numberOfLines: 1 }}>{mode.name}的动态</Text>
-          <Action compact label="取消筛选" run={() => props.setFilter("all")} />
+      <FeedHeader selected={category} choose={tab => choose(tab === "up" ? props.lastAuthor() : tab)}
+        resume={!!props.editor.draft()} compose={() => props.editor.beginDraft(null)} />
+      <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+        <DynamicAuthors authors={props.authors} selected={selected} openCreator={props.openCreator}
+          avatar={props.avatar} ownMid={props.ownMid} open={props.open} select={selectAuthor} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {!visibleItems().length && !loading() ? (
+            <FeedError message={posts.error()} retry={() => void loadPage(!posts.error())} refresh={refresh} />
+          ) : (
+            <TimelineRows timeline={posts} register={(list) => { timeline = list; }} refresh={refresh}
+              preview={props.preview} openCreator={props.openCreator} select={props.select} />
+          )}
         </View>
-      )}
-      <TimelineRows timeline={posts} register={(list) => { timeline = list; }} refresh={refresh}
-        preview={props.preview} openCreator={props.openCreator} select={props.select} />
+      </View>
     </>
   );
 }
 
 export function GuestDynamics(props: { profile: () => void }) {
-  return (
-    <View style={{ flex: 1, width: "100%", maxWidth: 752, alignSelf: "center", paddingHorizontal: 10 }}>
-      <View style={{ flexDirection: "row", height: 50, alignItems: "center" }}>
-        <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
-          {feedTabs.map(([id, label]) => <Tab label={label} selected={id === "all"} run={props.profile} />)}
-          <Tab label="UP" selected={false} run={props.profile} />
-        </Scroll>
-        <ComposeButton run={props.profile} />
-      </View>
-      <EmptyState message="账号未登录" action={{ label: "登录或设置主账号", accessibilityLabel: "前往账号与备份", run: props.profile }} />
+  const tab = signal<FeedTab>("all");
+  return <View style={{ flex: 1 }}>
+    <FeedHeader selected={tab()} choose={tab.set} compose={props.profile} />
+    <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
+      <AuthorError retry={props.profile} />
+      <FeedError guest message="账号未登录" retry={props.profile} refresh={props.profile} />
     </View>
-  );
+  </View>;
 }
 
 // The main timeline and creator spaces share the same account-owned draft.
@@ -857,7 +892,7 @@ export function DynamicEditorPanel(props: {
   );
 }
 
-export function Dynamics(props: CreatorLink & DetailNavigation & {
+export function Dynamics(props: CreatorLink & DetailNavigation & FeedOwner & {
   checks: AuthorChecks;
   filterRevision: number;
   topicScope: TopicScope;
@@ -866,9 +901,13 @@ export function Dynamics(props: CreatorLink & DetailNavigation & {
   select: (id: string | null) => void;
   editor: DynamicEditor;
   covered: boolean;
-  open: (address: string) => void;
 }) {
   const feed = props.editor.feed;
+  const lastAuthor = signal<DynamicAuthor | "own">("own");
+  effect(() => {
+    const mode = feed();
+    if (typeof mode === "object" || mode === "own") lastAuthor.set(mode);
+  });
   const visible = () => !props.covered && !props.selected && !props.editor.composing();
   const authors = createDynamicAuthors(props.revision, visible);
   const selectedMid = () => {
@@ -884,12 +923,13 @@ export function Dynamics(props: CreatorLink & DetailNavigation & {
   return (
     <>
       <View accessibilityElementsHidden={!!props.selected || composing()} style={{
-        flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: 752, paddingHorizontal: 10, gap: 8,
+        flex: 1, flexDirection: "column", width: "100%",
         display: props.selected || composing() ? "none" : "flex",
       }}>
         <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
           {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
-            editor={props.editor} authors={authors} visible={visible} setFilter={feed.set} select={props.select} />}
+            avatar={props.avatar} ownMid={props.ownMid} open={props.open}
+            editor={props.editor} authors={authors} visible={visible} lastAuthor={lastAuthor} setFilter={feed.set} select={props.select} />}
         </Each>
       </View>
       <Each of={props.selected ? [props.selected] : []}>

@@ -29,15 +29,18 @@ const paths = {
 };
 
 export function PlayerButton(props: {
+  overlay?: boolean;
   label: string; icon?: keyof typeof paths; text?: string; disabled?: boolean; selected?: boolean; run: () => void;
 }) {
-  const ink = () => props.selected ? color.accent : color.text;
+  const accent = () => props.overlay ? color.playerAccent : color.accent;
+  const foreground = () => props.overlay ? "#ffffff" : color.text;
+  const ink = () => props.selected ? accent() : foreground();
   return <Button accessibilityLabel={props.label} tooltip={<Hint label={props.label} />} selected={props.selected}
     disabled={props.disabled} onPress={props.run}
     style={{ minWidth: 44, height: 44, paddingHorizontal: 6, borderRadius: 16,
       justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: "transparent" }}
-    hoverStyle={{ backgroundColor: "#ffffff18" }} activeStyle={{ backgroundColor: "#ffffff30" }}
-    focusVisibleStyle={{ borderColor: color.accent }} disabledStyle={{ opacity: 0.45 }}>
+    hoverStyle={{ backgroundColor: foreground() + "18" }} activeStyle={{ backgroundColor: foreground() + "30" }}
+    focusVisibleStyle={{ borderColor: accent() }} disabledStyle={{ opacity: 0.45 }}>
     {props.icon ? <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
       const name = props.icon;
       if (!name) return;
@@ -101,18 +104,20 @@ export function CompactProgress(props: { position: number; duration: number; buf
       };
       paint(props.duration, "#ffffff40");
       paint(props.buffered ?? 0, "#ffffff55");
-      paint(props.position, color.accent);
+      paint(props.position, color.playerAccent);
     }} />
     {!!props.chapters?.length && <ChapterMarks compact chapters={props.chapters!} duration={props.duration} />}
   </>;
 }
 
 export function MediaSlider(props: {
+  overlay?: boolean;
   label: string; value: number; min?: number; max: number; buffered?: number; disabled?: boolean;
   format?: (value: number) => string; commit: (value: number) => void; chapters?: Chapter[];
 }) {
   // Preview belongs to this gesture, never to the media clock or persisted volume.
   const preview = signal<number | null>(null);
+  const accent = () => props.overlay ? color.playerAccent : color.accent;
   const value = () => preview() ?? props.value;
   const previewText = () => {
     const ms = value();
@@ -135,9 +140,9 @@ export function MediaSlider(props: {
         cx.strokeStyle = ink;
         cx.stroke();
       };
-      rail(props.max, "#ffffff33");
-      rail(props.buffered ?? 0, "#ff99b866");
-      rail(value(), color.accent);
+      rail(props.max, props.overlay ? "#ffffff33" : color.secondaryContainer);
+      rail(props.buffered ?? 0, accent() + "66");
+      rail(value(), accent());
     }} />
     {!!props.chapters?.length && <ChapterMarks chapters={props.chapters!} duration={props.max} />}
     <Slider accessibilityLabel={props.label} value={value()} min={props.min ?? 0} max={props.max} disabled={props.disabled}
@@ -147,7 +152,7 @@ export function MediaSlider(props: {
       renderThumb={() => <Canvas style={{ width: 28, height: 28 }} draw={(cx) => {
         cx.beginPath();
         cx.arc(14, 14, 7, 0, 2 * Math.PI);
-        cx.fillStyle = color.accent;
+        cx.fillStyle = accent();
         cx.fill();
       }} />}
       onChange={({ value }) => { if (typeof value === "number") preview.set(value); }}
@@ -156,7 +161,7 @@ export function MediaSlider(props: {
         if (typeof value === "number") props.commit(value);
       }} />
     {preview() !== null && <Text style={{ position: "absolute", bottom: 32, alignSelf: "center", maxWidth: "95%", numberOfLines: 1,
-      backgroundColor: "#121218ea", color: color.text, fontSize: 14, fontVariant: ["tabular-nums"],
+      backgroundColor: "#000000cc", color: "#ffffff", fontSize: 14, fontVariant: ["tabular-nums"],
       paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, pointerEvents: "none" }}>
       {previewText()}
     </Text>}

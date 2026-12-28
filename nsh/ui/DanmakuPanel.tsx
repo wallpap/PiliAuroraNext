@@ -10,12 +10,12 @@ import { icon } from "./IconSource";
 import { likePath } from "./Paint";
 import { Hint } from "./Hint";
 
-const likeIcon = icon(likePath, color.secondary);
-const likedIcon = icon(likePath, color.accent);
-const reportIcon = icon("M5 21V4L12 3L19 5V15L12 13L5 14", color.secondary);
-const recallIcon = icon("M10 4L4 10L10 16 M4 10H14A6 6 0 0 1 20 16V20", color.secondary);
-const formatIcon = icon("M5 16L10 4H14L19 16 M7 12H17 M3 20H21", color.text);
-const sendIcon = icon("M3 3L22 12L3 21L6 12Z M6 12H21", color.accent);
+const likeIcon = icon(likePath, "secondary");
+const likedIcon = icon(likePath, "accent");
+const reportIcon = icon("M5 21V4L12 3L19 5V15L12 13L5 14", "secondary");
+const recallIcon = icon("M10 4L4 10L10 16 M4 10H14A6 6 0 0 1 20 16V20", "secondary");
+const formatIcon = icon("M5 16L10 4H14L19 16 M7 12H17 M3 20H21", "text");
+const sendIcon = icon("M3 3L22 12L3 21L6 12Z M6 12H21", "accent");
 const toolStyle = { width: 44, height: 44, alignItems: "center", justifyContent: "center" } as const;
 
 export type Row = { id: string; ms: number; text: string; mine: boolean };
@@ -29,8 +29,8 @@ type Operation = { kind: "send"; bvid: string; text: string; ms: number; mode: n
 
 const reasons = ["违法违禁", "色情低俗", "赌博诈骗", "人身攻击", "侵犯隐私", "垃圾广告", "引战", "剧透",
   "恶意刷屏", "视频无关", "其他", "青少年不良信息", "违法信息外链"];
-const field = { minWidth: 0, flex: 1, minHeight: 44, paddingHorizontal: 12, borderRadius: 16,
-  color: color.text, backgroundColor: color.background, placeholderColor: color.secondary };
+const field = () => ({ minWidth: 0, flex: 1, minHeight: 44, paddingHorizontal: 12, borderRadius: 16,
+  color: color.text, backgroundColor: color.background, placeholderColor: color.secondary });
 
 const palette = [
   ["白色", "#ffffff"], ["红色", "#fe0302"], ["橙色", "#ff7204"], ["金橙", "#ffaa02"],
@@ -61,9 +61,9 @@ function StyleOptions(props: {
       <Button accessibilityLabel={item().name ?? item().label} selected={props.value === item().id}
         onPress={() => props.change(item().id)} disabled={props.disabled}
         style={{ flex: 1, minHeight: 44, justifyContent: "center" }}>
-        <View style={{ backgroundColor: props.value === item().id ? color.divider : color.background,
+        <View style={{ backgroundColor: props.value === item().id ? color.secondaryContainer : color.background,
           borderRadius: 8, paddingVertical: 6, alignItems: "center" }}>
-          <Text style={{ color: props.value === item().id ? color.accent : color.secondary }}>{item().label}</Text>
+          <Text style={{ color: props.value === item().id ? color.onSecondaryContainer : color.secondary }}>{item().label}</Text>
         </View>
       </Button>}
     </Each>
@@ -94,7 +94,7 @@ function DanmakuComposer(props: { draft: Draft; locked: boolean; send: (text: st
         borderRadius: 16, backgroundColor: color.background }}>
         <Input accessibilityLabel="弹幕内容" placeholder="输入弹幕内容" maxLength={100} value={text()}
           onChange={({ value }) => { if (!props.locked) text.set(value); }} onSubmit={({ text }) => props.send(text)}
-          returnKeyType="go" style={field} />
+          returnKeyType="go" style={field()} />
         {!!text() && <Button accessibilityLabel="清空弹幕内容" tooltip={<Hint label="清空" />}
           disabled={props.locked} style={toolStyle} onPress={() => text.set("")}>
           <HomeIcon name="clear" />
@@ -125,7 +125,7 @@ function DanmakuComposer(props: { draft: Draft; locked: boolean; send: (text: st
           <View style={{ width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: color.divider,
             backgroundColor: valid(custom()) ? "#" + custom().slice(-6) : ink() }} />
           <Input accessibilityLabel="自定义弹幕颜色" placeholder="#RRGGBB" maxLength={7} value={custom()}
-            onChange={({ value }) => custom.set(value)} onSubmit={({ text }) => apply(text)} style={field} />
+            onChange={({ value }) => custom.set(value)} onSubmit={({ text }) => apply(text)} style={field()} />
           <Action compact label="应用颜色" disabled={props.locked || !valid(custom())} run={() => apply(custom())} />
           <Action compact label="返回" accessibilityLabel="返回弹幕输入" run={() => choosing.set(false)} />
         </View>
@@ -377,7 +377,7 @@ export function DanmakuPanel(props: {
             run={() => { reason.set(i() + 1); explanation.set(""); }} />}</Each>
         </View>
         {reason() === 11 && <Input accessibilityLabel="举报说明" value={explanation()} maxLength={200}
-          onChange={({ value }) => explanation.set(value)} style={field} />}
+          onChange={({ value }) => explanation.set(value)} style={field()} />}
         <Action label="提交举报" disabled={locked() || (reason() === 11 && !explanation().trim())} run={() => confirm.set("report")} />
       </>}
       {confirm() && <ConfirmDialog title={confirm() === "recall" ? "撤回弹幕" : "举报：" + reasons[reason() - 1]}

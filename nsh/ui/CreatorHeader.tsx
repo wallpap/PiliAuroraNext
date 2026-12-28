@@ -21,8 +21,8 @@ export type SpaceActions = {
   relations: (mode: "fans" | "following") => void;
 };
 
-const hover = { backgroundColor: color.surface };
-const focus = { backgroundColor: color.divider };
+const hover = () => ({ backgroundColor: color.surface });
+const focus = () => ({ backgroundColor: color.divider });
 
 export function CreatorHeader(props: SpaceActions & { mid: string; card: CreatorCard }) {
   const wide = signal(false);
@@ -53,7 +53,7 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
       onPress={() => p.mode ? props.relations(p.mode) : reveal()}
       onLongPress={reveal} onContextMenu={reveal} tooltip={<Hint label={exact()} />}
       style={{ flex: 1, minWidth: 0, minHeight: 44, borderRadius: 12, alignItems: "center", justifyContent: "center" }}
-      hoverStyle={hover} focusVisibleStyle={focus} activeStyle={{ opacity: 0.7 }}>
+      hoverStyle={hover()} focusVisibleStyle={focus()} activeStyle={{ opacity: 0.7 }}>
       <Text style={{ color: color.text, fontWeight: "600", fontSize: 14, textAlign: "center" }}>
         {compactCount(p.value) + " " + p.label}
       </Text>
@@ -63,7 +63,7 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
     return <View style={{ flex: wide() ? 1 : undefined, minWidth: 0 }}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         <Button accessibilityLabel="复制昵称" accessibilityDescription={props.card.name} tooltip={<Hint label="复制昵称" />}
-          onPress={() => void copy("昵称", props.card.name)} hoverStyle={hover} focusVisibleStyle={focus}
+          onPress={() => void copy("昵称", props.card.name)} hoverStyle={hover()} focusVisibleStyle={focus()}
           style={{ minHeight: 44, flexShrink: 1, minWidth: 0, justifyContent: "center", borderRadius: 8 }}>
           <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", numberOfLines: 1 }}>{props.card.name}</Text>
         </Button>
@@ -72,7 +72,7 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
         <Button accessibilityLabel="复制空间链接" tooltip={<Hint label="复制空间链接" />}
           onPress={() => void copy("空间链接", "https://space.bilibili.com/" + props.mid)}
           style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}
-          hoverStyle={hover} focusVisibleStyle={focus}>
+          hoverStyle={hover()} focusVisibleStyle={focus()}>
           <LineIcon path="M9 15L15 9 M10 7L12 5A5 5 0 0 1 19 12L17 14 M14 17L12 19A5 5 0 0 1 5 12L7 10" size={20} stroke={color.secondary} />
         </Button>
       </View>
@@ -83,7 +83,7 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
         </Text>
       </View>}
       <Button accessibilityLabel="复制 UID" accessibilityDescription={props.mid} tooltip={<Hint label="复制 UID" />}
-        onPress={() => void copy(" UID", props.mid)} hoverStyle={hover} focusVisibleStyle={focus}
+        onPress={() => void copy(" UID", props.mid)} hoverStyle={hover()} focusVisibleStyle={focus()}
         style={{ minHeight: 44, alignSelf: "flex-start", justifyContent: "center", borderRadius: 8 }}>
         <Text style={{ color: color.secondary, fontSize: 13 }}>{"UID " + props.mid}</Text>
       </Button>
@@ -117,7 +117,7 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
     </View>
     {!wide() && <Identity />}
     {!!notice() && <Text accessibilityLiveRegion="polite" style={{ position: "absolute", alignSelf: "center", top: 0,
-      paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, color: color.background, backgroundColor: color.text,
+      paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, color: color.onInverseSurface, backgroundColor: color.inverseSurface,
       pointerEvents: "none", fontSize: 14 }}>{notice()}</Text>}
   </View>;
 }

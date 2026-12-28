@@ -14,7 +14,7 @@ function RelatedCard(props: { video: DiscoveryVideo; open: () => void }) {
       activeStyle={{ opacity: 0.75 }}>
       <Cover video={props.video} related />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={rowTitle}>
+        <Text style={rowTitle()}>
           {props.video.title}
         </Text>
         {!!props.video.author && <View style={{ flexDirection: "row", gap: 5, alignItems: "center" }}>

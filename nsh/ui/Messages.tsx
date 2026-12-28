@@ -10,10 +10,10 @@ import { paginationActive } from "./FilteredList";
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
 const symbols = {
-  reply: icon("M3 4H21V17H9L4 21V17H3Z M7 9H17 M7 13H13", color.accent),
-  at: icon("M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M16 8V14Q16 18 20 15Q23 11 19 6A9 9 0 1 0 16 20", color.accent),
-  like: icon("M12 21L4 13C-2 6 7 0 12 7C17 0 26 6 20 13Z", color.accent),
-  system: icon("M4 17Q6 14 6 10A6 6 0 0 1 18 10Q18 14 20 17Z M10 20Q12 22 14 20 M12 3V2", color.accent),
+  reply: icon("M3 4H21V17H9L4 21V17H3Z M7 9H17 M7 13H13", "accent"),
+  at: icon("M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M16 8V14Q16 18 20 15Q23 11 19 6A9 9 0 1 0 16 20", "accent"),
+  like: icon("M12 21L4 13C-2 6 7 0 12 7C17 0 26 6 20 13Z", "accent"),
+  system: icon("M4 17Q6 14 6 10A6 6 0 0 1 18 10Q18 14 20 17Z M10 20Q12 22 14 20 M12 3V2", "accent"),
 };
 type Counts = Partial<Record<Category, number | null>>;
 type Cursor = { id: string; time?: string };

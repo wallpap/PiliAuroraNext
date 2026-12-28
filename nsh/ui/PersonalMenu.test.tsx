@@ -32,7 +32,7 @@ test("guest shortcuts open login except for local downloads", async () => {
     expect(app.layout("text:" + label)?.clipped).toBe(false);
   }
   for (const label of ["历史", "我的订阅", "稍后再看"]) expect(app.layout("label:" + label)!.y).toBe(row);
-  for (const label of ["登录或选择主账号", "我的动态", "关注", "粉丝", "历史", "我的订阅", "稍后再看", "进入无痕模式", "切换账号"]) {
+  for (const label of ["登录或选择主账号", "评论记录", "我的动态", "关注", "粉丝", "历史", "我的订阅", "稍后再看", "进入无痕模式", "切换账号"]) {
     await app.press("label:" + label);
     await app.waitFor("label:扫码登录");
     await app.press("id:vod-back");
@@ -310,4 +310,101 @@ test("a late member card cannot replace the active identity after switching acco
   expect(app.count("text:0")).toBe(1);
   await app.longPress("label:我的空间 UID 22");
   await app.waitFor("text:本机账号");
+});
+
+test("guest toolbar cycles through theme modes in place and lets a failed save retry", async () => {
+  const guest = { ...profile, accounts: [], roles: [], preferences: { themeMode: 2 } };
+  const writes: number[] = [];
+  const app = await open("./App.tsx", {
+    platform: "android", width: 412, height: 732, colorScheme: "light",
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; preferences: { themeMode: number } };
+        if (q.action === "setPreferences") {
+          writes.push(q.preferences.themeMode);
+          if (writes.length === 2) throw new Error("save failed");
+          guest.revision++;
+          guest.preferences = q.preferences;
+        }
+        return { ...guest };
+      },
+      "vod.query": empty,
+    } },
+  });
+  await app.press("label:我的");
+  const actions = ["评论记录", "进入无痕模式", "切换账号", "切换至浅色主题", "设置"];
+  const first = app.layout("label:评论记录")!;
+  actions.forEach((name, index) => expect(app.layout("label:" + name)!.x).toBe(first.x + index * 45));
+  const textColor = () => app.spanStyle("text:点击登录")?.color;
+  const light = textColor();
+  await app.press("label:切换至浅色主题");
+  await app.press("label:切换至深色主题");
+  expect(textColor()).toBe(light);
+  await app.press("label:主题保存失败，点击重试");
+  await app.waitFor("label:切换至跟随系统主题");
+  expect(textColor() !== light).toBe(true);
+  await app.press("label:切换至跟随系统主题");
+  expect(textColor()).toBe(light);
+  expect(writes).toEqual([0, 1, 1, 2]);
+});
+
+test("the dashboard shows exact owner counts, caps progress, and opens a preview folder", async () => {
+  const reads: number[] = [];
+  const folder = { id: "99", title: "常看", count: 2, public: true };
+  const app = await open("./App.tsx", {
+    width: 412, height: 800, platform: "android",
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; roleRevision: number };
+        if (q.action === "creator") return { name: "夜航", fans: 5 };
+        if (q.action === "accountDashboard") {
+          reads.push(q.roleRevision);
+          if (reads.length === 1) throw new Error("offline");
+          return { money: 2.5, currentLevel: 5, currentExp: 17500, nextExp: 17000, dynamicCount: 12, followingCount: 3, fans: 12345 };
+        }
+        if (q.action === "folderDirectory") return { items: [folder], total: 1, hasMore: false };
+        return empty;
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:账号统计读取失败，点击重试");
+  await app.waitFor("text:12345");
+  expect(app.count("label:5级")).toBe(1);
+  for (const value of ["2.5", "17500", "/17000", "12", "3"]) expect(app.count("text:" + value)).toBe(1);
+  expect(app.layout("id:member-progress")?.width).toBe(225);
+  expect(reads).toEqual([1, 1]);
+  await app.press("label:打开收藏夹 常看");
+  await app.waitFor("text:常看");
+  expect(app.count("label:我的空间 UID 11")).toBe(0);
+});
+
+test("comment history confirms local removal, retries failed reads and returns to mine", async () => {
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 360, height: 720, platform: "android",
+    host: { handlers: {
+      "profile.command": (data: unknown) => {
+        const q = data as { action: string; roleRevision: number; remove?: string };
+        if (q.action !== "savedReplies") return profile;
+        reads.push([q.roleRevision, q.remove ?? null]);
+        if (reads.length === 1) throw new Error("read failed");
+        return q.remove ? [] : [{ id: "11", message: "昨夜星辰", author: "夜航", subject: { video: "101" } }];
+      },
+      "vod.query": empty,
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:评论记录");
+  await app.press("label:评论记录读取失败，点击重试");
+  await app.waitFor("text:昨夜星辰");
+  await app.press("label:清空记录");
+  await app.press("label:取消");
+  await app.press("label:移除记录");
+  await app.press("label:确认移除");
+  await app.waitFor("text:暂无评论记录");
+  expect(reads).toEqual([[1, null], [1, null], [1, "11"]]);
+  await app.press("id:vod-back");
+  await app.waitFor("label:我的空间 UID 11");
 });

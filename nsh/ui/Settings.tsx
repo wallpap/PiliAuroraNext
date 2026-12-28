@@ -1,10 +1,11 @@
 import { cleanup, computed, host, List, platform, Scroll, signal, Text, View } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
-import { HomeIcon } from "./HomeIcon";
+import { HomeIcon, LineIcon } from "./HomeIcon";
 import { Hint } from "./Hint";
 import { danmakuValues } from "./Danmaku";
 import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
+import { ThemeModeMenu, themeModes, ThemeRow, ThemeSettings, themeSearch } from "./ThemeSettings";
 import { SubtitleSettings } from "./Subtitles";
 import { SpeedInput } from "./SpeedInput";
 import { Presets } from "./Presets";
@@ -21,7 +22,7 @@ const defaults: Partial<Preferences> = {
   ...controlDefaults, searchSuggestion: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
 type Group = {
-  id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "search" | "appearance";
+  id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "comments" | "search" | "appearance";
   title: string; items: { name: ToggleKey; label: string; hint?: string }[];
 };
 const groups: Group[] = [
@@ -30,12 +31,15 @@ const groups: Group[] = [
     { name: "resumePart", label: "恢复上次播放的分 P" },
   ] },
   { id: "appearance", title: "外观", items: [
-    { name: "isPureBlackTheme", label: "纯黑主题", hint: "将深色页面的背景改为纯黑，保留卡片层次。" },
+    { name: "isPureBlackTheme", label: "纯黑主题" },
   ] },
   { id: "filter", title: "内容过滤", items: [
     { name: "filterBlockedAuthors", label: "按主账号黑名单过滤作者" },
     { name: "hideInvalidSubscriptionVideos", label: "隐藏订阅中的失效视频", hint: "清理订阅时在本机隐藏失效视频，关闭并刷新后恢复显示。" },
     { name: "checkCooperativeAuthors", label: "检查合作视频作者", hint: "缺少作者名单时额外查询详情。关闭后只检查主投稿者。" },
+  ] },
+  { id: "comments", title: "评论", items: [
+    { name: "saveReply", label: "记录评论", hint: "按主账号在本机保存已发送的评论。关闭后保留已有记录。" },
   ] },
   { id: "search", title: "搜索", items: [
     { name: "recordSearchHistory", label: "记录本机搜索历史", hint: "本机账号共用。关闭不会删除旧记录，可在「搜索历史」清空。" },
@@ -96,6 +100,8 @@ function DisplayChoices(props: {
 }
 
 export function Settings(props: {
+  registerBack: (handler?: () => boolean) => void;
+  themeVisible: { (): boolean; set: (value: boolean) => void };
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
   query: { (): string; set: (value: string) => void };
   section: { (): SettingsSection; set: (value: SettingsSection) => void };
@@ -108,6 +114,8 @@ export function Settings(props: {
   const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
   const showAudioQuality = () => matches("播放 默认音质 音频 AAC");
   const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度");
+  const showThemeMode = () => matches("外观 主题模式 " + themeModes.join(" "));
+  const showTheme = () => matches(themeSearch);
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速 自定义倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
@@ -123,8 +131,10 @@ export function Settings(props: {
   const results = () => groups.filter((group) => includes(group.id)).map((group) => ({
     ...group,
     items: group.items.filter((item) => (item.name !== "enableTapDm" || platform.os === "android") && (matches([group.title, item.label, item.hint].join(" ")) ||
+      (item.name === "isPureBlackTheme" && matches("深色页面的背景改为纯黑")) ||
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
+    (group.id === "appearance" && (showThemeMode() || showTheme())) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
     (group.id === "subtitles" && (showSubtitles() || showSubtitleStyle())) ||
@@ -134,8 +144,17 @@ export function Settings(props: {
   const controls = computed(() => controlValues(status()?.preferences));
   const busy = signal(false);
   const error = signal("");
+  const popup = signal<"mode" | "color" | null>(null);
+  props.registerBack(() => {
+    if (!popup()) return false;
+    if (!busy()) popup.set(null);
+    return true;
+  });
   let alive = true;
-  cleanup(() => { alive = false; });
+  cleanup(() => {
+    alive = false;
+    props.registerBack();
+  });
   const run = async (preferences?: Partial<Preferences>) => {
     if (busy()) return;
     const current = status();
@@ -147,7 +166,10 @@ export function Settings(props: {
         ? await host.call<AccountStatus>("profile.command", { action: "setPreferences", revision: current.revision, preferences })
         : await profileStatus();
       props.onChange(next);
-      if (alive) status.set(next);
+      if (alive) {
+        status.set(next);
+        popup.set(null);
+      }
     } catch (failure) {
       if (alive) error.set(failure instanceof Error ? failure.message : "保存设置失败");
     } finally {
@@ -155,11 +177,18 @@ export function Settings(props: {
     }
   };
   void run();
+  const themeProps = {
+    preferences: () => status()?.preferences,
+    popup,
+    error,
+    busy,
+    save: run,
+  };
 
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", flexDirection: "column" }}
       onLayout={({ bounds }) => wide.set(bounds.size.width >= 800)}>
-      <View style={{ marginHorizontal: 16, marginVertical: 10, paddingLeft: 14, backgroundColor: color.surface,
+      <View style={{ display: props.themeVisible() ? "none" : "flex", marginHorizontal: 16, marginVertical: 10, paddingLeft: 14, backgroundColor: color.surface,
         borderRadius: 24, flexDirection: "row", alignItems: "center", gap: 8 }}>
         <HomeIcon name="search" />
         <Input accessibilityLabel="搜索设置" placeholder="搜索设置" value={props.query()}
@@ -171,13 +200,14 @@ export function Settings(props: {
           <HomeIcon name="clear" />
         </Button>}
       </View>
-      {!!error() && (
+      {!!error() && popup() !== "color" && (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
           <Text style={{ flex: 1, color: color.text }}>{error()}</Text>
           <Action label="刷新设置" disabled={busy()} run={() => void run()} />
         </View>
       )}
-      <View style={{ flex: 1, flexDirection: wide() ? "row" : "column" }}>
+      {props.themeVisible() && <ThemeSettings {...themeProps} />}
+      <View style={{ display: props.themeVisible() ? "none" : "flex", flex: 1, flexDirection: wide() ? "row" : "column" }}>
       <Each of={searching() ? [] : [wide()]} key={(desktop) => String(desktop)}>{() =>
         <List each={sections} keyExtractor={(item) => item.id} horizontal={!wide()}
           initialScrollIndex={Math.max(0, sections.findIndex((item) => item.id === props.section()) - 1)}
@@ -223,6 +253,9 @@ export function Settings(props: {
                       {group().title}
                     </Text>
                     <View style={{ backgroundColor: color.surface, borderRadius: 20, paddingVertical: 4 }}>
+                      {group().id === "appearance" && showThemeMode() && !props.themeVisible() && (
+                        <ThemeModeMenu {...themeProps} />
+                      )}
                       <Each of={group().items}>
                         {(item) => {
                           const enabled = () => status()?.preferences[item().name] ?? defaults[item().name] ?? true;
@@ -236,6 +269,9 @@ export function Settings(props: {
                                 paddingHorizontal: 14, paddingVertical: 10, borderRadius: 16 }}
                               hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}
                               trackStyle={{ display: "none" }}>
+                              {item().name === "isPureBlackTheme" && <View style={{ paddingRight: 12 }}>
+                                <LineIcon size={22} stroke={color.secondary} path="M12 2Q4 10 4 14a8 8 0 0 0 16 0Q20 10 12 2Z M12 2V22" />
+                              </View>}
                               <View style={{ flex: 1, minWidth: 0, paddingRight: 12, gap: 4 }}>
                                 <Text style={{ fontSize: 15, color: disabled() ? color.secondary : color.text }}>{item().label}</Text>
                                 {!!item().hint && <Text style={{ fontSize: 12, lineHeight: 17, color: color.secondary }}>{item().hint}</Text>}
@@ -245,6 +281,9 @@ export function Settings(props: {
                           );
                         }}
                       </Each>
+                      {group().id === "appearance" && showTheme() && (
+                        <ThemeRow {...themeProps} open={() => props.themeVisible.set(true)} />
+                      )}
                       {group().id === "filter" && showBlacklist() && (
                         <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
                           {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />

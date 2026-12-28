@@ -39,8 +39,8 @@ export function Tab(props: {
       style={{ minHeight: 44, justifyContent: "center", borderRadius: 12,
         ...(props.width === undefined ? { paddingHorizontal: props.compact ? 5 : 8 }
           : { width: props.width, flexShrink: 1, alignItems: "center" as const, paddingHorizontal: 2 }) }}
-      hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ backgroundColor: color.divider }}
-      disabledStyle={{ opacity: 0.6 }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+      hoverStyle={{ backgroundColor: color.onSurface + "14" }} activeStyle={{ backgroundColor: color.onSurface + "1a" }}
+      disabledStyle={{ opacity: 0.6 }} focusVisibleStyle={{ backgroundColor: color.onSurface + "1a" }}>
       <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14,
         numberOfLines: props.width === undefined ? undefined : 1, fontWeight: props.selected ? "600" : "400" }}>
         {props.caption ?? props.label}
@@ -50,13 +50,14 @@ export function Tab(props: {
   );
 }
 
-export function BackButton(props: { run: () => void }) {
+export function BackButton(props: { run: () => void; overlay?: boolean }) {
+  const foreground = () => props.overlay ? "#ffffff" : color.onSurface;
   return (
     <Button testID="vod-back" accessibilityLabel="返回" tooltip={<Hint label="返回" />} onPress={props.run}
       style={{ width: 44, height: 44, borderRadius: 22, justifyContent: "center", alignItems: "center" }}
-      hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ backgroundColor: color.divider }}
-      focusVisibleStyle={{ backgroundColor: color.divider }}>
-      <BackArrow />
+      hoverStyle={{ backgroundColor: foreground() + "14" }} activeStyle={{ backgroundColor: foreground() + "1a" }}
+      focusVisibleStyle={{ backgroundColor: foreground() + "1a" }}>
+      <BackArrow stroke={foreground()} />
     </Button>
   );
 }
@@ -81,29 +82,29 @@ export function Action(props: {
   compact?: boolean; quiet?: boolean | "accent"; disabled?: boolean; accessibilityLabel?: string;
 }) {
   function labelColor() {
-    if (props.disabled) return color.secondary;
-    if (props.primary) return color.background;
-    if (props.selected || props.quiet === "accent") return color.accent;
-    return props.quiet ? color.secondary : color.text;
+    if (props.disabled) return color.onSurface + "61";
+    if (props.primary || (props.selected && !props.quiet)) return color.onPrimary;
+    if (!props.quiet) return color.onSecondaryContainer;
+    return props.selected || props.quiet === "accent" ? color.primary : color.onSurfaceVariant;
   }
 
   return (
     <Button
       testID={props.testID} accessibilityLabel={props.accessibilityLabel ?? props.label} onPress={props.run}
       disabled={props.disabled} selected={props.selected}
-      hoverStyle={{ backgroundColor: color.divider }}
+      hoverStyle={{ backgroundColor: color.onSurface + "14" }}
       activeStyle={{ opacity: 0.76, scale: reduceMotion() ? 1 : 0.97 }}
       focusVisibleStyle={{ borderColor: color.accent }}
-      disabledStyle={{ opacity: 0.6 }}
       style={{
         minHeight: 44, justifyContent: "center", alignItems: "center",
         transitionProperty: "opacity, scale", transitionTimingFunction: "ease-out", transitionDuration: reduceMotion() ? 0 : 110,
-        minWidth: props.quiet ? 44 : undefined, paddingHorizontal: props.compact ? 4 : props.quiet ? 8 : 12, borderRadius: 18, borderWidth: 2, borderColor: "transparent",
+        minWidth: props.quiet ? 44 : undefined, paddingHorizontal: props.compact ? 4 : props.quiet ? 8 : 12,
+        borderRadius: 22, borderWidth: 2, borderColor: "transparent",
       }}
     >
-      {(!props.quiet || props.primary) && <Surface kind={props.primary ? "primary" : props.selected ? "selection" : "tonal"}
+      {(!props.quiet || props.primary) && <Surface kind={props.primary || props.selected ? "primary" : "tonal"}
         disabled={props.disabled} />}
-      <Text style={{ fontWeight: props.primary ? "600" : "500", color: labelColor(), fontSize: 14 }}>
+      <Text style={{ fontWeight: "500", color: labelColor(), fontSize: 14 }}>
         {props.label}
       </Text>
     </Button>

@@ -31,6 +31,7 @@ async function space(query: (request: Query) => unknown, guest = false, mid = "4
         roleRevisions: [7, 0, 0, 0], preferences: { playRepeat: 0 } },
       "vod.query": (data: unknown) => {
         const q = data as Query;
+        if (q.action === "folderDirectory" && !q.mid) return page();
         if (q.action === "creator") return { name: q.mid === "81" ? "星河的空间" : "旅人" };
         if (q.action === "search") return page(first);
         return query(q) ?? page();

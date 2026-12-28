@@ -52,10 +52,10 @@ export function SearchRow(props: {
         {props.item.cover && <Image src={props.item.cover} style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
         {!!badge(props.item) && <Text style={{ position: "absolute", top: 5, left: 5, maxWidth: "90%",
           numberOfLines: 1, fontSize: 11, lineHeight: 18, paddingHorizontal: 5, borderRadius: 5,
-          color: color.text, backgroundColor: "#15121ace" }}>{badge(props.item)}</Text>}
+          color: "#ffffff", backgroundColor: "#000000b3" }}>{badge(props.item)}</Text>}
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-        <Text style={{ ...rowTitle, numberOfLines: user() ? 1 : 2 }}>
+        <Text style={{ ...rowTitle(), numberOfLines: user() ? 1 : 2 }}>
           {props.item.title}
         </Text>
         {!!subtitle(props.item) && <Text style={{ numberOfLines: 1, fontSize: 13,

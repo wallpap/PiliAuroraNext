@@ -90,12 +90,12 @@ export function CommentBody(props: { preview: Preview; item: Comment; original?:
         <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
           <Text style={{ flexShrink: 1, minWidth: 0, numberOfLines: 1, fontSize: 13, fontWeight: "600",
             color: props.item.ownUid ? color.accent : color.secondary }}>{props.item.author}</Text>
-          {(props.original || props.item.pinned) && <Text style={{ color: color.accent, fontSize: 11,
-            lineHeight: 16, paddingHorizontal: 4, borderRadius: 4, backgroundColor: "#482936" }}>
+          {(props.original || props.item.pinned) && <Text style={{ color: color.onPrimaryContainer, fontSize: 11,
+            lineHeight: 16, paddingHorizontal: 4, borderRadius: 4, backgroundColor: color.primaryContainer }}>
             {props.original ? "原评论" : "置顶"}
           </Text>}
         </View>
-        {!!props.item.created && <Text style={{ color: color.secondary, fontSize: 11 }}>{dateLabel(props.item.created)}</Text>}
+        {!!props.item.created && <Text style={{ color: color.outline, fontSize: 11 }}>{dateLabel(props.item.created)}</Text>}
         {!!props.item.message && <View selectable>
           <Text style={{ color: color.text, fontSize: 15, lineHeight: 23 }}>{messageParts(props.item)}</Text>
         </View>}

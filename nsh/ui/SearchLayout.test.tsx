@@ -27,7 +27,8 @@ test("combined and video searches resize their grids and keep highlights above t
   expect(header.y + header.height <= card(0).y).toBe(true);
   expect(card(2).y).toBe(card(0).y);
   expect(card(3).y - card(0).y).toBe(112);
-  await app.press("label:视频");
+  await app.drag("label:搜索视频0", { x: -120 });
+  expect(app.accessibility("label:视频")?.selected).toBe(true);
   await app.waitFor("label:搜索视频0");
   expect(app.count("label:搜索活动")).toBe(0);
   expect(card(2).y).toBe(card(0).y);
@@ -107,4 +108,15 @@ test("search retry and empty state span the grid, then a collaboration resolves 
   expect(app.layout("text:联合投稿")!.x < app.layout("text:1小时前  甲")!.x).toBe(true);
   expect(app.layout("label:合作视频")?.y).toBe(ordinary.y);
   expect(app.layout("label:普通视频")).toEqual(ordinary);
+  await app.setViewport(412, 732);
+  const tabs = app.layout("id:search-tabs")!;
+  expect(tabs).toMatchObject({ x: 12, height: 46 });
+  expect(app.layout("label:排序")).toMatchObject({ x: 12, y: tabs.y + 46, width: 96, height: 48 });
+  expect(app.layout("label:筛选")).toMatchObject({ x: 352, y: tabs.y + 46, width: 48, height: 48 });
+  expect(app.layout("label:仅匹配标题")).toMatchObject({ x: 244, y: tabs.y + 46, width: 104 });
+  await app.press("id:search-edit-query");
+  expect(app.count("id:search-tabs")).toBe(0);
+  expect(app.value("id:vod-input")).toBe("合作");
+  await app.type("id:vod-input", "视频");
+  expect(app.value("id:vod-input")).toBe("合作视频");
 });

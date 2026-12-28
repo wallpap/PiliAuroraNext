@@ -49,7 +49,7 @@ export function CreatorCollections(props: {
               borderBottomWidth: 1, borderBottomColor: color.divider }}>
             <Cover video={row()} related badge={badge()} />
             <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
-              <Text style={rowTitle}>{row().title}</Text>
+              <Text style={rowTitle()}>{row().title}</Text>
               {!!row().published && <Text style={{ color: color.secondary, fontSize: 12 }}>{dateLabel(row().published!)}</Text>}
             </View>
           </View>;

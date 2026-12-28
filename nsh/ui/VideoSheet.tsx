@@ -14,7 +14,7 @@ export function VideoSheet(props: {
         style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
       <View testID="video-sheet" style={{ width: "100%", maxWidth: 480, maxHeight: "100%", minHeight: 0,
         paddingHorizontal: 16, paddingBottom: "calc(env(safe-area-inset-bottom) + 14px)",
-        borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: color.surface,
+        borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: color.sheet,
         borderWidth: 1, borderColor: color.divider, gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingTop: 5 }}>
           <Text style={{ flex: 1, minWidth: 0, fontSize: 17, fontWeight: "600", color: color.text }}>{props.title}</Text>
@@ -39,12 +39,12 @@ export function VideoSheet(props: {
 export function SheetChoice(props: {
   label: string; title: string; hint?: string; selected: boolean; disabled?: boolean; folder?: boolean; run: () => void;
 }) {
-  const ink = () => props.selected ? color.accent : color.secondary;
+  const ink = () => props.selected ? color.onPrimaryContainer : color.secondary;
   return (
     <Button accessibilityLabel={props.label} selected={props.selected} disabled={props.disabled} onPress={props.run}
       style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52, paddingHorizontal: 10,
         paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: "transparent",
-        backgroundColor: props.selected ? "#402438" : color.background }}
+        backgroundColor: props.selected ? color.primaryContainer : color.background }}
       hoverStyle={{ borderColor: color.secondary }} focusVisibleStyle={{ borderColor: color.accent }}>
       {props.folder && <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
         cx.strokeStyle = ink();
@@ -53,8 +53,8 @@ export function SheetChoice(props: {
         cx.stroke(new Path2D("M2 6 Q2 4 4 4 H10 L13 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z M2 10 H22"));
       }} />}
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ numberOfLines: 1, fontSize: 14, color: props.selected ? color.accent : color.text }}>{props.title}</Text>
-        {!!props.hint && <Text style={{ numberOfLines: 1, fontSize: 12, color: color.secondary }}>{props.hint}</Text>}
+        <Text style={{ numberOfLines: 1, fontSize: 14, color: props.selected ? color.onPrimaryContainer : color.text }}>{props.title}</Text>
+        {!!props.hint && <Text style={{ numberOfLines: 1, fontSize: 12, color: ink() }}>{props.hint}</Text>}
       </View>
       <Canvas accessible={false} style={{ width: 24, height: 24, pointerEvents: "none" }} draw={(cx) => {
         cx.strokeStyle = ink();

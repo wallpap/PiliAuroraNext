@@ -93,7 +93,7 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
         </Text>
         <LibraryTool name="refresh" label="刷新下载" disabled={busy()} run={() => { confirm.set(""); void refresh(); }} />
       </View>
-      {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
+      {!!error() && <Text style={{ color: color.error }}>{error()}</Text>}
       {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
       {!error() && !rows()?.length && (
         <LibraryEmpty message={rows() ? "从视频或剧集详情添加下载" : "正在读取下载…"} />
@@ -106,10 +106,10 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
           }}>
             <Text style={{ color: color.text, fontSize: 16, fontWeight: "600", numberOfLines: 2 }}>{row().job.title}</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 4 }}>
-              {!!row().job.quality && <Text style={{ color: color.accent, fontSize: 12, paddingHorizontal: 5,
-                borderRadius: 4, backgroundColor: "#ff99b818" }}>{qualityLabel(row().job.quality)}</Text>}
+              {!!row().job.quality && <Text style={{ color: color.onPrimaryContainer, fontSize: 12, paddingHorizontal: 5,
+                borderRadius: 4, backgroundColor: color.primaryContainer }}>{qualityLabel(row().job.quality)}</Text>}
               <Text style={{ flex: 1, minWidth: 0, color: color.secondary, fontSize: 13, numberOfLines: 1 }}>{row().job.part}</Text>
-              <Text style={{ color: row().completed ? "#8ee3c2" : row().running ? color.accent : color.secondary, fontSize: 13 }}>
+              <Text style={{ color: row().completed || row().running ? color.accent : color.secondary, fontSize: 13 }}>
                 {row().completed ? "可离线播放" : row().stopping ? "正在暂停" : row().running ? "下载中" : "已暂停"}
               </Text>
             </View>
@@ -117,7 +117,7 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
               <View style={{ gap: 4 }}>
                 {transfer(row()).total > 0 && <Progress
                   value={transfer(row()).bytes / transfer(row()).total * 100} accessibilityLabel="下载进度"
-                  trackStyle={{ height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: color.divider }}
+                  trackStyle={{ height: 6, borderRadius: 3, overflow: "hidden", backgroundColor: color.secondaryContainer }}
                   indicatorStyle={{ height: "100%", backgroundColor: color.accent }}
                 />}
                 <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" }}>
@@ -130,7 +130,7 @@ function ManagedDownloads(props: { session: DownloadSession["managed"]; open: (a
                 </View>
               </View>
             )}
-            {!!row().error && <Text style={{ color: color.secondary }}>{row().error}</Text>}
+            {!!row().error && <Text style={{ color: color.error }}>{row().error}</Text>}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {row().completed ? <Action label="离线播放" testID={`managed-play-${row().id}`} primary
                 disabled={busy()} run={() => props.open(`offline:${row().id}`)} />

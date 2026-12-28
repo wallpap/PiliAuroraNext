@@ -16,7 +16,7 @@ test("a short narrow dialog keeps wrapped actions visible and cancel leaves hist
     } },
   });
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   await app.press("label:清空搜索历史");
   await app.setViewport(174, 206);
   const cancel = app.layout("label:取消")!;

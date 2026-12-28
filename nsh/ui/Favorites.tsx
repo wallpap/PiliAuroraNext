@@ -16,8 +16,8 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : "
 function EditFolder(props: { editor: FolderEditor }) {
   const { target, loading, original, title, intro, isPublic, error, deleting, remove, open, cancel, confirm, mutation } = props.editor;
   const blocked = () => mutation.saving() || mutation.review();
-  const field = { minHeight: 44, borderRadius: 8, paddingHorizontal: 10, color: color.text,
-    placeholderColor: color.secondary, backgroundColor: color.surface };
+  const field = () => ({ minHeight: 44, borderRadius: 8, paddingHorizontal: 10, color: color.text,
+    placeholderColor: color.secondary, backgroundColor: color.surface });
   return (
     <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12 }}>
       <Text style={{ fontWeight: "600", fontSize: 17, color: color.text }}>
@@ -38,9 +38,9 @@ function EditFolder(props: { editor: FolderEditor }) {
               {original()?.defaultFolder ? <Text style={{ color: color.text }}>{original()?.title}</Text> : (
                 <>
                   <Input accessibilityLabel="收藏夹名称" placeholder="收藏夹名称" value={title()} maxLength={20}
-                    readonly={blocked()} style={field} onChange={({ value }) => title.set(value)} />
+                    readonly={blocked()} style={field()} onChange={({ value }) => title.set(value)} />
                   <Input accessibilityLabel="收藏夹简介" placeholder="简介（选填）" value={intro()} multiline maxLength={200}
-                    readonly={blocked()} style={{ ...field, minHeight: 90, paddingVertical: 10 }} onChange={({ value }) => intro.set(value)} />
+                    readonly={blocked()} style={{ ...field(), minHeight: 90, paddingVertical: 10 }} onChange={({ value }) => intro.set(value)} />
                 </>
               )}
               <View style={{ flexDirection: "row", gap: 8 }}>
@@ -142,7 +142,7 @@ function BrowseFavorites(props: Props) {
   );
 }
 
-const folderIcon = icon("M2 6H10L12 8H22V20H2Z M2 10H22", color.accent);
+const folderIcon = icon("M2 6H10L12 8H22V20H2Z M2 10H22", "accent");
 
 export function FolderSummary(props: {
   row: Folder; detail?: boolean; subscribed?: boolean; space?: boolean; openCreator?: Props["openCreator"];

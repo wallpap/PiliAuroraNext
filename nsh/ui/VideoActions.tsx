@@ -28,7 +28,7 @@ function CoinChoice(props: { amount: number; selected: boolean; run: () => void 
     <Button accessibilityLabel={`${props.amount} 枚`} selected={props.selected} onPress={props.run}
       style={{ flex: 1, minWidth: 0, height: 92, alignItems: "center", justifyContent: "center", gap: 4,
         borderRadius: 14, borderWidth: 1, borderColor: props.selected ? color.accent : color.divider,
-        backgroundColor: props.selected ? "#402438" : color.background }}
+        backgroundColor: props.selected ? color.primaryContainer : color.background }}
       hoverStyle={{ borderColor: color.secondary }} focusVisibleStyle={{ borderColor: color.text }}>
       <Canvas accessible={false} style={{ width: 72, height: 48, pointerEvents: "none" }} draw={(cx) => {
         const gold = props.selected ? "#ffd481" : color.secondary;
@@ -44,7 +44,7 @@ function CoinChoice(props: { amount: number; selected: boolean; run: () => void 
           cx.stroke(new Path2D(`M${x-9} 16 H${x+9} M${x} 16 V34 M${x-7} 31 V22 H${x+7} V31`));
         }
       }} />
-      <Text style={{ color: props.selected ? color.accent : color.secondary, fontWeight: "600" }}>{`${props.amount} 枚`}</Text>
+      <Text style={{ color: props.selected ? color.onPrimaryContainer : color.secondary, fontWeight: "600" }}>{`${props.amount} 枚`}</Text>
     </Button>
   );
 }
@@ -173,7 +173,7 @@ export function VideoActions(props: {
           disabled={!canTriple()} run={() => toggle("triple")} />}
       </View>
       {feedback() && <View style={props.compact ? { position: "absolute", top: 46, right: 0, width: 220, gap: 4, padding: 8,
-        backgroundColor: "#101014df", borderRadius: 10, overflow: "hidden" } : { gap: 8 }}>
+        backgroundColor: color.surfaceContainerHigh + "f2", borderRadius: 10, overflow: "hidden" } : { gap: 8 }}>
         {!!later.message() && <Text style={{ color: color.text }}>{later.message()}</Text>}
         {phase() === "loading" && <Loading label="正在读取互动状态…" />}
         {phase() === "writing" && <Loading label="正在提交…" />}

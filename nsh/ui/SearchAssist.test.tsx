@@ -106,7 +106,7 @@ test("rules, links, IDs and cleared or submitted drafts never trigger online hin
   await app.type("id:vod-input", "明确提交");
   await app.submit("id:vod-input");
   await wait(300);
-  await app.press("label:清除搜索输入");
+  await app.clear("id:vod-input");
   expect(app.accessibility("label:综合")?.selected).toBe(true);
   expect(app.count("label:编辑关键词")).toBe(1);
   await app.type("id:vod-input", "av123");
@@ -248,12 +248,12 @@ test("turning off local recording hides matches but still permits review, reuse,
   expect(app.count("label:历史：旧词")).toBe(0);
   expect(edits.length).toBe(0);
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   await app.press("label:重新搜索：旧词");
   expect(searches).toEqual(["旧词"]);
   await app.press("id:vod-back");
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   await app.press("label:删除搜索：旧词");
   expect(app.count("text:旧词")).toBe(0);
   await app.setViewport(360, 640);
@@ -281,7 +281,7 @@ test("history recording waits for a successful save and long press removes witho
     fail: (op) => op === "setPreferences" && fail });
   await app.setViewport(360, 640);
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   const toggle = "label:记录本机搜索历史";
   expect(app.layout(toggle)?.clipped).toBe(false);
   await app.press(toggle);
@@ -303,7 +303,7 @@ test("history chips wrap without hiding the delete target or shortening the subm
   const word = "搜索".repeat(30);
   const { app, searches } = await start({ history: ["甲", "乙", word] });
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   const first = app.layout("label:重新搜索：甲")!;
   expect(app.layout("label:重新搜索：乙")!.y).toBe(first.y);
   expect(app.layout(`label:重新搜索：${word}`)!.y > first.y).toBe(true);
@@ -315,7 +315,7 @@ test("history chips wrap without hiding the delete target or shortening the subm
 test("a failed history edit preserves the last confirmed words and does not block search", async () => {
   const { app, searches } = await start({ history: ["旧词"], fail: (op) => op !== "list" });
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   await app.press("label:删除搜索：旧词");
   await app.waitFor("text:保存搜索历史失败");
   await app.press("label:重新读取");
@@ -332,7 +332,7 @@ test("editing clears visible hints immediately and leaving cancels debounce with
   await app.type("id:vod-input", "词");
   expect(app.count("text:当前 联想")).toBe(0);
   await app.press("label:我的");
-  await app.press("label:搜索历史");
+  await app.longPress("label:历史");
   await wait(300);
   await app.press("id:vod-back");
   expect(app.accessibility("label:我的")?.selected).toBe(true);
