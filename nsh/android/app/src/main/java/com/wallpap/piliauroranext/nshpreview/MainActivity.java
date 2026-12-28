@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.Rational;
@@ -55,6 +56,8 @@ public final class MainActivity extends Activity {
     private boolean foreground;
     private int originalOrientation;
     private String fullscreen;
+    private boolean darkTheme = true;
+    private boolean playerUnderStatusBar;
     private ProfileHost profileHost;
 
     private static native int negotiateVersion(int requested);
@@ -73,6 +76,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (Build.VERSION.SDK_INT < 35) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
         originalOrientation = getRequestedOrientation();
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, navigateBack);
@@ -115,6 +121,8 @@ public final class MainActivity extends Activity {
         parameters.put("androidPip", getPackageManager()
                 .hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE));
         if (!hasFixture && !smoke) {
+            var colors = DynamicColors.read(getResources());
+            if (!colors.isEmpty()) parameters.put("dynamicColors", colors);
             String savedBvid = state == null ? null : state.getString(VOD_BVID);
             String savedCid = state == null ? null : state.getString(VOD_CID);
             String video = savedBvid != null ? savedBvid : videoLink(getIntent());
@@ -164,6 +172,13 @@ public final class MainActivity extends Activity {
                 reply.reject("当前无法进入画中画");
             }
         }));
+        nsh.handle("vod.system-bars", (data, reply) -> runOnUiThread(() -> {
+            if (data instanceof Map<?, ?> bars && bars.get("dark") instanceof Boolean dark) {
+                darkTheme = dark;
+                playerUnderStatusBar = Boolean.TRUE.equals(bars.get("player"));
+                updateSystemBars();
+            }
+        }));
         nsh.handle("vod.fullscreen", (data, reply) -> runOnUiThread(() -> {
             fullscreen = data instanceof String mode ? mode : Boolean.TRUE.equals(data) ? "keep" : null;
             applyFullscreen();
@@ -172,7 +187,19 @@ public final class MainActivity extends Activity {
         nsh.loadAssetBundle("nsh");
     }
 
+    private void updateSystemBars() {
+        var controller = getWindow().getInsetsController();
+        if (controller == null) return;
+        int status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+        int navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        boolean light = !darkTheme && fullscreen == null && !isInPictureInPictureMode();
+        int appearance = light ? navigation : 0;
+        if (light && !playerUnderStatusBar) appearance |= status;
+        controller.setSystemBarsAppearance(appearance, status | navigation);
+    }
+
     private void applyFullscreen() {
+        updateSystemBars();
         boolean enabled = fullscreen != null && !isInPictureInPictureMode();
         var controller = getWindow().getInsetsController();
         if (controller != null) {
@@ -266,6 +293,7 @@ public final class MainActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean inPip, Configuration configuration) {
         super.onPictureInPictureModeChanged(inPip, configuration);
         if (fullscreen != null) applyFullscreen();
+        else updateSystemBars();
         if (fixturePlayer != null) fixturePlayer.updateBrightness();
         if (nsh != null) nsh.send("vod.pip-state", inPip);
         if (!inPip && !foreground && fixturePlayer != null) fixturePlayer.pause();
