@@ -1070,7 +1070,7 @@ export function Vod() {
             select={selectPart} toggle={() => allParts.set(true)} />}
         {!detail()?.live && !detail()?.offline && !detail()?.course && <VideoExtras />}
         <View style={{ alignItems: "flex-start", gap: 8 }}>
-          {detail()?.live && <LivePanel room={detail()!.live!} expanded={chatOpen()} visible={!fullScreen()}
+          {detail()?.live && <LivePanel room={detail()!.live!} revision={mainRevision()} expanded={chatOpen()} visible={!fullScreen()}
             toggle={() => chatOpen.set(!chatOpen())} />}
           <Each of={!desktopVideo() && relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
             {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}

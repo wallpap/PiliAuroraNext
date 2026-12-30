@@ -456,6 +456,18 @@ pub enum Query {
     LiveChat {
         room: String,
     },
+    #[serde(rename_all = "camelCase")]
+    LiveBlockRules {
+        room: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    ChangeLiveBlock {
+        room: String,
+        role_revision: u32,
+        rule: live::BlockRule,
+        remove: bool,
+    },
     OfflineIndex,
     OfflineMedia {
         id: String,
@@ -1203,6 +1215,16 @@ impl Catalog {
             }
             Query::LiveMedia { room, line } => serde_json::to_value(self.live_media(&room, line)?),
             Query::LiveChat { room } => return self.live_chat(&room),
+            Query::LiveBlockRules {
+                room,
+                role_revision,
+            } => return self.live_block_rules(&room, role_revision),
+            Query::ChangeLiveBlock {
+                room,
+                role_revision,
+                rule,
+                remove,
+            } => return self.change_live_block(&room, role_revision, rule, remove),
             Query::OfflineIndex => return self.downloads.snapshot(),
             Query::OfflineMedia { id } => serde_json::to_value(self.offline_media(&id)?),
             Query::SaveOfflineProgress {

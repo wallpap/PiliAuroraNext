@@ -12,11 +12,12 @@ import { Action, color, Tab } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 import { compactCount } from "./VideoRow";
+import { createLiveBlocks, LiveBlocks } from "./LiveBlocks";
 
 type Room = { id: string; title: string; author?: string; cover: string | null;
   area?: string | null; watched?: string | null; mid?: string; streaming?: boolean; fans?: number | null;
   avatar?: string | null; systemCover?: string | null };
-type Message = { user: string; message: string };
+type Message = { user: string; message: string; uid?: string | null };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
 type Area = { id: number; parentId: number; name: string };
@@ -594,6 +595,7 @@ function RoomGrid(props: LiveListProps) {
 }
 
 export function LivePanel(props: {
+  revision?: number;
   room: { id: string; status: number | null }; expanded: boolean; visible: boolean; toggle: () => void;
 }) {
   const status = () => props.room.status === 1 ? "直播中" : props.room.status === 2 ? "轮播中"
@@ -608,15 +610,18 @@ export function LivePanel(props: {
         </Text>
         <Action label={props.expanded ? "收起近期弹幕" : "近期弹幕"} selected={props.expanded} run={props.toggle} />
       </View>
-      <Each of={props.expanded && props.visible ? [props.room.id] : []}>
-        {(id) => <RecentLiveChat room={id()} />}
+      <Each of={props.expanded && props.visible ? [props.room.id + ":" + props.revision] : []} key={owner => owner}>
+        {() => <RecentLiveChat room={props.room.id} revision={props.revision} />}
       </Each>
     </View>
   );
 }
 
-function RecentLiveChat(props: { room: string }) {
+function RecentLiveChat(props: { room: string; revision?: number }) {
+  const room = props.room;
+  const blocks = createLiveBlocks(room, props.revision);
   const messages = signal<Message[]>([]);
+  const visible = () => messages().filter(item => !blocks.blocked(item.message, item.uid));
   const error = signal("");
   const busy = signal(false);
   let active = true;
@@ -630,7 +635,7 @@ function RecentLiveChat(props: { room: string }) {
     clearTimeout(next);
     busy.set(true);
     try {
-      const result = await host.call<Message[]>("vod.query", { action: "liveChat", room: props.room });
+      const result = await host.call<Message[]>("vod.query", { action: "liveChat", room });
       if (active) {
         messages.set(result);
         error.set("");
@@ -651,11 +656,12 @@ function RecentLiveChat(props: { room: string }) {
         <Text style={{ color: color.secondary, fontSize: 13 }}>近期弹幕 · 每 12 秒更新</Text>
         <LibraryTool name="refresh" label="刷新近期弹幕" disabled={busy()} run={() => void load()} />
       </View>
+      {props.revision !== undefined && <LiveBlocks session={blocks} />}
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
-      {!messages().length && !error() && <Text style={{ color: color.secondary }}>
+      {!visible().length && !error() && blocks.ready() && <Text style={{ color: color.secondary }}>
         {busy() ? "正在读取近期弹幕…" : "暂无近期弹幕"}
       </Text>}
-      <Each of={messages()}>
+      <Each of={visible()}>
         {(message) => (
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
             <Text style={{ maxWidth: "32%", color: color.accent, fontSize: 13, lineHeight: 21, numberOfLines: 1 }}>

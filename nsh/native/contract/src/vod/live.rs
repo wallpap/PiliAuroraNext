@@ -1,3 +1,6 @@
+mod block;
+
+pub use block::BlockRule;
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -270,7 +273,8 @@ impl Catalog {
                     .as_str()
                     .or_else(|| item["nickname"].as_str())
                     .unwrap_or("观众");
-                Some(json!({ "user": user, "message": message }))
+                let uid = block::uid(&item["user"]["uid"]).or_else(|| block::uid(&item["uid"]));
+                Some(json!({ "user": user, "message": message, "uid": uid }))
             })
             .collect();
         Ok(json!(items))
