@@ -1,6 +1,21 @@
 use super::*;
 use crate::profile::DiscoveryAccount;
 
+#[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum TopicReaction {
+    Like,
+    Favorite,
+}
+
+fn topic_id(value: &str) -> Result<u64> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id != 0 && id.to_string() == value)
+        .ok_or_else(|| "话题标识无效".into())
+}
+
 #[derive(Deserialize)]
 pub struct PublishTopic {
     id: String,
@@ -15,12 +30,7 @@ fn topic_name(name: &str) -> Option<&str> {
 impl PublishTopic {
     pub(super) fn payload(&self) -> Result<Value> {
         // Keep IDs as strings across the JS bridge. The create API takes a JSON integer.
-        let id = self
-            .id
-            .parse::<u64>()
-            .ok()
-            .filter(|id| *id != 0 && id.to_string() == self.id)
-            .ok_or("动态话题标识无效")?;
+        let id = topic_id(&self.id)?;
         let name = topic_name(&self.name).ok_or("动态话题名称无效")?;
         Ok(json!({"id":id, "name":name, "from_source":"dyn.web.list", "from_topic_id":0}))
     }
@@ -172,9 +182,7 @@ impl Catalog {
     }
 
     pub(in crate::vod) fn dynamic_topic(&self, id: &str, revision: Option<u32>) -> Result<Value> {
-        if !positive_id(id) {
-            return Err("话题标识无效".into());
-        }
+        let requested = topic_id(id)?;
         let session = self.main_reader(revision)?;
         let url = format!(
             "{}/x/topic/web/details/top?topic_id={id}&source=Web",
@@ -189,11 +197,7 @@ impl Catalog {
         self.check_role(Role::Main, role_revision(&session))?;
         let data = Self::decode_data(response?)?;
         let topic = &data["top_details"]["topic_item"];
-        if blacklist::uid(&topic["id"])
-            .map(|n| n.to_string())
-            .as_deref()
-            != Some(id)
-        {
+        if blacklist::uid(&topic["id"]) != Some(requested) {
             return Err("话题详情与请求目标不符".into());
         }
         Ok(json!({
@@ -201,7 +205,47 @@ impl Catalog {
             "description": nonempty_text(&topic["description"]),
             "views": topic["view"].as_u64().unwrap_or_default(),
             "discuss": topic["discuss"].as_u64().unwrap_or_default(),
+            "like": {"active": topic["is_like"].as_bool().unwrap_or_default(),
+                     "count": topic["like"].as_u64().unwrap_or_default()},
+            "favorite": {"active": topic["is_fav"].as_bool().unwrap_or_default(),
+                         "count": topic["fav"].as_u64().unwrap_or_default()},
         }))
+    }
+
+    pub(in crate::vod) fn set_topic_reaction(
+        &self,
+        id: &str,
+        kind: TopicReaction,
+        active: bool,
+        revision: u32,
+    ) -> Result<Value> {
+        let key = (revision, topic_id(id)?, kind);
+        with_access(&self.topic_writes, key, true, || {
+            let account = self.dynamics_account(revision)?;
+            let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
+            let mut fields = vec![("topic_id", id), ("csrf", csrf)];
+            let path = match kind {
+                TopicReaction::Like => {
+                    fields.extend([
+                        ("action", if active { "like" } else { "cancel_like" }),
+                        ("up_mid", account.uid()),
+                        ("business", "topic"),
+                    ]);
+                    "/x/topic/like"
+                }
+                TopicReaction::Favorite if active => "/x/topic/fav/sub/add",
+                TopicReaction::Favorite => "/x/topic/fav/sub/cancel",
+            };
+            let result = self.post_for(path, &fields, &account);
+            self.check_role(Role::Main, Some(revision))?;
+            Ok(match result {
+                Ok(()) => json!({"state":"applied"}),
+                Err(MutationError::Rejected(message)) => {
+                    json!({"state":"rejected","message":message})
+                }
+                Err(MutationError::Unknown) => json!({"state":"unknown"}),
+            })
+        })
     }
 
     pub(in crate::vod) fn dynamic_topic_feed(
@@ -302,6 +346,73 @@ mod tests {
     use crate::profile::{Command, IncognitoMode, tests::sample_profile};
     use crate::vod::test_http::{serve, serve_for};
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn topic_writes_check_the_reader_lock_form_and_receipt() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let revision = profile.role_account(Role::Main).unwrap().revision;
+        let catalog = Catalog {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            profile: Some(profile.clone()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            for (action, response) in [
+                ("like", r#"{"code":0}"#),
+                ("cancel_like", r#"{"code":-400}"#),
+            ] {
+                let (path, body) = serve(&listener, response, || {});
+                assert!(path.starts_with("POST /x/topic/like "));
+                assert_eq!(
+                    body,
+                    format!(
+                        "topic_id=42&csrf=sample-a&action={action}&up_mid=10001&business=topic"
+                    )
+                );
+            }
+            let (path, body) = serve(&listener, "invalid", || {});
+            assert!(path.starts_with("POST /x/topic/fav/sub/add "));
+            assert_eq!(body, "topic_id=42&csrf=sample-a");
+            let (path, body) = serve(&listener, r#"{"code":0}"#, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+            assert!(path.starts_with("POST /x/topic/fav/sub/cancel "));
+            assert_eq!(body, "topic_id=42&csrf=sample-a");
+        });
+        let write = |id, kind, active, role| {
+            catalog.query(serde_json::from_value(json!({
+            "action":"setTopicReaction","id":id,"kind":kind,"active":active,"roleRevision":role
+        })).unwrap())
+        };
+        let key = (revision, 42, TopicReaction::Like);
+        catalog.topic_writes.lock().unwrap().insert(key);
+        assert!(write("42", "like", true, revision).is_err());
+        assert!(write("042", "like", true, revision).is_err());
+        assert!(write("42", "favorite", true, revision + 1).is_err());
+        catalog.topic_writes.lock().unwrap().remove(&key);
+        assert_eq!(
+            write("42", "like", true, revision).unwrap()["state"],
+            "applied"
+        );
+        assert_eq!(
+            write("42", "like", false, revision).unwrap()["state"],
+            "rejected"
+        );
+        assert_eq!(
+            write("42", "favorite", true, revision).unwrap()["state"],
+            "unknown"
+        );
+        assert!(write("42", "favorite", false, revision).is_err());
+        assert!(catalog.topic_writes.lock().unwrap().is_empty());
+        server.join().unwrap();
+    }
 
     #[test]
     fn publish_topic_search_uses_main_encodes_the_keyword_and_pages_by_offset() {
@@ -482,7 +593,8 @@ mod tests {
         let id = "9007199254740999";
         let server = thread::spawn(move || {
             let header = json!({"code":0,"data":{"top_details":{"topic_item":{
-                "id":9007199254740999u64,"name":"白夜","view":10,"discuss":4
+                "id":9007199254740999u64,"name":"白夜","view":10,"discuss":4,
+                "is_like":true, "like":2, "fav":4, "is_fav":false
             }}}});
             let (path, _) = serve_for(&listener, "", &header.to_string(), || {});
             assert!(path.starts_with(&format!(
@@ -511,6 +623,8 @@ mod tests {
         let read = |query| catalog.query(serde_json::from_value(query).unwrap());
         let header = read(json!({"action":"dynamicTopic", "id":id})).unwrap();
         assert_eq!(header["name"], "白夜");
+        assert_eq!(header["like"], json!({"active":true,"count":2}));
+        assert_eq!(header["favorite"], json!({"active":false,"count":4}));
         let page =
             read(json!({"action":"dynamicTopicFeed", "id":id,"sort":2,"offset":"page+/"})).unwrap();
         assert_eq!(page["sorts"], json!([{"sort":2,"label":"最新"}]));

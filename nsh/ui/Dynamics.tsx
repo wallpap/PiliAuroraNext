@@ -3,7 +3,7 @@ import { cleanup, computed, effect, host, Image, List, type ListRef, safeArea, S
 import { LineIcon } from "./HomeIcon";
 import { Button, TextView } from "nsh/base";
 import { dynamicText, type PostLinks, type PostSpan } from "./DynamicText";
-import { RecommendedTopics, type Topic, TopicIcon, type TopicRoute } from "./DynamicTopics";
+import { createTopicHeaders, RecommendedTopics, type Topic, TopicIcon, type TopicRoute, TopicStats } from "./DynamicTopics";
 import { AuthorError, createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { ActivityRows, ActivityTabs, createDynamicActivity, type ActivityTab } from "./DynamicActivity";
 import { PictureGrid, type Preview } from "./Gallery";
@@ -15,7 +15,7 @@ import { Action, BackButton, color, Tab, Loading } from "./Controls";
 import { DynamicComposer, type DraftPicker, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createFilteredList, listViewport } from "./FilteredList";
-import { compactCount, VideoRow, type Video } from "./VideoRow";
+import { VideoRow, type Video } from "./VideoRow";
 
 type Like = { liked: boolean; count: number | null };
 type LikeResult = ({ state: "applied" } & Like) | { state: "unknown" };
@@ -555,8 +555,6 @@ export function TimelineRows(props: CreatorLink & {
   );
 }
 
-type TopicInfo = { name: string; description?: string; views: number; discuss: number };
-
 function TopicPanel(props: CreatorLink & {
   id: string;
   name: string;
@@ -568,8 +566,8 @@ function TopicPanel(props: CreatorLink & {
   hidden: boolean;
   select: (id: string) => void;
 }) {
-  const info = signal<TopicInfo | null>(null);
-  const error = signal("");
+  const header = (props.editor?.topics ?? createTopicHeaders(props.revision)).acquire(props.id);
+  const { info, error, uncertain } = header;
   const selected = signal(0);
   const sortRevision = signal(0);
   const feedKey = () => {
@@ -581,20 +579,6 @@ function TopicPanel(props: CreatorLink & {
     if (options.length) sorts.set(options);
     selected.set(active);
   };
-  let alive = true;
-  cleanup(() => { alive = false; });
-  const load = async () => {
-    error.set("");
-    try {
-      const result = await host.call<TopicInfo>("vod.query", {
-        action: "dynamicTopic", id: props.id, roleRevision: props.revision ?? null,
-      });
-      if (alive) info.set(result);
-    } catch (cause) {
-      if (alive) error.set(errorText(cause));
-    }
-  };
-  void load();
   return (
     <View accessibilityElementsHidden={props.hidden} style={{ flex: 1, display: props.hidden ? "none" : "flex",
       flexDirection: "column", width: "100%", maxWidth: 752, alignSelf: "center", paddingHorizontal: 12, gap: 6 }}>
@@ -606,13 +590,11 @@ function TopicPanel(props: CreatorLink & {
         {props.editor && <Action compact quiet="accent" label={props.editor.draft() ? "继续草稿" : "参与话题"}
           run={() => props.editor?.beginDraft(null, { id: props.id, name: info()?.name ?? props.name })} />}
       </View>
-      {info() && <Text style={{ color: color.secondary, fontSize: 13 }}>
-        {compactCount(info()!.views) + " 浏览 · " + compactCount(info()!.discuss) + " 讨论"}
-      </Text>}
+      {info() && <TopicStats header={header} />}
       {!!info()?.description && <Text style={{ color: color.text, numberOfLines: 3 }}>{info()!.description}</Text>}
-      {!!error() && <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Text style={{ flex: 1, color: color.secondary }}>{error()}</Text>
-        <Action compact label="重试话题详情" run={() => void load()} />
+      {(!!error() || uncertain()) && <View style={{ flexDirection: "row", alignItems: "center" }}>
+        <Text style={{ flex: 1, color: color.secondary }}>{error() || "操作结果待确认，请刷新核对。"}</Text>
+        <Action compact label={uncertain() ? "刷新核对" : "重试话题详情"} disabled={header.busy()} run={() => void header.load()} />
       </View>}
       <Each of={[feedKey()]}>{() => {
         const timeline = createTimeline({ topic: props.id, sort: untracked(selected), configure,
@@ -765,6 +747,7 @@ function GuestDynamics(props: { profile: () => void; topics: () => void }) {
 
 // The main timeline and creator spaces share the same account-owned draft.
 export function createDynamicEditor(revision: number) {
+  const topics = createTopicHeaders(revision);
   const feed = signal<Feed>("all");
   const composing = signal(false);
   const choosing = signal<DraftPicker>(null);
@@ -779,7 +762,7 @@ export function createDynamicEditor(revision: number) {
   const releasePictures = () => {
     for (const picture of draft()?.pictures ?? []) URL.revokeObjectURL(picture.preview);
   };
-  const dispose = () => { alive = false; releasePictures(); };
+  const dispose = () => { alive = false; topics.dispose(); releasePictures(); };
   const verified = (current: DynamicDraft) => {
     draft.set({ ...current, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
   };
@@ -877,7 +860,7 @@ export function createDynamicEditor(revision: number) {
     if (feed() === "own") reload.set(reload() + 1);
     else feed.set("own");
   };
-  return { feed, viewOwn, composing, choosing, back, revision, draft, publication, reload, beginDraft, verified, editDraft, editPictures, editTopic,
+  return { feed, topics, viewOwn, composing, choosing, back, revision, draft, publication, reload, beginDraft, verified, editDraft, editPictures, editTopic,
     publishDraft, discardDraft, resumeDraft, dispose };
 }
 

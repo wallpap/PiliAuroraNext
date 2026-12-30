@@ -9,7 +9,7 @@ pub use mentions::Mention;
 pub use pictures::Picture;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
-pub use topic::PublishTopic;
+pub use topic::{PublishTopic, TopicReaction};
 
 use super::{
     filtering::{AuthorFilter, Decision},

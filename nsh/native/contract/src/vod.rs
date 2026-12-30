@@ -291,6 +291,13 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    SetTopicReaction {
+        id: String,
+        kind: dynamics::TopicReaction,
+        active: bool,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     DynamicTopicFeed {
         id: String,
         sort: u32,
@@ -773,6 +780,7 @@ pub struct Catalog {
     danmaku_write: Mutex<()>,
     relation_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
+    topic_writes: Mutex<HashSet<(u32, u64, dynamics::TopicReaction)>>,
     dynamic_publish_write: Mutex<()>,
     messaging: messaging::Writes,
     season_follow_write: Mutex<()>,
@@ -809,6 +817,7 @@ impl Default for Catalog {
             danmaku_write: Mutex::new(()),
             relation_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
+            topic_writes: Mutex::default(),
             dynamic_publish_write: Mutex::new(()),
             messaging: messaging::Writes::default(),
             season_follow_write: Mutex::new(()),
@@ -1047,6 +1056,12 @@ impl Catalog {
             Query::DynamicTopic { id, role_revision } => {
                 return self.dynamic_topic(&id, role_revision);
             }
+            Query::SetTopicReaction {
+                id,
+                kind,
+                active,
+                role_revision,
+            } => return self.set_topic_reaction(&id, kind, active, role_revision),
             Query::DynamicTopicFeed {
                 id,
                 sort,

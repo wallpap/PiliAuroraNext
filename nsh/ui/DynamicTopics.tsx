@@ -7,10 +7,113 @@ import { LineIcon } from "./HomeIcon";
 import { LibraryFooter } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
 import { compactCount } from "./VideoRow";
+import { VideoTool } from "./VideoTool";
 
 export type Topic = { id: string; name: string };
 export type TopicRoute = "list" | Topic | null;
 type TopicItem = Topic & { views: number; discuss: number };
+type Kind = "like" | "favorite";
+type Reaction = { active: boolean; count: number };
+type TopicInfo = Omit<TopicItem, "id"> & { description?: string; like?: Reaction; favorite?: Reaction };
+type Receipt = { state: "applied" | "unknown" } | { state: "rejected"; message: string };
+
+// A topic can occur in multiple nested posts. Keep its header while any panel
+// is mounted or awaiting a write, scoped to one main-account revision.
+export function createTopicHeaders(revision?: number) {
+  const headers = new Map<string, ReturnType<typeof create>>();
+  function create(id: string) {
+    const info = signal<TopicInfo | null>(null);
+    const error = signal("");
+    const reading = signal(false);
+    const uncertain = signal(false);
+    const saving = { like: signal(false), favorite: signal(false) };
+    const busy = () => reading() || saving.like() || saving.favorite();
+    let readers = 0;
+    const current = () => headers.get(id) === header;
+    const release = () => {
+      if (!readers && !saving.like() && !saving.favorite() && current()) headers.delete(id);
+    };
+    const load = async () => {
+      if (!current() || busy()) return;
+      reading.set(true);
+      error.set("");
+      try {
+        const result = await host.call<TopicInfo>("vod.query", {
+          action: "dynamicTopic", id, roleRevision: revision ?? null,
+        });
+        if (!current()) return;
+        info.set(result);
+        uncertain.set(false);
+      } catch (cause) {
+        if (current()) error.set(cause instanceof Error ? cause.message : "读取话题失败");
+      } finally {
+        if (current()) reading.set(false);
+      }
+    };
+    const disabled = (kind: Kind) => revision === undefined || reading() || uncertain() || saving[kind]();
+    const toggle = async (kind: Kind) => {
+      const before = info()?.[kind];
+      if (!before || !current() || disabled(kind)) return;
+      const active = !before.active;
+      saving[kind].set(true);
+      error.set("");
+      try {
+        const receipt = await host.call<Receipt>("vod.query", {
+          action: "setTopicReaction", id, kind, active, roleRevision: revision,
+        });
+        if (!current()) return;
+        if (receipt.state === "applied") {
+          // Merge against the latest header so a concurrent favorite survives a like.
+          const count = Math.max(0, before.count + (active ? 1 : -1));
+          info.set({ ...info()!, [kind]: { active, count } });
+        } else if (receipt.state === "rejected") {
+          error.set(receipt.message);
+        } else uncertain.set(true);
+      } catch {
+        if (current()) uncertain.set(true);
+      } finally {
+        saving[kind].set(false);
+        release();
+      }
+    };
+    const retain = () => {
+      ++readers;
+      cleanup(() => { --readers; release(); });
+    };
+    const header = { info, error, uncertain, busy, disabled, load, toggle, retain };
+    return header;
+  }
+  return {
+    acquire(id: string) {
+      let header = headers.get(id);
+      if (!header) {
+        header = create(id);
+        headers.set(id, header);
+        void header.load();
+      }
+      header.retain();
+      return header;
+    },
+    dispose: () => headers.clear(),
+  };
+}
+
+export function TopicStats(props: { header: ReturnType<ReturnType<typeof createTopicHeaders>["acquire"]> }) {
+  const { info, disabled, toggle } = props.header;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+    <Text style={{ flex: 1, color: color.secondary, fontSize: 13 }}>
+      {compactCount(info()!.views) + " 浏览 · " + compactCount(info()!.discuss) + " 讨论"}
+    </Text>
+    {info()!.like && info()!.favorite && <View style={{ width: 118, flexDirection: "row" }}>
+      {(["like", "favorite"] as const).map(kind => {
+        const state = () => info()![kind]!;
+        return <VideoTool icon={kind === "like" ? "like" : "star"} selected={state().active}
+          label={(state().active ? "取消" : "") + (kind === "like" ? "点赞话题" : "收藏话题")}
+          caption={compactCount(state().count)} disabled={disabled(kind)} run={() => void toggle(kind)} />;
+      })}
+    </View>}
+  </View>;
+}
 
 export function TopicIcon() {
   return <LineIcon path="M10 3L6 21 M18 3L14 21 M4 9H21 M3 15H20" size={20} stroke={color.onSurface} />;

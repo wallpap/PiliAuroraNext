@@ -234,3 +234,83 @@ test("replacing credentials for the same user clears the topic search, draft and
   expect(app.count("label:选择话题白夜")).toBe(0);
   expect(reads).toEqual([["", 1, 8], ["白夜", 1, 8], ["", 1, 9]]);
 });
+
+test("reopening a topic shares the pending like and merges a concurrent favorite", async () => {
+  const writes: unknown[] = [];
+  let finish!: (result: unknown) => void;
+  let details = 0;
+  const app = await open("./App.tsx", { width: 320, height: 560, clock: {}, host: { handlers: {
+    "profile.command": profile,
+    "vod.query": (data: unknown) => {
+      const q = data as { action: string; kind: string; active: boolean };
+      if (q.action === "recommendedTopics") return { ...empty, items: [topic] };
+      if (q.action === "dynamicTopic") {
+        ++details;
+        return { ...topic, like: { active: false, count: 79 }, favorite: { active: false, count: 21 } };
+      }
+      if (q.action === "setTopicReaction") {
+        writes.push(q);
+        if (writes.length === 1) return new Promise(resolve => { finish = resolve; });
+        return { state: "applied" };
+      }
+      return empty;
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:推荐话题");
+  await app.press("label:查看话题白夜");
+  expect(app.layout("label:收藏话题")!.clipped).toBe(false);
+  await app.press("label:点赞话题");
+  await app.host.send("vod.back");
+  await app.press("label:查看话题白夜");
+  expect(app.accessibility("label:点赞话题")?.disabled).toBe(true);
+  await app.press("label:收藏话题");
+  await app.waitFor("text:22");
+  finish({ state: "applied" });
+  await app.clock!.runFor(20);
+  await app.waitFor("text:80");
+  await app.press("label:取消收藏话题");
+  await app.press("label:取消点赞话题");
+  await app.waitFor("text:79");
+  expect(app.count("text:21")).toBe(1);
+  expect(details).toBe(1);
+  const base = { action: "setTopicReaction", id: topic.id, roleRevision: 8 };
+  expect(writes).toEqual([{ ...base, kind: "like", active: true }, { ...base, kind: "favorite", active: true },
+    { ...base, kind: "favorite", active: false }, { ...base, kind: "like", active: false }]);
+});
+
+test("a rejected topic change is retryable while a lost receipt requires a fresh header", async () => {
+  let writes = 0;
+  let details = 0;
+  const app = await open("./App.tsx", { width: 360, height: 640, host: { handlers: {
+    "profile.command": profile,
+    "vod.query": (data: unknown) => {
+      const q = data as { action: string };
+      if (q.action === "recommendedTopics") return { ...empty, items: [topic] };
+      if (q.action === "dynamicTopic") {
+        if (++details === 2) throw new Error("核对失败");
+        return { ...topic, like: { active: false, count: 11 }, favorite: { active: details === 3, count: details } };
+      }
+      if (q.action === "setTopicReaction") {
+        if (++writes === 1) return { state: "rejected", message: "操作被拒绝" };
+        return { state: "unknown" };
+      }
+      return empty;
+    },
+  } } });
+  await app.press("label:动态");
+  await app.press("label:推荐话题");
+  await app.press("label:查看话题白夜");
+  await app.press("label:收藏话题");
+  await app.waitFor("text:操作被拒绝");
+  await app.press("label:收藏话题");
+  await app.waitFor("label:刷新核对");
+  expect(app.accessibility("label:收藏话题")?.disabled).toBe(true);
+  await app.press("label:刷新核对");
+  await app.waitFor("text:核对失败");
+  expect(app.accessibility("label:收藏话题")?.disabled).toBe(true);
+  await app.press("label:刷新核对");
+  await app.waitFor("label:取消收藏话题");
+  expect(writes).toBe(2);
+  expect(details).toBe(3);
+});
