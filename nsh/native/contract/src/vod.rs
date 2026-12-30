@@ -13,6 +13,7 @@ mod dynamics;
 mod filtering;
 mod library;
 mod live;
+mod matches;
 mod messaging;
 mod offline;
 mod pgc;
@@ -72,6 +73,11 @@ pub enum Query {
     },
     Recommendations {
         page: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    MatchInfo {
+        cid: String,
+        role_revision: Option<u32>,
     },
     SearchBoard {
         board: search::Board,
@@ -862,6 +868,9 @@ impl Catalog {
                 return self.account_dashboard(role_revision);
             }
             Query::Recommendations { page } => serde_json::to_value(self.recommendations(page)?),
+            Query::MatchInfo { cid, role_revision } => {
+                serde_json::to_value(self.match_info(&cid, role_revision)?)
+            }
             Query::SearchBoard { board, revision } => {
                 serde_json::to_value(self.search_board(board, revision)?)
             }

@@ -18,7 +18,7 @@ type Receipt =
   | { state: "confirmed"; item: Comment | null; archiveError?: string }
   | { state: "rejected"; message: string }
   | { state: "unknown" };
-export type Subject = { video: string } | { article: string } | { draw: string } | { dynamic: string } | { course: string };
+export type Subject = { video: string } | { article: string } | { draw: string } | { dynamic: string } | { course: string } | { match: string };
 type Target = { subject: Subject; roleRevision: number | null };
 type Read = Target & { action: "comments"; root: string | null; page: number; offset: string; hot: boolean };
 type Write = Target & { action: "commentWrite"; request: Change };

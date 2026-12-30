@@ -1,4 +1,4 @@
-import { cleanup, List, type ListRef, reduceMotion, Text, View } from "nsh";
+import { cleanup, type JSX, List, type ListRef, reduceMotion, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Preview } from "./Gallery";
 import type { CommentSession } from "./CommentSession";
@@ -8,7 +8,13 @@ import { CommentBody, CommentRow } from "./CommentRow";
 import { listViewport } from "./FilteredList";
 
 type Reader = ReturnType<CommentSession["active"]>;
-type CommentsProps = { preview: Preview; session: CommentSession; bindScroll?: (scroll?: () => void) => void };
+type CommentsProps = {
+  preview: Preview;
+  session: CommentSession;
+  bindScroll?: (scroll?: () => void) => void;
+  header?: () => JSX.Element;
+  refreshHeader?: () => void;
+};
 
 function CommentRows(props: CommentsProps & { reader: Reader }) {
   const { reader, session } = props;
@@ -23,10 +29,10 @@ function CommentRows(props: CommentsProps & { reader: Reader }) {
   return (
     <List ref={bindList} {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined} testID="comment-list" each={reader.items()} keyExtractor={(item) => item.id}
       style={{ flex: 1 }} estimatedItemSize={130}
-      header={root && <View style={{ padding: 12, borderRadius: 12, gap: 8, backgroundColor: color.surface }}>
+      header={root ? <View style={{ padding: 12, borderRadius: 12, gap: 8, backgroundColor: color.surface }}>
         <CommentBody preview={props.preview} item={root} original />
         <Text style={{ color: color.secondary, fontSize: 12 }}>全部回复</Text>
-      </View>}
+      </View> : props.header}
       footer={() => <View style={{ paddingVertical: 10, gap: 8 }}>
         {reader.error() ? <>
           <Text style={{ color: color.text }}>{reader.error()}</Text>
@@ -77,8 +83,8 @@ export function Comments(props: CommentsProps) {
   const { active, hot, thread, writing, notice, needsReview } = session;
   session.setVisible(true);
   cleanup(() => session.setVisible(false));
-  return (
-    <View style={{ flex: 1, minWidth: 0, minHeight: 0, paddingHorizontal: 14, paddingVertical: 10, gap: 8 }}>
+  function Toolbar() {
+    return <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {thread() ? <Action label="返回评论列表" disabled={writing()} run={session.closeThread} /> : <>
           <Tab label="最热" selected={hot()} disabled={writing()} run={() => session.switchSort(true)} />
@@ -87,12 +93,25 @@ export function Comments(props: CommentsProps) {
         <View style={{ flex: 1 }} />
         <Action quiet label={needsReview() ? "刷新并核对" : "刷新评论"}
           disabled={writing() || (active().loading() && (!!active().previous() || !active().items().length))}
-          run={() => void session.refresh()} />
+          run={() => {
+            if (!thread()) props.refreshHeader?.();
+            void session.refresh();
+          }} />
       </View>
       {active().count() !== null && <Text style={{ color: color.secondary }}>
         {`${active().count()} 条${thread() ? "回复" : "评论"}`}
       </Text>}
-      <Each of={[active().position()]}>{() => <CommentRows preview={props.preview} session={session} reader={active()} bindScroll={props.bindScroll} />}</Each>
+    </View>;
+  }
+  const header = props.header && (() => <View style={{ gap: 8 }}>
+    {props.header?.()}
+    <Toolbar />
+  </View>);
+  return (
+    <View style={{ flex: 1, minWidth: 0, minHeight: 0, paddingHorizontal: 14, paddingVertical: 10, gap: 8 }}>
+      {(!header || thread()) && <Toolbar />}
+      <Each of={[active().position()]}>{() => <CommentRows header={header} preview={props.preview} session={session}
+        reader={active()} bindScroll={props.bindScroll} />}</Each>
       {writing() ? <Loading label="正在提交…" />
         : needsReview() ? <Text style={{ color: color.text }}>操作结果待确认，请刷新并核对</Text>
         : !!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}

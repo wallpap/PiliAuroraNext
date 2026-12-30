@@ -23,6 +23,7 @@ pub enum Subject {
     Article(String),
     Draw(String),
     Dynamic(String),
+    Match(String),
     Course(String),
 }
 
@@ -33,6 +34,7 @@ impl Subject {
             Self::Article(id) => (id, "12"),
             Self::Draw(id) => (id, "11"),
             Self::Dynamic(id) => (id, "17"),
+            Self::Match(id) => (id, "27"),
             Self::Course(id) => (id, "33"),
         };
         // Require a canonical ID so aliases cannot bypass the pending write.

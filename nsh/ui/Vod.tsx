@@ -7,6 +7,8 @@ import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
 import { Article, type ArticleData } from "./Article";
 import { ArticleCollection, type ArticleCollectionData } from "./ArticleCollection";
+import { MatchInfo } from "./MatchInfo";
+import type { Contest } from "./MatchCard";
 import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments } from "./Comments";
@@ -73,9 +75,11 @@ type Detail = PlaybackDetail & {
 };
 type Resume = { cid: string | null; positionMs: number };
 type ReadingResult = { article: ArticleData } | { articleCollection: ArticleCollectionData };
-type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> };
+type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> }
+  | { match: Contest; discussion: Signal<CommentSession | null> };
 
 function readingAddress(page: ReadingPage) {
+  if ("match" in page) return "match:" + page.match.id;
   if ("article" in page) return "cv" + page.article.id;
   if ("articleCollection" in page) return "rl" + page.articleCollection.id;
   return "space:" + page.mid;
@@ -351,6 +355,7 @@ export function Vod() {
   };
 
   const refreshDiscovery = () => {
+    for (const page of pages()) if ("match" in page) page.discussion()?.invalidate();
     checks.invalidate();
     filterRevision.set(filterRevision() + 1);
     discovery.refresh();
@@ -561,6 +566,7 @@ export function Vod() {
     }
     const page = reading();
     if (page && "navigation" in page && page.navigation()?.back()) return;
+    if (page && "match" in page && page.discussion()?.back()) return;
     if (creator() && !route() && librarySpace()?.back()) return;
     if ((settingsOpen() === "blacklist" || settingsOpen() === "rules") && !route()) {
       if (creator()) creator.set(null);
@@ -736,9 +742,9 @@ export function Vod() {
     discovery.configure(status);
     if (previous && mainChanged && pages().length) {
       const page = reading();
-      pages.set([]);
+      pages.set(pages().filter(item => "match" in item));
       if (page && "mid" in page) visit({ mid: page.mid, navigation: signal<SpaceNavigation | null>(null) });
-      else if (page) void open(readingAddress(page), undefined, undefined, "library");
+      else if (page && !("match" in page)) void open(readingAddress(page), undefined, undefined, "library");
     }
     const owner = shelf();
     const updateChannel = (session: ChannelSession) => {
@@ -992,6 +998,7 @@ export function Vod() {
       const page = reading();
       if (page && "article" in page) return readingComments() ? "专栏评论" : "专栏详情";
       if (page && "articleCollection" in page) return "专栏文集";
+      if (page && "match" in page) return page.discussion()?.thread() ? "评论详情" : "比赛详情";
       if (page && "navigation" in page) return page.navigation()?.title();
       return detached() ? detail()?.video.title : undefined;
     }
@@ -1284,6 +1291,8 @@ export function Vod() {
           return <View accessibilityElementsHidden={hidden()} style={{ flex: 1, flexDirection: "column", minHeight: 0,
             display: hidden() ? "none" : "flex" }}>
             {"mid" in page ? <Space mid={page.mid} hidden={hidden()} register={page.navigation.set} />
+              : "match" in page ? <MatchInfo contest={page.match} revision={mainRevision()} hidden={hidden()}
+                register={page.discussion.set} preview={gallery.preview} open={openFromLibrary} />
               : "articleCollection" in page ? <ArticleCollection data={page.articleCollection} hidden={hidden()}
                 preview={gallery.preview} open={openFromLibrary} openCreator={openReaderSpace} />
               : <View style={{ flex: 1, flexDirection: "row", justifyContent: "center" }}>
@@ -1368,6 +1377,7 @@ export function Vod() {
               setRecording={setRecording} recordingDisabled={!accountStatus() || savingRecording()} recordingError={recordingError()}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               embedded={embedded} selectEmbedded={selectEmbedded} content={ChannelContent}
+              openMatch={(match) => visit({ match, discussion: signal<CommentSession | null>(null) })}
               openCreator={homeCreator}
               open={(bvid) => void open(bvid)} />
           </View>

@@ -9,7 +9,7 @@ pub(super) struct Extras {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     activities: Vec<Activity>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    contest: Option<Contest>,
+    contest: Option<matches::Contest>,
 }
 
 #[derive(Serialize)]
@@ -19,26 +19,6 @@ struct Activity {
     cover: Option<String>,
     description: String,
     live: bool,
-}
-
-#[derive(Serialize)]
-struct Contest {
-    id: String,
-    title: String,
-    stage: String,
-    home: Team,
-    away: Team,
-    room: Option<String>,
-    playback: Option<String>,
-    status: Option<u64>,
-    start: Option<u64>,
-}
-
-#[derive(Serialize)]
-struct Team {
-    name: String,
-    logo: Option<String>,
-    score: Option<u64>,
 }
 
 fn text(value: &Value) -> String {
@@ -69,44 +49,6 @@ fn activity(row: &Value) -> Option<Activity> {
             .and_then(|url| thumbnail(url, "480w_270h_1c")),
         description: text(&row["desc"]).chars().take(180).collect(),
         live: row["status"] == 1,
-    })
-}
-
-fn playback(input: &str) -> Option<String> {
-    match content_link(input).ok()? {
-        ContentLink::Video(id, Some(page)) => {
-            Some(format!("https://www.bilibili.com/video/{id}?p={page}"))
-        }
-        ContentLink::Video(id, None) => Some(id),
-        _ => None,
-    }
-}
-
-fn team(row: &Value, score: &Value) -> Option<Team> {
-    let name = text(&row["title"]);
-    if name.is_empty() {
-        return None;
-    }
-    Some(Team {
-        name,
-        logo: row["logoFull"]
-            .as_str()
-            .and_then(|url| thumbnail(url, "160w_160h_1c")),
-        score: score.as_u64(),
-    })
-}
-
-fn contest(row: &Value) -> Option<Contest> {
-    Some(Contest {
-        id: blacklist::uid(&row["ID"])?.to_string(),
-        title: text(&row["season"]["title"]),
-        stage: text(&row["gameStage"]),
-        home: team(&row["homeTeam"], &row["homeScore"])?,
-        away: team(&row["awayTeam"], &row["awayScore"])?,
-        room: blacklist::uid(&row["liveRoom"]).map(|id| id.to_string()),
-        playback: row["playback"].as_str().and_then(playback),
-        status: row["contestStatus"].as_u64(),
-        start: row["stime"].as_u64(),
     })
 }
 
@@ -141,7 +83,7 @@ pub(super) fn search_groups(
                 first_contest = rows
                     .first()
                     .filter(|row| !relevance::is_ad(row))
-                    .and_then(|row| contest(&row["contest"][0]));
+                    .and_then(|row| matches::search_contest(&row["contest"][0]));
             }
             _ => {}
         }

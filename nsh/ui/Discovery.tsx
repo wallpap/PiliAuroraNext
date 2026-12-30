@@ -18,6 +18,7 @@ import { channelSwipeGeneration, HomeTools, toolStyle, type HomeActions } from "
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SearchHints, type RecordingProps } from "./SearchHistory";
 import { SearchHome } from "./SearchHome";
+import type { Contest } from "./MatchCard";
 import { SearchHighlights } from "./SearchHighlights";
 import { SearchRow } from "./SearchRow";
 import { cardDetailsHeight, rowCoverWidth, videoRowHeight, VideoCard, VideoRow } from "./VideoRow";
@@ -96,6 +97,7 @@ function Results(props: {
   inset: number;
   preferences?: Preferences;
   preview: Preview;
+  openMatch: (contest: Contest) => void;
   open: (bvid: string) => void;
   openCreator: (mid: string) => void;
 }) {
@@ -171,7 +173,7 @@ function Results(props: {
       onRefresh={curated ? props.session.reload : undefined} refreshing={refreshing()}
       initialScrollIndex={viewport.initialScrollIndex || undefined}
       header={panel.key === "popular" && props.preferences?.showHotRcmd ? <PopularLinks select={props.session.selectPopular} />
-        : panel.key === "all" && props.session.highlights() && <SearchHighlights data={props.session.highlights()!}
+        : panel.key === "all" && props.session.highlights() && <SearchHighlights openMatch={props.openMatch} data={props.session.highlights()!}
             open={props.open} openCreator={props.openCreator} />}
       numColumns={columns()} style={{ flex: 1 }} contentStyle={rowStyle()}>
       {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={videoRowHeight} />
@@ -307,6 +309,7 @@ export function Discovery(props: RecordingProps & {
   session: Session;
   submit: (value: string) => void;
   openCreator: (mid: string) => void;
+  openMatch: (contest: Contest) => void;
   open: (bvid: string) => void;
 }) {
   const { input, assist, search, feed, category, selectFeed, selectCategory, active, loading,
@@ -498,7 +501,7 @@ export function Discovery(props: RecordingProps & {
             <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
               {isRanking() && <RankingTabs selected={category()} select={selectCategory} />}
               <Each of={width() > 0 ? [active()] : []}>
-                {(panel) => <Results session={props.session} more={props.more} panel={panel()}
+                {(panel) => <Results openMatch={props.openMatch} session={props.session} more={props.more} panel={panel()}
                   width={width() - (isRanking() ? rankingRailWidth : 0)} inset={inset}
                   preferences={props.preferences} preview={props.preview}
                   height={props.desktop ? height() - 46 : 0}

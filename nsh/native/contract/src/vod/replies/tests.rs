@@ -35,10 +35,10 @@ fn write(revision: u32, request: Value) -> Query {
 }
 
 #[test]
-fn post_and_drawing_discussions_bind_distinct_namespaces_for_reads_and_writes() {
+fn post_drawing_and_match_discussions_bind_distinct_namespaces_for_reads_and_writes() {
     let (catalog, listener, revision) = setup();
     let server = thread::spawn(move || {
-        for kind in [11, 17] {
+        for kind in [11, 17, 27] {
             let (path, _) = serve(
                 &listener,
                 r#"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#,
@@ -56,7 +56,11 @@ fn post_and_drawing_discussions_bind_distinct_namespaces_for_reads_and_writes() 
             assert!(form.starts_with(&format!("oid={AID}&type={kind}&")));
         }
     });
-    for subject in [json!({"draw":AID}), json!({"dynamic":AID})] {
+    for subject in [
+        json!({"draw":AID}),
+        json!({"dynamic":AID}),
+        json!({"match":AID}),
+    ] {
         let read = json!({"action":"comments","subject":subject,"roleRevision":revision,
             "root":null,"page":1,"offset":"","hot":true});
         catalog
