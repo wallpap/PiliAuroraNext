@@ -64,6 +64,8 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
 }) {
   type Reader = (cursor: Cursor) => Promise<Page>;
   const items = signal<Item[]>([]);
+  const retained = signal<Item[] | null>(null);
+  const displayed = () => retained() ?? items();
   const loading = signal(false);
   const more = signal(false);
   const error = signal("");
@@ -87,8 +89,11 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
     wake?.();
   };
 
-  const readPage = async (replace?: Reader) => {
+  const readPage = async (replace?: Reader, refresh = false) => {
     if (replace) {
+      // Only an explicit refresh of the same reader can keep its last page on
+      // screen. It must never seed the new cursor, keys or author checks.
+      retained.set(refresh && displayed().length ? displayed() : null);
       ++generation;
       resume();
       cursor = options.first;
@@ -98,7 +103,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
       reader = replace;
       items.set([]);
       more.set(false);
-      if (generation > 1) position.set({ firstVisible: 0 });
+      if (generation > 1 && !refresh) position.set({ firstVisible: 0 });
     } else if (loading() || (!more() && !error())) return;
     if (!reader) return;
     const owner = generation;
@@ -159,6 +164,7 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
         const next = options.next(page, cursor, items().length);
         for (const item of added) committedKeys.add(key(item));
         committed = items();
+        retained.set(null);
         visited.add(cursor);
         if (next === null || visited.has(next)) {
           more.set(false);
@@ -199,7 +205,12 @@ export function createFilteredList<Item, Cursor, Page extends { items: Item[] }>
     }
   };
   return {
-    items, loading, more, error, load, loadForPlayback, position,
+    items: displayed, loading, more, error, load, loadForPlayback, position,
+    retaining: () => retained() !== null,
+    refresh() {
+      if (!reader || loading()) return;
+      inFlight = untracked(() => readPage(reader, true));
+    },
     prefetch() {
       if (paginationActive() && visible() && !loading() && more() && !error() && reader) void load();
     },

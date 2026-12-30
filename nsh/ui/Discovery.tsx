@@ -3,12 +3,15 @@ import { type GestureResponderEvent, type JSX, type InputRef, type ListRef, type
 import { EmptyState } from "./EmptyState";
 import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Loading } from "./Controls";
+import { cardWidth } from "./CatalogGrid";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
 import { listViewport, paginationActive } from "./FilteredList";
 import { articleDefaults, articleSummary, creatorUid, filterSummary, userDefaults, userSummary,
   VideoSearchBar } from "./SearchFilters";
-import { RankingTabs, rankingRailWidth } from "./RankingTabs";
+import { RankingTabs, rankingRailWidth, SeasonRankRow } from "./RankingTabs";
+import type { Preview } from "./Gallery";
+import type { Preferences } from "./Profile";
 import { PopularLinks } from "./PopularLinks";
 import { HomeIcon, LineIcon } from "./HomeIcon";
 import { channelSwipeGeneration, HomeTools, toolStyle, type HomeActions } from "./HomeNavigation";
@@ -17,7 +20,7 @@ import { SearchHints, type RecordingProps } from "./SearchHistory";
 import { SearchHome } from "./SearchHome";
 import { SearchHighlights } from "./SearchHighlights";
 import { SearchRow } from "./SearchRow";
-import { cardDetailsHeight, searchRowHeight, VideoCard, VideoRow } from "./VideoRow";
+import { cardDetailsHeight, rowCoverWidth, videoRowHeight, VideoCard, VideoRow } from "./VideoRow";
 import { VideoSheet } from "./VideoSheet";
 import { createAddWatchLater } from "./WatchLater";
 import { WeeklyPicker } from "./WeeklyPicker";
@@ -91,25 +94,30 @@ function Results(props: {
   width: number;
   height: number;
   inset: number;
+  preferences?: Preferences;
+  preview: Preview;
   open: (bvid: string) => void;
   openCreator: (mid: string) => void;
 }) {
   const panel = props.panel;
   const grid = panel.key === "recommendations";
   const searchVideos = panel.key === "video" || panel.key === "all";
-  const searchInset = 12;
-  const rowHeight = searchVideos ? searchRowHeight : 101;
   const curated = panel.tab === "video" && !grid && panel.key !== "video";
   const gridWidth = () => Math.max(0, props.width - 2 * props.inset);
   const columns = () => {
-    const available = gridWidth();
-    // Grid.videoCardHDelegate uses two 240px small cards as its maximum extent.
-    if (searchVideos) return Math.max(1, Math.ceil(props.width / 480));
-    if (curated) return Math.max(1, Math.min(4, Math.floor((available + gridGap) / (360 + gridGap))));
-    if (available < 2 * 140 + gridGap) return 1;
-    return Math.max(2, Math.round((available + gridGap) / (214 + gridGap)));
+    // At the slider minimum the next column can leave less than one
+    // duration badge and a two-line title. Keep each tile usable at the split.
+    if (grid) {
+      const maxWidth = cardWidth(props.preferences?.recommendCardWidth);
+      const count = Math.ceil((gridWidth() - gridGap) / (maxWidth + gridGap));
+      return Math.max(1, Math.min(count, Math.floor((gridWidth() + gridGap) / (140 + gridGap))));
+    }
+    // Flutter's horizontal video grid uses twice the configured small-card width.
+    const count = Math.ceil(props.width / (2 * cardWidth(props.preferences?.smallCardWidth)));
+    return Math.max(1, Math.min(count, Math.floor(props.width / (216 + 2 * props.inset))));
   };
   const cellWidth = () => (gridWidth() - (columns() - 1) * gridGap) / columns();
+  const rowWidth = () => Math.max(1, props.width / columns() - 2 * props.inset);
   const estimatedHeight = () => Math.max(150, (cellWidth() - 2) / 1.6 + cardDetailsHeight);
   const viewport = listViewport(panel.list, grid || curated || searchVideos ? columns : undefined, grid ? 3 : 2);
   if (grid) effect(() => {
@@ -127,7 +135,20 @@ function Results(props: {
     props.session.offsets.set(position, Math.max(0, offset.y));
   };
   cleanup(() => releaseScroll?.());
-  const footer = <DiscoveryFooter session={props.session} inset={props.inset} columns={columns} height={estimatedHeight} />;
+  const footer = <DiscoveryFooter session={props.session} inset={props.inset} columns={columns}
+    layout={grid ? "grid" : "seasonType" in panel ? "poster" : curated ? "row" : undefined}
+    width={grid ? cellWidth() : rowWidth()} height={grid ? estimatedHeight() : videoRowHeight} />;
+  const refreshing = () => panel.list.retaining() && panel.list.loading();
+  const rowStyle = () => ({ paddingHorizontal: props.inset, columnGap: 2 * props.inset, rowGap: 2,
+    paddingTop: panel.key === "ranking" ? 7 : 0, paddingBottom: curated ? 100 : 0 });
+  if ("seasonType" in panel) return (
+    <List ref={bindList} {...viewport} onScroll={rememberScroll} footer={footer} each={panel.list.items()}
+      keyExtractor={item => item.id} estimatedItemSize={videoRowHeight} numColumns={columns()}
+      onRefresh={props.session.reload} refreshing={refreshing()}
+      style={{ flex: 1 }} contentStyle={rowStyle()}>
+      {item => <SeasonRankRow item={item()} width={rowWidth()} open={props.open} preview={props.preview} />}
+    </List>
+  );
   if (panel.tab !== "video" && panel.tab !== "all") return (
     <List ref={bindList} {...viewport} footer={footer} each={panel.list.items()} keyExtractor={(entry) => `${entry.kind}:${entry.id}`}
       estimatedItemSize={panel.tab === "bangumi" || panel.tab === "cinema" ? 168 : 104} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: props.inset }}>
@@ -137,59 +158,79 @@ function Results(props: {
   // A recycled cell's item can finish author verification in place.
   if (grid) return (
     <List ref={bindList} {...viewport} onScroll={rememberScroll} footer={footer} each={panel.list.items()} keyExtractor={videoKey} numColumns={columns()}
-      onRefresh={props.session.reload} refreshing={panel.list.loading() && !panel.list.items().length}
+      onRefresh={props.session.reload} refreshing={refreshing()}
       estimatedItemSize={estimatedHeight()} style={{ flex: 1 }}
       contentStyle={{ paddingHorizontal: props.inset, paddingTop: 8, gap: gridGap }}>
       {(item) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={estimatedHeight()} />
-        : <VideoCard video={item()} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
+        : <VideoCard video={item()} width={cellWidth()} more={() => props.more(item())} open={() => props.open(item().bvid)} />}</>}
     </List>
   );
   // An explicit index 0 scrolls past the shortcuts or search highlights.
   return (
-    <List ref={bindList} {...viewport} onScroll={rememberScroll} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={rowHeight}
-      onRefresh={curated ? props.session.reload : undefined} refreshing={curated && panel.list.loading() && !panel.list.items().length}
+    <List ref={bindList} {...viewport} onScroll={rememberScroll} footer={footer} each={panel.list.items()} keyExtractor={videoKey} estimatedItemSize={videoRowHeight}
+      onRefresh={curated ? props.session.reload : undefined} refreshing={refreshing()}
       initialScrollIndex={viewport.initialScrollIndex || undefined}
-      header={panel.key === "popular" ? <PopularLinks select={props.session.selectPopular} />
+      header={panel.key === "popular" && props.preferences?.showHotRcmd ? <PopularLinks select={props.session.selectPopular} />
         : panel.key === "all" && props.session.highlights() && <SearchHighlights data={props.session.highlights()!}
             open={props.open} openCreator={props.openCreator} />}
-      numColumns={columns()} style={{ flex: 1 }}
-      contentStyle={{ paddingHorizontal: searchVideos ? searchInset : props.inset, columnGap: searchVideos ? 2 * searchInset : gridGap,
-        rowGap: searchVideos ? 2 : columns() > 1 ? gridGap : 0 }}>
-      {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={rowHeight} />
-        : <VideoRow video={item()} more={() => props.more(item())} responsive open={() => props.open(item().bvid)}
-          searchWidth={searchVideos ? Math.max(1, props.width / columns() - 2 * searchInset) : undefined}
+      numColumns={columns()} style={{ flex: 1 }} contentStyle={rowStyle()}>
+      {(item, index) => <>{item().checkAuthors !== undefined ? <PendingAuthors height={videoRowHeight} />
+        : <VideoRow video={item()} more={() => props.more(item())} open={() => props.open(item().bvid)} rowWidth={rowWidth()}
           rank={panel.key === "ranking" ? item().position ?? index() + 1 : undefined} />}</>}
     </List>
   );
 }
 
-function DiscoveryFooter(props: { session: Session; inset: number; columns: () => number; height: () => number }) {
+type SkeletonLayout = "grid" | "poster" | "row";
+
+function DiscoverySkeleton(props: {
+  layout: SkeletonLayout; columns: number; gap: number; width: number; height: number; label: string;
+}) {
+  const grid = props.layout === "grid";
+  const poster = props.layout === "poster";
+  const coverWidth = () => grid ? props.width - 2 : poster ? 75 : rowCoverWidth(props.width);
+  const bar = (width: number, height = 13) => <View style={{ width, maxWidth: "100%", height,
+    borderRadius: 3, backgroundColor: color.surfaceContainerHighest }} />;
+  const stats = () => <View style={{ flexDirection: "row", gap: 8 }}>{bar(40, 11)}{bar(40, 11)}</View>;
+  return <View accessibilityLabel={props.label} style={{ gap: grid ? gridGap : 2 }}>
+    <Each of={Array.from({ length: grid ? 3 : Math.ceil(10 / props.columns) }, (_, i) => i)}>{() => (
+      <View style={{ flexDirection: "row", gap: grid ? gridGap : props.gap }}>
+        <Each of={Array.from({ length: props.columns }, (_, i) => i)}>{() => (
+          <View style={{ flex: 1, minWidth: 0, height: props.height, gap: grid ? 0 : 10,
+            flexDirection: grid ? "column" : "row", alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: coverWidth(), height: poster ? 100 : coverWidth() / 1.6, borderRadius: poster ? 6 : 9,
+              backgroundColor: color.surfaceContainerHighest }} />
+            <View style={{ flex: grid ? undefined : 1, minWidth: 0, width: grid ? "100%" : undefined,
+              height: grid ? cardDetailsHeight : 100, paddingHorizontal: grid ? 6 : 0, paddingVertical: 7, gap: 5 }}>
+              {bar(200)}{bar(145)}
+              <View style={{ flex: 1 }} />
+              {grid ? <>{stats()}{bar(75, 11)}</> : <>{bar(100)}{stats()}</>}
+            </View>
+          </View>
+        )}</Each>
+      </View>
+    )}</Each>
+  </View>;
+}
+
+function DiscoveryFooter(props: {
+  session: Session; inset: number; columns: () => number; layout?: SkeletonLayout; width: number; height: number;
+}) {
   const { search, tab, error, loading, empty, loadMore, feed } = props.session;
   const label = () => tab() === "all" ? "搜索结果" : tabs.find((entry) => entry.id === tab())!.label;
   const isWeekly = () => !search() && feed() === "weekly";
   return (
     <View>
-      {error() && empty() ? (
+      {props.session.active().list.retaining() ? null : error() && empty() ? (
         <View style={{ minHeight: 240 }}><EmptyState message={error()} action={{ label: "重试", run: loadMore }} /></View>
       ) : error() ? (
         <View style={{ padding: props.inset, gap: 8 }}>
           <Text style={{ color: color.text }}>{error()}</Text>
           <Action label="重试" run={loadMore} />
         </View>
-      ) : loading() && empty() && !search() && feed() === "recommendations" ? (
-        <View accessibilityLabel="正在加载视频…" style={{ paddingHorizontal: props.inset, gap: gridGap }}>
-          <Each of={[0, 1, 2]}>{() => (
-            <View style={{ flexDirection: "row", gap: gridGap }}>
-              <Each of={Array.from({ length: props.columns() }, (_, i) => i)}>{() => (
-                <View style={{ flex: 1, gap: 8, height: props.height() }}>
-                  <View style={{ aspectRatio: 1.6, width: "100%", backgroundColor: color.surface, borderRadius: 8 }} />
-                  <View style={{ height: 14, width: "92%", backgroundColor: color.surface, borderRadius: 4 }} />
-                  <View style={{ height: 12, width: "55%", backgroundColor: color.surface, borderRadius: 4 }} />
-                </View>
-              )}</Each>
-            </View>
-          )}</Each>
-        </View>
+      ) : loading() && empty() && props.layout ? (
+        <DiscoverySkeleton layout={props.layout} columns={props.columns()} gap={2 * props.inset}
+          width={props.width} height={props.height} label={`正在加载${label()}…`} />
       ) : loading() ? (
         <Loading inset={props.inset} label={`正在加载${label()}…`} />
       ) : empty() ? (
@@ -253,6 +294,8 @@ function SearchTabs(props: { session: Session }) {
 
 export function Discovery(props: RecordingProps & {
   tools?: HomeActions;
+  preferences?: Preferences;
+  preview: Preview;
   more: (video: DiscoveryVideo) => void;
   desktop?: boolean;
   browse: () => void;
@@ -286,8 +329,7 @@ export function Discovery(props: RecordingProps & {
   });
   const width = signal(0);
   const height = signal(0);
-  const wide = () => width() >= 760;
-  const inset = () => props.desktop ? 12 : wide() ? 24 : 12;
+  const inset = 12;
   const separateCreator = () => !landing() && width() < 390;
   const openCreator = () => {
     const mid = creatorUid(input());
@@ -437,20 +479,28 @@ export function Discovery(props: RecordingProps & {
         <View style={{ flex: 1, minHeight: 0 }} onTouchStartCapture={startSwipe} onTouchEndCapture={endSwipe}
           onTouchCancelCapture={() => { swipe = undefined; }}>
           {embedded() ? props.content() : <>
-            {!search() && props.session.hasChannelBack() && <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: inset() }}>
+            {!search() && props.session.hasChannelBack() && <View style={{ flexDirection: "row", alignItems: "center", gap: 12,
+              paddingHorizontal: inset, minHeight: 56 }}>
               <BackButton run={props.back} />
-              <Text style={{ color: color.text, fontSize: 16, fontWeight: "600" }}>
-                {isRanking() ? "排行榜" : isWeekly() ? "每周必看" : "入站必刷"}
+              <Text style={{ color: color.text, flex: 1, minWidth: 0, numberOfLines: 1, fontSize: 20 }}>
+                {isRanking() ? "排行榜" : isWeekly() ? props.session.weeklyInfo().name || "每周必看" : "入站必刷"}
               </Text>
             </View>}
             {isWeekly() && props.session.issues().length > 0 && (
-              <View style={{ paddingHorizontal: inset(), paddingTop: 8 }}><WeeklyPicker session={props.session} /></View>
+              <WeeklyPicker session={props.session} />
+            )}
+            {active().list.retaining() && !!props.session.error() && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: inset, paddingVertical: 4 }}>
+                <Text style={{ flex: 1, minWidth: 0, numberOfLines: 2, color: color.secondary }}>{props.session.error()}</Text>
+                <Action compact quiet="accent" label="重试" run={props.session.loadMore} />
+              </View>
             )}
             <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
               {isRanking() && <RankingTabs selected={category()} select={selectCategory} />}
               <Each of={width() > 0 ? [active()] : []}>
                 {(panel) => <Results session={props.session} more={props.more} panel={panel()}
-                  width={width() - (isRanking() ? rankingRailWidth : 0)} inset={inset()}
+                  width={width() - (isRanking() ? rankingRailWidth : 0)} inset={inset}
+                  preferences={props.preferences} preview={props.preview}
                   height={props.desktop ? height() - 46 : 0}
                   open={props.open} openCreator={props.openCreator} />}
               </Each>

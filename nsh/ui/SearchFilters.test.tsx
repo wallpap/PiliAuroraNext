@@ -135,3 +135,35 @@ test("phone date pickers constrain each other and preserve the filter draft acro
   await app.press("label:筛选");
   expect(app.count("text:2024-02-01")).toBe(1);
 });
+
+test("both calendar dialogs fit narrow and short viewports and dismiss without changing dates", async () => {
+  const app = await open("./App.tsx", {
+    width: 320, height: 480, clock: { time: new Date(2024, 2, 31, 12) },
+    host: { handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: {} },
+      "vod.query": () => ({ items: [], hasMore: false }),
+    } },
+  });
+  await app.type("id:vod-input", "iPhone");
+  await app.press("id:vod-submit");
+  await app.press("label:视频");
+  await app.press("label:筛选");
+  for (const [width, height] of [[320, 480], [360, 640], [412, 732], [640, 320]]) {
+    await app.setViewport(width, height);
+    for (const side of ["选择开始日期", "选择结束日期"]) {
+      await app.press("label:" + side);
+      const dialog = app.layout("id:search-calendar")!;
+      expect(Math.abs(dialog.x * 2 + dialog.width - width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(dialog.y * 2 + dialog.height - height)).toBeLessThanOrEqual(1);
+      for (const label of ["上一页", "下一页", "2024-03-02", "2024-03-31"]) {
+        const cell = app.layout("label:" + label)!;
+        expect(cell.clipped).toBe(false);
+        expect(cell.x >= 0 && cell.x + cell.width <= width).toBe(true);
+        expect(cell.y >= 0 && cell.y + cell.height <= height).toBe(true);
+      }
+      await app.press("id:search-calendar-backdrop", { position: { x: 2, y: 2 } });
+      expect(app.count("id:search-calendar")).toBe(0);
+      expect(app.accessibility("label:不限")?.selected).toBe(true);
+    }
+  }
+});

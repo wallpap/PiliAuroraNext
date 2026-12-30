@@ -39,9 +39,19 @@ export type SearchEntry = { id: string; title: string; cover: string | null } & 
 );
 const createCategoryList = () => createNumberedList<SearchEntry>((item) => item.id);
 type Issue = { number: number; name: string };
-type WeeklyInfo = { label?: string | null; reminder?: string | null };
+type WeeklyInfo = { name?: string | null; label?: string | null; reminder?: string | null };
 type Directory = { revision: number | null; issues: Issue[] };
-type Panel = { cacheKey: Tab | Feed | number } & (
+type Weekly = { directory: Directory | null; issue: number | null; info: WeeklyInfo };
+const emptyWeekly: Weekly = { directory: null, issue: null, info: {} };
+export type RankedSeason = {
+  id: string; title: string; cover: string | null; position: number; status: string;
+  views: number | null; follow: number | null;
+};
+export type RankCategory = number | { seasonType: number };
+export const rankKey = (category: RankCategory) => typeof category === "number" ? category : `season:${category.seasonType}` as const;
+const createSeasonRanking = () => createNumberedList<RankedSeason>(item => item.id);
+type Panel = { cacheKey: Tab | Feed | ReturnType<typeof rankKey> } & (
+  | { key: "ranking"; tab: "video"; seasonType: number; list: ReturnType<typeof createSeasonRanking> }
   | { key: Feed | "video"; tab: "video"; list: ReturnType<typeof createDiscoveryList> }
   | { key: "all"; tab: "all"; list: ReturnType<typeof createDiscoveryList> }
   | { key: Category; tab: Category; list: ReturnType<typeof createCategoryList> });
@@ -53,7 +63,7 @@ type Read = <T>(query: Record<string, unknown>) => Promise<T>;
 export function createDiscoverySession(checks: AuthorChecks, read: Read = (query) => host.call("vod.query", query)) {
   const input = signal("");
   const feed = signal<Feed>("recommendations");
-  const category = signal(0);
+  const category = signal<RankCategory>(0);
   const search = signal<Search | null>(null);
   const counts = signal<Partial<Record<Tab, number>>>({});
   const highlights = signal<SearchHighlights | null>(null);
@@ -64,18 +74,25 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const picker = signal<"begin" | "end" | "uid" | null>(null);
   const sorting = signal(false);
   const searchHelp = signal(false);
-  const directory = signal<Directory | null>(null);
-  const issue = signal<number | null>(null);
-  const weeklyInfo = signal<WeeklyInfo>({});
+  const choosingIssue = signal(false);
+  const weekly = signal(emptyWeekly);
+  let previousWeekly = emptyWeekly;
   const panels = new Map<Panel["cacheKey"], Panel>();
   const panel = (key: Tab | Feed): Panel => {
-    const cacheKey = key === "ranking" ? category() : key;
+    const rank = category();
+    const cacheKey = key === "ranking" ? rankKey(rank) : key;
     const cached = panels.get(cacheKey);
     if (cached) return cached;
-    const next: Panel = isCategory(key)
-      ? { cacheKey, key, tab: key, list: createCategoryList() }
-      : key === "all" ? { cacheKey, key, tab: key, list: createDiscoveryList(checks) }
-        : { cacheKey, key, tab: "video", list: createDiscoveryList(checks) };
+    let next: Panel;
+    if (key === "ranking" && typeof rank !== "number") {
+      next = { cacheKey, key, tab: "video", seasonType: rank.seasonType, list: createSeasonRanking() };
+    } else if (isCategory(key)) {
+      next = { cacheKey, key, tab: key, list: createCategoryList() };
+    } else if (key === "all") {
+      next = { cacheKey, key, tab: key, list: createDiscoveryList(checks) };
+    } else {
+      next = { cacheKey, key, tab: "video", list: createDiscoveryList(checks) };
+    }
     panels.set(cacheKey, next);
     return next;
   };
@@ -83,6 +100,9 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   const tab = () => active().tab;
   const videoFilters = () => tab() === "all" ? search()!.all : search()!.video;
   const current = () => active().list;
+  // Keep the issue selector and title with the rows they describe, even
+  // while the new issue's last cooperating author is still being checked.
+  const weeklyDisplay = () => active().key === "weekly" && current().retaining() ? previousWeekly : weekly();
   // Both hosts run three queries concurrently. Do not occupy all three with
   // rapid tab changes, or keep paging empty results in a hidden tab. Each
   // list is serial, so it can have at most one page waiting for admission.
@@ -111,19 +131,21 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     throw new Error("查询已更新");
   };
   const readWeekly = async (owner: Panel) => {
-    let catalog = directory();
+    let catalog = weekly().directory;
     if (!catalog) {
       catalog = await request<Directory>(owner, { action: "weeklyIssues" });
       if (panels.get("weekly") !== owner) throw new Error("期数列表已更新");
-      const selected = catalog.issues.find((entry) => entry.number === issue()) ?? catalog.issues[0];
-      issue.set(selected?.number ?? null);
-      directory.set(catalog);
+      const selected = catalog.issues.find((entry) => entry.number === weekly().issue) ?? catalog.issues[0];
+      weekly.set({ directory: catalog, issue: selected?.number ?? null, info: {} });
     }
-    if (issue() === null) return { items: [], hasMore: false };
+    const number = weekly().issue;
+    if (number === null) return { items: [], hasMore: false };
     const page = await request<WeeklyInfo & { items: DiscoveryVideo[]; hasMore: boolean }>(owner, {
-      action: "weekly", number: issue(), revision: catalog.revision,
+      action: "weekly", number, revision: catalog.revision,
     });
-    if (panels.get("weekly") === owner) weeklyInfo.set({ label: page.label, reminder: page.reminder });
+    if (panels.get("weekly") === owner) {
+      weekly.set({ directory: catalog, issue: number, info: { name: page.name, label: page.label, reminder: page.reminder } });
+    }
     return page;
   };
   const readSearch = async <T>(owner: Panel, query: Record<string, unknown>, page: number) => {
@@ -135,6 +157,10 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     return result;
   };
   const start = (next: Panel) => {
+    if ("seasonType" in next) {
+      void next.list.load(() => request(next, { action: "seasonRanking", kind: next.seasonType }));
+      return;
+    }
     const selected = search();
     const privacy = privateRevision === undefined ? {} : { privateRevision };
     if (next.tab !== "video" && next.tab !== "all") {
@@ -162,6 +188,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     void next.list.load((page) => request(next, query.action === "ranking" ? query : { ...query, page }));
   };
   const activate = (id: Tab | Feed) => {
+    choosingIssue.set(false);
     assist.cancel();
     const next = panel(id);
     active().list.setVisible(false);
@@ -171,7 +198,10 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     else start(next);
   };
   const discard = (page: Panel) => {
-    if (page.key === "weekly") weeklyInfo.set({});
+    if (page.key === "weekly") {
+      choosingIssue.set(false);
+      previousWeekly = emptyWeekly;
+    }
     if (page.key === "all") highlights.set(null);
     if (page.key === page.tab) counts.set({ ...counts(), [page.tab]: undefined });
     panels.delete(page.cacheKey);
@@ -180,7 +210,16 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   const reload = () => {
     const key = active().key;
-    if (key === "weekly") directory.set(null);
+    if (!search() && current().loading()) return;
+    if (key === "weekly") {
+      previousWeekly = weeklyDisplay();
+      choosingIssue.set(false);
+      weekly.set({ ...emptyWeekly, issue: previousWeekly.issue });
+    }
+    if (!search() && current().items().length) {
+      current().refresh();
+      return;
+    }
     discard(active());
     activate(key);
   };
@@ -202,8 +241,7 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
   };
   const reset = () => {
     for (const page of panels.values()) discard(page);
-    directory.set(null);
-    issue.set(null);
+    weekly.set(emptyWeekly);
   };
   const boards = signal<SearchBoards | null>(null);
   const landing = () => search() ? null : boards();
@@ -313,7 +351,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     },
     back() {
       const owner = boards();
-      if (searchHelp()) searchHelp.set(false);
+      if (choosingIssue()) choosingIssue.set(false);
+      else if (searchHelp()) searchHelp.set(false);
       else if (sorting()) sorting.set(false);
       else if (editing() && (picker() === "begin" || picker() === "end")) picker.set(null);
       else if (editing()) editing.set(false);
@@ -330,7 +369,8 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
         boards.set(null);
       } else if (hasChannelBack()) selectFeed("popular");
     },
-    active, issue, weeklyInfo, issues: () => directory()?.issues ?? [],
+    active, choosingIssue, issue: () => weeklyDisplay().issue, weeklyInfo: () => weeklyDisplay().info,
+    issues: () => weeklyDisplay().directory?.issues ?? [],
     setVisible(value: boolean) {
       visible = value;
       active().list.setVisible(visible);
@@ -344,9 +384,9 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
       activate(id);
     },
     selectIssue: (number: number) => {
-      if (active().key !== "weekly" || number === issue() ||
-          !directory()?.issues.some((entry) => entry.number === number)) return;
-      issue.set(number);
+      const { directory, issue } = weeklyDisplay();
+      if (active().key !== "weekly" || number === issue || !directory?.issues.some(entry => entry.number === number)) return;
+      weekly.set({ directory, issue: number, info: {} });
       discard(active());
       activate("weekly");
     },
@@ -357,9 +397,9 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     },
     // A creator fallback may be an automatically supplied nickname, not user input.
     searchCreator: (keyword: string, mid: string) => searchFor(keyword, { ...defaults, creatorUid: mid }, "video"),
-    selectCategory: (id: number) => {
+    selectCategory: (id: RankCategory) => {
       if (active().key !== "ranking") return;
-      if (category() === id) return scrollToTop?.();
+      if (rankKey(category()) === rankKey(id)) return scrollToTop?.();
       category.set(id);
       activate("ranking");
     },
@@ -370,7 +410,10 @@ export function createDiscoverySession(checks: AuthorChecks, read: Read = (query
     error: () => current().error(),
     more: () => current().more(),
     empty: () => current().items().length === 0 && !(tab() === "all" && highlights()),
-    items: () => { const p = active(); return p.tab === "video" || p.tab === "all" ? p.list.items() : []; },
+    items: () => {
+      const p = active();
+      return !("seasonType" in p) && (p.tab === "video" || p.tab === "all") ? p.list.items() : [];
+    },
     entries: () => { const p = active(); return p.tab === "video" || p.tab === "all" ? [] : p.list.items(); },
   };
 }

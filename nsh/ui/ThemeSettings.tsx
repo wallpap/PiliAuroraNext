@@ -2,6 +2,7 @@ import { computed, Overlay, Scroll, signal, Text, View, type Signal, type ViewRe
 import { Button, Switch } from "nsh/base";
 import { LineIcon } from "./HomeIcon";
 import type { Preferences } from "./Profile";
+import type { SettingsPopup } from "./Settings";
 import { color, hasDynamicColors, presetPalette, presets } from "./Theme";
 import { ThemeColorDialog } from "./ThemeColorDialog";
 
@@ -10,7 +11,7 @@ const paletteIcon = "M12 3a9 9 0 1 0 0 18Q15 21 14 18Q13 15 16 15H18Q21 15 21 12
 
 type ThemeProps = {
   preferences: () => Preferences | undefined;
-  popup: Signal<"mode" | "color" | null>;
+  popup: Signal<SettingsPopup>;
   error: Signal<string>;
   busy: () => boolean;
   save: (changes: Partial<Preferences>) => void;

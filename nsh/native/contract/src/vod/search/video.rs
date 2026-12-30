@@ -7,8 +7,6 @@ use std::sync::LazyLock;
 pub(super) struct SearchCard {
     #[serde(flatten)]
     card: filtering::DiscoveryCard,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    published: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     title_list: Vec<TitlePart>,
 }
@@ -24,9 +22,6 @@ impl SearchCard {
     pub(super) fn from_rows(mut card: filtering::DiscoveryCard, rows: &[&Value]) -> Option<Self> {
         // Discovery positions are one-based and precede author filtering and deduplication.
         let row = rows[card.position - 1];
-        let published = row["pubdate"]
-            .as_u64()
-            .filter(|ts| (1..10_000_000_000).contains(ts));
         let title_list = highlights(row["title"].as_str()?);
         card.video.title = if title_list.is_empty() {
             decode(&card.video.title.replace("<em>", ""))
@@ -36,11 +31,7 @@ impl SearchCard {
         if card.video.title.trim().is_empty() {
             return None;
         }
-        Some(Self {
-            card,
-            published,
-            title_list,
-        })
+        Some(Self { card, title_list })
     }
 }
 

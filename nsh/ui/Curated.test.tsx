@@ -6,7 +6,7 @@ const issues = [{ number: 53, name: "第 53 期" }, { number: 51, name: "往期"
 const directory = { revision: 17, issues };
 const video = (title: string) => ({ bvid: title, title, cover: null, author: "作者" });
 const page = (title: string, hasMore = false) => ({ items: [video(title)], hasMore });
-const profile = { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: {} };
+const profile = { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: { showHotRcmd: true } };
 
 test("weekly uses directory order, skips gaps, and retries an issue without refetching the directory", async () => {
   const queries: unknown[] = [];
@@ -20,7 +20,7 @@ test("weekly uses directory order, skips gaps, and retries an issue without refe
         if (q.action !== "weekly") return page("其他频道");
         queries.push(q);
         if (queries.length === 3) throw new Error("期数读取失败");
-        return { ...page(`周刊 ${q.number}`), label: `精选 ${q.number}`, reminder: "周五更新" };
+        return { ...page(`周刊 ${q.number}`), name: `本周精选 ${q.number}`, label: `精选 ${q.number}`, reminder: "周五更新" };
       },
     } },
   });
@@ -28,11 +28,15 @@ test("weekly uses directory order, skips gaps, and retries an issue without refe
   await app.press("label:打开每周必看");
   await app.waitFor("text:周刊 53");
   expect(app.enabled("label:下期")).toBe(false);
-  expect(app.count("text:精选 53 · 周五更新")).toBe(1);
+  expect(app.count("text:本周精选 53")).toBe(1);
+  expect(app.count("text:精选 53")).toBe(1);
+  expect(app.count("text:周五更新")).toBe(1);
   await app.press("label:上期");
   await app.waitFor("text:期数读取失败");
   expect(app.count("text:周刊 53")).toBe(0);
-  expect(app.count("text:精选 53 · 周五更新")).toBe(0);
+  expect(app.count("text:本周精选 53")).toBe(0);
+  expect(app.count("text:精选 53")).toBe(0);
+  expect(app.count("text:周五更新")).toBe(0);
   await app.press("label:重试");
   await app.waitFor("text:周刊 51");
   await app.press("label:选择期数");
@@ -48,6 +52,52 @@ test("weekly uses directory order, skips gaps, and retries an issue without refe
   await app.waitFor("text:周刊 51");
   expect(queries).toEqual([{ action: "weeklyIssues" },
     ...[53, 51, 51, 50, 51].map((number) => ({ action: "weekly", number, revision: 17 }))]);
+});
+
+test("weekly dialog centers the current issue and dismisses before the channel in both orientations", async () => {
+  const reads: number[] = [];
+  const issues = Array.from({ length: 100 }, (_, i) => ({ number: 100 - i, name: `第 ${100 - i} 期` }));
+  const app = await open("./App.tsx", {
+    width: 320, height: 600, platform: "android", safeArea: { top: 24, bottom: 16, left: 0, right: 0 },
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; number: number };
+        if (q.action === "weeklyIssues") return { revision: 17, issues };
+        if (q.action !== "weekly") return page("推荐内容");
+        reads.push(q.number);
+        return page(`周刊 ${q.number}`);
+      },
+    } },
+  });
+  await app.press("label:热门");
+  await app.press("label:打开每周必看");
+  await app.waitFor("label:周刊 100");
+  await app.press("label:选择期数");
+  expect(app.layout("id:weekly-dialog")).toMatchObject({ width: 240, height: 240, clipped: false });
+  expect(app.enabled("label:第 100 期")).toBe(false);
+  await app.scroll("id:weekly-issues", 18 * 44);
+  await app.press("label:第 80 期");
+  await app.waitFor("label:周刊 80");
+  await app.press("label:选择期数");
+  for (const [width, height] of [[320, 600], [640, 320]]) {
+    await app.setViewport(width, height);
+    const box = app.layout("id:weekly-dialog")!;
+    const selected = app.layout("label:第 80 期")!;
+    expect(box.clipped).toBe(false);
+    expect(box.width).toBe(box.height);
+    expect(selected.clipped).toBe(false);
+    expect(Math.abs(selected.y + 22 - box.y - box.height / 2)).toBeLessThanOrEqual(1);
+  }
+  await app.host.send("vod.back");
+  await app.waitFor("label:选择期数");
+  expect(app.count("id:weekly-dialog")).toBe(0);
+  await app.press("label:选择期数");
+  await app.press("id:weekly-backdrop", { position: { x: 2, y: 2 } });
+  expect(app.count("id:weekly-dialog")).toBe(0);
+  expect(reads).toEqual([100, 80]);
+  await app.host.send("vod.back");
+  await app.waitFor("label:打开每周必看");
 });
 
 test("directory errors retry the directory; refresh retains a valid selection and drops missing issues", async () => {
@@ -88,6 +138,44 @@ test("directory errors retry the directory; refresh retains a valid selection an
   expect(app.count("label:选择期数")).toBe(0);
   expect(app.count("text:精选 50")).toBe(0);
   expect(reads).toEqual([53, 51, 51, 50]);
+});
+
+test("weekly refresh keeps the last confirmed issue through errors and pending author checks", async () => {
+  let catalogs = 0;
+  let retry = false;
+  let verify!: (blocked: boolean) => void;
+  const app = await open("./App.tsx", {
+    width: 320, height: 640,
+    host: { handlers: {
+      "profile.command": profile,
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; number: number };
+        if (q.action === "weeklyIssues") return ++catalogs === 1 ? directory : { ...directory, issues: issues.slice(1) };
+        if (q.action === "checkAuthors") return new Promise<boolean>(resolve => { verify = resolve; });
+        if (q.action !== "weekly") return page("推荐内容");
+        if (q.number === 53) return { ...page("旧内容"), name: "上次周刊" };
+        if (!retry) throw new Error("本次刷新失败");
+        return { name: "新版周刊", items: [{ ...video("新内容"), checkAuthors: 8 }], hasMore: false };
+      },
+    } },
+  });
+  await app.press("label:热门");
+  await app.press("label:打开每周必看");
+  await app.waitFor("label:旧内容");
+  await app.press("label:首页");
+  await app.waitFor("text:本次刷新失败");
+  expect(app.count("label:旧内容")).toBe(1);
+  expect(app.count("text:上次周刊")).toBe(1);
+  expect(app.layout("label:重试")?.clipped).toBe(false);
+  retry = true;
+  await app.press("label:重试");
+  expect(app.count("text:上次周刊")).toBe(1);
+  expect(app.count("label:新内容")).toBe(0);
+  verify(false);
+  await app.waitFor("label:新内容");
+  expect(app.count("text:新版周刊")).toBe(1);
+  expect(app.count("label:旧内容")).toBe(0);
+  expect(catalogs).toBe(2);
 });
 
 test("home readers retain pagination through a search, but never across recommendation role changes", async () => {

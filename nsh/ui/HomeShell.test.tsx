@@ -43,6 +43,7 @@ for (const platform of ["android", "windows"] as const) {
     else expect(bars.length).toBe(0);
     const assertHome = (tab: string) => {
       expect(app.accessibility("label:首页")?.selected).toBe(true);
+      expect(app.count("label:扫一扫")).toBe(platform === "android" ? 1 : 0);
       expect(app.count("id:page-heading")).toBe(0);
       expect(app.layout(platform === "android" ? "id:vod-input" : "label:搜索")?.clipped).toBe(false);
       for (const name of ["直播", "推荐", "热门", "分区", "番剧", "影视"]) {
@@ -103,6 +104,64 @@ for (const platform of ["android", "windows"] as const) {
     expect(reads).toEqual(["番剧", "影视", "直播", "直播"]);
   });
 }
+
+test("Android scanner cancels, retries and opens only results owned by the current home route", async () => {
+  let attempts = 0;
+  let finish!: (url: string) => void;
+  const requests: string[] = [];
+  const app = await open("./App.tsx", {
+    platform: "android", width: 360, height: 760, clock: {},
+    host: { handlers: {
+      "profile.command": guest,
+      "qr.scan": () => {
+        attempts++;
+        if (attempts === 1) throw new Error("无法打开相机");
+        return new Promise<string>(resolve => { finish = resolve; });
+      },
+      "vod.query": (data: unknown) => {
+        const { action, input } = data as { action: string; input: string };
+        if (action !== "detail") return page([video]);
+        requests.push(input);
+        throw new Error("详情加载失败");
+      },
+    } },
+  });
+  await app.waitFor("label:测试视频");
+  expect(app.count("label:设置")).toBe(0);
+  await app.setViewport(1080, 760);
+  expect(app.layout("label:扫一扫")?.clipped).toBe(false);
+  await app.setViewport(360, 760);
+  const scan = () => app.press("label:扫一扫");
+  await scan();
+  await app.waitFor("text:无法打开相机");
+  await scan();
+  expect(app.count("text:无法打开相机")).toBe(0);
+  await scan();
+  expect(attempts).toBe(2);
+  finish("");
+  await app.clock!.runFor(50);
+  await scan();
+  await app.press("label:我的");
+  await app.press("label:首页");
+  finish("https://live.bilibili.com/123");
+  await app.clock!.runFor(50);
+  expect(requests).toEqual([]);
+  for (const url of ["https://www.bilibili.com/video/BV1Kb411W75N?p=2", "https://b23.tv/short"]) {
+    await scan();
+    if (!requests.length) {
+      // A permission prompt or picking a picture can outlast the default host timeout.
+      const pending = attempts;
+      await app.clock!.fastForward(31_000);
+      await scan();
+      expect(attempts).toBe(pending);
+    }
+    finish(url);
+    await app.waitFor("text:详情加载失败");
+    expect(requests.at(-1)).toBe(url);
+    await app.host.send("vod.back");
+    await app.waitFor("label:扫一扫");
+  }
+});
 
 test("a role change revokes a covered season request before the channel resumes", async () => {
   let revision = 1;

@@ -401,7 +401,11 @@ fn disabled_recording_only_allows_management_and_failed_edits_do_not_change_the_
 #[test]
 fn search_boards_round_trip_independently_and_reject_non_boolean_settings() {
     let profile = Profile::new(Memory::default());
-    for (key, value) in [("enableHotKey", false), ("enableSearchRcmd", true)] {
+    for (key, value) in [
+        ("enableHotKey", false),
+        ("enableSearchRcmd", true),
+        ("showHotRcmd", false),
+    ] {
         let settings = json!({"setting": {key: value}, "video": {}});
         let id = inspect(&profile, Kind::Settings, settings.to_string().as_bytes());
         profile.command(Command::Commit { id }).unwrap();
@@ -415,7 +419,42 @@ fn search_boards_round_trip_independently_and_reject_non_boolean_settings() {
     let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
     assert_eq!(
         exported["setting"],
-        json!({"enableHotKey":false, "enableSearchRcmd":true})
+        json!({"enableHotKey":false, "enableSearchRcmd":true, "showHotRcmd":false})
+    );
+}
+
+#[test]
+fn card_widths_round_trip_flutter_doubles_and_reject_invalid_pairs_atomically() {
+    let profile = Profile::new(Memory::default());
+    let backup = br#"{"setting":{"recommendCardWidth":150.0,"smallCardWidth":300},"video":{}}"#;
+    let preview = profile.inspect(Kind::Settings, backup).unwrap();
+    assert_eq!(preview["summary"]["imported"], 2);
+    assert_eq!(preview["summary"]["skipped"], 0);
+    let id = preview["id"].as_u64().unwrap().try_into().unwrap();
+    let status = profile.command(Command::Commit { id }).unwrap();
+    let update = |patch: Value| {
+        let request =
+            json!({"action":"setPreferences", "revision":status["revision"], "preferences":patch});
+        profile.command(serde_json::from_value(request).unwrap())
+    };
+    for invalid in [
+        json!({"recommendCardWidth":149, "smallCardWidth":240}),
+        json!({"recommendCardWidth":240, "smallCardWidth":501}),
+    ] {
+        assert!(update(invalid.clone()).is_err());
+        let backup = json!({"setting":invalid, "video":{}});
+        assert!(
+            profile
+                .inspect(Kind::Settings, backup.to_string().as_bytes())
+                .is_err()
+        );
+    }
+    assert_eq!(profile.command(Command::Status).unwrap(), status);
+    update(json!({"smallCardWidth":500})).unwrap();
+    let exported: Value = serde_json::from_slice(&profile.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(
+        exported["setting"],
+        json!({"recommendCardWidth":150.0,"smallCardWidth":500.0})
     );
 }
 

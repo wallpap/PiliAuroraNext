@@ -53,6 +53,8 @@ pwsh -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -ExerciseRotation
 
 工具链与依赖版本见构建脚本、[Cargo.lock](native/Cargo.lock) 和 [Gradle 锁文件](android/app/gradle.lockfile)。更新 Android 依赖时用构建参数 `-WriteDependencyLocks` 同步锁文件。
 
+Android 扫一扫通过系统 Camera2 和照片选择器取图，使用 Google Maven 的 `com.google.mlkit:barcode-scanning:17.3.0` 随包模型在本机识别二维码，适用 [ML Kit 服务条款](https://developers.google.com/ml-kit/terms)。
+
 Native Shell 和 AndroidX Media3 采用 Apache-2.0，`libloading` 采用 ISC。Windows 构建默认下载并校验项目固定的 libmpv 归档，也可用 `-LibmpvDirectory` 指定经过校验的 DLL 所在目录。依赖清单与许可跟随 DLL 一并复制。各项目的来源、许可证与锁定信息分别见 [Native Shell](https://github.com/longbridge/nsh)、[AndroidX Media3](https://github.com/androidx/media)、[libloading](https://crates.io/crates/libloading) 和 [项目 libmpv 登记](../third_party/media_kit_libs_windows_video/UPSTREAM.md)。
 
 网络访问范围见[应用清单](ui/nsh.json)，Android 原生调用见 [JNI 保留规则](android/app/proguard-rules.pro)。

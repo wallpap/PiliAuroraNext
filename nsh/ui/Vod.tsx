@@ -902,6 +902,30 @@ export function Vod() {
     if (library() === "dynamics") return !selectedDynamic() && !composingDynamic();
     return library() === "personal" || (!library() && !hasSearchBack());
   };
+  const scanError = signal("");
+  let activeScan: object | undefined;
+  effect(() => {
+    if (!rootTab() || library() || menuVideo() || gallery.selection()) {
+      activeScan = undefined;
+      scanError.set("");
+    }
+  });
+  const scan = async () => {
+    if (activeScan) return;
+    const owner = {};
+    activeScan = owner;
+    scanError.set("");
+    try {
+      const address = await host.call<string>("qr.scan", {
+        dark: color.isDark, surface: color.background, foreground: color.onSurface, primary: color.primary,
+      }, { timeout: 0 });
+      if (alive && activeScan === owner && address) void open(address);
+    } catch (error) {
+      if (alive && activeScan === owner) scanError.set(errorText(error));
+    } finally {
+      if (activeScan === owner) activeScan = undefined;
+    }
+  };
   const tools = {
     settings: () => {
       themeVisible.set(false);
@@ -929,7 +953,8 @@ export function Vod() {
   });
   const homeTools = () => {
     const unread = inbox()?.total();
-    return { ...tools, avatar: avatar(), mine: accountStatus()?.roles[0] ? navigation().mine : undefined,
+    return { ...tools, scan: platform.os === "android" && !library() ? scan : undefined,
+      avatar: avatar(), mine: accountStatus()?.roles[0] ? navigation().mine : undefined,
       messages: accountStatus()?.roles[0]
       ? { ...link("messages", badge("消息", unread)), unread } : undefined };
   };
@@ -1326,6 +1351,7 @@ export function Vod() {
           <View accessibilityElementsHidden={discovery.editing()} style={{ flex: 1, flexDirection: rail() ? "row" : "column",
             pointerEvents: discovery.editing() ? "none" : "auto" }}>
             <Discovery desktop={desktopHome()} more={menuVideo.set} session={discovery} submit={submit} tools={rootTab() ? homeTools() : undefined}
+              preferences={accountStatus()?.preferences} preview={gallery.preview}
               setRecording={setRecording} recordingDisabled={!accountStatus() || savingRecording()} recordingError={recordingError()}
               browse={browseSearch} back={back} history={() => openLibrary("searchHistory")}
               embedded={embedded} selectEmbedded={selectEmbedded} content={ChannelContent}
@@ -1391,6 +1417,7 @@ export function Vod() {
             {!!detailError() && <Action label="重试" run={() => retryDetail?.()} />}
           </View>
         )}
+      {!!scanError() && <Text style={{ color: color.error, padding: 12 }}>{scanError()}</Text>}
       {rootTab() && !rail() && <HomeBar nav={navigation()} />}
       </View>
       </View>

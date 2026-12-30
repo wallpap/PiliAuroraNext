@@ -104,6 +104,9 @@ pub enum Query {
     Ranking {
         category: u16,
     },
+    SeasonRanking {
+        kind: u8,
+    },
     Related {
         bvid: String,
     },
@@ -834,6 +837,7 @@ impl Catalog {
             }
             Query::Precious { page } => serde_json::to_value(self.precious(page)?),
             Query::Ranking { category } => serde_json::to_value(self.ranking(category)?),
+            Query::SeasonRanking { kind } => return self.season_ranking(kind),
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
             Query::Following {
                 page,

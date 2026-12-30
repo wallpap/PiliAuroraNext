@@ -10,6 +10,9 @@ export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
   customColor?: number | null;
   customThemeSlot?: number | null;
   isPureBlackTheme?: boolean | null;
+  recommendCardWidth?: number | null;
+  smallCardWidth?: number | null;
+  showHotRcmd?: boolean | null;
   autoplay: boolean | null;
   resumePart: boolean | null;
   speed: number | null;

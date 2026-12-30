@@ -15,6 +15,7 @@ export function cancelChannelSwipe() {
 
 export type HomeActions = {
   settings: () => void;
+  scan?: () => void;
   profile: () => void;
   mine?: () => void;
   avatar?: string | null;
@@ -27,7 +28,10 @@ export function HomeTools(props: { actions: HomeActions; search?: () => void }) 
   const avatarLabel = () => props.actions.mine ? "个人中心" : "账号与备份";
   return (
     <View style={{ flexDirection: props.search ? "column-reverse" : "row", alignItems: "center" }}>
-      {!props.search && <Button accessibilityLabel="设置" tooltip={<Hint label="设置" />} onPress={props.actions.settings} style={toolStyle}>
+      {props.actions.scan && <Button accessibilityLabel="扫一扫" tooltip={<Hint label="扫一扫" />} onPress={props.actions.scan} style={toolStyle}>
+        <HomeIcon name="scan" />
+      </Button>}
+      {!props.search && !props.actions.scan && <Button accessibilityLabel="设置" tooltip={<Hint label="设置" />} onPress={props.actions.settings} style={toolStyle}>
         <HomeIcon name="settings" />
       </Button>}
       {props.search && <Button accessibilityLabel="搜索" tooltip={<Hint label="搜索" />} onPress={props.search} style={toolStyle}>

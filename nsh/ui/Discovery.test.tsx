@@ -419,6 +419,63 @@ test("ranking restores category readers across resize and reselection", async ()
   expect(categories).toEqual([0, 1005]);
 });
 
+test("season rankings use separate cached readers, open the episode and keep the poster preview on its tab", async () => {
+  const ranks: number[] = [];
+  const details: string[] = [];
+  const app = await open("./App.tsx", { width: 320, height: 720, platform: "android", clock: {}, host: { handlers: {
+    "profile.command": profile,
+    "vod.query": (data: unknown) => {
+      const q = data as { action: string; kind: number; input: string };
+      if (q.action === "detail") {
+        details.push(q.input);
+        throw new Error("详情暂不可用");
+      }
+      if (q.action !== "seasonRanking") return { items: [video], hasMore: false };
+      ranks.push(q.kind);
+      return { hasMore: false, items: [{ id: "ep" + q.kind, title: "剧集" + q.kind, position: 2,
+        cover: "https://i0.hdslb.com/bfs/archive/poster.jpg", status: "更新至第 5 话", views: 123456789, follow: 0 }] };
+    },
+  } } });
+  await app.press("label:分区");
+  await app.press("label:番剧榜");
+  const first = "label:第 2 名 剧集1";
+  await app.waitFor(first);
+  expect(app.accessibility(first)?.description).toBe("更新至第 5 话，123456789 次播放，0 人关注");
+  expect(app.count("label:更多操作 · 剧集1")).toBe(0);
+  expect(app.layout(first)).toMatchObject({ height: 110, clipped: false });
+  expect(app.layout("text:1.2亿")?.clipped).toBe(false);
+  expect(app.layout("text:0")?.clipped).toBe(false);
+  await app.longPress(first);
+  await app.waitFor("id:gallery-image");
+  await app.host.send("vod.back");
+  await app.waitFor(first);
+  expect(details).toEqual([]);
+  await app.press(first);
+  await app.waitFor("text:详情暂不可用");
+  expect(details).toEqual(["ep1"]);
+  await app.host.send("vod.back");
+  await app.waitFor(first);
+  expect(app.accessibility("label:番剧榜")?.selected).toBe(true);
+  await app.press("label:国创");
+  await app.waitFor("label:第 2 名 剧集4");
+  await app.press("label:全站");
+  await app.waitFor("label:第 1 名 普通视频");
+  await app.press("label:番剧榜");
+  await app.waitFor(first);
+  await app.scroll("id:ranking-tabs", 1000);
+  for (const [tab, kind] of [["记录", 3], ["电影", 2], ["剧集", 5], ["综艺", 7]] as const) {
+    await app.press("label:" + tab);
+    await app.clock!.runFor(400);
+    await app.waitFor("label:第 2 名 剧集" + kind);
+  }
+  await app.setViewport(640, 320);
+  expect(app.layout("label:综艺")?.clipped).toBe(false);
+  await app.press("label:推荐");
+  await app.press("label:分区");
+  expect(app.layout("label:综艺")?.clipped).toBe(false);
+  expect(ranks).toEqual([1, 4, 3, 2, 5, 7]);
+});
+
 test("pauses empty-page backfill in the background and retries only the failed search page", async () => {
   const pages: unknown[] = [];
   const app = await open("./App.tsx", {

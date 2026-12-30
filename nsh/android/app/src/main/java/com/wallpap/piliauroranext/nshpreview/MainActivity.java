@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private boolean darkTheme = true;
     private boolean playerUnderStatusBar;
     private ProfileHost profileHost;
+    private NshHostReply pendingScan;
 
     private static native int negotiateVersion(int requested);
     private static native String queryVod(String request);
@@ -152,6 +153,7 @@ public final class MainActivity extends Activity {
         nsh.handle("vod.query", this::query);
         if (!hasFixture && !smoke) {
             profileHost = new ProfileHost(this, nsh);
+            nsh.handle("qr.scan", (data, reply) -> runOnUiThread(() -> openScanner(data, reply)));
         }
         nsh.handle("vod.has-back", (data, reply) -> hasBack = Boolean.TRUE.equals(data));
         nsh.handle("vod.pip", (data, reply) -> runOnUiThread(() -> {
@@ -269,10 +271,38 @@ public final class MainActivity extends Activity {
         super.startActivity(intent);
     }
 
+    private void openScanner(Object data, NshHostReply reply) {
+        if (pendingScan != null || !foreground || isDestroyed() || isFinishing()) {
+            reply.reject("暂时无法打开扫一扫");
+            return;
+        }
+        Intent intent = new Intent(this, QrScanActivity.class);
+        if (data instanceof Map<?, ?> theme) {
+            if (theme.get("dark") instanceof Boolean dark) intent.putExtra("dark", dark.booleanValue());
+            for (String name : new String[] {"surface", "foreground", "primary"}) {
+                if (theme.get(name) instanceof String color && color.matches("#[0-9a-fA-F]{6}")) {
+                    intent.putExtra(name, android.graphics.Color.parseColor(color));
+                }
+            }
+        }
+        pendingScan = reply;
+        try {
+            startActivityForResult(intent, QrScanActivity.REQUEST);
+        } catch (RuntimeException failure) {
+            pendingScan = null;
+            reply.reject("无法打开扫一扫");
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == ProfileHost.PICK_BACKUP && profileHost != null) {
+        if (request == QrScanActivity.REQUEST && pendingScan != null) {
+            NshHostReply reply = pendingScan;
+            pendingScan = null;
+            String link = result == RESULT_OK && data != null ? data.getStringExtra("link") : null;
+            reply.resolve(link == null ? "" : link);
+        } else if (request == ProfileHost.PICK_BACKUP && profileHost != null) {
             profileHost.picked(result, data);
         } else if (request == ProfileHost.PICK_DOWNLOADS && profileHost != null) {
             profileHost.pickedDownloads(result, data);
@@ -343,6 +373,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(navigateBack);
         queries.shutdownNow();
+        pendingScan = null;
         nsh.destroy();
         super.onDestroy();
     }

@@ -1,10 +1,13 @@
-import { cleanup, computed, host, List, platform, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, host, List, platform, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
 import { HomeIcon, LineIcon } from "./HomeIcon";
 import { Hint } from "./Hint";
 import { danmakuValues } from "./Danmaku";
 import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
+import { cardWidth } from "./CatalogGrid";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { MediaSlider } from "./PlayerControls";
 import { ThemeModeMenu, themeModes, ThemeRow, ThemeSettings, themeSearch } from "./ThemeSettings";
 import { SubtitleSettings } from "./Subtitles";
 import { SpeedInput } from "./SpeedInput";
@@ -19,7 +22,7 @@ import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
 type ToggleKey = { [K in keyof Preferences]-?: NonNullable<Preferences[K]> extends boolean ? K : never }[keyof Preferences];
 const defaults: Partial<Preferences> = {
-  ...controlDefaults, searchSuggestion: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
+  ...controlDefaults, searchSuggestion: false, showHotRcmd: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
 type Group = {
   id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "comments" | "search" | "appearance";
@@ -41,7 +44,8 @@ const groups: Group[] = [
   { id: "comments", title: "评论", items: [
     { name: "saveReply", label: "记录评论", hint: "按主账号在本机保存已发送的评论。关闭后保留已有记录。" },
   ] },
-  { id: "search", title: "搜索", items: [
+  { id: "search", title: "搜索与发现", items: [
+    { name: "showHotRcmd", label: "显示热门推荐", hint: "热门页面显示每周必看等推荐内容入口" },
     { name: "recordSearchHistory", label: "记录本机搜索历史", hint: "本机账号共用。关闭不会删除旧记录，可在「搜索历史」清空。" },
     { name: "searchSuggestion", label: "在线搜索联想", hint: "开启后，输入关键词时会使用推荐账号向哔哩哔哩查询。" },
     { name: "enableHotKey", label: "大家都在搜", hint: "在搜索页展示热搜词和完整榜单。" },
@@ -76,6 +80,7 @@ const groups: Group[] = [
   ] },
 ];
 export type SettingsSection = Group["id"] | "all" | "account" | "danmaku";
+export type SettingsPopup = "mode" | "color" | "widths" | null;
 const sections: { id: SettingsSection; title: string }[] = [
   { id: "all", title: "全部" },
   { id: "account", title: "账号与备份" },
@@ -99,6 +104,30 @@ function DisplayChoices(props: {
   </View>;
 }
 
+const widthTitle = "列表宽度（dp）限制";
+
+function CardWidthDialog(props: {
+  preferences: Preferences; busy: boolean; error: string; cancel: () => void; save: (patch: Partial<Preferences>) => void;
+}) {
+  const recommend = signal(cardWidth(props.preferences.recommendCardWidth));
+  const other = signal(cardWidth(props.preferences.smallCardWidth));
+  const format = (value: number) => value + "dp";
+  const slider = (label: string, width: typeof recommend) => <View style={{ gap: 4 }}>
+    <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+      <Text style={{ color: color.text, fontSize: 15 }}>{label}</Text>
+      <Text style={{ color: color.secondary, fontSize: 14 }}>{format(width())}</Text>
+    </View>
+    <MediaSlider label={label} min={150} max={500} step={10} value={width()} format={format}
+      disabled={props.busy} commit={width.set} />
+  </View>;
+  return <ConfirmDialog title="列表最大列宽度（默认240dp）" confirmLabel="确定" disabled={props.busy}
+    cancel={props.cancel} confirm={() => props.save({ recommendCardWidth: recommend(), smallCardWidth: other() })}>
+    {slider("主页推荐流", recommend)}
+    {slider("其他", other)}
+    {!!props.error && <Text style={{ color: color.error, fontSize: 13 }}>{props.error}</Text>}
+  </ConfirmDialog>;
+}
+
 export function Settings(props: {
   registerBack: (handler?: () => boolean) => void;
   themeVisible: { (): boolean; set: (value: boolean) => void };
@@ -116,6 +145,7 @@ export function Settings(props: {
   const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度");
   const showThemeMode = () => matches("外观 主题模式 " + themeModes.join(" "));
   const showTheme = () => matches(themeSearch);
+  const showWidths = () => matches("外观 " + widthTitle + " 列表最大列宽度 主页推荐流 其他 列数");
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速 自定义倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
   const showSlide = () => matches("滑动手势 滑动快进/快退时长 相对时长");
@@ -134,7 +164,7 @@ export function Settings(props: {
       (item.name === "isPureBlackTheme" && matches("深色页面的背景改为纯黑")) ||
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
-    (group.id === "appearance" && (showThemeMode() || showTheme())) ||
+    (group.id === "appearance" && (showThemeMode() || showTheme() || showWidths())) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
     (group.id === "subtitles" && (showSubtitles() || showSubtitleStyle())) ||
@@ -144,10 +174,15 @@ export function Settings(props: {
   const controls = computed(() => controlValues(status()?.preferences));
   const busy = signal(false);
   const error = signal("");
-  const popup = signal<"mode" | "color" | null>(null);
+  const popup = signal<SettingsPopup>(null);
+  const closePopup = () => {
+    if (busy()) return;
+    if (popup() === "widths") error.set("");
+    popup.set(null);
+  };
   props.registerBack(() => {
     if (!popup()) return false;
-    if (!busy()) popup.set(null);
+    closePopup();
     return true;
   });
   let alive = true;
@@ -184,6 +219,7 @@ export function Settings(props: {
     busy,
     save: run,
   };
+  const widthSummary = () => `主页 ${cardWidth(status()?.preferences.recommendCardWidth)}dp  其他 ${cardWidth(status()?.preferences.smallCardWidth)}dp  屏幕宽度 ${Math.round(windowSize().width)}dp`;
 
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", flexDirection: "column" }}
@@ -200,13 +236,15 @@ export function Settings(props: {
           <HomeIcon name="clear" />
         </Button>}
       </View>
-      {!!error() && popup() !== "color" && (
+      {!!error() && popup() !== "color" && popup() !== "widths" && (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
           <Text style={{ flex: 1, color: color.text }}>{error()}</Text>
           <Action label="刷新设置" disabled={busy()} run={() => void run()} />
         </View>
       )}
       {props.themeVisible() && <ThemeSettings {...themeProps} />}
+      {popup() === "widths" && status() && <CardWidthDialog preferences={status()!.preferences} busy={busy()}
+        error={error()} cancel={closePopup} save={run} />}
       <View style={{ display: props.themeVisible() ? "none" : "flex", flex: 1, flexDirection: wide() ? "row" : "column" }}>
       <Each of={searching() ? [] : [wide()]} key={(desktop) => String(desktop)}>{() =>
         <List each={sections} keyExtractor={(item) => item.id} horizontal={!wide()}
@@ -283,6 +321,19 @@ export function Settings(props: {
                       </Each>
                       {group().id === "appearance" && showTheme() && (
                         <ThemeRow {...themeProps} open={() => props.themeVisible.set(true)} />
+                      )}
+                      {group().id === "appearance" && showWidths() && (
+                        <Button accessibilityLabel={widthTitle} accessibilityDescription={widthSummary()} hasPopup
+                          expanded={popup() === "widths"} disabled={busy()} onPress={() => { error.set(""); popup.set("widths"); }}
+                          style={{ minHeight: 64, paddingHorizontal: 14, paddingVertical: 10, flexDirection: "row",
+                            alignItems: "center", gap: 12, borderRadius: 16 }}
+                          hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+                          <LineIcon size={22} stroke={color.secondary} path="M3 4H21V20H3Z M9 4V20 M15 4V20" />
+                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                            <Text style={{ color: color.text, fontSize: 15 }}>{widthTitle}</Text>
+                            <Text style={{ color: color.secondary, fontSize: 12, lineHeight: 17 }}>{widthSummary()}。宽度越小列数越多。</Text>
+                          </View>
+                        </Button>
                       )}
                       {group().id === "filter" && showBlacklist() && (
                         <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>

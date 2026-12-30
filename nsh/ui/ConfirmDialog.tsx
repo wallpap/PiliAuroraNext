@@ -1,9 +1,9 @@
-import { Overlay, Scroll, Text, View } from "nsh";
+import { type JSX, Overlay, Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color } from "./Controls";
 
 export function ConfirmDialog(props: {
-  title: string; message: string; confirmLabel: string; cancelLabel?: string | null;
+  title: string; message?: string; children?: JSX.Element; confirmLabel: string; cancelLabel?: string | null;
   confirm: () => void; cancel: () => void; disabled?: boolean;
 }) {
   return (
@@ -18,7 +18,8 @@ export function ConfirmDialog(props: {
         borderRadius: 24, padding: 18, gap: 14 }}>
         <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 10 }}>
           <Text style={{ color: color.text, fontSize: 19, fontWeight: "600" }}>{props.title}</Text>
-          <Text style={{ color: color.secondary, fontSize: 15, lineHeight: 22 }}>{props.message}</Text>
+          {props.message && <Text style={{ color: color.secondary, fontSize: 15, lineHeight: 22 }}>{props.message}</Text>}
+          {props.children}
         </Scroll>
         <View style={{ flexDirection: "row", flexWrap: "wrap", flexShrink: 0, justifyContent: "flex-end", gap: 8 }}>
           {props.cancelLabel !== null && <Action quiet label={props.cancelLabel ?? "取消"} run={props.cancel} />}

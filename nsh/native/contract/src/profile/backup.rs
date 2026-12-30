@@ -148,6 +148,7 @@ impl Backup {
         for (key, target) in [
             ("dynamicColor", &mut preferences.dynamic_color),
             ("isPureBlackTheme", &mut preferences.is_pure_black_theme),
+            ("showHotRcmd", &mut preferences.show_hot_rcmd),
             ("autoPlayEnable", &mut preferences.autoplay),
             ("continuePlayingPart", &mut preferences.resume_part),
             (
@@ -185,6 +186,14 @@ impl Backup {
         ] {
             if let Some(value) = setting.get(key) {
                 *target = Some(value.as_i64().ok_or("主题颜色格式无效")?);
+            }
+        }
+        for (key, target) in [
+            ("recommendCardWidth", &mut preferences.recommend_card_width),
+            ("smallCardWidth", &mut preferences.small_card_width),
+        ] {
+            if let Some(value) = setting.get(key) {
+                *target = Some(value.as_f64().ok_or("列表宽度格式无效")?);
             }
         }
         for (partition, key, target, message) in [
@@ -278,9 +287,18 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
             setting.insert(key.into(), json!(value));
         }
     }
+    for (key, width) in [
+        ("recommendCardWidth", preferences.recommend_card_width),
+        ("smallCardWidth", preferences.small_card_width),
+    ] {
+        if let Some(value) = width {
+            setting.insert(key.into(), json!(value));
+        }
+    }
     for (key, value) in [
         ("dynamicColor", preferences.dynamic_color),
         ("isPureBlackTheme", preferences.is_pure_black_theme),
+        ("showHotRcmd", preferences.show_hot_rcmd),
         ("autoPlayEnable", preferences.autoplay),
         ("continuePlayingPart", preferences.resume_part),
         ("recordSearchHistory", preferences.record_search_history),

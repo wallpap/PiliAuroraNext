@@ -17,6 +17,8 @@ pub(super) struct DiscoveryCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     duration: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    published: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     views: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     danmaku: Option<u64>,
@@ -228,6 +230,9 @@ impl Catalog {
                     .map(|id| id.to_string()),
                     badge: card_badge(entry),
                     duration: duration(&entry["duration"]),
+                    published: entry["pubdate"]
+                        .as_u64()
+                        .filter(|ts| (1..10_000_000_000).contains(ts)),
                     views: count(&entry["stat"]["view"], &entry["play"]),
                     danmaku: count(&entry["stat"]["danmaku"], &entry["video_review"]),
                     check_authors,

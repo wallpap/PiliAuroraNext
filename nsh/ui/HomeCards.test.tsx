@@ -1,7 +1,7 @@
 import { expect, open, test } from "nsh/test";
 
 const profile = {
-  revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [8, 0, 0, 0], preferences: {},
+  revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [8, 0, 0, 0], preferences: { showHotRcmd: true },
 };
 const handlers = {
   "profile.command": profile,
@@ -21,7 +21,7 @@ test("recommendations and popular rows keep their respective metadata order and 
   await app.press("label:热门");
   await app.waitFor("label:打开排行榜");
   expect(author().y < views().y).toBe(true);
-  expect(app.layout("text:作者乙")!.y - author().y).toBe(101);
+  expect(app.layout("text:作者乙")!.y - author().y).toBe(112);
   const menu = app.layout("label:更多操作 · 短标题")!;
   expect(menu).toMatchObject({ width: 44, height: 44, clipped: false });
   const comments = app.layout("text:8888万")!;

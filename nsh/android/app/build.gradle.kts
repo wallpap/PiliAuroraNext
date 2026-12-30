@@ -36,6 +36,7 @@ android {
 dependencies {
     implementation(files(providers.gradleProperty("nshAar").get()))
     implementation("androidx.media3:media3-exoplayer:1.11.0")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
 }
 
 dependencyLocking {

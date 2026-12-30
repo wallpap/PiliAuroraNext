@@ -80,6 +80,9 @@ pub struct Preferences {
     pub custom_color: Option<i64>,
     pub custom_theme_slot: Option<i64>,
     pub is_pure_black_theme: Option<bool>,
+    pub recommend_card_width: Option<f64>,
+    pub small_card_width: Option<f64>,
+    pub show_hot_rcmd: Option<bool>,
     pub autoplay: Option<bool>,
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
@@ -103,6 +106,14 @@ impl Preferences {
         self.controls.validate()?;
         if self.theme_mode.is_some_and(|mode| mode > 2) {
             return Err("主题模式无效".into());
+        }
+        for width in [self.recommend_card_width, self.small_card_width]
+            .into_iter()
+            .flatten()
+        {
+            if !(150.0..=500.0).contains(&width) {
+                return Err("列表宽度超出 150–500 dp 的范围".into());
+            }
         }
         // Legacy signed ARGB and Flutter's unsigned Color.toARGB32() share the same bits.
         for color in [self.custom_color, self.custom_theme_slot]
@@ -137,6 +148,9 @@ impl Preferences {
             self.custom_color.is_some(),
             self.custom_theme_slot.is_some(),
             self.is_pure_black_theme.is_some(),
+            self.recommend_card_width.is_some(),
+            self.small_card_width.is_some(),
+            self.show_hot_rcmd.is_some(),
             self.autoplay.is_some(),
             self.resume_part.is_some(),
             self.speed.is_some(),
@@ -181,6 +195,9 @@ impl Preferences {
         self.custom_color = imported.custom_color.or(self.custom_color);
         self.custom_theme_slot = imported.custom_theme_slot.or(self.custom_theme_slot);
         self.is_pure_black_theme = imported.is_pure_black_theme.or(self.is_pure_black_theme);
+        self.recommend_card_width = imported.recommend_card_width.or(self.recommend_card_width);
+        self.small_card_width = imported.small_card_width.or(self.small_card_width);
+        self.show_hot_rcmd = imported.show_hot_rcmd.or(self.show_hot_rcmd);
         self.autoplay = imported.autoplay.or(self.autoplay);
         self.resume_part = imported.resume_part.or(self.resume_part);
         self.speed = imported.speed.or(self.speed);

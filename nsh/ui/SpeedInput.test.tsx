@@ -24,6 +24,7 @@ test("default and hold speed changes persist independently at phone width", asyn
     },
     "vod.query": { items: [], hasMore: false },
   } } });
+  await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "自定义倍速");
   await app.type("label:自定义默认播放倍速", "1.35");

@@ -14,6 +14,7 @@ pub(super) struct WeeklyIssues {
 pub(super) struct WeeklyPage {
     #[serde(flatten)]
     videos: VideoPage,
+    name: Option<String>,
     label: Option<String>,
     reminder: Option<String>,
 }
@@ -94,6 +95,7 @@ impl Catalog {
                 items,
                 has_more: false,
             },
+            name: caption(&data["config"]["name"]),
             label: caption(&data["config"]["label"]),
             reminder: caption(&data["reminder"]),
         })
@@ -167,10 +169,10 @@ mod tests {
                 || {},
             )
             .0;
-            let data = json!({"code":0,"data":{"config":{"number":41,"label":"  第41期  "},
+            let data = json!({"code":0,"data":{"config":{"number":41,"label":"  第41期  ","name":" 本周精选 "},
             "reminder":"周五更新","list":[
                 {"bvid":"BV1Kb411W75A","title":"blocked","owner":{"mid":10}},
-                {"bvid":"BV1Kb411W75B","title":"video","duration":3723,"stat":{"view":0,"danmaku":0},"is_cooperation":1}
+                {"bvid":"BV1Kb411W75B","title":"video","pubdate":1700012345,"duration":3723,"stat":{"view":0,"danmaku":0},"is_cooperation":1}
             ]}});
             let path = serve_from(
                 &listener,
@@ -203,16 +205,63 @@ mod tests {
         let (list, path) = server.join().unwrap();
         assert!(list.starts_with("GET /x/web-interface/popular/series/list?"));
         assert!(path.contains("number=41") && path.contains("w_rid="));
+        assert_eq!(videos["name"], "本周精选");
         assert_eq!(videos["label"], "第41期");
         assert_eq!(videos["reminder"], "周五更新");
         assert_eq!(videos["hasMore"], false);
         assert_eq!(videos["items"].as_array().unwrap().len(), 1);
         let video = &videos["items"][0];
+        assert_eq!(video["published"], 1700012345);
         assert_eq!(video["duration"], 3723);
         assert_eq!(video["views"], 0);
         assert_eq!(video["danmaku"], 0);
         assert_eq!(video["position"], 2);
         assert!(video["checkAuthors"].is_number());
+    }
+
+    #[test]
+    fn season_rankings_use_the_recommendation_role_and_keep_original_positions() {
+        let (catalog, listener) = setup();
+        let server = thread::spawn(move || {
+            let rows = json!({"list":[
+                {"title":"无效地址", "url":"https://example.invalid/bangumi/play/ss1"},
+                {"title":"番剧", "url":"https://www.bilibili.com/bangumi/play/ep7?from=rank",
+                 "cover":"//i0.hdslb.com/bfs/archive/a.jpg", "new_ep":{"index_show":"更新至第 6 话"},
+                 "stat":{"view":12000,"follow":0}},
+                {"title":"重复", "url":"https://www.bilibili.com/bangumi/play/ep7"},
+                {"title":"影片", "season_id":"9007199254740993", "cover":"https://example.invalid/b.jpg"}
+            ]});
+            for kind in [1, 4, 3, 2, 5, 7] {
+                let mut response = json!({"code":0});
+                response[if kind == 1 { "result" } else { "data" }] = rows.clone();
+                let (path, _) = serve_for(&listener, "sample-b", &response.to_string(), || {});
+                let endpoint = if kind == 1 {
+                    "/pgc/web/rank/list"
+                } else {
+                    "/pgc/season/rank/web/list"
+                };
+                assert!(path.starts_with(&format!("GET {endpoint}?")));
+                assert!(path.contains(&format!("season_type={kind}")) && path.contains("day=3"));
+            }
+        });
+        for kind in [1, 4, 3, 2, 5, 7] {
+            let query =
+                serde_json::from_value(json!({"action":"seasonRanking", "kind":kind})).unwrap();
+            let page = catalog.query(query).unwrap();
+            assert_eq!(page["hasMore"], false);
+            let items = page["items"].as_array().unwrap();
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0]["id"], "ep7");
+            assert_eq!(items[0]["position"], 2);
+            assert_eq!(items[0]["status"], "更新至第 6 话");
+            assert_eq!(items[0]["views"], 12000);
+            assert_eq!(items[0]["follow"], 0);
+            assert_eq!(items[1]["id"], "ss9007199254740993");
+            assert_eq!(items[1]["position"], 4);
+            assert!(items[1]["cover"].is_null());
+        }
+        server.join().unwrap();
+        assert!(catalog.season_ranking(6).is_err());
     }
 
     #[test]

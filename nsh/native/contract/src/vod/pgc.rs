@@ -69,6 +69,52 @@ pub struct EpisodeHistory {
 }
 
 impl Catalog {
+    pub(super) fn season_ranking(&self, kind: u8) -> Result<Value> {
+        let endpoint = match kind {
+            1 => "/pgc/web/rank/list",
+            2 | 3 | 4 | 5 | 7 => "/pgc/season/rank/web/list",
+            _ => return Err("剧集排行榜分类无效".into()),
+        };
+        let session = self.role_account(Role::Recommend);
+        let revision = role_revision(&session);
+        let path =
+            self.signed_path(endpoint, [("day", "3"), ("season_type", &kind.to_string())])?;
+        self.check_role(Role::Recommend, revision)?;
+        let response = self.get_bytes_for(&path, credentials(&session));
+        self.check_role(Role::Recommend, revision)?;
+        // The anime endpoint wraps its list in result, the other five use data.
+        let data = if kind == 1 {
+            decode_pgc(response?)?
+        } else {
+            Self::decode_data(response?)?
+        };
+        let list = data["list"].as_array().ok_or("剧集排行榜缺少列表")?;
+        let mut seen = HashSet::new();
+        let items: Vec<_> = list
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let title = item["title"].as_str()?.trim();
+                let address = match item["url"].as_str().and_then(|url| content_link(url).ok()) {
+                    Some(ContentLink::Season(id)) => id,
+                    _ => format!("ss{}", season_id_text(&item["season_id"])?),
+                };
+                if title.is_empty() || !seen.insert(address.clone()) {
+                    return None;
+                }
+                let cover = item["cover"]
+                    .as_str()
+                    .and_then(|path| thumbnail(path, "360w_480h_1c"));
+                Some(json!({
+                    "id": address, "title": title, "cover": cover, "position": index + 1,
+                    "status": item["new_ep"]["index_show"].as_str().unwrap_or_default(),
+                    "views": item["stat"]["view"].as_u64(), "follow": item["stat"]["follow"].as_u64(),
+                }))
+            })
+            .collect();
+        Ok(json!({ "items": items, "hasMore": false }))
+    }
+
     pub(super) fn seasons(&self, cinema: bool, page: u32) -> Result<Value> {
         let page = valid_page(page)?.to_string();
         let session = self.role_account(Role::Recommend);

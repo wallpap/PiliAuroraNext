@@ -112,7 +112,7 @@ export function CompactProgress(props: { position: number; duration: number; buf
 
 export function MediaSlider(props: {
   overlay?: boolean;
-  label: string; value: number; min?: number; max: number; buffered?: number; disabled?: boolean;
+  label: string; value: number; min?: number; max: number; step?: number; buffered?: number; disabled?: boolean;
   format?: (value: number) => string; commit: (value: number) => void; chapters?: Chapter[];
 }) {
   // Preview belongs to this gesture, never to the media clock or persisted volume.
@@ -145,7 +145,7 @@ export function MediaSlider(props: {
       rail(value(), accent());
     }} />
     {!!props.chapters?.length && <ChapterMarks chapters={props.chapters!} duration={props.max} />}
-    <Slider accessibilityLabel={props.label} value={value()} min={props.min ?? 0} max={props.max} disabled={props.disabled}
+    <Slider accessibilityLabel={props.label} value={value()} min={props.min ?? 0} max={props.max} step={props.step} disabled={props.disabled}
       style={{ width: "100%" }} trackStyle={{ height: 36, paddingHorizontal: 7, justifyContent: "center" }}
       indicatorStyle={{ height: 4 }} thumbStyle={{ width: 28, height: 28, borderRadius: 14 }}
       thumbClass="focus-visible:bg-white/30 hover:bg-white/20 data-dragging:bg-white/20"

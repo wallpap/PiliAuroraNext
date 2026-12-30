@@ -29,6 +29,69 @@ test("settings keep the selected category across search, nested pages and resize
   expect(app.accessibility("label:设置分类 全部")?.selected).toBe(true);
 });
 
+test("discovery settings apply confirmed grid widths and popular entrances to the current readers", async () => {
+  const writes: object[] = [];
+  const reads: string[] = [];
+  const status = { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0], preferences: {} };
+  const app = await open("./App.tsx", { width: 360, height: 700, platform: "windows", host: { handlers: {
+    "profile.command": (request: unknown) => {
+      const q = request as { action: string; preferences: object };
+      if (q.action === "setPreferences") {
+        writes.push(q.preferences);
+        if (writes.length === 1) throw new Error("宽度暂时无法保存");
+        Object.assign(status.preferences, q.preferences);
+        status.revision++;
+      }
+      return status;
+    },
+    "vod.query": (request: unknown) => {
+      const { action } = request as { action: string };
+      reads.push(action);
+      return { items: [0, 1, 2, 3].map(i => ({ title: "视频" + i, bvid: "BV" + i, author: "UP", cover: null })), hasMore: false };
+    },
+  } } });
+  await app.waitFor("label:视频0");
+  const row = (index: number) => app.layout("label:视频" + index)!.y;
+  expect(row(0)).toBe(row(1));
+  await app.press("label:热门");
+  expect(app.count("label:打开每周必看")).toBe(0);
+  expect(row(1) > row(0)).toBe(true);
+  await app.press("label:设置");
+  await app.type("label:搜索设置", "列表宽度");
+  const widths = "label:列表宽度（dp）限制";
+  await app.press(widths);
+  expect(app.count("text:240dp")).toBe(2);
+  await app.drag("label:主页推荐流", { x: 360 });
+  await app.host.send("vod.back");
+  await app.waitFor(widths);
+  expect(writes).toEqual([]);
+  await app.press(widths);
+  expect(app.count("text:240dp")).toBe(2);
+  await app.drag("label:主页推荐流", { x: 360 });
+  await app.drag("label:其他", { x: -360 });
+  await app.press("label:确定");
+  await app.waitFor("text:宽度暂时无法保存");
+  expect(app.count("text:500dp")).toBe(1);
+  expect(app.count("text:150dp")).toBe(1);
+  await app.press("label:确定");
+  await app.waitFor(widths);
+  await app.press("label:清除设置搜索");
+  await app.type("label:搜索设置", "显示热门推荐");
+  expect(app.accessibility("label:显示热门推荐")?.checked).toBe("false");
+  await app.press("label:显示热门推荐");
+  await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.waitFor("label:打开每周必看");
+  expect(row(1) > row(0)).toBe(true);
+  await app.setViewport(480, 700);
+  expect(row(1)).toBe(row(0));
+  await app.press("label:推荐");
+  expect(row(1) > row(0)).toBe(true);
+  const patch = { recommendCardWidth: 500, smallCardWidth: 150 };
+  expect(writes).toEqual([patch, patch, { showHotRcmd: true }]);
+  expect(reads).toEqual(["recommendations", "popular"]);
+});
+
 test("subtitle settings preview both sizes and persist only the changed slider", async () => {
   const writes: unknown[] = [];
   const status = { revision: 1, accounts: [], roles: [null, null, null, null], roleRevisions: [0, 0, 0, 0],
@@ -49,6 +112,7 @@ test("subtitle settings preview both sizes and persist only the changed slider",
       "vod.query": { items: [], hasMore: false },
     } },
   });
+  await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "描边宽度");
   await app.waitFor("label:描边宽度");
@@ -84,6 +148,7 @@ test("settings search applies sparse Flutter defaults and preserves explicit zer
     },
     "vod.query": () => ({ items: [], hasMore: false }),
   } } });
+  await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "字幕");
   expect(app.accessibility("label:静音时允许 AI 字幕")?.selected).toBe(true);
@@ -151,6 +216,7 @@ test(platform + " appearance saves Flutter modes and dynamic colors, then refres
     "profile.import": { id: 1, summary: { imported: 2, skipped: 0 } },
     "vod.query": () => ({ items: [], hasMore: false }),
   } } });
+  if (platform === "android") await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "跟随系统");
   expect(app.count("label:纯黑主题")).toBe(0);
@@ -218,6 +284,7 @@ test("custom theme validates hex, previews both modes, and remembers the saved s
     },
     "vod.query": () => ({ items: [], hasMore: false }),
   } } });
+  await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "自定义主题色");
   await app.press("label:应用主题");
@@ -340,6 +407,7 @@ test("default quality choices are searchable, fit narrow screens and preserve se
     },
     "vod.query": () => ({ items: [], hasMore: false }),
   } } });
+  await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "画质");
   expect(app.accessibility("label:默认画质 8K")?.selected).toBe(true);
@@ -365,6 +433,7 @@ test("gesture settings preserve imported custom values and only replace confirme
     },
     "vod.query": () => ({ items: [], hasMore: false }),
   } } });
+  await app.press("label:我的");
   await app.press("label:设置");
   await app.type("label:搜索设置", "手势");
   expect(app.accessibility("label:双击快退/快进")?.checked).toBe("false");
