@@ -143,6 +143,10 @@ impl Backup {
                 .map_err(|_| "播放器控件设置格式无效")?,
             danmaku: super::DanmakuPreferences::deserialize(&document["setting"])
                 .map_err(|_| "弹幕设置格式无效")?,
+            display_mode: setting
+                .get("displayMode")
+                .map(|value| value.as_str().map(str::to_owned).ok_or("屏幕帧率格式无效"))
+                .transpose()?,
             ..Default::default()
         };
         for (key, target) in [
@@ -231,6 +235,10 @@ impl Backup {
                 *target = Some(value.as_f64().ok_or("播放倍速格式无效")?);
             }
         }
+        if let Some(value) = video.get("speedsList") {
+            preferences.speeds_list =
+                Some(Vec::<f64>::deserialize(value).map_err(|_| "倍速列表格式无效")?);
+        }
         preferences.validate()?;
         let skipped = setting.len() + video.len() - preferences.count();
         Ok(Self::Settings {
@@ -278,6 +286,9 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     let mut video = Map::new();
     if let Some(mode) = preferences.theme_mode {
         setting.insert("themeMode".into(), json!(mode));
+    }
+    if let Some(mode) = &preferences.display_mode {
+        setting.insert("displayMode".into(), json!(mode));
     }
     for (key, color) in [
         ("customColor", preferences.custom_color),
@@ -331,6 +342,9 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     }
     if let Some(speed) = preferences.long_press_speed_default {
         video.insert("longPressSpeedDefault".into(), json!(speed));
+    }
+    if let Some(speeds) = &preferences.speeds_list {
+        video.insert("speedsList".into(), json!(speeds));
     }
     json!({ "setting": setting, "video": video })
 }

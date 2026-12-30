@@ -2,8 +2,7 @@ import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import { Presets } from "./Presets";
-
-const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+import { controlDefaults } from "./PlayerSettings";
 
 export function parseSpeed(input: string) {
   const text = input.trim().replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0))
@@ -14,7 +13,8 @@ export function parseSpeed(input: string) {
 }
 
 export function SpeedInput(props: {
-  title?: string; shortLabel?: boolean; value: number; disabled?: boolean; change: (speed: number) => void;
+  title?: string; shortLabel?: boolean; values?: number[]; value: number; disabled?: boolean; change: (speed: number) => void;
+  manage?: () => void;
 }) {
   const title = () => props.title ?? "播放倍速";
   const input = signal("");
@@ -33,7 +33,7 @@ export function SpeedInput(props: {
     }
     change(speed);
   };
-  return <Presets title={props.title} shortLabel={props.shortLabel} values={speeds} suffix="×"
+  return <Presets title={props.title} shortLabel={props.shortLabel} values={props.values ?? controlDefaults.speedsList} suffix="×"
     value={props.value} disabled={props.disabled} change={change}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <Input accessibilityLabel={`自定义${title()}`} placeholder="自定义 0.25–4×" returnKeyType="go"
@@ -44,5 +44,6 @@ export function SpeedInput(props: {
       <Action label="应用" accessibilityLabel={`应用${title()}`} disabled={props.disabled} run={() => submit(input())} />
     </View>
     {invalid() && <Text style={{ color: color.accent, fontSize: 13 }}>请输入 0.25 至 4 之间的倍速</Text>}
+    {props.manage && <Action label="管理倍速列表" quiet="accent" disabled={props.disabled} run={props.manage} />}
   </Presets>;
 }

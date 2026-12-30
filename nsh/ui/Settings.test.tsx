@@ -420,7 +420,7 @@ test("default quality choices are searchable, fit narrow screens and preserve se
 });
 
 test("gesture settings preserve imported custom values and only replace confirmed fields", async () => {
-  let preferences = { longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false, sliderOffset: 85 };
+  let preferences = { speedsList: [1, 2, 3, 4], longPressSpeedDefault: 2.75, fastForBackwardDuration: 7, enableQuickDouble: false, sliderOffset: 85 };
   const edits: unknown[] = [];
   const app = await open("./App.tsx", { width: 320, height: 800, platform: "android", host: { handlers: {
     "profile.command": (data: unknown) => {

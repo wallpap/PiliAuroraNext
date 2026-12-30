@@ -685,7 +685,7 @@ export function Player(props: {
               {panel() === "subtitles" && target() && props.metadata &&
                 <SubtitleMenu metadata={props.metadata} settings={props.settings} close={collapse} />}
               {panel() === "speed" && (
-                <SpeedInput value={props.speed ?? 1} change={(speed) => {
+                <SpeedInput values={props.settings?.controls().speedsList} value={props.speed ?? 1} change={(speed) => {
                   changeSpeed(speed);
                   panel.set(null);
                 }} />

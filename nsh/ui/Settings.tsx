@@ -7,10 +7,12 @@ import { DanmakuMenu, danmakuSearch } from "./DanmakuMenu";
 import { SwitchArt } from "./Paint";
 import { cardWidth } from "./CatalogGrid";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { DisplayModeSettings } from "./DisplayModeSettings";
 import { MediaSlider } from "./PlayerControls";
 import { ThemeModeMenu, themeModes, ThemeRow, ThemeSettings, themeSearch } from "./ThemeSettings";
 import { SubtitleSettings } from "./Subtitles";
 import { SpeedInput } from "./SpeedInput";
+import { SpeedSettings } from "./SpeedSettings";
 import { Presets } from "./Presets";
 import { fullscreenModes } from "./Fullscreen";
 import { repeatLabels } from "./PlaybackOrder";
@@ -80,7 +82,7 @@ const groups: Group[] = [
   ] },
 ];
 export type SettingsSection = Group["id"] | "all" | "account" | "danmaku";
-export type SettingsPopup = "mode" | "color" | "widths" | null;
+export type SettingsPopup = "mode" | "color" | "widths" | "speeds" | "display" | null;
 const sections: { id: SettingsSection; title: string }[] = [
   { id: "all", title: "全部" },
   { id: "account", title: "账号与备份" },
@@ -142,9 +144,10 @@ export function Settings(props: {
   const showProfile = () => includes("account") && matches("账号与备份 扫码登录 用途 导入 导出");
   const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
   const showAudioQuality = () => matches("播放 默认音质 音频 AAC");
-  const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度");
+  const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度 倍速设置 管理倍速列表 默认倍速 添加倍速 重置倍速");
   const showThemeMode = () => matches("外观 主题模式 " + themeModes.join(" "));
   const showTheme = () => matches(themeSearch);
+  const showDisplayMode = () => platform.os === "android" && matches("外观 屏幕帧率设置 刷新率 显示模式 Hz");
   const showWidths = () => matches("外观 " + widthTitle + " 列表最大列宽度 主页推荐流 其他 列数");
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速 自定义倍速");
   const showFastSeek = () => matches("手势与键盘 双击快进/快退时长 快退/快进");
@@ -164,7 +167,7 @@ export function Settings(props: {
       (item.name === "isPureBlackTheme" && matches("深色页面的背景改为纯黑")) ||
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
-    (group.id === "appearance" && (showThemeMode() || showTheme() || showWidths())) ||
+    (group.id === "appearance" && (showThemeMode() || showTheme() || showWidths() || showDisplayMode())) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
     (group.id === "subtitles" && (showSubtitles() || showSubtitleStyle())) ||
@@ -177,7 +180,7 @@ export function Settings(props: {
   const popup = signal<SettingsPopup>(null);
   const closePopup = () => {
     if (busy()) return;
-    if (popup() === "widths") error.set("");
+    if (popup() === "widths" || popup() === "speeds" || popup() === "display") error.set("");
     popup.set(null);
   };
   props.registerBack(() => {
@@ -203,7 +206,7 @@ export function Settings(props: {
       props.onChange(next);
       if (alive) {
         status.set(next);
-        popup.set(null);
+        if (popup() !== "display") popup.set(null);
       }
     } catch (failure) {
       if (alive) error.set(failure instanceof Error ? failure.message : "保存设置失败");
@@ -236,7 +239,7 @@ export function Settings(props: {
           <HomeIcon name="clear" />
         </Button>}
       </View>
-      {!!error() && popup() !== "color" && popup() !== "widths" && (
+      {!!error() && (!popup() || popup() === "mode") && (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
           <Text style={{ flex: 1, color: color.text }}>{error()}</Text>
           <Action label="刷新设置" disabled={busy()} run={() => void run()} />
@@ -245,6 +248,10 @@ export function Settings(props: {
       {props.themeVisible() && <ThemeSettings {...themeProps} />}
       {popup() === "widths" && status() && <CardWidthDialog preferences={status()!.preferences} busy={busy()}
         error={error()} cancel={closePopup} save={run} />}
+      {popup() === "speeds" && status() && <SpeedSettings preferences={status()!.preferences} busy={busy()}
+        error={error()} cancel={closePopup} save={run} />}
+      {popup() === "display" && status() && <DisplayModeSettings saved={status()!.preferences.displayMode}
+        busy={busy()} error={error()} close={closePopup} save={displayMode => void run({ displayMode })} />}
       <View style={{ display: props.themeVisible() ? "none" : "flex", flex: 1, flexDirection: wide() ? "row" : "column" }}>
       <Each of={searching() ? [] : [wide()]} key={(desktop) => String(desktop)}>{() =>
         <List each={sections} keyExtractor={(item) => item.id} horizontal={!wide()}
@@ -335,6 +342,16 @@ export function Settings(props: {
                           </View>
                         </Button>
                       )}
+                      {group().id === "appearance" && showDisplayMode() && (
+                        <Button accessibilityLabel="屏幕帧率" hasPopup expanded={popup() === "display"} disabled={busy()}
+                          onPress={() => { error.set(""); popup.set("display"); }}
+                          style={{ minHeight: 52, paddingHorizontal: 14, flexDirection: "row", alignItems: "center",
+                            gap: 12, borderRadius: 16 }}
+                          hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+                          <LineIcon size={22} stroke={color.secondary} path="M2 4H22V18H2Z M7 21H17 M5 12H8L11 7L14 15L16 10H19" />
+                          <Text style={{ color: color.text, fontSize: 15 }}>屏幕帧率</Text>
+                        </Button>
+                      )}
                       {group().id === "filter" && showBlacklist() && (
                         <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
                           {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
@@ -354,7 +371,8 @@ export function Settings(props: {
                         </View>
                       )}
                       {group().id === "playback" && showSpeed() && (
-                        <SpeedInput shortLabel title="默认播放倍速" value={status()?.preferences.speed ?? 1}
+                        <SpeedInput shortLabel title="默认播放倍速" value={status()?.preferences.speed ?? 1} values={controls().speedsList}
+                          manage={() => { error.set(""); popup.set("speeds"); }}
                           disabled={busy()} change={(speed) => void run({ speed })} />
                       )}
                       {group().id === "playback" && showVideoQuality() && (
@@ -371,7 +389,7 @@ export function Settings(props: {
                           disabled={busy()} change={(fastForBackwardDuration) => void run({ fastForBackwardDuration })} />
                       )}
                       {group().id === "controls" && showHoldSpeed() && !controls().enableAutoLongPressSpeed && (
-                        <SpeedInput title="默认长按倍速" value={controls().longPressSpeedDefault}
+                        <SpeedInput title="默认长按倍速" value={controls().longPressSpeedDefault} values={controls().speedsList}
                           disabled={busy()} change={(longPressSpeedDefault) => void run({ longPressSpeedDefault })} />
                       )}
                       {group().id === "swipe" && showSlide() && (

@@ -6,6 +6,7 @@ import type { ControlPreferences } from "./PlayerSettings";
 
 export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
   themeMode?: number | null;
+  displayMode?: string | null;
   dynamicColor?: boolean | null;
   customColor?: number | null;
   customThemeSlot?: number | null;

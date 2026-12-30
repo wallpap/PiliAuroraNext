@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.Rational;
+import android.view.Display;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -23,6 +24,7 @@ import com.longbridge.nsh.NshComponent;
 import com.longbridge.nsh.NshComponentContext;
 import com.longbridge.nsh.NshView;
 import com.longbridge.nsh.NshHostReply;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -153,6 +155,21 @@ public final class MainActivity extends Activity {
         nsh.handle("vod.query", this::query);
         if (!hasFixture && !smoke) {
             profileHost = new ProfileHost(this, nsh);
+            nsh.handle("display.modes", (data, reply) -> runOnUiThread(() -> {
+                Display display = getDisplay();
+                if (display == null || !display.isValid()) {
+                    reply.reject("暂时无法读取屏幕帧率");
+                    return;
+                }
+                var supported = new ArrayList<String>();
+                for (Display.Mode mode : display.getSupportedModes()) {
+                    supported.add(displayModeKey(mode));
+                }
+                reply.resolve(Map.of("supported", supported, "active", displayModeKey(display.getMode())));
+            }));
+            nsh.handle("display.preferred", (data, reply) -> runOnUiThread(() -> {
+                if (data instanceof String key) applyDisplayMode(key);
+            }));
             nsh.handle("qr.scan", (data, reply) -> runOnUiThread(() -> openScanner(data, reply)));
         }
         nsh.handle("vod.has-back", (data, reply) -> hasBack = Boolean.TRUE.equals(data));
@@ -187,6 +204,31 @@ public final class MainActivity extends Activity {
         }));
         setContentView(nsh);
         nsh.loadAssetBundle("nsh");
+    }
+
+    // Match flutter_displaymode's DisplayMode.toString(), including truncated Hz.
+    private static String displayModeKey(Display.Mode mode) {
+        return "#" + mode.getModeId() + " " + mode.getPhysicalWidth() + "x"
+                + mode.getPhysicalHeight() + " @ " + (int) mode.getRefreshRate() + "Hz";
+    }
+
+    private void applyDisplayMode(String key) {
+        // Mode IDs are local to a display. A backup from another device may reuse one.
+        Display display = getDisplay();
+        int preferred = 0;
+        if (display != null && display.isValid()) {
+            for (Display.Mode mode : display.getSupportedModes()) {
+                if (key.equals(displayModeKey(mode))) {
+                    preferred = mode.getModeId();
+                    break;
+                }
+            }
+        }
+        var window = getWindow();
+        var layout = window.getAttributes();
+        if (layout.preferredDisplayModeId == preferred) return;
+        layout.preferredDisplayModeId = preferred;
+        window.setAttributes(layout);
     }
 
     private void updateSystemBars() {

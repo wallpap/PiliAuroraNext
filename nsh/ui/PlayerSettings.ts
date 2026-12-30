@@ -22,6 +22,7 @@ export type SubtitleStyle = typeof subtitleDefaults;
 export const controlDefaults = {
   ...subtitleDefaults,
   longPressSpeedDefault: 3,
+  speedsList: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3],
   defaultVideoQa: 64,
   defaultAudioQa: 30280,
   enableQuickDouble: true,

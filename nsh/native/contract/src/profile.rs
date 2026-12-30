@@ -12,7 +12,7 @@ pub use search_history::HistoryEdit;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -76,6 +76,7 @@ pub struct Preferences {
     pub danmaku: DanmakuPreferences,
     // Flutter's ThemeType.index: light, dark, system.
     pub theme_mode: Option<u8>,
+    pub display_mode: Option<String>,
     pub dynamic_color: Option<bool>,
     pub custom_color: Option<i64>,
     pub custom_theme_slot: Option<i64>,
@@ -87,6 +88,7 @@ pub struct Preferences {
     pub resume_part: Option<bool>,
     pub speed: Option<f64>,
     pub long_press_speed_default: Option<f64>,
+    pub speeds_list: Option<Vec<f64>>,
     // Flutter persists PlayRepeat.index in the video partition.
     pub play_repeat: Option<u8>,
     pub cache_video_fit: Option<u8>,
@@ -106,6 +108,18 @@ impl Preferences {
         self.controls.validate()?;
         if self.theme_mode.is_some_and(|mode| mode > 2) {
             return Err("主题模式无效".into());
+        }
+        // Flutter stores DisplayMode.toString(). Hardware support is checked on Android.
+        if let Some(mode) = &self.display_mode {
+            static MODE: LazyLock<regex::Regex> = LazyLock::new(|| {
+                regex::Regex::new(
+                    r"^#[1-9][0-9]{0,9} [1-9][0-9]{0,9}x[1-9][0-9]{0,9} @ [1-9][0-9]{0,9}Hz$",
+                )
+                .unwrap()
+            });
+            if mode != "#0 0x0 @ 0Hz" && !MODE.is_match(mode) {
+                return Err("屏幕帧率格式无效".into());
+            }
         }
         for width in [self.recommend_card_width, self.small_card_width]
             .into_iter()
@@ -138,12 +152,24 @@ impl Preferences {
                 return Err(format!("{name}倍速超出 0.25–4 的范围"));
             }
         }
+        if let Some(speeds) = &self.speeds_list {
+            // Both the settings page and the player render every preset.
+            if speeds.len() > 128 || !speeds.contains(&1.0) {
+                return Err("倍速列表须包含 1×，最多支持 128 项".into());
+            }
+            if speeds.iter().any(|speed| !(0.25..=4.0).contains(speed))
+                || speeds.windows(2).any(|pair| pair[0] >= pair[1])
+            {
+                return Err("倍速应在 0.25–4 之间，按升序排列且不重复".into());
+            }
+        }
         Ok(())
     }
 
     fn count(&self) -> usize {
         [
             self.theme_mode.is_some(),
+            self.display_mode.is_some(),
             self.dynamic_color.is_some(),
             self.custom_color.is_some(),
             self.custom_theme_slot.is_some(),
@@ -155,6 +181,7 @@ impl Preferences {
             self.resume_part.is_some(),
             self.speed.is_some(),
             self.long_press_speed_default.is_some(),
+            self.speeds_list.is_some(),
             self.play_repeat.is_some(),
             self.cache_video_fit.is_some(),
             self.filter_blocked_authors.is_some(),
@@ -191,6 +218,9 @@ impl Preferences {
         self.controls.merge(imported.controls);
         self.danmaku.merge(imported.danmaku);
         self.theme_mode = imported.theme_mode.or(self.theme_mode);
+        if imported.display_mode.is_some() {
+            self.display_mode = imported.display_mode;
+        }
         self.dynamic_color = imported.dynamic_color.or(self.dynamic_color);
         self.custom_color = imported.custom_color.or(self.custom_color);
         self.custom_theme_slot = imported.custom_theme_slot.or(self.custom_theme_slot);
@@ -204,6 +234,9 @@ impl Preferences {
         self.long_press_speed_default = imported
             .long_press_speed_default
             .or(self.long_press_speed_default);
+        if let Some(speeds) = imported.speeds_list {
+            self.speeds_list = Some(speeds);
+        }
         self.play_repeat = imported.play_repeat.or(self.play_repeat);
         self.cache_video_fit = imported.cache_video_fit.or(self.cache_video_fit);
         self.record_search_history = imported

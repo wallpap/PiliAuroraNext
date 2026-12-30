@@ -45,6 +45,7 @@ import { ArticleSearchFilters, SearchFilters, UserSearchFilters } from "./Search
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
 import { Settings, type SettingsSection } from "./Settings";
+import { automaticDisplayMode } from "./DisplayModeSettings";
 import { createPlaybackMetadata, watchOnlineTotal, type MetadataTarget } from "./PlaybackMetadata";
 import { VideoTool } from "./VideoTool";
 import { VideoCollection, type Collection } from "./VideoCollection";
@@ -718,6 +719,10 @@ export function Vod() {
       editor.set(mid ? createDynamicEditor(revision) : null);
     }
     applyTheme(status.preferences);
+    const displayMode = status.preferences.displayMode ?? automaticDisplayMode;
+    if (platform.os === "android" && displayMode !== (previous?.preferences.displayMode ?? automaticDisplayMode)) {
+      host.post("display.preferred", displayMode);
+    }
     recordingError.set("");
     accountStatus.set(status);
     discovery.configure(status);

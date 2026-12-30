@@ -504,6 +504,45 @@ fn sparse_theme_updates_preserve_legacy_settings_and_account_revisions() {
 }
 
 #[test]
+fn display_mode_round_trips_flutter_backups_and_survives_unrelated_edits() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let mode = "#4 1080x2400 @ 120Hz";
+    let backup = json!({"setting":{"displayMode":mode},"video":{}});
+    let preview = profile
+        .inspect(Kind::Settings, backup.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(preview["summary"]["imported"], 1);
+    assert_eq!(preview["summary"]["skipped"], 0);
+    let id = preview["id"].as_u64().unwrap() as u32;
+    let status = profile.command(Command::Commit { id }).unwrap();
+    let export = |profile: &Profile| {
+        serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap()
+    };
+    assert_eq!(export(&profile), backup);
+    let edit = |preferences: Value, revision: &Value| {
+        let request =
+            json!({"action":"setPreferences", "revision":revision, "preferences":preferences});
+        profile.command(serde_json::from_value(request).unwrap())
+    };
+    let updated = edit(json!({"themeMode":1}), &status["revision"]).unwrap();
+    assert_eq!(updated["preferences"]["displayMode"], mode);
+    let automatic = json!({"displayMode":"#0 0x0 @ 0Hz"});
+    assert!(edit(automatic.clone(), &status["revision"]).is_err());
+    disk.0.lock().unwrap().fail = true;
+    assert!(edit(automatic.clone(), &updated["revision"]).is_err());
+    assert_eq!(profile.command(Command::Status).unwrap(), updated);
+    disk.0.lock().unwrap().fail = false;
+    let saved = edit(automatic, &updated["revision"]).unwrap();
+    let reopened = Profile::new(disk);
+    assert_eq!(reopened.command(Command::Status).unwrap(), saved);
+    assert_eq!(
+        export(&reopened),
+        json!({"setting":{"themeMode":1,"displayMode":"#0 0x0 @ 0Hz"},"video":{}})
+    );
+}
+
+#[test]
 fn legacy_argb_is_remembered_when_switching_presets_and_round_trips_with_its_slot() {
     let profile = Profile::new(Memory::default());
     let legacy = json!({"setting":{"customColor":i32::MIN},"video":{}});
@@ -548,6 +587,10 @@ fn invalid_theme_edits_and_imports_leave_the_profile_intact() {
         json!({"themeMode":-1}),
         json!({"themeMode":256}),
         json!({"themeMode":1.5}),
+        json!({"displayMode":1}),
+        json!({"displayMode":"#0 1080x2400 @ 120Hz"}),
+        json!({"displayMode":"#4 1080x2400 @ 120Hz\n"}),
+        json!({"displayMode":"#4 0x0 @ 60Hz"}),
         json!({"dynamicColor":1}),
         json!({"customColor":1.5}),
         json!({"customColor":i64::from(i32::MIN) - 1}),
@@ -717,6 +760,70 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
         );
     }
     assert_eq!(backup(), data);
+}
+
+#[test]
+fn speed_presets_survive_partial_import_restart_and_failed_edits() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let data = json!({"setting":{}, "video":{"speedsList":[0.25,1.0,1.35,2.0,4.0]}});
+    let preview = profile
+        .inspect(Kind::Settings, data.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(preview["summary"]["imported"], 1);
+    assert_eq!(preview["summary"]["skipped"], 0);
+    let id = preview["id"].as_u64().unwrap() as u32;
+    let imported = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(
+        imported["preferences"]["speedsList"],
+        data["video"]["speedsList"]
+    );
+    let id = inspect(
+        &profile,
+        Kind::Settings,
+        br#"{"setting":{},"video":{"playSpeedDefault":1.35}}"#,
+    );
+    let status = profile.command(Command::Commit { id }).unwrap();
+    let edit =
+        |revision: &Value, speeds: Value| {
+            profile.command(serde_json::from_value(json!({
+            "action":"setPreferences", "revision":revision, "preferences":{"speedsList":speeds}
+        })).unwrap())
+        };
+    for invalid in [
+        json!([]),
+        json!([0.5, 2]),
+        json!([1, 1.0]),
+        json!([2, 1]),
+        json!([0.2, 1]),
+        json!([1, 4.01]),
+        json!(
+            (0..129)
+                .map(|i| 1.0 + f64::from(i) / 100.0)
+                .collect::<Vec<_>>()
+        ),
+    ] {
+        let data = json!({"setting":{}, "video":{"speedsList":invalid}});
+        assert!(
+            profile
+                .inspect(Kind::Settings, data.to_string().as_bytes())
+                .is_err()
+        );
+        assert!(edit(&status["revision"], invalid).is_err());
+    }
+    let presets = json!([0.5, 1.0, 1.75, 3.0]);
+    assert!(edit(&imported["revision"], presets.clone()).is_err());
+    disk.0.lock().unwrap().fail = true;
+    assert!(edit(&status["revision"], presets.clone()).is_err());
+    assert_eq!(profile.command(Command::Status).unwrap(), status);
+    disk.0.lock().unwrap().fail = false;
+    let updated = edit(&status["revision"], presets.clone()).unwrap();
+    let reopened = Profile::new(disk);
+    assert_eq!(reopened.command(Command::Status).unwrap(), updated);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&reopened.export(Kind::Settings).unwrap()).unwrap(),
+        json!({"setting":{}, "video":{"speedsList":presets, "playSpeedDefault":1.35}})
+    );
 }
 
 #[test]
