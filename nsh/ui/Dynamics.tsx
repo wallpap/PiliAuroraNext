@@ -3,6 +3,7 @@ import { cleanup, computed, effect, host, Image, List, type ListRef, safeArea, S
 import { LineIcon } from "./HomeIcon";
 import { Button, TextView } from "nsh/base";
 import { dynamicText, type PostLinks, type PostSpan } from "./DynamicText";
+import { RecommendedTopics, TopicIcon, type TopicRoute } from "./DynamicTopics";
 import { AuthorError, createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { ActivityRows, ActivityTabs, createDynamicActivity, type ActivityTab } from "./DynamicActivity";
 import { PictureGrid, type Preview } from "./Gallery";
@@ -640,7 +641,7 @@ function TopicPanel(props: CreatorLink & {
 const feedTabs = [["all", "全部"], ["video", "投稿"], ["pgc", "番剧"], ["article", "专栏"], ["up", "UP"]] as const;
 type FeedTab = typeof feedTabs[number][0];
 
-function FeedHeader(props: { selected: FeedTab; choose: (tab: FeedTab) => void; compose: () => void; resume?: boolean }) {
+function FeedHeader(props: { selected: FeedTab; choose: (tab: FeedTab) => void; topics: () => void; compose: () => void; resume?: boolean }) {
   const width = signal(360);
   return <View style={{ flexDirection: "row", height: 50, alignItems: "center" }}
     onLayout={({ bounds }) => width.set(bounds.size.width)}>
@@ -648,14 +649,20 @@ function FeedHeader(props: { selected: FeedTab; choose: (tab: FeedTab) => void; 
       {feedTabs.map(([id, label]) => (
         <Button accessibilityLabel={label} selected={props.selected === id} onPress={() => props.choose(id)}
           hoverStyle={{ backgroundColor: color.onSurface + "14" }} focusVisibleStyle={{ backgroundColor: color.onSurface + "1a" }}
-          style={{ height: 48, alignItems: "center", justifyContent: "center", minWidth: id === "up" ? 48 : width() < 332 ? 50 : 58,
-            paddingHorizontal: width() < 332 ? 12 : 16 }}>
+          style={{ height: 48, alignItems: "center", justifyContent: "center",
+            minWidth: id === "up" || width() < 340 ? 44 : width() < 396 ? 48 : 58,
+            paddingHorizontal: width() < 340 ? 6 : width() < 396 ? 9 : 16 }}>
           <Text style={{ color: props.selected === id ? color.primary : color.onSurface, fontSize: 13, fontWeight: "500" }}>{label}</Text>
           {props.selected === id && <View style={{ position: "absolute", bottom: 0, width: id === "up" ? 18 : 26,
             height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: color.primary }} />}
         </Button>
       ))}
     </Scroll>
+    <Button accessibilityLabel="推荐话题" tooltip={<Hint label="推荐话题" />} onPress={props.topics}
+      style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" }}
+      hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+      <TopicIcon />
+    </Button>
     <ComposeButton resume={props.resume} run={props.compose} />
   </View>;
 }
@@ -686,6 +693,7 @@ function ComposeButton(props: { resume?: boolean; run: () => void }) {
 type FeedOwner = { avatar?: string | null; ownMid?: string; open: (address: string) => void };
 
 function DynamicTimeline(props: CreatorLink & FeedOwner & {
+  topics: () => void;
   mode: Feed;
   visible: () => boolean;
   revision: number;
@@ -723,7 +731,7 @@ function DynamicTimeline(props: CreatorLink & FeedOwner & {
   };
   return (
     <>
-      <FeedHeader selected={category} choose={tab => choose(tab === "up" ? props.lastAuthor() : tab)}
+      <FeedHeader selected={category} topics={props.topics} choose={tab => choose(tab === "up" ? props.lastAuthor() : tab)}
         resume={!!props.editor.draft()} compose={() => props.editor.beginDraft(null)} />
       <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
         <DynamicAuthors authors={props.authors} selected={selected} openCreator={props.openCreator}
@@ -741,10 +749,10 @@ function DynamicTimeline(props: CreatorLink & FeedOwner & {
   );
 }
 
-export function GuestDynamics(props: { profile: () => void }) {
+function GuestDynamics(props: { profile: () => void; topics: () => void }) {
   const tab = signal<FeedTab>("all");
   return <View style={{ flex: 1 }}>
-    <FeedHeader selected={tab()} choose={tab.set} compose={props.profile} />
+    <FeedHeader selected={tab()} choose={tab.set} topics={props.topics} compose={props.profile} />
     <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
       <AuthorError retry={props.profile} />
       <FeedError guest message="账号未登录" retry={props.profile} refresh={props.profile} />
@@ -892,55 +900,80 @@ export function DynamicEditorPanel(props: {
   );
 }
 
-export function Dynamics(props: CreatorLink & DetailNavigation & FeedOwner & {
+type DynamicsProps = CreatorLink & DetailNavigation & FeedOwner & {
   checks: AuthorChecks;
   filterRevision: number;
   topicScope: TopicScope;
-  revision: number;
+  topic: TopicRoute;
+  showTopics: (route: TopicRoute) => void;
+  profile: () => void;
   selected: string | null;
   select: (id: string | null) => void;
-  editor: DynamicEditor;
+  editor: DynamicEditor | null;
   covered: boolean;
-}) {
-  const feed = props.editor.feed;
+};
+
+function SignedInFeed(props: DynamicsProps & { editor: DynamicEditor; visible: () => boolean }) {
+  const { feed, reload, revision } = props.editor;
   const lastAuthor = signal<DynamicAuthor | "own">("own");
   effect(() => {
     const mode = feed();
     if (typeof mode === "object" || mode === "own") lastAuthor.set(mode);
   });
-  const visible = () => !props.covered && !props.selected && !props.editor.composing();
-  const authors = createDynamicAuthors(props.revision, visible);
+  const authors = createDynamicAuthors(revision, props.visible);
   const selectedMid = () => {
     const current = feed();
     return typeof current === "string" ? undefined : current.mid;
   };
-  const { composing, reload } = props.editor;
+  return <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
+    {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={revision} checks={props.checks}
+      avatar={props.avatar} ownMid={props.ownMid} open={props.open} topics={() => props.showTopics("list")}
+      editor={props.editor} authors={authors} visible={props.visible} lastAuthor={lastAuthor} setFilter={feed.set} select={props.select} />}
+  </Each>;
+}
+
+export function Dynamics(props: DynamicsProps) {
+  const editor = props.editor;
+  const composing = () => !!editor?.composing();
+  const covered = () => props.covered || !!props.selected || composing();
+  const visible = () => !covered() && !props.topic;
+  const recommendationKey = () => {
+    const scope = props.topicScope();
+    return `${scope.recommendRevision}:${scope.incognito}`;
+  };
   const viewOwn = () => {
     props.select(null);
-    props.editor.viewOwn();
+    props.showTopics(null);
+    editor?.viewOwn();
   };
 
   return (
     <>
-      <View accessibilityElementsHidden={!!props.selected || composing()} style={{
+      <View accessibilityElementsHidden={!visible()} style={{
         flex: 1, flexDirection: "column", width: "100%",
-        display: props.selected || composing() ? "none" : "flex",
+        display: visible() ? "flex" : "none",
       }}>
-        <Each of={[`${selectedMid() ?? feed()}:${feed() === "own" ? 0 : props.filterRevision}:${reload()}`]}>
-          {() => <DynamicTimeline preview={props.preview} openCreator={props.openCreator} mode={feed()} revision={props.revision} checks={props.checks}
-            avatar={props.avatar} ownMid={props.ownMid} open={props.open}
-            editor={props.editor} authors={authors} visible={visible} lastAuthor={lastAuthor} setFilter={feed.set} select={props.select} />}
-        </Each>
+        {editor ? <SignedInFeed {...props} editor={editor} visible={visible} />
+          : <GuestDynamics profile={props.profile} topics={() => props.showTopics("list")} />}
       </View>
+      <Each of={props.topic ? [recommendationKey()] : []}>
+        {() => <RecommendedTopics revision={props.topicScope().recommendRevision} goBack={props.goBack}
+          hidden={covered() || props.topic !== "list"} select={props.showTopics} />}
+      </Each>
+      <Each of={props.topic && props.topic !== "list" ? [props.topic] : []}>
+        {entry => <TopicPanel id={entry().id} name={entry().name} checks={props.checks} revision={editor?.revision}
+          topicScope={props.topicScope} goBack={props.goBack} preview={props.preview} openCreator={props.openCreator}
+          select={props.select} hidden={covered()} />}
+      </Each>
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (
           <View accessibilityElementsHidden={composing()} style={{ flex: 1, flexDirection: "column", display: composing() ? "none" : "flex" }}>
-            <DynamicDetail goBack={props.goBack} registerDetail={props.registerDetail} preview={props.preview} openCreator={props.openCreator} id={id()} revision={props.revision} open={props.open}
-              editor={props.editor} hidden={props.covered || composing()} checks={props.checks} topicScope={props.topicScope} />
+            <DynamicDetail goBack={props.goBack} registerDetail={props.registerDetail} preview={props.preview} openCreator={props.openCreator} id={id()} revision={editor?.revision} open={props.open}
+              editor={editor} hidden={props.covered || composing()} checks={props.checks} topicScope={props.topicScope} />
           </View>
         )}
       </Each>
-      {!props.covered && <DynamicEditorPanel editor={props.editor} select={props.select} viewOwn={viewOwn} />}
+      {!props.covered && editor && <DynamicEditorPanel editor={editor} select={props.select} viewOwn={viewOwn} />}
     </>
   );
 }

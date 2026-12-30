@@ -39,7 +39,58 @@ fn topic_cards(cards: &[Value], filter: &AuthorFilter<'_>) -> (Vec<DynamicPost>,
     (items, fold)
 }
 
+fn topic_items(data: &Value) -> Result<Vec<Value>> {
+    let rows = match &data["topic_items"] {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(rows) => rows,
+        _ => return Err("话题列表格式无效".into()),
+    };
+    Ok(rows
+        .iter()
+        .filter_map(|topic| {
+            let id = blacklist::uid(&topic["id"])?;
+            let name = nonempty_text(&topic["name"])?;
+            Some(json!({
+                "id": id.to_string(), "name": name,
+                "views": topic["view"].as_u64().unwrap_or_default(),
+                "discuss": topic["discuss"].as_u64().unwrap_or_default(),
+            }))
+        })
+        .collect())
+}
+
 impl Catalog {
+    fn topic_recommend_reader(&self, expected: Option<u32>) -> Result<Option<RoleAccount>> {
+        let reader = self
+            .profile
+            .as_ref()
+            .map(|profile| profile.role_account(Role::Recommend))
+            .transpose()?;
+        let current = match expected {
+            Some(_) => role_revision(&reader) == expected,
+            None => credentials(&reader).is_none(),
+        };
+        if !current {
+            return Err("推荐账号已变更，请刷新页面".into());
+        }
+        Ok(reader)
+    }
+
+    pub(in crate::vod) fn recommended_topics(&self, revision: Option<u32>) -> Result<Value> {
+        let reader = self.topic_recommend_reader(revision)?;
+        let result = self.get_data_for(
+            "/x/topic/web/dynamic/rcmd",
+            &[
+                ("source", "Web"),
+                ("page_size", "25"),
+                ("web_location", "333.1365"),
+            ],
+            credentials(&reader),
+        );
+        self.check_role(Role::Recommend, role_revision(&reader))?;
+        Ok(json!({"items": topic_items(&result?)?, "hasMore": false}))
+    }
+
     // Topic cards use the recommendation account. The main account owns only
     // the author filter, including any blacklist lookup during projection.
     fn topic_readers(
@@ -57,15 +108,10 @@ impl Catalog {
         if scope.main.credentials.as_ref().map(|_| scope.main.revision) != revision {
             return Err("主账号已变更，请刷新页面".into());
         }
-        let reader = profile.role_account(Role::Recommend)?;
-        let current = match recommend_revision {
-            Some(expected) => reader.revision == expected,
-            None => reader.credentials.is_none(),
-        };
-        if !current {
-            return Err("推荐账号已变更，请刷新页面".into());
-        }
-        Ok((Some(scope), Some(reader)))
+        Ok((
+            Some(scope),
+            self.topic_recommend_reader(recommend_revision)?,
+        ))
     }
 
     pub(in crate::vod) fn dynamic_topic(&self, id: &str, revision: Option<u32>) -> Result<Value> {
@@ -199,6 +245,72 @@ mod tests {
     use crate::profile::{Command, IncognitoMode, tests::sample_profile};
     use crate::vod::test_http::{serve, serve_for};
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn recommendations_use_only_the_recommend_reader_and_reject_late_results() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        profile
+            .command(Command::Assign {
+                role: Role::Recommend,
+                uid: Some("9007199254740999".into()),
+                revision: 1,
+            })
+            .unwrap();
+        let revision = profile.role_account(Role::Recommend).unwrap().revision;
+        let catalog = Catalog {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            profile: Some(profile.clone()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{"topic_items":[
+                {"id":0,"name":"无效"},{"id":3,"name":" "},
+                {"id":9007199254740999u64,"name":"白夜","view":12000,"discuss":20},
+                {"id":"2","name":"月亮"}
+            ]}})
+            .to_string();
+            let (path, _) = serve_for(&listener, "sample-b", &response, || {});
+            assert!(path.starts_with(
+                "GET /x/topic/web/dynamic/rcmd?source=Web&page_size=25&web_location=333.1365 "
+            ));
+            serve_for(&listener, "sample-b", &response, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Recommend,
+                        uid: None,
+                        revision: 2,
+                    })
+                    .unwrap();
+            });
+            serve_for(
+                &listener,
+                "",
+                r#"{"code":0,"data":{"topic_items":null}}"#,
+                || {},
+            );
+        });
+        let read = |recommend: Option<u32>| {
+            catalog.query(
+                serde_json::from_value(json!({
+                    "action":"recommendedTopics","recommendRevision":recommend
+                }))
+                .unwrap(),
+            )
+        };
+        assert!(read(None).is_err());
+        assert_eq!(
+            read(Some(revision)).unwrap(),
+            json!({"items":[
+            {"id":"9007199254740999","name":"白夜","views":12000,"discuss":20},
+            {"id":"2","name":"月亮","views":0,"discuss":0}
+        ],"hasMore":false})
+        );
+        assert!(read(Some(revision)).is_err());
+        assert!(read(Some(revision)).is_err());
+        assert_eq!(read(None).unwrap(), json!({"items":[],"hasMore":false}));
+        server.join().unwrap();
+    }
 
     #[test]
     fn guest_topic_reads_keep_exact_ids_sort_and_opaque_cursor() {

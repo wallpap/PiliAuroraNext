@@ -276,6 +276,10 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    RecommendedTopics {
+        recommend_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
     DynamicTopic {
         id: String,
         role_revision: Option<u32>,
@@ -1024,6 +1028,9 @@ impl Catalog {
             } => serde_json::to_value(self.dynamics(feed, offset.as_deref(), role_revision)?),
             Query::DynamicDetail { id, role_revision } => {
                 serde_json::to_value(self.dynamic_detail(&id, role_revision)?)
+            }
+            Query::RecommendedTopics { recommend_revision } => {
+                return self.recommended_topics(recommend_revision);
             }
             Query::DynamicTopic { id, role_revision } => {
                 return self.dynamic_topic(&id, role_revision);

@@ -17,7 +17,8 @@ import { Discovery, DiscoveryMenu, type EmbeddedChannel } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { paginationActive, setPaginationActive } from "./FilteredList";
 import { createAuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
-import { createDynamicEditor, Dynamics, GuestDynamics, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
+import { createDynamicEditor, Dynamics, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
+import type { TopicRoute } from "./DynamicTopics";
 import { createFollowingSession, InlineCreator, Following } from "./Following";
 import { CreatorSpace, type SpaceNavigation } from "./CreatorSpace";
 import { History } from "./History";
@@ -260,6 +261,7 @@ export function Vod() {
   const creator = signal<{ mid: string; initialPosts: boolean } | null>(null);
   const openCreator = (mid: string, initialPosts = false) => creator.set({ mid, initialPosts });
   const selectedDynamic = signal<string | null>(null);
+  const topicRoute = signal<TopicRoute>(null);
   const dynamicsVisited = signal(false);
   const editor = signal<DynamicEditor | null>(null);
   const composingDynamic = () => editor()?.composing();
@@ -428,6 +430,7 @@ export function Vod() {
       selectLibrary(address.startsWith("offline:") ? "downloads" : null);
       creator.set(null);
       selectedDynamic.set(null);
+      topicRoute.set(null);
       editor()?.composing.set(false);
     }
     creatorOpen.set(false);
@@ -601,6 +604,10 @@ export function Vod() {
         if (!dynamicNavigation()?.back()) selectedDynamic.set(null);
         return;
       }
+      if (library() === "dynamics" && topicRoute()) {
+        topicRoute.set(topicRoute() === "list" ? null : "list");
+        return;
+      }
       if (fromPersonal) return openLibrary("personal");
       selectLibrary(null);
       return;
@@ -715,6 +722,7 @@ export function Vod() {
       if (!mid && (settingsOpen() === "blacklist" || settingsOpen() === "rules")) settingsOpen.set("settings");
       dynamicsVisited.set(library() === "dynamics");
       selectedDynamic.set(null);
+      topicRoute.set(null);
       editor()?.dispose();
       editor.set(mid ? createDynamicEditor(revision) : null);
     }
@@ -875,6 +883,7 @@ export function Vod() {
         current.viewOwn();
         if (reading()) showPages([]);
         selectedDynamic.set(null);
+        topicRoute.set(null);
         openLibrary("dynamics");
       }}
       changeBlock={changeBlock} followingChanged={onFollowingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
@@ -904,7 +913,7 @@ export function Vod() {
   const rail = () => viewport().width >= 760;
   const rootTab = () => {
     if (route() || creator() || settingsOpen() || profileOpen()) return false;
-    if (library() === "dynamics") return !selectedDynamic() && !composingDynamic();
+    if (library() === "dynamics") return !selectedDynamic() && !topicRoute() && !composingDynamic();
     return library() === "personal" || (!library() && !hasSearchBack());
   };
   const scanError = signal("");
@@ -1252,15 +1261,13 @@ export function Vod() {
         <View accessibilityElementsHidden={library() !== "dynamics" || !!creator() || !!route() || profileOpen()} style={{
           flex: 1, flexDirection: "column", display: library() === "dynamics" && !creator() && !route() && !profileOpen() ? "flex" : "none",
         }}>
-          <Each of={mainRevision() === undefined ? [] : [mainRevision()!]}>
-            {(revision) => <Dynamics goBack={back} registerDetail={dynamicNavigation.set} preview={gallery.preview} revision={revision()} checks={checks} filterRevision={filterRevision()} topicScope={topicScope} selected={selectedDynamic()}
+          <Each of={[mainRevision() ?? "guest"]}>
+            {() => <Dynamics goBack={back} registerDetail={dynamicNavigation.set} preview={gallery.preview} checks={checks}
+              profile={tools.profile} topic={topicRoute()} showTopics={topicRoute.set} filterRevision={filterRevision()} topicScope={topicScope} selected={selectedDynamic()}
               avatar={avatar()} ownMid={accountStatus()?.roles[0] ?? undefined}
-              select={selectedDynamic.set} editor={editor()!} covered={!!creator() || !!route() || profileOpen() || library() !== "dynamics"}
+              select={selectedDynamic.set} editor={editor()} covered={!!creator() || !!route() || profileOpen() || library() !== "dynamics"}
               open={openFromLibrary} openCreator={openCreator} />}
           </Each>
-          {mainRevision() === undefined && (
-            <GuestDynamics profile={tools.profile} />
-          )}
         </View>
       )}
       {creator() && (
