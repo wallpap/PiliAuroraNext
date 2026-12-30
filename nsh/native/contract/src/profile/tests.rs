@@ -424,6 +424,48 @@ fn search_boards_round_trip_independently_and_reject_non_boolean_settings() {
 }
 
 #[test]
+fn navigation_settings_round_trip_flutter_order_and_reset_only_one_bar() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let backup = json!({"setting": {
+        "navBarSort":[2,1,2,-1,4], "tabBarSort":[5,3,1], "defaultHomePage":1,
+        "directExitOnBack":true, "useSideBar":true, "enableMYBar":false, "floatingNavBar":false, "optTabletNav":false,
+    },"video":{}});
+    let preview = profile
+        .inspect(Kind::Settings, backup.to_string().as_bytes())
+        .unwrap();
+    assert_eq!(preview["summary"]["imported"], 8);
+    assert_eq!(preview["summary"]["skipped"], 0);
+    let id = preview["id"].as_u64().unwrap().try_into().unwrap();
+    let status = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(status["preferences"]["navBarSort"], json!([2, 1]));
+    let edit = |preferences: Value| {
+        let request = json!({"action":"setPreferences", "revision":status["revision"], "preferences":preferences});
+        profile.command(serde_json::from_value(request).unwrap())
+    };
+    assert!(edit(json!({"tabBarSort":[6]})).is_err());
+    assert!(edit(json!({"navBarSort":[0,0]})).is_err());
+    assert!(edit(json!({"defaultHomePage":3})).is_err());
+    let updated = edit(json!({"tabBarSort":[]})).unwrap();
+    let reset = |revision: &Value| {
+        let request = json!({"action":"resetBarOrder", "key":"navBarSort", "revision":revision});
+        profile.command(serde_json::from_value(request).unwrap())
+    };
+    assert!(reset(&status["revision"]).is_err());
+    reset(&updated["revision"]).unwrap();
+    let reopened = Profile::new(disk);
+    let exported: Value =
+        serde_json::from_slice(&reopened.export(Kind::Settings).unwrap()).unwrap();
+    let mut expected = backup;
+    expected["setting"]
+        .as_object_mut()
+        .unwrap()
+        .remove("navBarSort");
+    expected["setting"]["tabBarSort"] = json!([]);
+    assert_eq!(exported, expected);
+}
+
+#[test]
 fn card_widths_round_trip_flutter_doubles_and_reject_invalid_pairs_atomically() {
     let profile = Profile::new(Memory::default());
     let backup = br#"{"setting":{"recommendCardWidth":150.0,"smallCardWidth":300},"video":{}}"#;

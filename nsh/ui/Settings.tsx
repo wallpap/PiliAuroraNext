@@ -13,6 +13,8 @@ import { ThemeModeMenu, themeModes, ThemeRow, ThemeSettings, themeSearch } from 
 import { SubtitleSettings } from "./Subtitles";
 import { SpeedInput } from "./SpeedInput";
 import { SpeedSettings } from "./SpeedSettings";
+import { BarSettings } from "./BarSettings";
+import { destinations, type BarKey } from "./Navigation";
 import { Presets } from "./Presets";
 import { fullscreenModes } from "./Fullscreen";
 import { repeatLabels } from "./PlaybackOrder";
@@ -24,10 +26,11 @@ import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
 type ToggleKey = { [K in keyof Preferences]-?: NonNullable<Preferences[K]> extends boolean ? K : never }[keyof Preferences];
 const defaults: Partial<Preferences> = {
+  directExitOnBack: false, useSideBar: false, floatingNavBar: false,
   ...controlDefaults, searchSuggestion: false, showHotRcmd: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
 type Group = {
-  id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "comments" | "search" | "appearance";
+  id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "comments" | "search" | "appearance" | "navigation";
   title: string; items: { name: ToggleKey; label: string; hint?: string }[];
 };
 const groups: Group[] = [
@@ -37,6 +40,13 @@ const groups: Group[] = [
   ] },
   { id: "appearance", title: "外观", items: [
     { name: "isPureBlackTheme", label: "纯黑主题" },
+  ] },
+  { id: "navigation", title: "布局与导航", items: [
+    { name: "useSideBar", label: "改用侧边栏", hint: "使用侧边栏替换底栏和顶栏，重启生效" },
+    { name: "optTabletNav", label: "优化平板导航栏", hint: "宽屏侧边栏同时显示图标和文字，重启生效" },
+    { name: "enableMYBar", label: "MD3样式底栏", hint: "Material You 设计规范底栏，关闭可变窄，重启生效" },
+    { name: "floatingNavBar", label: "悬浮底栏", hint: "重启生效" },
+    { name: "directExitOnBack", label: "返回时直接退出", hint: "关闭后按返回键先回到导航栏的第一个标签页" },
   ] },
   { id: "filter", title: "内容过滤", items: [
     { name: "filterBlockedAuthors", label: "按主账号黑名单过滤作者" },
@@ -131,6 +141,7 @@ function CardWidthDialog(props: {
 }
 
 export function Settings(props: {
+  barEditor: { (): BarKey | null; set: (value: BarKey | null) => void };
   registerBack: (handler?: () => boolean) => void;
   themeVisible: { (): boolean; set: (value: boolean) => void };
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
@@ -147,6 +158,12 @@ export function Settings(props: {
   const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度 倍速设置 管理倍速列表 默认倍速 添加倍速 重置倍速");
   const showThemeMode = () => matches("外观 主题模式 " + themeModes.join(" "));
   const showTheme = () => matches(themeSearch);
+  const showDefault = () => matches("布局与导航 默认启动页 首页 动态 我的");
+  const bars = [
+    { key: "tabBarSort", label: "首页标签页", hint: "删除或调换首页标签页", terms: "直播 推荐 热门 分区 番剧 影视" },
+    { key: "navBarSort", label: "Navbar编辑", hint: "删除或调换Navbar", terms: "导航栏 首页 动态 我的" },
+  ] as const;
+  const matchingBars = () => bars.filter(bar => matches(["布局与导航", bar.label, bar.hint, bar.terms, "排序"].join(" ")));
   const showDisplayMode = () => platform.os === "android" && matches("外观 屏幕帧率设置 刷新率 显示模式 Hz");
   const showWidths = () => matches("外观 " + widthTitle + " 列表最大列宽度 主页推荐流 其他 列数");
   const showHoldSpeed = () => matches("手势与键盘 动态长按倍速 默认长按倍速 自定义倍速");
@@ -167,6 +184,7 @@ export function Settings(props: {
       (item.name === "isPureBlackTheme" && matches("深色页面的背景改为纯黑")) ||
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
   })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
+    (group.id === "navigation" && (showDefault() || matchingBars().length)) ||
     (group.id === "appearance" && (showThemeMode() || showTheme() || showWidths() || showDisplayMode())) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
@@ -177,6 +195,9 @@ export function Settings(props: {
   const controls = computed(() => controlValues(status()?.preferences));
   const busy = signal(false);
   const error = signal("");
+  const notice = signal("");
+  let hideNotice: ReturnType<typeof setTimeout> | undefined;
+  const subpage = () => props.themeVisible() || !!props.barEditor();
   const popup = signal<SettingsPopup>(null);
   const closePopup = () => {
     if (busy()) return;
@@ -184,6 +205,14 @@ export function Settings(props: {
     popup.set(null);
   };
   props.registerBack(() => {
+    if (props.barEditor()) {
+      if (!busy()) {
+        props.barEditor.set(null);
+        error.set("");
+        notice.set("");
+      }
+      return true;
+    }
     if (!popup()) return false;
     closePopup();
     return true;
@@ -191,21 +220,33 @@ export function Settings(props: {
   let alive = true;
   cleanup(() => {
     alive = false;
+    clearTimeout(hideNotice);
     props.registerBack();
   });
-  const run = async (preferences?: Partial<Preferences>) => {
+  const run = async (preferences?: Partial<Preferences>, reset?: BarKey) => {
     if (busy()) return;
     const current = status();
     if (preferences && !current) return;
     busy.set(true);
     error.set("");
+    clearTimeout(hideNotice);
+    notice.set("");
     try {
-      const next = preferences && current
+      const next = reset && current
+        ? await host.call<AccountStatus>("profile.command", { action: "resetBarOrder", revision: current.revision, key: reset })
+        : preferences && current
         ? await host.call<AccountStatus>("profile.command", { action: "setPreferences", revision: current.revision, preferences })
         : await profileStatus();
       props.onChange(next);
       if (alive) {
         status.set(next);
+        if (reset) {
+          props.barEditor.set(null);
+          notice.set("重置成功，下次启动时生效");
+        } else if (preferences && (props.barEditor() || preferences.defaultHomePage !== undefined)) {
+          notice.set("保存成功，下次启动时生效");
+        }
+        if (notice()) hideNotice = setTimeout(() => notice.set(""), 2500);
         if (popup() !== "display") popup.set(null);
       }
     } catch (failure) {
@@ -227,7 +268,7 @@ export function Settings(props: {
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", flexDirection: "column" }}
       onLayout={({ bounds }) => wide.set(bounds.size.width >= 800)}>
-      <View style={{ display: props.themeVisible() ? "none" : "flex", marginHorizontal: 16, marginVertical: 10, paddingLeft: 14, backgroundColor: color.surface,
+      <View style={{ display: subpage() ? "none" : "flex", marginHorizontal: 16, marginVertical: 10, paddingLeft: 14, backgroundColor: color.surface,
         borderRadius: 24, flexDirection: "row", alignItems: "center", gap: 8 }}>
         <HomeIcon name="search" />
         <Input accessibilityLabel="搜索设置" placeholder="搜索设置" value={props.query()}
@@ -246,13 +287,16 @@ export function Settings(props: {
         </View>
       )}
       {props.themeVisible() && <ThemeSettings {...themeProps} />}
+      {!!notice() && <Text style={{ color: color.primary, paddingHorizontal: 16, paddingVertical: 8 }}>{notice()}</Text>}
+      {props.barEditor() && status() && <BarSettings bar={props.barEditor()!} saved={status()!.preferences[props.barEditor()!]}
+        busy={busy()} save={order => void run({ [props.barEditor()!]: order })} reset={() => void run(undefined, props.barEditor()!)} />}
       {popup() === "widths" && status() && <CardWidthDialog preferences={status()!.preferences} busy={busy()}
         error={error()} cancel={closePopup} save={run} />}
       {popup() === "speeds" && status() && <SpeedSettings preferences={status()!.preferences} busy={busy()}
         error={error()} cancel={closePopup} save={run} />}
       {popup() === "display" && status() && <DisplayModeSettings saved={status()!.preferences.displayMode}
         busy={busy()} error={error()} close={closePopup} save={displayMode => void run({ displayMode })} />}
-      <View style={{ display: props.themeVisible() ? "none" : "flex", flex: 1, flexDirection: wide() ? "row" : "column" }}>
+      <View style={{ display: subpage() ? "none" : "flex", flex: 1, flexDirection: wide() ? "row" : "column" }}>
       <Each of={searching() ? [] : [wide()]} key={(desktop) => String(desktop)}>{() =>
         <List each={sections} keyExtractor={(item) => item.id} horizontal={!wide()}
           initialScrollIndex={Math.max(0, sections.findIndex((item) => item.id === props.section()) - 1)}
@@ -326,6 +370,21 @@ export function Settings(props: {
                           );
                         }}
                       </Each>
+                      {group().id === "navigation" && <>
+                        {showDefault() && <DisplayChoices title="默认启动页" labels={destinations.map(item => item.label)}
+                          value={status()?.preferences.defaultHomePage ?? 0} disabled={busy()} change={defaultHomePage => void run({ defaultHomePage })} />}
+                        <Each of={matchingBars()}>{bar => <Button accessibilityLabel={bar().label} accessibilityDescription={bar().hint}
+                          disabled={busy()} onPress={() => { error.set(""); notice.set(""); props.barEditor.set(bar().key); }}
+                          style={{ minHeight: 64, paddingHorizontal: 14, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16 }}
+                          hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
+                          <LineIcon size={22} stroke={color.secondary} path="M3 6H5 M8 6H21 M3 12H5 M8 12H21 M3 18H5 M8 18H21" />
+                          <View style={{ flex: 1, gap: 4 }}>
+                            <Text style={{ color: color.text, fontSize: 15 }}>{bar().label}</Text>
+                            <Text style={{ color: color.secondary, fontSize: 12 }}>{bar().hint}</Text>
+                          </View>
+                          <LineIcon size={18} stroke={color.secondary} path="M9 5L16 12L9 19" />
+                        </Button>}</Each>
+                      </>}
                       {group().id === "appearance" && showTheme() && (
                         <ThemeRow {...themeProps} open={() => props.themeVisible.set(true)} />
                       )}

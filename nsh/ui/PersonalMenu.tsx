@@ -6,7 +6,7 @@ import { HomeIcon, libraryIcons, LineIcon } from "./HomeIcon";
 import { UserAvatar } from "./UserAvatar";
 import { MemberLevel, vipColor, VipBadge } from "./MemberBadge";
 import { themeModes } from "./ThemeSettings";
-import type { HomeActions } from "./HomeNavigation";
+import { ShellActions, type HomeActions } from "./HomeNavigation";
 import { roles, type AccountStatus } from "./Profile";
 import { PersonalFolders, type FolderPreview } from "./PersonalFolders";
 import type { Folder } from "./FavoritesSession";
@@ -14,6 +14,7 @@ import type { Folder } from "./FavoritesSession";
 type Page = "downloads" | "history" | "following" | "fans" | "later" | "favorites" | "subscriptions" | "searchHistory" | "savedReplies";
 type Props = {
   status: AccountStatus | null; tools: HomeActions; open: (page: Page) => void;
+  search?: () => void;
   openSpace: (mid: string, posts?: boolean) => void;
   readCard: () => Promise<Card>;
   openFolder: (folder: Folder) => void;
@@ -285,7 +286,9 @@ export function PersonalMenu(props: Props) {
   };
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingRight: 21, paddingVertical: 10, gap: 5 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end",
+        paddingRight: props.search ? 8 : 21, paddingVertical: 10, gap: props.search ? 2 : 5 }}>
+        {props.search && <ShellActions search={props.search} messages={props.tools.messages} />}
         <Button accessibilityLabel="评论记录" tooltip={<Hint label="评论记录" />}
           onPress={() => main() ? props.open("savedReplies") : props.tools.profile()}
           hoverStyle={hover()} focusVisibleStyle={hover()} style={toolStyle}>

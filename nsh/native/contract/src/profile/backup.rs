@@ -149,7 +149,30 @@ impl Backup {
                 .transpose()?,
             ..Default::default()
         };
+        // Flutter ignores stale enum indices and keeps the first occurrence of each tab.
+        for (key, target, limit) in [
+            ("tabBarSort", &mut preferences.tab_bar_sort, 6),
+            ("navBarSort", &mut preferences.nav_bar_sort, 3),
+        ] {
+            if let Some(value) = setting.get(key) {
+                let mut order = Vec::new();
+                for item in value.as_array().ok_or("导航顺序格式无效")? {
+                    if let Ok(index) = u8::deserialize(item)
+                        && index < limit
+                        && !order.contains(&index)
+                    {
+                        order.push(index);
+                    }
+                }
+                *target = Some(order);
+            }
+        }
         for (key, target) in [
+            ("directExitOnBack", &mut preferences.direct_exit_on_back),
+            ("useSideBar", &mut preferences.use_side_bar),
+            ("optTabletNav", &mut preferences.opt_tablet_nav),
+            ("enableMYBar", &mut preferences.enable_my_bar),
+            ("floatingNavBar", &mut preferences.floating_nav_bar),
             ("dynamicColor", &mut preferences.dynamic_color),
             ("isPureBlackTheme", &mut preferences.is_pure_black_theme),
             ("showHotRcmd", &mut preferences.show_hot_rcmd),
@@ -201,6 +224,12 @@ impl Backup {
             }
         }
         for (partition, key, target, message) in [
+            (
+                setting,
+                "defaultHomePage",
+                &mut preferences.default_home_page,
+                "默认启动页无效",
+            ),
             (
                 setting,
                 "themeMode",
@@ -284,6 +313,15 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         setting.insert("subtitleBgOpaticy".into(), opacity);
     }
     let mut video = Map::new();
+    if let Some(order) = &preferences.nav_bar_sort {
+        setting.insert("navBarSort".into(), json!(order));
+    }
+    if let Some(order) = &preferences.tab_bar_sort {
+        setting.insert("tabBarSort".into(), json!(order));
+    }
+    if let Some(index) = preferences.default_home_page {
+        setting.insert("defaultHomePage".into(), json!(index));
+    }
     if let Some(mode) = preferences.theme_mode {
         setting.insert("themeMode".into(), json!(mode));
     }
@@ -308,6 +346,11 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
     }
     for (key, value) in [
         ("dynamicColor", preferences.dynamic_color),
+        ("directExitOnBack", preferences.direct_exit_on_back),
+        ("useSideBar", preferences.use_side_bar),
+        ("optTabletNav", preferences.opt_tablet_nav),
+        ("enableMYBar", preferences.enable_my_bar),
+        ("floatingNavBar", preferences.floating_nav_bar),
         ("isPureBlackTheme", preferences.is_pure_black_theme),
         ("showHotRcmd", preferences.show_hot_rcmd),
         ("autoPlayEnable", preferences.autoplay),

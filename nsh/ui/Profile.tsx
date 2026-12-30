@@ -6,6 +6,14 @@ import type { ControlPreferences } from "./PlayerSettings";
 
 export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
   themeMode?: number | null;
+  tabBarSort?: number[] | null;
+  navBarSort?: number[] | null;
+  defaultHomePage?: number | null;
+  directExitOnBack?: boolean | null;
+  useSideBar?: boolean | null;
+  optTabletNav?: boolean | null;
+  enableMYBar?: boolean | null;
+  floatingNavBar?: boolean | null;
   displayMode?: string | null;
   dynamicColor?: boolean | null;
   customColor?: number | null;

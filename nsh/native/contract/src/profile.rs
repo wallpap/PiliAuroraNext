@@ -70,6 +70,15 @@ struct Roles([Option<String>; 4]);
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
+    pub tab_bar_sort: Option<Vec<u8>>,
+    pub nav_bar_sort: Option<Vec<u8>>,
+    pub default_home_page: Option<u8>,
+    pub direct_exit_on_back: Option<bool>,
+    pub use_side_bar: Option<bool>,
+    pub opt_tablet_nav: Option<bool>,
+    #[serde(rename = "enableMYBar")]
+    pub enable_my_bar: Option<bool>,
+    pub floating_nav_bar: Option<bool>,
     #[serde(flatten)]
     pub controls: ControlPreferences,
     #[serde(flatten)]
@@ -102,10 +111,30 @@ pub struct Preferences {
     pub enable_search_rcmd: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BarOrder {
+    TabBarSort,
+    NavBarSort,
+}
+
 impl Preferences {
     fn validate(&self) -> Result<()> {
         self.danmaku.validate()?;
         self.controls.validate()?;
+        if self.default_home_page.is_some_and(|index| index >= 3) {
+            return Err("默认启动页无效".into());
+        }
+        for (order, limit) in [(&self.tab_bar_sort, 6), (&self.nav_bar_sort, 3)] {
+            if let Some(order) = order
+                && order
+                    .iter()
+                    .enumerate()
+                    .any(|(position, id)| *id >= limit || order[..position].contains(id))
+            {
+                return Err("导航顺序无效".into());
+            }
+        }
         if self.theme_mode.is_some_and(|mode| mode > 2) {
             return Err("主题模式无效".into());
         }
@@ -169,6 +198,14 @@ impl Preferences {
     fn count(&self) -> usize {
         [
             self.theme_mode.is_some(),
+            self.tab_bar_sort.is_some(),
+            self.nav_bar_sort.is_some(),
+            self.default_home_page.is_some(),
+            self.direct_exit_on_back.is_some(),
+            self.use_side_bar.is_some(),
+            self.opt_tablet_nav.is_some(),
+            self.enable_my_bar.is_some(),
+            self.floating_nav_bar.is_some(),
             self.display_mode.is_some(),
             self.dynamic_color.is_some(),
             self.custom_color.is_some(),
@@ -216,6 +253,18 @@ impl Preferences {
 
     fn merge(&mut self, imported: Self) {
         self.controls.merge(imported.controls);
+        if imported.tab_bar_sort.is_some() {
+            self.tab_bar_sort = imported.tab_bar_sort;
+        }
+        if imported.nav_bar_sort.is_some() {
+            self.nav_bar_sort = imported.nav_bar_sort;
+        }
+        self.default_home_page = imported.default_home_page.or(self.default_home_page);
+        self.direct_exit_on_back = imported.direct_exit_on_back.or(self.direct_exit_on_back);
+        self.use_side_bar = imported.use_side_bar.or(self.use_side_bar);
+        self.opt_tablet_nav = imported.opt_tablet_nav.or(self.opt_tablet_nav);
+        self.enable_my_bar = imported.enable_my_bar.or(self.enable_my_bar);
+        self.floating_nav_bar = imported.floating_nav_bar.or(self.floating_nav_bar);
         self.danmaku.merge(imported.danmaku);
         self.theme_mode = imported.theme_mode.or(self.theme_mode);
         if imported.display_mode.is_some() {
@@ -483,6 +532,10 @@ pub enum Command {
     Commit {
         id: u32,
     },
+    ResetBarOrder {
+        revision: u32,
+        key: BarOrder,
+    },
     SetPreferences {
         revision: u32,
         preferences: Box<Preferences>,
@@ -634,6 +687,17 @@ impl Profile {
                 Ok(Value::Null)
             }
             Command::Commit { id } => self.commit(&mut state, id),
+            Command::ResetBarOrder { revision, key } => {
+                if snapshot.revision != revision {
+                    return Err("设置已更新，请刷新后重试".into());
+                }
+                let mut next = snapshot.clone();
+                match key {
+                    BarOrder::TabBarSort => next.preferences.tab_bar_sort = None,
+                    BarOrder::NavBarSort => next.preferences.nav_bar_sort = None,
+                }
+                self.save(&mut state, next)
+            }
             Command::SetPreferences {
                 revision,
                 preferences,

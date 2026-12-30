@@ -5,7 +5,8 @@ import { Button, Input } from "nsh/base";
 import { Action, BackButton, color, Loading } from "./Controls";
 import { cardWidth } from "./CatalogGrid";
 import type { DiscoveryVideo } from "./DiscoveryList";
-import { feeds, tabs, type createDiscoverySession } from "./DiscoverySession";
+import { tabs, type createDiscoverySession } from "./DiscoverySession";
+import type { Channel } from "./Navigation";
 import { listViewport, paginationActive } from "./FilteredList";
 import { articleDefaults, articleSummary, creatorUid, filterSummary, userDefaults, userSummary,
   VideoSearchBar } from "./SearchFilters";
@@ -26,12 +27,6 @@ import { VideoSheet } from "./VideoSheet";
 import { createAddWatchLater } from "./WatchLater";
 import { WeeklyPicker } from "./WeeklyPicker";
 
-const channels = [
-  { id: "live", label: "直播" }, feeds[0], feeds[1], feeds[2],
-  { id: "bangumi", label: "番剧" }, { id: "cinema", label: "影视" },
-] as const;
-
-type Channel = typeof channels[number];
 export type EmbeddedChannel = "live" | "bangumi" | "cinema" | null;
 
 export function DiscoveryMenu(props: {
@@ -295,6 +290,7 @@ function SearchTabs(props: { session: Session }) {
 }
 
 export function Discovery(props: RecordingProps & {
+  channels: Channel[];
   tools?: HomeActions;
   preferences?: Preferences;
   preview: Preview;
@@ -384,8 +380,8 @@ export function Discovery(props: RecordingProps & {
       return;
     }
     if (!home()) return;
-    const current = channels.findIndex(channel => channel.id === selectedChannel());
-    const next = channels[current - Math.sign(dx)];
+    const current = props.channels.findIndex(channel => channel.id === selectedChannel());
+    const next = props.channels[current - Math.sign(dx)];
     if (next) openChannel(next.id);
   };
   const submitted = () => !!search() && input() === search()!.keyword;
@@ -465,7 +461,7 @@ export function Discovery(props: RecordingProps & {
         {search() ? <View style={{ paddingHorizontal: 12 }}>
           <SearchTabs session={props.session} />
         </View> : <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center", paddingTop: 4 }}>
-          <Each of={channels}>{(item) => (
+          <Each of={props.channels}>{(item) => (
             <Button accessibilityLabel={item().label} selected={selectedChannel() === item().id}
               onPress={() => openChannel(item().id)}
               hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}
