@@ -48,6 +48,12 @@ pub enum Request {
         category: Category,
         cursor: Option<Cursor>,
     },
+    #[serde(rename_all = "camelCase")]
+    LikeDetail {
+        card_id: String,
+        page: u32,
+        last_mid: String,
+    },
     ReadSystem {
         cursor: String,
     },
@@ -105,6 +111,11 @@ impl Catalog {
             Request::Notifications { category, cursor } => {
                 session.notifications(category, cursor.as_ref())
             }
+            Request::LikeDetail {
+                card_id,
+                page,
+                last_mid,
+            } => session.like_detail(&card_id, page, &last_mid),
             Request::ReadSystem { cursor } => session.read_system(&cursor),
         };
         session.check()?;
@@ -190,6 +201,27 @@ impl Session<'_> {
         notification_page(category, &data, cursor.is_none())
     }
 
+    fn like_detail(&self, card_id: &str, page: u32, last_mid: &str) -> Result<Value> {
+        let page = valid_page(page)?;
+        if !positive_id(card_id)
+            || (page == 1 && last_mid != "0")
+            || (page > 1 && !crate::profile::valid_uid(last_mid))
+        {
+            return Err("点赞详情位置无效".into());
+        }
+        let data = self.get(
+            &format!("{}/x/msgfeed/like_detail", self.catalog.origin),
+            &[
+                ("card_id", card_id),
+                ("pn", &page.to_string()),
+                ("last_mid", last_mid),
+                ("platform", "web"),
+                ("web_location", "333.40164"),
+            ],
+        )?;
+        like_detail_page(&data, last_mid)
+    }
+
     fn read_system(&self, cursor: &str) -> Result<Value> {
         if !positive_id(cursor) {
             return Err("通知位置无效".into());
@@ -218,6 +250,32 @@ fn rows(value: &Value) -> Result<&[Value]> {
         Value::Array(items) => Ok(items),
         _ => Err("消息列表格式无效".into()),
     }
+}
+
+fn like_detail_page(data: &Value, last_mid: &str) -> Result<Value> {
+    let source = rows(data.get("items").ok_or("点赞详情缺少列表")?)?;
+    let mut items = Vec::new();
+    let mut next = None;
+    for row in source {
+        let user = &row["user"];
+        let mid = blacklist::uid(&user["mid"])
+            .ok_or("点赞详情缺少用户标识")?
+            .to_string();
+        items.push(json!({
+            "mid": mid, "name": user["nickname"].as_str().unwrap_or("用户"),
+            "avatar": user["avatar"].as_str().and_then(|url| thumbnail(url, "96w_96h_1c")),
+            "timestamp": row["like_time"].as_u64(),
+        }));
+        next = Some(mid);
+    }
+    if data["page"]["is_end"] == true || next.as_deref() == Some(last_mid) {
+        next = None;
+    }
+    let card = &data["card"];
+    Ok(json!({
+        "items": items, "lastMid": next,
+        "business": card["business"].as_str(), "title": card["title"].as_str(),
+    }))
 }
 
 fn notification_page(category: Category, data: &Value, first: bool) -> Result<Value> {
@@ -279,8 +337,11 @@ fn notification(category: Category, row: &Value, latest: bool) -> Result<Value> 
         Category::System => unreachable!(),
     };
     let name = user["nickname"].as_str().unwrap_or("用户");
-    let title = match row["counts"].as_u64() {
-        Some(count) if category == Category::Like && count > 1 => {
+    let likes = row["counts"]
+        .as_u64()
+        .filter(|count| category == Category::Like && *count > 1);
+    let title = match likes {
+        Some(count) => {
             format!("{name} 等 {count} 人{action}")
         }
         _ => format!("{name} {action}"),
@@ -300,6 +361,7 @@ fn notification(category: Category, row: &Value, latest: bool) -> Result<Value> 
             positive_id(aid).then(|| format!("av{aid}"))
         });
     Ok(json!({
+        "likeCard": likes.map(|count| json!({"id": key, "count": count})),
         "id": if latest { format!("latest:{key}") } else { key },
         "latest": latest, "title": title, "timestamp": row[timestamp].as_u64(),
         "avatar": user["avatar"].as_str().and_then(|path| thumbnail(path, "80w_80h")),
@@ -398,9 +460,94 @@ mod tests {
         let page = notification_page(Category::Like, &data, true).unwrap();
         assert_eq!(page["items"][0]["id"], "latest:8");
         assert_eq!(page["items"][1]["id"], "8");
+        for index in 0..2 {
+            assert_eq!(
+                page["items"][index]["likeCard"],
+                json!({"id":"8","count":3})
+            );
+        }
+        let single = notification(Category::Like, &json!({"id":9,"counts":1}), true).unwrap();
+        assert!(single["likeCard"].is_null());
+        assert!(notification(Category::At, &row, false).unwrap()["likeCard"].is_null());
         assert_eq!(page["cursor"], json!({"id":"12","time":"50"}));
         let more = notification_page(Category::Like, &data, false).unwrap();
         assert_eq!(more["items"].as_array().unwrap().len(), 1);
         assert!(notification_page(Category::Reply, &json!({}), true).is_err());
+    }
+
+    #[test]
+    fn like_detail_paginates_by_last_uid_and_rejects_invalid_or_stale_requests() {
+        use crate::vod::test_http::serve;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let revision = catalog.main_account().unwrap().0;
+        let query = |card: &str, page: u32, last: &str| {
+            serde_json::from_value(json!({
+                "action":"messages","roleRevision":revision,
+                "request":{"kind":"likeDetail","cardId":card,"page":page,"lastMid":last}
+            }))
+            .unwrap()
+        };
+        for (card, page, last) in [
+            ("latest:9", 1, "0"),
+            ("9", 0, "0"),
+            ("9", 1, "42"),
+            ("9", 2, "0"),
+            ("9", 2, "04"),
+        ] {
+            assert!(catalog.query(query(card, page, last)).is_err());
+        }
+        let server = thread::spawn(move || {
+            let body = json!({"code":0,"data":{
+                "card":{"business":"视频","title":"海岸"},
+                "page":{"is_end":false},
+                "items":[{"like_time":123,"user":{"mid":9007199254740993_u64,"nickname":"远山","avatar":"https://example.org/avatar"}}]
+            }}).to_string();
+            let first = serve(&listener, &body, || {}).0;
+            let second = serve(&listener, &body, || {}).0;
+            serve(&listener, &body, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+            (first, second)
+        });
+        let card = "1705288500000000001";
+        let last = "9007199254740993";
+        let first = catalog.query(query(card, 1, "0")).unwrap();
+        assert_eq!(first["title"], "海岸");
+        assert_eq!(first["lastMid"], last);
+        assert_eq!(
+            first["items"][0],
+            json!({"mid":last,"name":"远山","avatar":null,"timestamp":123})
+        );
+        assert!(catalog.query(query(card, 2, last)).unwrap()["lastMid"].is_null());
+        assert!(
+            catalog
+                .query(query(card, 1, "0"))
+                .unwrap_err()
+                .contains("账号用途")
+        );
+        let (first, second) = server.join().unwrap();
+        assert!(first.starts_with("GET /x/msgfeed/like_detail?"));
+        assert!(first.contains("card_id=1705288500000000001&pn=1&last_mid=0"));
+        assert!(second.contains("pn=2&last_mid=9007199254740993"));
+        assert!(like_detail_page(&json!({}), "0").is_err());
+        assert!(like_detail_page(&json!({"items":[{"user":{"mid":0}}]}), "0").is_err());
+        for data in [
+            json!({"items":null}),
+            json!({"items":[{"user":{"mid":1}}],"page":{"is_end":true}}),
+        ] {
+            assert!(like_detail_page(&data, "0").unwrap()["lastMid"].is_null());
+        }
     }
 }

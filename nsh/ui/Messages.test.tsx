@@ -132,6 +132,99 @@ test("retries a notification cursor, deduplicates and returns from a video", asy
   await app.waitFor("label:消息 · 1");
 });
 
+test("aggregate likes keep the original card, retry the last user and return through space and video", async () => {
+  const cardId = "1705288500000000001";
+  const last = "9007199254740993";
+  const person = { mid: last, name: "旅人", timestamp: 1705288500 };
+  const reads: unknown[] = [];
+  let notices = 0;
+  const app = await launch((request, revision) => {
+    if (request.kind === "unread") return { like: 1 };
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "notifications") {
+      notices++;
+      return { items: [{ id: "latest:" + cardId, title: "旅人等 2 人赞了你", body: "海边",
+        latest: true, video: "av42", likeCard: { id: cardId, count: 2 } }], cursor: null };
+    }
+    if (request.kind !== "likeDetail") return { items: [], cursor: null };
+    reads.push([revision, request.cardId, request.page, request.lastMid]);
+    if (reads.length === 2) throw new Error("点赞翻页失败");
+    if (reads.length === 4) throw new Error("刷新失败");
+    if (reads.length === 5) return { items: [], lastMid: null };
+    if (request.page === 1) return { items: [person], lastMid: last, business: "视频", title: "海岸" };
+    return { items: [person, { ...person, mid: "88", name: "访客" }], lastMid: null };
+  });
+  await app.setViewport(320, 600);
+  await app.press("label:消息 · 1");
+  await app.press("label:收到的赞");
+  await app.waitFor("label:查看点赞详情");
+  expect(reads).toEqual([]);
+  await app.press("label:查看点赞详情");
+  await app.waitFor("text:点赞翻页失败");
+  expect(app.count("text:视频 · 海岸")).toBe(1);
+  expect(app.layout("label:查看 旅人 的空间")?.clipped).toBe(false);
+  await app.press("label:重试");
+  await app.waitFor("text:访客");
+  expect(app.count("text:旅人")).toBe(1);
+  await app.press("label:查看 旅人 的空间");
+  await app.waitFor("label:作者投稿关键词");
+  await app.host.send("vod.back");
+  await app.waitFor("text:访客");
+  await app.press("label:查看视频");
+  await app.waitFor("text:视频详情入口");
+  await app.press("id:vod-back");
+  await app.waitFor("text:访客");
+  await app.press("label:刷新点赞详情");
+  await app.waitFor("text:刷新失败");
+  expect(app.count("text:旅人")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("text:暂无点赞记录");
+  expect(app.count("text:旅人")).toBe(0);
+  await app.host.send("vod.back");
+  await app.waitFor("label:查看点赞详情");
+  expect(notices).toBe(1);
+  expect(reads).toEqual([[8, cardId, 1, "0"], [8, cardId, 2, last], [8, cardId, 2, last],
+    [8, cardId, 1, "0"], [8, cardId, 1, "0"]]);
+});
+
+test("a replaced main credential cannot publish a late like detail or trigger its next page", async () => {
+  let revision = 8;
+  let late!: (page: unknown) => void;
+  const reads: number[] = [];
+  const app = await open("./App.tsx", { platform: "android", width: 320, height: 640, clock: {}, host: { handlers: {
+    "profile.command": () => ({ ...profile, revision, roleRevisions: [revision, 0, 0, 0] }),
+    "vod.query": (data: unknown) => {
+      const q = data as Request;
+      const request = q.request as Request;
+      if (q.action !== "messages") return { items: [], hasMore: false };
+      if (request.kind === "unread") return {};
+      if (request.kind === "privateUnread") return 0;
+      if (request.kind === "notifications") return { items: [{ id: "11", title: "赞", body: "评论",
+        likeCard: { id: "11", count: 3 } }], cursor: null };
+      if (request.kind !== "likeDetail") return { items: [], cursor: null };
+      reads.push(Number(q.roleRevision));
+      if (q.roleRevision === 8) return new Promise(resolve => { late = resolve; });
+      return { items: [{ mid: "9", name: "新记录" }], lastMid: null };
+    },
+  } } });
+  await app.press("label:消息");
+  await app.press("label:收到的赞");
+  await app.press("label:查看点赞详情");
+  await app.waitFor("label:刷新点赞详情");
+  await app.setLifecycle("background");
+  revision = 9;
+  await app.setLifecycle("active");
+  await app.waitFor("label:收到的赞");
+  await app.press("label:收到的赞");
+  await app.press("label:查看点赞详情");
+  await app.waitFor("text:新记录");
+  late({ items: [{ mid: "8", name: "旧记录" }], lastMid: "8" });
+  await app.setViewport(640, 320);
+  expect(app.count("text:旧记录")).toBe(0);
+  expect(app.count("text:新记录")).toBe(1);
+  expect(reads).toEqual([8, 9]);
+});
+
 test("keeps the system notice and badge until the first cursor is acknowledged", async () => {
   const writes: unknown[] = [];
   const ack = "1705288500000000001";

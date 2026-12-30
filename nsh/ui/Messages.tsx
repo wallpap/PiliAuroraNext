@@ -6,6 +6,7 @@ import { Action, color, Loading } from "./Controls";
 import { badge, DirectMessages, messageTime } from "./DirectMessages";
 import { createDirectMessages, createMessageCursor, messageViewport } from "./DirectSession";
 import { paginationActive } from "./FilteredList";
+import { LikeDetail, type LikeCard } from "./LikeDetail";
 
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
@@ -19,6 +20,7 @@ type Counts = Partial<Record<Category, number | null>>;
 type Cursor = { id: string; time?: string };
 type Notice = {
   id: string; title: string; body: string; avatar?: string; quote?: string; video?: string;
+  likeCard?: Pick<LikeCard, "id" | "count"> | null;
   latest?: boolean; timestamp?: number; date?: string;
 };
 type Page = { items: Notice[]; cursor: Cursor | null; ack: string | null };
@@ -31,6 +33,7 @@ export function createInbox(revision: number) {
     host.call<Result>("vod.query", { action: "messages", roleRevision: revision, request: data });
   const direct = createDirectMessages(request);
   const selected = signal<Category | null>(null);
+  const like = signal<LikeCard | null>(null);
   let alive = true;
   const changes: Counts = {};
   let lastCheck = 0;
@@ -59,9 +62,10 @@ export function createInbox(revision: number) {
   };
   void refresh();
   return {
-    request, counts, pending, error, refresh, direct, selected,
+    request, counts, pending, error, refresh, direct, selected, like,
     nextCheck: () => Math.max(0, lastCheck + 5 * 60_000 - Date.now()),
     title() {
+      if (like()) return "点赞详情";
       const category = selected();
       if (category) return badge(categories[category], counts()[category]);
       if (direct.management.contact()) return "私信设置";
@@ -74,6 +78,10 @@ export function createInbox(revision: number) {
       void refresh();
     },
     back() {
+      if (like()) {
+        like.set(null);
+        return true;
+      }
       if (direct.back()) return true;
       if (!selected()) return false;
       selected.set(null);
@@ -109,7 +117,9 @@ function NoticeBody(props: { item: Notice; category: Category }) {
         {!!props.item.quote && <View style={{ padding: 10, backgroundColor: color.surface, borderRadius: 8 }}>
           <Text style={{ color: color.secondary, fontSize: 14, lineHeight: 21 }}>{props.item.quote}</Text>
         </View>}
-        {!!props.item.video && <Text style={{ color: color.accent, fontSize: 13 }}>查看视频 ›</Text>}
+        {(!!props.item.likeCard || !!props.item.video) && <Text style={{ color: color.accent, fontSize: 13 }}>
+          {props.item.likeCard ? "查看点赞详情 ›" : "查看视频 ›"}
+        </Text>}
       </View>
     </View>
   );
@@ -176,16 +186,21 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
   void load(true);
   const onViewableItemsChange = messageViewport(items, { cursor, loading, failure, load }, props.visible);
   return (
-    <View style={{ flex: 1, flexDirection: "column", gap: 8 }}>
+    <View accessibilityElementsHidden={!!inbox.like()}
+      style={{ flex: 1, flexDirection: "column", gap: 8, display: inbox.like() ? "none" : "flex" }}>
       <List testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={124} style={{ flex: 1 }}
         refreshing={refreshing()} onRefresh={() => void load(true)}
         onViewableItemsChange={onViewableItemsChange}
         header={<View style={{ alignItems: "flex-end" }}>
           <Action quiet compact label="刷新" disabled={loading() || acknowledging()} run={() => void load(true)} />
         </View>}>
-        {(notice) => notice().video ? (
-          <Button accessibilityLabel="查看视频" accessibilityHint={notice().title}
-            onPress={() => { if (notice().video) props.openVideo(notice().video!); }}
+        {(notice) => notice().likeCard || notice().video ? (
+          <Button accessibilityLabel={notice().likeCard ? "查看点赞详情" : "查看视频"} accessibilityHint={notice().title}
+            onPress={() => {
+              const { likeCard, body, video } = notice();
+              if (likeCard) inbox.like.set({ ...likeCard, body, video });
+              else if (video) props.openVideo(video);
+            }}
             style={{ width: "100%", borderRadius: 10 }} hoverStyle={{ backgroundColor: color.surface }}
             focusVisibleStyle={{ backgroundColor: color.divider }}>
             <NoticeBody item={notice()} category={category} />
@@ -238,10 +253,13 @@ function Shortcuts(props: { inbox: Inbox }) {
   );
 }
 
-export function Messages(props: { preview: import("./Gallery").Preview; inbox: Inbox; openVideo: (video: string) => void; visible: () => boolean }) {
+export function Messages(props: {
+  preview: import("./Gallery").Preview; inbox: Inbox; openVideo: (video: string) => void;
+  openCreator: (mid: string) => void; visible: () => boolean;
+}) {
   const { inbox } = props;
   const selected = inbox.selected;
-  cleanup(() => selected.set(null));
+  cleanup(() => { inbox.like.set(null); selected.set(null); });
   return (
     <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: inbox.direct.selected() ? 1160 : 752, paddingHorizontal: 12, paddingBottom: 8 }}>
       <View accessibilityElementsHidden={!!selected()} style={{ flex: 1, flexDirection: "column", display: selected() ? "none" : "flex" }}>
@@ -250,8 +268,11 @@ export function Messages(props: { preview: import("./Gallery").Preview; inbox: I
           openVideo={props.openVideo} visible={() => !selected() && props.visible()} />
       </View>
       <Each of={selected() ? [selected()!] : []}>
-        {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo} visible={props.visible} />}
+        {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo}
+          visible={() => !inbox.like() && props.visible()} />}
       </Each>
+      {inbox.like() && <LikeDetail card={inbox.like()!} request={inbox.request}
+        visible={props.visible} openVideo={props.openVideo} openCreator={props.openCreator} />}
     </View>
   );
 }
