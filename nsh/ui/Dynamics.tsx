@@ -3,7 +3,7 @@ import { cleanup, computed, effect, host, Image, List, type ListRef, safeArea, S
 import { LineIcon } from "./HomeIcon";
 import { Button, TextView } from "nsh/base";
 import { dynamicText, type PostLinks, type PostSpan } from "./DynamicText";
-import { RecommendedTopics, TopicIcon, type TopicRoute } from "./DynamicTopics";
+import { RecommendedTopics, type Topic, TopicIcon, type TopicRoute } from "./DynamicTopics";
 import { AuthorError, createDynamicAuthors, DynamicAuthors, type DynamicAuthor } from "./DynamicAuthors";
 import { ActivityRows, ActivityTabs, createDynamicActivity, type ActivityTab } from "./DynamicActivity";
 import { PictureGrid, type Preview } from "./Gallery";
@@ -12,7 +12,7 @@ import { Comments } from "./Comments";
 import { EmptyState } from "./EmptyState";
 import { LibraryTool } from "./LibraryRow";
 import { Action, BackButton, color, Tab, Loading } from "./Controls";
-import { DynamicComposer, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
+import { DynamicComposer, type DraftPicker, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createFilteredList, listViewport } from "./FilteredList";
 import { compactCount, VideoRow, type Video } from "./VideoRow";
@@ -307,7 +307,7 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
     <Each of={topic() ? [topic()!] : []}>
       {(entry) => <TopicPanel id={entry().id} name={entry().name} checks={props.checks} revision={props.revision} topicScope={props.topicScope}
         goBack={props.goBack} preview={props.preview} openCreator={props.openCreator} select={child.set}
-        hidden={props.hidden || !!child()} />}
+        editor={props.editor} hidden={props.hidden || !!child()} />}
     </Each>
     <Each of={child() ? [child()!] : []}>
       {(id) => <DynamicDetail {...props} id={id()} registerDetail={nested.set} />}
@@ -560,6 +560,7 @@ type TopicInfo = { name: string; description?: string; views: number; discuss: n
 function TopicPanel(props: CreatorLink & {
   id: string;
   name: string;
+  editor: DynamicEditor | null;
   topicScope: TopicScope;
   revision?: number;
   checks: AuthorChecks;
@@ -602,6 +603,8 @@ function TopicPanel(props: CreatorLink & {
         <Text style={{ flex: 1, color: color.text, fontWeight: "600", fontSize: 17, numberOfLines: 1 }}>
           {"#" + (info()?.name ?? props.name)}
         </Text>
+        {props.editor && <Action compact quiet="accent" label={props.editor.draft() ? "继续草稿" : "参与话题"}
+          run={() => props.editor?.beginDraft(null, { id: props.id, name: info()?.name ?? props.name })} />}
       </View>
       {info() && <Text style={{ color: color.secondary, fontSize: 13 }}>
         {compactCount(info()!.views) + " 浏览 · " + compactCount(info()!.discuss) + " 讨论"}
@@ -764,9 +767,9 @@ function GuestDynamics(props: { profile: () => void; topics: () => void }) {
 export function createDynamicEditor(revision: number) {
   const feed = signal<Feed>("all");
   const composing = signal(false);
-  const choosing = signal(false);
+  const choosing = signal<DraftPicker>(null);
   const back = () => {
-    if (choosing()) choosing.set(false);
+    if (choosing()) choosing.set(null);
     else composing.set(false);
   };
   const reload = signal(0);
@@ -780,15 +783,20 @@ export function createDynamicEditor(revision: number) {
   const verified = (current: DynamicDraft) => {
     draft.set({ ...current, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
   };
-  const beginDraft = (repost: RepostTarget | null) => {
-    choosing.set(false);
-    if (!draft()) draft.set({ repost, text: "", pictures: [], phase: "editing", checked: false, message: "" });
+  const beginDraft = (repost: RepostTarget | null, topic?: Topic) => {
+    if (!alive) return;
+    choosing.set(null);
+    if (!draft()) draft.set({ repost, topic, text: "", pictures: [], phase: "editing", checked: false, message: "" });
     publication.set(null);
     composing.set(true);
   };
   const editDraft = (text: string, mentions: DynamicDraft["mentions"]) => {
     const current = draft();
     if (alive && current?.phase === "editing") draft.set({ ...current, text, mentions, message: "" });
+  };
+  const editTopic = (topic?: Topic) => {
+    const current = draft();
+    if (alive && current?.phase === "editing") draft.set({ ...current, topic, message: "" });
   };
   const editPictures = (pictures: DynamicDraft["pictures"]) => {
     const current = draft();
@@ -839,6 +847,7 @@ export function createDynamicEditor(revision: number) {
     try {
       result = await host.call<PublishResult>("vod.query", {
         action: "publishDynamic", message: current.text, repostId: current.repost?.id ?? null,
+        ...(current.topic ? { topic: current.topic } : {}),
         ...(current.mentions?.length ? { mentions: current.mentions } : {}),
         roleRevision: revision, ...(pictures.length ? { pictures } : {}),
       });
@@ -868,7 +877,7 @@ export function createDynamicEditor(revision: number) {
     if (feed() === "own") reload.set(reload() + 1);
     else feed.set("own");
   };
-  return { feed, viewOwn, composing, choosing, back, revision, draft, publication, reload, beginDraft, verified, editDraft, editPictures,
+  return { feed, viewOwn, composing, choosing, back, revision, draft, publication, reload, beginDraft, verified, editDraft, editPictures, editTopic,
     publishDraft, discardDraft, resumeDraft, dispose };
 }
 
@@ -881,7 +890,7 @@ export function DynamicEditorPanel(props: {
   return (
     <>
       {composing() && <DynamicComposer draft={() => draft()!} changeText={editDraft} changePictures={editPictures}
-        revision={props.editor.revision} choosing={props.editor.choosing}
+        revision={props.editor.revision} choosing={props.editor.choosing} changeTopic={props.editor.editTopic}
         submit={() => void publishDraft()} discard={discardDraft} viewOwn={props.viewOwn} resume={resumeDraft} />}
       {!composing() && publication() && (
         <View style={{
@@ -963,7 +972,7 @@ export function Dynamics(props: DynamicsProps) {
       <Each of={props.topic && props.topic !== "list" ? [props.topic] : []}>
         {entry => <TopicPanel id={entry().id} name={entry().name} checks={props.checks} revision={editor?.revision}
           topicScope={props.topicScope} goBack={props.goBack} preview={props.preview} openCreator={props.openCreator}
-          select={props.select} hidden={covered()} />}
+          select={props.select} editor={editor} hidden={covered()} />}
       </Each>
       <Each of={props.selected ? [props.selected] : []}>
         {(id) => (

@@ -9,6 +9,7 @@ pub use mentions::Mention;
 pub use pictures::Picture;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
+pub use topic::PublishTopic;
 
 use super::{
     filtering::{AuthorFilter, Decision},
@@ -369,6 +370,7 @@ impl Catalog {
         repost_id: Option<&str>,
         pictures: &[Picture],
         mentions: &[Mention],
+        topic: Option<&PublishTopic>,
         revision: u32,
     ) -> Result<PublishDynamicResult> {
         let message = if mentions.is_empty() {
@@ -407,7 +409,11 @@ impl Catalog {
             .map_err(|_| "系统时间无效")?
             .as_secs();
         let upload_id = format!("{}_{timestamp}_{sequence}", account.uid());
-        let payload = publish_payload(contents, repost_id, &upload_id, pictures).to_string();
+        let mut payload = publish_payload(contents, repost_id, &upload_id, pictures);
+        if let Some(topic) = topic {
+            payload["dyn_req"]["topic"] = topic.payload()?;
+        }
+        let payload = payload.to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("platform", "web"),

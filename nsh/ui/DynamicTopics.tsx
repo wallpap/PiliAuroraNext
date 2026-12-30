@@ -1,7 +1,8 @@
-import { cleanup, effect, host, List, Text, View } from "nsh";
+import { cleanup, effect, host, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { BackButton, color } from "./Controls";
-import { createRouteList } from "./FilteredList";
+import { DynamicPicker } from "./DynamicPicker";
+import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
 import { LineIcon } from "./HomeIcon";
 import { LibraryFooter } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
@@ -53,4 +54,47 @@ export function RecommendedTopics(props: {
     </List>
     <LibraryFooter list={list} empty="暂无推荐话题" loading="正在加载话题…" />
   </View>;
+}
+
+// Keep the last search and its loaded pages only for this composer. Changing
+// the input invalidates the old reader immediately, before the debounce runs.
+export function createTopicSearch(revision: number) {
+  const list = createNumberedList<TopicItem>(item => item.id);
+  const input = signal("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pause = () => {
+    clearTimeout(timer);
+    list.setVisible(false);
+  };
+  cleanup(() => { pause(); list.dispose(); });
+  const search = (value: string, debounce = false) => {
+    pause();
+    input.set(value);
+    const keyword = value.trim();
+    void list.load(page => host.call("vod.query", { action: "searchPublishTopics", keyword, page, roleRevision: revision }));
+    if (debounce && keyword) timer = setTimeout(() => list.setVisible(true), 300);
+    else list.setVisible(true);
+  };
+  return { input, list, search, pause };
+}
+
+export function TopicPicker(props: {
+  lookup: ReturnType<typeof createTopicSearch>; select: (topic: Topic) => void; cancel: () => void;
+}) {
+  const { input, list, search, pause } = props.lookup;
+  if (!list.started()) search("");
+  else list.setVisible(true);
+  cleanup(pause);
+  return <DynamicPicker kind="topic" input={input} search={search} expanded={list.position().firstVisible > 0} cancel={props.cancel}>
+    <Each of={[list.position()]}>{() => {
+      const position = list.position();
+      return <List testID="topic-results" {...listViewport(list)} each={list.items()} keyExtractor={item => item.id}
+        keyboardDismissMode="on-drag" estimatedItemSize={64} style={{ flex: 1 }}>
+        {item => <TopicRow item={item()} action="选择话题" select={topic => {
+          if (list.position() === position) props.select(topic);
+        }} />}
+      </List>;
+    }}</Each>
+    <LibraryFooter list={list} empty="没有找到话题" loading="正在查找话题…" />
+  </DynamicPicker>;
 }

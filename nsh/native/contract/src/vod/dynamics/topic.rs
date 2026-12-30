@@ -1,6 +1,31 @@
 use super::*;
 use crate::profile::DiscoveryAccount;
 
+#[derive(Deserialize)]
+pub struct PublishTopic {
+    id: String,
+    name: String,
+}
+
+fn topic_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && !name.chars().any(char::is_control)).then_some(name)
+}
+
+impl PublishTopic {
+    pub(super) fn payload(&self) -> Result<Value> {
+        // Keep IDs as strings across the JS bridge. The create API takes a JSON integer.
+        let id = self
+            .id
+            .parse::<u64>()
+            .ok()
+            .filter(|id| *id != 0 && id.to_string() == self.id)
+            .ok_or("动态话题标识无效")?;
+        let name = topic_name(&self.name).ok_or("动态话题名称无效")?;
+        Ok(json!({"id":id, "name":name, "from_source":"dyn.web.list", "from_topic_id":0}))
+    }
+}
+
 #[derive(Serialize)]
 pub(in crate::vod) struct TopicPage {
     #[serde(flatten)]
@@ -49,7 +74,7 @@ fn topic_items(data: &Value) -> Result<Vec<Value>> {
         .iter()
         .filter_map(|topic| {
             let id = blacklist::uid(&topic["id"])?;
-            let name = nonempty_text(&topic["name"])?;
+            let name = topic_name(topic["name"].as_str()?)?;
             Some(json!({
                 "id": id.to_string(), "name": name,
                 "views": topic["view"].as_u64().unwrap_or_default(),
@@ -89,6 +114,38 @@ impl Catalog {
         );
         self.check_role(Role::Recommend, role_revision(&reader))?;
         Ok(json!({"items": topic_items(&result?)?, "hasMore": false}))
+    }
+
+    pub(in crate::vod) fn search_publish_topics(
+        &self,
+        keyword: &str,
+        page: u32,
+        revision: u32,
+    ) -> Result<Value> {
+        let page = valid_page(page)?;
+        let keyword = keyword.trim();
+        if keyword.chars().count() > 120 || keyword.chars().any(char::is_control) {
+            return Err("话题搜索词无效".into());
+        }
+        let account = self.dynamics_account(revision)?;
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query
+            .append_pair("keywords", keyword)
+            .append_pair("content", "");
+        if page == 1 {
+            query
+                .append_pair("page_size", "20")
+                .append_pair("page_num", "1");
+        } else {
+            query.append_pair("offset", &((page - 1) * 20).to_string());
+        }
+        query.append_pair("web_location", "333.1365");
+        let url = format!("{}/x/topic/pub/search?{}", self.app_origin, query.finish());
+        let result = self.get_url(&url, DYNAMICS_REFERER, Some(&account), REQUEST_TIMEOUT);
+        self.check_role(Role::Main, Some(revision))?;
+        let data = Self::decode_data(result?)?;
+        let more = data["page_info"]["has_more"].as_bool().unwrap_or_default();
+        Ok(json!({"items": topic_items(&data)?, "hasMore": more}))
     }
 
     // Topic cards use the recommendation account. The main account owns only
@@ -140,7 +197,7 @@ impl Catalog {
             return Err("话题详情与请求目标不符".into());
         }
         Ok(json!({
-            "name": nonempty_text(&topic["name"]).ok_or("话题名称缺失")?,
+            "name": topic["name"].as_str().and_then(topic_name).ok_or("话题名称缺失")?,
             "description": nonempty_text(&topic["description"]),
             "views": topic["view"].as_u64().unwrap_or_default(),
             "discuss": topic["discuss"].as_u64().unwrap_or_default(),
@@ -245,6 +302,107 @@ mod tests {
     use crate::profile::{Command, IncognitoMode, tests::sample_profile};
     use crate::vod::test_http::{serve, serve_for};
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn publish_topic_search_uses_main_encodes_the_keyword_and_pages_by_offset() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        profile
+            .command(Command::Assign {
+                role: Role::Recommend,
+                uid: Some("9007199254740999".into()),
+                revision: 1,
+            })
+            .unwrap();
+        let revision = profile.role_account(Role::Main).unwrap().revision;
+        let catalog = Catalog {
+            app_origin: format!("http://{}", listener.local_addr().unwrap()),
+            profile: Some(profile.clone()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{"topic_items":[
+                {"id":42,"name":" 书 "},{"id":3,"name":"a\nb"}
+            ],"page_info":{"has_more":true}}})
+            .to_string();
+            let (path, _) = serve(&listener, &response, || {});
+            assert!(path.starts_with("GET /x/topic/pub/search?keywords=A%2BB%26C&content=&page_size=20&page_num=1&web_location=333.1365 "));
+            let (path, _) = serve(&listener, &response, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 2,
+                    })
+                    .unwrap();
+            });
+            assert!(path.starts_with("GET /x/topic/pub/search?keywords=A%2BB%26C&content=&offset=40&web_location=333.1365 "));
+        });
+        let read =
+            |keyword, page, role| {
+                catalog.query(serde_json::from_value(json!({
+            "action":"searchPublishTopics","keyword":keyword,"page":page,"roleRevision":role
+        })).unwrap())
+            };
+        assert!(read("", 1, revision + 1).is_err());
+        assert!(read("x\ny", 1, revision).is_err());
+        assert!(read("", 0, revision).is_err());
+        assert!(read("", 101, revision).is_err());
+        assert_eq!(
+            read(" A+B&C ", 1, revision).unwrap(),
+            json!({
+                "items":[{"id":"42","name":"书","views":0,"discuss":0}],"hasMore":true
+            })
+        );
+        assert!(read("A+B&C", 3, revision).is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn publishing_a_topic_keeps_the_exact_id_separate_from_repost_and_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let revision = profile.role_account(Role::Main).unwrap().revision;
+        let catalog = Catalog {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            profile: Some(profile),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let (path, body) = serve(&listener, r#"{"code":0,"data":{"dyn_id":"123"}}"#, || {});
+            assert!(path.starts_with("POST /x/dynamic/feed/create/dyn?"));
+            let payload: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(
+                payload["dyn_req"]["topic"],
+                json!({
+                    "id":9007199254740999u64, "name":"白夜", "from_source":"dyn.web.list", "from_topic_id":0
+                })
+            );
+            assert_eq!(
+                payload["dyn_req"]["content"]["contents"][0]["raw_text"],
+                "正文"
+            );
+            assert_eq!(payload["web_repost_src"]["dyn_id_str"], "42");
+        });
+        let post =
+            |id, name, role| {
+                catalog.query(serde_json::from_value(json!({
+            "action":"publishDynamic","message":"正文","repostId":"42","roleRevision":role,
+            "topic":{"id":id,"name":name}
+        })).unwrap())
+            };
+        for id in ["0", "01", "+1", "18446744073709551616"] {
+            assert!(post(id, "白夜", revision).is_err());
+        }
+        assert!(post("1", " ", revision).is_err());
+        assert!(post("1", "a\nb", revision).is_err());
+        assert!(post("1", "白夜", revision + 1).is_err());
+        assert_eq!(
+            post("9007199254740999", "白夜", revision).unwrap(),
+            json!({"state":"published","id":"123"})
+        );
+        server.join().unwrap();
+    }
 
     #[test]
     fn recommendations_use_only_the_recommend_reader_and_reject_late_results() {

@@ -1,17 +1,20 @@
 import { cleanup, Image, type InputRef, Picker, Scroll, signal, type Signal, Text, View } from "nsh";
 import { editRange, type Mention, type MentionMemory, MentionPicker, type Range, replaceRange } from "./DynamicMentions";
+import { createTopicSearch, type Topic, TopicIcon, TopicPicker } from "./DynamicTopics";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LineIcon } from "./HomeIcon";
 
 export type RepostTarget = { id: string; author: string; summary: string };
+export type DraftPicker = "mention" | "topic" | null;
 export type UploadedPicture = { img_src: string; img_width: number; img_height: number; img_size?: number };
 type Attachment = { file: File; preview: string; uploaded?: UploadedPicture };
 export type DynamicDraft = {
   repost: RepostTarget | null;
   text: string;
   mentions?: Mention[];
+  topic?: Topic;
   pictures: Attachment[];
   phase: "editing" | "sending" | "unknown";
   checked: boolean;
@@ -25,7 +28,8 @@ export type PublishResult =
 export function DynamicComposer(props: {
   draft: () => DynamicDraft;
   revision: number;
-  choosing: Signal<boolean>;
+  choosing: Signal<DraftPicker>;
+  changeTopic: (topic?: Topic) => void;
   changeText: (text: string, mentions: Mention[]) => void;
   changePictures: (pictures: Attachment[]) => void;
   submit: () => void;
@@ -39,13 +43,14 @@ export function DynamicComposer(props: {
   const pickError = signal("");
   const choosing = props.choosing;
   const memory: MentionMemory = { keyword: "", selected: [], offset: 0 };
+  const lookup = createTopicSearch(props.revision);
   const editing = () => draft().phase === "editing" && !picking() && !confirming() && !choosing();
   let field: InputRef | undefined;
   let selection: Range = { start: draft().text.length, end: draft().text.length };
   let insertion = selection;
   const choose = (range: Range) => {
     insertion = range;
-    choosing.set(true);
+    choosing.set("mention");
   };
   const change = (text: string) => {
     if (!editing() || draft().text === text) return;
@@ -57,19 +62,19 @@ export function DynamicComposer(props: {
     if (text.slice(range.start, caret) === "@") choose({ start: range.start, end: caret });
   };
   const insert = (users: Pick<Mention, "name" | "mid">[]) => {
-    if (!alive || !choosing() || !users.length) return;
+    if (!alive || choosing() !== "mention" || !users.length) return;
     const { start, end } = insertion;
     const text = draft().text.slice(0, start) + users.map(user => "@" + user.name + " ").join("") + draft().text.slice(end);
     if (Array.from(text).length > 1000) {
       pickError.set("插入后正文超过 1000 字，请减少选择的用户或缩短正文");
-      choosing.set(false);
+      choosing.set(null);
       return;
     }
     const { mentions, caret } = replaceRange(draft(), insertion, text, users);
     props.changeText(text, mentions);
     selection = { start: caret, end: caret };
     pickError.set("");
-    choosing.set(false);
+    choosing.set(null);
     field?.focus();
     field?.setSelection(caret);
   };
@@ -106,8 +111,13 @@ export function DynamicComposer(props: {
   };
   return (
     <>
-      {choosing() && <MentionPicker revision={props.revision} memory={memory} insert={insert} cancel={() => choosing.set(false)} />}
-      <View accessibilityElementsHidden={choosing()} style={{ flex: 1, width: "100%", maxWidth: 752,
+      {choosing() === "mention" && <MentionPicker revision={props.revision} memory={memory} insert={insert} cancel={() => choosing.set(null)} />}
+      {choosing() === "topic" && <TopicPicker lookup={lookup} cancel={() => choosing.set(null)} select={topic => {
+        if (!alive || choosing() !== "topic") return;
+        props.changeTopic(topic);
+        choosing.set(null);
+      }} />}
+      <View accessibilityElementsHidden={!!choosing()} style={{ flex: 1, width: "100%", maxWidth: 752,
         alignSelf: "center" }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, padding: 10,
         borderBottomWidth: 1, borderBottomColor: color.divider }}>
@@ -134,6 +144,19 @@ export function DynamicComposer(props: {
       </View>
       <Scroll style={{ flex: 1 }} keyboardDismissMode="on-drag" contentStyle={{ padding: 16, gap: 12 }}>
         {!!draft().message && <Text style={{ color: color.accent, fontSize: 14, lineHeight: 21 }}>{draft().message}</Text>}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Button accessibilityLabel={draft().topic ? "更换话题" : "选择话题"} disabled={!editing()} hasPopup
+            onPress={() => choosing.set("topic")} hoverStyle={{ backgroundColor: color.divider }}
+            focusVisibleStyle={{ backgroundColor: color.divider }}
+            style={{ flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center", minHeight: 44,
+              paddingHorizontal: 10, borderRadius: 22, gap: 4, backgroundColor: draft().topic ? color.secondaryContainer : color.surface }}>
+            <TopicIcon />
+            <Text style={{ flexShrink: 1, numberOfLines: 1, fontSize: 14, color: draft().topic ? color.onSecondaryContainer : color.text }}>
+              {draft().topic?.name ?? "选择话题"}
+            </Text>
+          </Button>
+          {!!draft().topic && <Action quiet compact label="移除话题" disabled={!editing()} run={() => props.changeTopic()} />}
+        </View>
         <View style={{ backgroundColor: color.surface, borderRadius: 16, padding: 12, gap: 6 }}>
           <Input accessibilityLabel="动态正文" placeholder="说点什么吧"
             multiline maxLength={1000} readonly={!editing()} value={draft().text}

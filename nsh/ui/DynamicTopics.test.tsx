@@ -114,3 +114,123 @@ test("a covered topic list restores its scroll and defers a new reader until bac
   await app.waitFor("label:查看话题白夜");
   expect(reads).toEqual([20, 21]);
 });
+
+async function composer(lookup: (keyword: string, page: number) => unknown) {
+  const writes: unknown[] = [];
+  const reads: unknown[] = [];
+  let revision = 1;
+  const app = await open("./App.tsx", { width: 360, height: 680, clock: {}, host: { handlers: {
+    "profile.command": () => ({ ...profile, revision, roleRevisions: [7 + revision, 0, 20, 0] }),
+    "vod.query": (data: unknown) => {
+      const q = data as { action: string; keyword: string; page: number; roleRevision: number };
+      if (q.action === "recommendedTopics") return { ...empty, items: [topic] };
+      if (q.action === "dynamicTopic") return { ...topic, name: "白夜新名" };
+      if (q.action === "dynamics") return { ...empty, items: [post] };
+      if (q.action === "dynamicDetail") return post;
+      if (q.action === "searchPublishTopics") {
+        reads.push([q.keyword, q.page, q.roleRevision]);
+        return lookup(q.keyword, q.page);
+      }
+      if (q.action === "publishDynamic") {
+        writes.push(q);
+        return { state: "published", id: "101" };
+      }
+      return empty;
+    },
+  } } });
+  await app.press("label:动态");
+  return { app, reads, writes, replace: () => ++revision };
+}
+
+test("participation uses the canonical name and preserves a draft when returning to the topic", async () => {
+  const { app, reads, writes } = await composer(() => empty);
+  await app.press("label:推荐话题");
+  await app.press("label:查看话题白夜");
+  await app.waitFor("text:#白夜新名");
+  await app.press("label:参与话题");
+  await app.waitFor("label:更换话题");
+  await app.type("label:动态正文", "🌙");
+  await app.host.send("vod.back");
+  await app.waitFor("text:#白夜新名");
+  await app.press("label:继续草稿");
+  expect(app.value("label:动态正文")).toBe("🌙");
+  await app.press("label:发布动态");
+  expect(writes).toEqual([{ action: "publishDynamic", roleRevision: 8, message: "🌙", repostId: null,
+    topic: { id: topic.id, name: "白夜新名" } }]);
+  expect(reads).toEqual([]);
+  await app.waitFor("text:#白夜新名");
+});
+
+test("topic search drops stale rows, retries the failed page and keeps the chosen topic separate from a repost", async () => {
+  let finish!: (result: unknown) => void;
+  let attempt = 0;
+  const { app, reads, writes } = await composer((keyword, page) => {
+    if (!keyword) return new Promise(resolve => { finish = resolve; });
+    if (page === 1) return { items: [{ ...topic, id: "1", name: "白天" }], hasMore: true };
+    if (!attempt++) throw new Error("下一页失败");
+    return { ...empty, items: [topic] };
+  });
+  await app.press("label:乙的动态，白夜日记");
+  await app.press("label:转发");
+  await app.press("label:选择话题");
+  await app.type("label:搜索话题", "白");
+  await app.press("label:搜索");
+  await app.waitFor("text:下一页失败");
+  await app.press("label:重试");
+  await app.waitFor("label:选择话题白夜");
+  finish({ ...empty, items: [{ ...topic, name: "旧结果" }] });
+  await app.clock!.runFor(50);
+  expect(app.count("text:旧结果")).toBe(0);
+  await app.press("label:选择话题白夜");
+  await app.press("label:更换话题");
+  expect(app.value("label:搜索话题")).toBe("白");
+  await app.host.send("vod.back");
+  await app.press("label:确认转发");
+  expect(reads).toEqual([["", 1, 8], ["白", 1, 8], ["白", 2, 8], ["白", 2, 8]]);
+  expect(writes).toEqual([{ action: "publishDynamic", roleRevision: 8, message: "", repostId: "7",
+    topic: { id: topic.id, name: topic.name } }]);
+});
+
+test("cancel restores a scrolled topic search and removing the selection omits it from the write", async () => {
+  const rows = Array.from({ length: 48 }, (_, i) => ({ ...topic, id: String(i + 1), name: "星河" + i }));
+  const { app, writes } = await composer(() => ({ ...empty, items: rows }));
+  await app.press("label:写动态");
+  await app.type("label:动态正文", "正文");
+  await app.press("label:选择话题");
+  await app.scroll("id:topic-results", 1250);
+  expect(app.layout("label:选择话题星河22")!.clipped).toBe(false);
+  await app.press("label:取消");
+  await app.press("label:选择话题");
+  expect(app.layout("label:选择话题星河22")!.clipped).toBe(false);
+  await app.press("label:选择话题星河22");
+  await app.press("label:更换话题");
+  await app.press("label:选择话题星河23");
+  await app.waitFor("text:星河23");
+  await app.press("label:移除话题");
+  await app.press("label:发布动态");
+  expect(writes).toEqual([{ action: "publishDynamic", message: "正文", repostId: null, roleRevision: 8 }]);
+});
+
+test("replacing credentials for the same user clears the topic search, draft and late response", async () => {
+  let finish!: (result: unknown) => void;
+  const { app, reads, replace } = await composer(keyword => keyword
+    ? new Promise(resolve => { finish = resolve; }) : empty);
+  await app.press("label:写动态");
+  await app.type("label:动态正文", "旧正文");
+  await app.press("label:选择话题");
+  await app.waitFor("text:没有找到话题");
+  await app.type("label:搜索话题", "白夜");
+  await app.clock!.runFor(320);
+  await app.setLifecycle("background");
+  replace();
+  await app.setLifecycle("active");
+  await app.waitFor("label:写动态");
+  finish({ ...empty, items: [topic] });
+  await app.press("label:写动态");
+  expect(app.value("label:动态正文")).toBe("");
+  await app.press("label:选择话题");
+  await app.waitFor("text:没有找到话题");
+  expect(app.value("label:搜索话题")).toBe("");
+  expect(app.count("label:选择话题白夜")).toBe(0);
+  expect(reads).toEqual([["", 1, 8], ["白夜", 1, 8], ["", 1, 9]]);
+});

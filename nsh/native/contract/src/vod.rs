@@ -280,6 +280,12 @@ pub enum Query {
         recommend_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    SearchPublishTopics {
+        keyword: String,
+        page: u32,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     DynamicTopic {
         id: String,
         role_revision: Option<u32>,
@@ -331,6 +337,7 @@ pub enum Query {
         pictures: Vec<dynamics::Picture>,
         #[serde(default)]
         mentions: Vec<dynamics::Mention>,
+        topic: Option<dynamics::PublishTopic>,
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
@@ -1032,6 +1039,11 @@ impl Catalog {
             Query::RecommendedTopics { recommend_revision } => {
                 return self.recommended_topics(recommend_revision);
             }
+            Query::SearchPublishTopics {
+                keyword,
+                page,
+                role_revision,
+            } => return self.search_publish_topics(&keyword, page, role_revision),
             Query::DynamicTopic { id, role_revision } => {
                 return self.dynamic_topic(&id, role_revision);
             }
@@ -1083,12 +1095,14 @@ impl Catalog {
                 repost_id,
                 pictures,
                 mentions,
+                topic,
                 role_revision,
             } => serde_json::to_value(self.publish_dynamic(
                 &message,
                 repost_id.as_deref(),
                 &pictures,
                 &mentions,
+                topic.as_ref(),
                 role_revision,
             )?),
             Query::Messages {
