@@ -111,6 +111,7 @@ try {
     $log = $preview.StandardError.ReadToEndAsync()
 
     $main = Wait-For 'main window' { [NshOfflineWindow]::Find($preview.Id, 'PiliAurora NSH') }
+    Press $main '我的'
     Press $main '下载'
     Press $main '离线播放'
     $null = Wait-For 'offline playback' { Find-Control $main '暂停视频' }

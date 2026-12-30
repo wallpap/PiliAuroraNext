@@ -626,6 +626,7 @@ mod tests {
     use std::{
         io::{BufRead, BufReader},
         net::TcpListener,
+        sync::atomic::AtomicUsize,
         time::{SystemTime, UNIX_EPOCH},
     };
 
@@ -633,12 +634,18 @@ mod tests {
 
     impl Scratch {
         fn new() -> Self {
+            // Parallel tests can observe the same system clock tick on Windows.
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let name = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
             let root = std::env::temp_dir().canonicalize().unwrap();
-            let path = root.join(format!("nsh-download-test-{}-{name}", std::process::id()));
+            let path = root.join(format!(
+                "nsh-download-test-{}-{name}-{id}",
+                std::process::id()
+            ));
             fs::create_dir(&path).unwrap();
             Self(path)
         }

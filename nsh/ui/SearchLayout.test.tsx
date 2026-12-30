@@ -79,7 +79,7 @@ test("search retry and empty state span the grid, then a collaboration resolves 
           if (++attempts === 1) throw new Error("首屏失败");
           if (!q.target) return { hasMore: false, items: [
             { bvid: "collab", title: "合作视频", author: "甲", cover: null, checkAuthors: 8,
-              published: Math.floor(Date.now() / 1000) - 3600, badge: "联合投稿",
+              published: Math.floor(Date.now() / 1000) - 90 * 60, badge: "联合投稿",
               titleList: [{ text: "合作", isEm: true }, { text: "视频", isEm: false }] },
             { bvid: "ordinary", title: "普通视频", author: "乙", cover: null },
           ] };
