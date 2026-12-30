@@ -13,6 +13,7 @@ import { Action, BackButton, color, playbackTime } from "./Controls";
 import { danmakuControl } from "./Danmaku";
 import { qualityLabel, type PlayerSettings } from "./PlayerSettings";
 import type { PlaybackOrder } from "./PlaybackOrder";
+import type { LiveLines } from "./PlaybackSession";
 import { PlaybackOrderMenu, PlaylistPanel } from "./PlaybackOrderMenu";
 import { createDanmakuDraft, DanmakuPanel, type Row } from "./DanmakuPanel";
 import { DanmakuMenu } from "./DanmakuMenu";
@@ -70,7 +71,11 @@ const VideoSurface = nativeComponent<{ plan: LoadRequest | null }>(
   "piliaurora.fixture-player", { props: ["plan"] },
 );
 
-type Panel = "quality" | "speed" | "volume" | "subtitles" | "chapters" | "playlist" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
+const liveQualities: Record<number, string> = {
+  80: "流畅", 150: "高清", 250: "超清", 400: "蓝光", 10000: "原画", 15000: "2K", 20000: "4K", 25000: "4K 原画", 30000: "杜比",
+};
+
+type Panel = "liveLine" | "quality" | "speed" | "volume" | "subtitles" | "chapters" | "playlist" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
 export function Player(props: {
   width: number;
   height?: number;
@@ -94,6 +99,8 @@ export function Player(props: {
   speed?: number;
   onSpeed?: (speed: number) => void;
   onQuality?: (quality: number) => void;
+  liveLines?: LiveLines;
+  onLiveLine?: (line: number) => void;
   metadata?: PlaybackMetadata;
   mainRevision?: number;
   settings?: PlayerSettings;
@@ -157,6 +164,8 @@ export function Player(props: {
   };
   const extras = signal(false);
   const collapse = () => { extras.set(false); panel.set(null); };
+  const choosingLine = () => panel() === "liveLine" && !!props.liveLines && !!props.live && !props.disabled;
+  effect(() => { if (panel() === "liveLine" && !choosingLine()) collapse(); });
   const draftOwner = computed(() => [player().generation, target()?.cid, props.mainRevision].join(":"));
   let draft: ReturnType<typeof createDanmakuDraft> | undefined;
   function currentDraft() {
@@ -278,7 +287,7 @@ export function Player(props: {
   });
   const barWidth = signal(props.width);
   let bar: ViewRef | undefined;
-  const narrow = () => barWidth() < (props.live ? 552 : props.offline ? 536 : chapters().length ? 744 : 700);
+  const narrow = () => barWidth() < (props.live ? 612 : props.offline ? 536 : chapters().length ? 744 : 700);
   const showSpeed = () => barWidth() >= 356;
   const fullscreen = computed(() => !!props.fullScreen || window.state()?.mode === "fullScreen");
   const toggleFullscreen = () => {
@@ -303,7 +312,7 @@ export function Player(props: {
   }
   effect(() => { if (!canLock()) locked.set(false); });
   effect(() => {
-    const handler = locked() ? toggleLock : sheetOpen() || panel() === "time" || hit() ? collapse : null;
+    const handler = locked() ? toggleLock : sheetOpen() || panel() === "time" || choosingLine() || hit() ? collapse : null;
     props.registerBack?.(handler);
     cleanup(() => props.registerBack?.(null));
   });
@@ -555,6 +564,9 @@ export function Player(props: {
             {supportsDanmaku() &&
               <PlayerButton overlay label={enabled() ? "关闭弹幕" : "开启弹幕"} icon="danmaku"
                 disabled={!ready()} selected={enabled()} run={toggleDanmaku} />}
+            {props.live && props.liveLines && <PlayerButton overlay label="播放线路"
+              text={"线路 " + (props.liveLines.selected + 1)} selected={choosingLine()} disabled={props.disabled}
+              run={() => { extras.set(false); togglePanel("liveLine"); }} />}
             {!props.fixture && !props.live && showSpeed() &&
               <PlayerButton overlay label="播放倍速" text={`${props.speed ?? 1}×`} disabled={!ready()}
                 selected={panel() === "speed"} run={() => togglePanel("speed")} />}
@@ -592,7 +604,7 @@ export function Player(props: {
         }}</Each>}
       {showControls() && ready() && panel() === "playlist" && playlist() &&
         <PlaylistPanel order={props.order!} side={barWidth() >= 680} close={collapse} />}
-      {(showControls() || !!hit()) && ready() && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
+      {(showControls() || !!hit()) && (ready() || choosingLine()) && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
         <Overlay anchor={hit()?.anchor ?? bar} placement={!hit() && (fullscreen() || props.fixture) ? "top" : "bottom"}
           margin={6} offset={hit() ? 16 : 4}
           onCancel={collapse} onPressOutside={collapse}
@@ -671,6 +683,17 @@ export function Player(props: {
                   <PlayerButton label="播放倍速" text={`${props.speed ?? 1}×`} run={() => togglePanel("speed")} />}
                 <SecondaryControls />
               </View>}
+              {choosingLine() && <Each of={props.liveLines!.qualities} key="index">{(quality, index) => {
+                const label = () => "线路 " + (index() + 1);
+                const selected = () => index() === props.liveLines?.selected;
+                const detail = () => quality() ? (liveQualities[quality()!] ?? "画质 " + quality()) + " · " : "";
+                return <Action label={label() + " · " + detail() + "FLV · H.264" + (selected() ? " · 当前使用" : "")}
+                  accessibilityLabel={label()} selected={selected()} primary={selected()} run={() => {
+                    const line = index();
+                    collapse();
+                    props.onLiveLine?.(line);
+                  }} />;
+              }}</Each>}
               {panel() === "quality" && (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
                   <Each of={[...(props.plan?.qualities ?? [])].reverse()}>

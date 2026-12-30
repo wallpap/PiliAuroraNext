@@ -9,6 +9,19 @@ use super::{library::number_string, *};
 const FOLLOW_PAGE_SIZE: u64 = 9;
 pub(super) const REFERER: &str = "https://live.bilibili.com/";
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LiveTicket {
+    #[serde(flatten)]
+    media: MediaTicket,
+    line_qualities: Vec<Option<u64>>,
+}
+
+struct FlvLine {
+    url: String,
+    quality: Option<u64>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Area {
@@ -205,7 +218,7 @@ impl Catalog {
         })
     }
 
-    pub(super) fn live_media(&self, id: &str, line: usize) -> Result<MediaTicket> {
+    pub(super) fn live_media(&self, id: &str, line: usize) -> Result<LiveTicket> {
         check_room(id)?;
         let session = self.role_account(Role::Heartbeat);
         let revision = role_revision(&session);
@@ -232,12 +245,13 @@ impl Catalog {
         {
             return Err("直播间当前未开播".into());
         }
-        let mut lines = flv_urls(&data["playurl_info"]["playurl"]["stream"]);
+        let mut lines = flv_lines(&data["playurl_info"]["playurl"]["stream"]);
         if lines.is_empty() {
             return Err("此直播间暂无可用的 H.264 FLV 线路".into());
         }
         let index = line % lines.len();
-        let video = lines.swap_remove(index);
+        let line_qualities = lines.iter().map(|line| line.quality).collect();
+        let video = lines.swap_remove(index).url;
         let mut ticket = self.store_ticket(MediaPlan {
             ticket: 0,
             bvid: format!("live{id}"),
@@ -248,7 +262,10 @@ impl Catalog {
             role_revision: revision,
         })?;
         ticket.line = Some(index);
-        Ok(ticket)
+        Ok(LiveTicket {
+            media: ticket,
+            line_qualities,
+        })
     }
 
     pub(super) fn live_chat(&self, id: &str) -> Result<Value> {
@@ -427,8 +444,8 @@ fn check_room(id: &str) -> Result<()> {
         .ok_or_else(|| "直播间编号无效".into())
 }
 
-fn flv_urls(stream: &Value) -> Vec<String> {
-    let mut lines = Vec::new();
+fn flv_lines(stream: &Value) -> Vec<FlvLine> {
+    let mut lines = Vec::<FlvLine>::new();
     let Some(streams) = stream.as_array() else {
         return lines;
     };
@@ -471,8 +488,11 @@ fn flv_urls(stream: &Value) -> Vec<String> {
                         })
                     {
                         let url: String = url.into();
-                        if !lines.contains(&url) {
-                            lines.push(url);
+                        if !lines.iter().any(|line| line.url == url) {
+                            lines.push(FlvLine {
+                                url,
+                                quality: codec["current_qn"].as_u64(),
+                            });
                         }
                         if lines.len() == 8 {
                             return lines;
@@ -647,6 +667,45 @@ mod tests {
     }
 
     #[test]
+    fn live_ticket_reports_available_qualities_but_only_native_plans_contain_urls() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let catalog = Catalog {
+            signing_key: Mutex::new(Some((Instant::now(), "sample".into()))),
+            live_origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let server = thread::spawn(move || {
+            let streams = json!([{"protocol_name":"http_stream","format":[{"format_name":"flv","codec":[
+                {"codec_name":"avc","base_url":"/a.flv","current_qn":150,"url_info":[
+                    {"host":"https://a.bilivideo.com","extra":"?token=sample"}]},
+                {"codec_name":"avc","base_url":"/b.flv","current_qn":80,"url_info":[
+                    {"host":"https://b.bilivideo.com","extra":"?token=sample"}]}
+            ]}]}]);
+            let body = json!({"code":0,"data":{"live_status":1,"playurl_info":{"playurl":{"stream":streams}}}});
+            for _ in 0..2 {
+                test_http::serve_for(&listener, "", &body.to_string(), || {});
+            }
+        });
+        for (line, expected, host) in [(1, 1, "b"), (2, 0, "a")] {
+            let query = json!({"action":"liveMedia","room":"11","line":line});
+            let response = catalog
+                .query(serde_json::from_value(query).unwrap())
+                .unwrap();
+            let ticket = response["ticket"].as_u64().unwrap() as u32;
+            assert_eq!(
+                response,
+                json!({"ticket":ticket,"line":expected,"lineQualities":[150,80]})
+            );
+            let plan = catalog.take_plan(ticket).unwrap();
+            assert_eq!(
+                plan.video,
+                format!("https://{host}.bilivideo.com/{host}.flv?token=sample")
+            );
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
     fn keeps_distinct_https_flv_fallbacks_in_service_order() {
         let stream = json!([{
             "protocol_name": "http_stream",
@@ -661,7 +720,10 @@ mod tests {
             }]}]
         }]);
         assert_eq!(
-            flv_urls(&stream),
+            flv_lines(&stream)
+                .into_iter()
+                .map(|line| line.url)
+                .collect::<Vec<_>>(),
             [
                 "https://a.bilivideo.com/room.flv?line=1",
                 "https://c.bilivideo.cn/room.flv?line=2",

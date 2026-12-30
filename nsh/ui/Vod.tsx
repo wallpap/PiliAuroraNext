@@ -1199,6 +1199,8 @@ export function Vod() {
     onVolume: (value: number) => volume.set(value),
     onSpeed: (rate: number) => speed.set(rate),
     onQuality: playback.changeQuality,
+    get liveLines() { return playback.liveLines(); },
+    onLiveLine: playback.changeLiveLine,
     onState: (state: PlayerState) => {
       if (!playback.observe(state)) return false;
       if (state.ready && !state.failed) void metadata.firstFrame(volume() === 0 || !!state.systemMuted);

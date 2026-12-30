@@ -489,6 +489,107 @@ test("room chat is opt-in, allows an immediate retry and stops polling when coll
   expect(reads).toBe(3);
 });
 
+test("manual live lines preserve pause on lookup failure and handoff and ignore late responses", async () => {
+  const lines: number[] = [];
+  let release!: () => void;
+  const playback = createPlaybackSession(() => null, async q => {
+    if (q.action !== "liveMedia") throw new Error("expected live media");
+    const ticket = lines.push(q.line);
+    if (ticket === 2) throw new Error("线路暂不可用");
+    if (ticket === 5) await new Promise<void>(resolve => { release = resolve; });
+    return { ticket, line: q.line, lineQualities: [150, 80, null] };
+  });
+  await playback.select({ ...video, live: { id: "11", status: 1 } }, parts[0]);
+  playback.observe({ ...frame, playing: false });
+  await playback.changeQuality(150);
+  await playback.changeLiveLine(0);
+  await playback.changeLiveLine(3);
+  await playback.changeLiveLine(2);
+  expect(playback.plan()?.ticket).toBe(1);
+  expect(playback.failed()).toBe(false);
+  expect(playback.qualityError()).toBe("线路暂不可用");
+  await playback.changeLiveLine(1);
+  expect(playback.plan()).toMatchObject({ ticket: 3, positionMs: 0, autoplay: false });
+  expect(playback.liveLines()?.selected).toBe(1);
+  await playback.handoff();
+  expect(playback.plan()).toMatchObject({ ticket: 4, positionMs: 0, autoplay: false });
+  const late = playback.changeLiveLine(2);
+  await playback.changeLiveLine(0);
+  playback.close();
+  release();
+  await late;
+  expect(lines).toEqual([0, 2, 1, 1, 2]);
+  expect(playback.plan()).toBe(undefined);
+  expect(playback.liveLines()).toBe(undefined);
+});
+
+test("live line selection rejects a wrapped route and survives the old stream ending during lookup", async () => {
+  let ticket = 0;
+  let release!: () => void;
+  const playback = createPlaybackSession(() => null, async q => {
+    if (q.action !== "liveMedia") throw new Error("expected live media");
+    const lineQualities = ++ticket === 1 ? [150, 150, 150] : [150, 150];
+    if (ticket === 3) await new Promise<void>(resolve => { release = resolve; });
+    return { ticket, line: q.line % lineQualities.length, lineQualities };
+  });
+  await playback.select({ ...video, live: { id: "11", status: 1 } }, parts[0]);
+  await playback.changeLiveLine(2);
+  expect(playback.liveLines()).toEqual({ selected: 0, qualities: [150, 150] });
+  expect(playback.plan()?.ticket).toBe(1);
+  const pending = playback.changeLiveLine(1);
+  playback.observe({ ...frame, ended: true, playing: false });
+  release();
+  await pending;
+  expect(playback.plan()).toMatchObject({ ticket: 3, autoplay: true });
+  expect(playback.liveLines()?.selected).toBe(1);
+  expect(playback.failed()).toBe(false);
+  playback.close();
+});
+
+test("live line menu switches during playback and failure, supersedes reconnect and stops on back", async () => {
+  const lines: number[] = [];
+  const app = await open("./App.tsx", {
+    width: 380, height: 850, clock: {},
+    host: { params: { startVideo: "live11" }, handlers: {
+      "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as { action: string; line: number };
+        if (q.action === "detail") return { video: { bvid: "live11", title: "直播" },
+          live: { id: "11" }, parts: [parts[0]], selected: "11" };
+        if (q.action === "liveMedia") return { ticket: lines.push(q.line), line: q.line % 3, lineQualities: [150, 80, null] };
+        return { items: [], hasMore: false };
+      },
+    } },
+  });
+  const send = (generation: number, ended = false) => app.host.send("preview.player-state", {
+    ...frame, generation, source: "live11:11", playing: !ended, ended,
+  });
+  await app.waitFor("label:播放线路");
+  await send(1);
+  await app.press("label:播放线路");
+  expect(app.accessibility("label:线路 1")?.selected).toBe(true);
+  expect(app.count("text:线路 2 · 流畅 · FLV · H.264")).toBe(1);
+  await app.press("label:线路 3");
+  await send(2, true);
+  await app.press("label:播放线路");
+  await app.press("label:线路 2");
+  await app.clock!.runFor(800);
+  expect(lines).toEqual([0, 2, 1]);
+  await send(3, true);
+  await app.clock!.runFor(800);
+  await send(4, true);
+  await app.clock!.runFor(800);
+  expect(lines).toEqual([0, 2, 1, 2]);
+  await app.press("label:播放线路");
+  expect(app.accessibility("label:线路 3")?.selected).toBe(true);
+  await app.press("label:线路 1");
+  await send(5, true);
+  await app.press("id:vod-back");
+  await app.clock!.runFor(800);
+  expect(lines).toEqual([0, 2, 1, 2, 0]);
+  expect(app.count("label:播放线路")).toBe(0);
+});
+
 test("live recovery runs once per room and stops on back", async () => {
   const lines: number[] = [];
   const app = await open("./App.tsx", {

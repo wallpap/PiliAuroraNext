@@ -13,7 +13,9 @@ export type PlaybackDetail = {
   season?: { id: string; kind: number; lastEpisode: string | null; roleRevision: number | null };
   course?: { id: string };
 };
-type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number; resumeMs?: number };
+type Ticket = { ticket: number; quality?: number; qualities?: number[]; line?: number; resumeMs?: number;
+  lineQualities?: (number | null)[] };
+export type LiveLines = { selected: number; qualities: (number | null)[] };
 type MediaQuery =
   | { action: "liveMedia"; room: string; line: number }
   | { action: "offlineMedia"; id: string }
@@ -43,6 +45,7 @@ export function createPlaybackSession(
   const selection = signal<Selection | undefined>();
   const selected = () => selection()?.part;
   const plan = signal<LoadRequest | undefined>();
+  const liveLines = signal<LiveLines>();
   const resolving = signal(false);
   const status = signal("");
   const failed = signal(false);
@@ -65,14 +68,16 @@ export function createPlaybackSession(
     qualityError.set("");
   };
 
-  // Only a quality lookup keeps the previous ticket eligible for observations.
+  // Manual switches keep the working ticket eligible for observations during lookup.
   // A handoff must withdraw it before a new surface can consume a plan.
-  const load = async (target: Selection, options: { newQuality?: number; line?: number; message?: string } = {}) => {
+  const load = async (target: Selection, options: { newQuality?: number; line?: number; manualLine?: boolean; message?: string } = {}) => {
     const { newQuality, line = target.line ?? 0, message = "正在获取播放地址…" } = options;
+    const switching = newQuality !== undefined || !!options.manualLine;
+    const keepPlaying = switching && !!plan() && !failed();
     const requestId = ++revision;
     clearTimeout(reconnect);
     resolving.set(true);
-    if (newQuality === undefined) {
+    if (!keepPlaying) {
       watch.stop();
       plan.set(undefined);
     }
@@ -86,6 +91,15 @@ export function createPlaybackSession(
       }
       const ticket = await request(mediaQuery(target, line, newQuality ?? target.quality));
       if (requestId !== revision) return;
+      if (options.manualLine && ticket.line !== line) {
+        // The service can shrink the pool between opening the menu and the lookup.
+        // Cycling is intentional for automatic recovery only.
+        const selected = target.line ?? 0;
+        if (ticket.lineQualities?.length && selected < ticket.lineQualities.length) {
+          liveLines.set({ selected, qualities: ticket.lineQualities });
+        }
+        throw new Error("所选线路已不可用，请重新选择");
+      }
       watch.stop();
       if (target.video.offline) {
         offline.begin(ticket.ticket);
@@ -93,7 +107,10 @@ export function createPlaybackSession(
       }
       target.quality = ticket.quality;
       target.line = target.video.live ? ticket.line ?? 0 : ticket.line;
-      if (newQuality !== undefined) target.recovered = false;
+      if (target.video.live) {
+        liveLines.set(ticket.lineQualities?.length ? { selected: target.line ?? 0, qualities: ticket.lineQualities } : undefined);
+      }
+      if (switching) target.recovered = false;
       status.set("正在缓冲…");
       failed.set(false);
       plan.set({
@@ -104,7 +121,7 @@ export function createPlaybackSession(
     } catch (error) {
       if (requestId !== revision) return;
       const message = error instanceof Error ? error.message : "读取失败，请重试";
-      if (newQuality !== undefined) {
+      if (keepPlaying) {
         // The playing source may also have failed while the lookup was pending.
         if (failed()) return recover(target, !plan());
         status.set("");
@@ -174,6 +191,7 @@ export function createPlaybackSession(
       source: `${episodeId ? episode + episodeId : video.video.bvid}:${cid}`,
     };
     selection.set(current);
+    liveLines.set(undefined);
     return load(current);
   };
 
@@ -191,11 +209,11 @@ export function createPlaybackSession(
     const streamEnded = !!target.video.live && state.ended === true;
     // During a quality lookup the old ticket can finish. Let its EOF advance
     // the playlist before the late response can reopen the completed part.
-    if (resolving() && state.ready && state.ended && !state.failed) {
+    if (resolving() && !streamEnded && state.ready && state.ended && !state.failed) {
       ++revision;
       resolving.set(false);
     }
-    if (!resolving() || state.failed) {
+    if (!resolving() || state.failed || streamEnded) {
       const buffering = state.buffering && state.playWhenReady && !state.failed && !state.ended;
       status.set(streamEnded ? "直播连接已结束，可重新连接" : buffering ? "正在缓冲…" : state.message);
       failed.set(state.failed || streamEnded);
@@ -227,7 +245,14 @@ export function createPlaybackSession(
   };
   const changeQuality = (quality: number) => {
     const current = selection();
-    if (current && plan() && !resolving() && !failed()) return load(current, { newQuality: quality, line: 0 });
+    if (current && !current.video.live && plan() && !resolving() && !failed()) return load(current, { newQuality: quality, line: 0 });
+  };
+  const changeLiveLine = (line: number) => {
+    const current = selection();
+    const lines = liveLines();
+    if (!current?.video.live || !lines || resolving() || !Number.isInteger(line) || line < 0 ||
+      line >= lines.qualities.length || line === lines.selected) return;
+    return load(current, { line, manualLine: true, message: "正在切换直播线路…" });
   };
   const handoff = () => {
     const current = selection();
@@ -239,6 +264,7 @@ export function createPlaybackSession(
     watch.stop();
     finishPart();
     selection.set(undefined);
+    liveLines.set(undefined);
     plan.set(undefined);
     resolving.set(false);
     status.set("");
@@ -254,6 +280,6 @@ export function createPlaybackSession(
       const current = selection();
       if (current) current.autoplay = false;
     },
-    select, observe, retry, changeQuality, handoff, close,
+    select, observe, retry, changeQuality, liveLines, changeLiveLine, handoff, close,
   };
 }
