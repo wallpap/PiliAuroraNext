@@ -18,6 +18,7 @@ const overview = {
 };
 type Query = {
   action: string; mid: string; roleRevision: number | null; page: number;
+  privilege?: number | null;
   kind: string; id: string; reverse: boolean; input: string;
   collected: boolean; order: string; keyword: string; cursor?: string; target: unknown;
   request: { kind: string; liked: boolean };
@@ -87,6 +88,219 @@ test("my dynamics opens the main account timeline even in incognito and does not
   await app.press("label:我的空间 UID 42");
   await app.waitFor("label:作者投稿关键词");
   expect(reads).toEqual([[{ space: "42" }, 7], ["81", 7], ["42", 7]]);
+});
+
+test("shared following paginates, retries the same page and restores the peer's following list", async () => {
+  const reads: unknown[] = [];
+  const person = { mid: id, name: "海风", signature: "" };
+  let failed = false;
+  let followingReads = 0;
+  const app = await open("./App.tsx", {
+    width: 320, height: 720, platform: "android", clock: {},
+    host: { handlers: {
+      "profile.command": { revision: 1, roles: ["42"], roleRevisions: [7], accounts: ["42"], preferences: {} },
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "creator") return { name: q.mid === "81" ? "星河" : "旅人", followingCount: 2 };
+        if (q.action === "following") {
+          ++followingReads;
+          return page({ mid: "11", name: "已有关注", signature: "" });
+        }
+        if (q.action === "sharedFollowing") {
+          reads.push([q.kind, q.mid, q.roleRevision, q.page]);
+          if (q.kind === "followed") return { ...page(person), itemCount: 1 };
+          if (q.page === 1) return { items: [person], itemCount: 2, hasMore: true };
+          if (!failed) { failed = true; throw new Error("分页失败"); }
+          return { items: [person, { ...person, mid: "12", name: "海浪" }], hasMore: true, itemCount: 2 };
+        }
+        return page();
+      },
+    } },
+  });
+  await app.type("id:vod-input", "81");
+  await app.press("id:vod-submit");
+  await app.press("label:打开 UID 81 的空间");
+  await app.waitFor("label:共同关注");
+  expect(reads).toEqual([]);
+  expect(app.layout("label:也关注了TA")?.clipped).toBe(false);
+  await app.press("label:查看关注");
+  await app.waitFor("text:已有关注");
+  await app.press("label:我们的共同关注");
+  await app.waitFor("text:分页失败");
+  expect(app.count("text:海风")).toBe(1);
+  await app.press("label:重试");
+  await app.waitFor("text:海浪");
+  expect(app.count("text:海风")).toBe(1);
+  await app.press("label:查看 海风 的投稿");
+  await app.waitFor("label:作者投稿关键词");
+  await app.host.send("vod.back");
+  await app.waitFor("text:海浪");
+  await app.host.send("vod.back");
+  await app.waitFor("text:已有关注");
+  expect(followingReads).toBe(1);
+  await app.host.send("vod.back");
+  await app.press("label:也关注了TA");
+  await app.waitFor("text:我关注的1人也关注了星河");
+  expect(app.count("label:搜索关注的用户")).toBe(0);
+  expect(reads).toEqual([["same", "81", 7, 1], ["same", "81", 7, 2], ["same", "81", 7, 2], ["followed", "81", 7, 1]]);
+});
+
+test("shared following is private to a signed-in peer and ignores discarded results", async () => {
+  for (const guest of [true, false]) {
+    const app = await space(() => undefined, guest, guest ? "81" : "42");
+    expect(app.count("label:共同关注")).toBe(0);
+    expect(app.count("label:也关注了TA")).toBe(0);
+  }
+  let late!: (value: unknown) => void;
+  const app = await space(q => {
+    if (q.action !== "sharedFollowing") return;
+    if (q.kind === "same") return new Promise(resolve => { late = resolve; });
+    return page();
+  }, false, "81");
+  await app.press("label:共同关注");
+  await app.waitFor("label:刷新共同关注");
+  await app.host.send("vod.back");
+  await app.press("label:也关注了TA");
+  late(page({ name: "过期用户", mid: "45", signature: "" }));
+  await app.waitFor("text:你关注的人中还没有人关注TA");
+  expect(app.count("text:过期用户")).toBe(0);
+});
+
+test("replacing the same main account's credentials disposes shared following before a late page", async () => {
+  let revision = 7;
+  let late!: (value: unknown) => void;
+  const requests: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 360, height: 740, platform: "android", clock: {},
+    host: { handlers: {
+      "profile.command": () => ({ revision, accounts: ["42"], roles: ["42"], roleRevisions: [revision], preferences: {} }),
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "creator") return { name: "星河" };
+        if (q.action === "following") return page({ mid: "81", name: "星河", signature: "" });
+        if (q.action === "followGroups") return [];
+        if (q.action === "sharedFollowing") {
+          requests.push([q.kind, q.roleRevision, q.page]);
+          if (q.roleRevision === 7) return new Promise(resolve => { late = resolve; });
+          return page({ mid: "12", name: "新结果", signature: "" });
+        }
+        return page();
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:关注");
+  await app.press("label:查看 星河 的投稿");
+  await app.press("label:共同关注");
+  await app.waitFor("label:刷新共同关注");
+  await app.setLifecycle("background");
+  revision = 8;
+  await app.setLifecycle("active");
+  await app.waitFor("label:查看 星河 的投稿");
+  await app.press("label:查看 星河 的投稿");
+  await app.press("label:共同关注");
+  await app.waitFor("text:新结果");
+  late(page({ mid: "12", name: "旧结果", signature: "" }));
+  await app.setViewport(720, 360);
+  expect(app.count("text:旧结果")).toBe(0);
+  expect(app.count("text:新结果")).toBe(1);
+  expect(requests).toEqual([["same", 7, 1], ["same", 8, 1]]);
+});
+
+test("space opens charging tiers on demand and preserves the guest rank on return", async () => {
+  const reads: unknown[] = [];
+  const levels = [{ name: "全部", count: 10, privilege: 0 }, { name: "月度", count: 2, privilege: 5 }];
+  let fail = true;
+  const app = await space(q => {
+    if (q.action === "creatorOverview") return { ...overview, upower: { count: 10, avatars: [null, null] } };
+    if (q.action !== "upowerRank") return;
+    reads.push([q.mid, q.roleRevision, q.privilege]);
+    if (q.privilege == null) return { ...page({ id: "0", mid: null, name: "匿名用户", day: 5 }), levels };
+    if (fail) { fail = false; throw new Error("档位读取失败"); }
+    return page({ id: "0", mid: id, name: "远山", day: 22 });
+  }, true, "81");
+  await app.press("label:主页");
+  await app.waitFor("text:10人为TA充电");
+  expect(app.count("label:查看舰队")).toBe(0);
+  expect(app.count("text:空间主页暂无内容")).toBe(0);
+  expect(reads).toEqual([]);
+  await app.press("label:查看充电排行榜");
+  await app.waitFor("text:星河的空间的充电排行榜(10)");
+  expect(app.accessibility("label:匿名用户")?.disabled).toBe(true);
+  expect(app.layout("label:月度 (2)")?.clipped).toBe(false);
+  await app.press("label:月度 (2)");
+  await app.waitFor("text:档位读取失败");
+  await app.press("label:重试");
+  await app.waitFor("text:22 天");
+  await app.press("label:查看 远山 的空间");
+  await app.waitFor("text:UID " + id);
+  await app.host.send("vod.back");
+  await app.waitFor("text:22 天");
+  await app.press("label:全部 (10)");
+  await app.waitFor("text:5 天");
+  await app.press("label:月度 (2)");
+  await app.waitFor("text:22 天");
+  await app.host.send("vod.back");
+  await app.waitFor("label:查看充电排行榜");
+  expect(reads).toEqual([["81", null, null], ["81", null, 5], ["81", null, 5]]);
+});
+
+test("refreshing the charging rank retires removed tiers and their pending reads", async () => {
+  let reload!: (result: unknown) => void;
+  let late!: (result: unknown) => void;
+  let first = true;
+  const app = await space(q => {
+    if (q.action === "creatorOverview") return { ...overview, upower: { count: null, avatars: [null] } };
+    if (q.action !== "upowerRank") return;
+    if (q.privilege === 1) return new Promise(resolve => { late = resolve; });
+    if (!first) return new Promise(resolve => { reload = resolve; });
+    first = false;
+    return { ...page({ id: "0", mid: "2", name: "老榜" }),
+      levels: [{ name: "全部", privilege: null, count: 2 }, { name: "旧档", privilege: 1, count: 1 }] };
+  });
+  await app.press("label:主页");
+  await app.press("label:查看充电排行榜");
+  await app.press("label:旧档 (1)");
+  await app.press("label:全部 (2)");
+  await app.press("label:刷新充电排行榜");
+  expect(app.accessibility("label:旧档 (1)")?.disabled).toBe(true);
+  expect(app.count("text:老榜")).toBe(1);
+  reload({ ...page({ id: "0", mid: "3", name: "新榜" }), levels: [] });
+  await app.waitFor("text:新榜");
+  late(page({ id: "0", mid: "4", name: "旧档结果" }));
+  await app.setViewport(800, 360);
+  expect(app.count("label:旧档 (1)")).toBe(0);
+  expect(app.count("text:旧档结果")).toBe(0);
+  expect(app.count("text:新榜")).toBe(1);
+});
+
+test("guard podium paginates a short first page, retries, deduplicates and restores the list", async () => {
+  const reads: unknown[] = [];
+  const guard = (id: string) => ({ id, mid: id, name: "水手" + id, guardLevel: 3 });
+  const app = await space(q => {
+    if (q.action === "creatorOverview") return { ...overview, guards: { count: 5, avatars: [null] } };
+    if (q.action !== "memberGuard") return;
+    reads.push([q.mid, q.roleRevision, q.page]);
+    if (q.page === 1) return { items: [guard("1"), guard("2"), guard("3")], hasMore: true };
+    if (reads.length === 2) throw new Error("舰队分页失败");
+    return page(guard("3"), guard("4"), guard("5"));
+  });
+  await app.press("label:主页");
+  await app.waitFor("text:5人加入大航海");
+  await app.press("label:查看舰队");
+  await app.waitFor("text:舰队分页失败");
+  const middle = app.layout("label:查看 水手1 的空间")!;
+  expect(middle.x > app.layout("label:查看 水手2 的空间")!.x).toBe(true);
+  expect(middle.x < app.layout("label:查看 水手3 的空间")!.x).toBe(true);
+  await app.press("label:重试");
+  await app.waitFor("text:水手5");
+  expect(app.count("text:水手3")).toBe(1);
+  expect(app.layout("label:查看 水手4 的空间")?.clipped).toBe(false);
+  await app.press("label:查看 水手1 的空间");
+  await app.waitFor("text:UID 1");
+  await app.host.send("vod.back");
+  await app.waitFor("text:水手5");
+  expect(reads).toEqual([["42", 7, 1], ["42", 7, 2], ["42", 7, 2]]);
 });
 
 test("submission retries reuse the cursor, sort resets it and web queries omit it", async () => {

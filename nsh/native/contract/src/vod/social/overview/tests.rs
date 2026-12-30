@@ -11,6 +11,7 @@ fn checks_owner_and_allows_missing_sections() {
     }
     let result = overview(&json!({}), "41").unwrap();
     assert_eq!(result["filters"], json!([]));
+    assert!(result["upower"].is_null() && result["guards"].is_null());
     for key in [
         "videos",
         "coins",
@@ -21,6 +22,29 @@ fn checks_owner_and_allows_missing_sections() {
     ] {
         assert_eq!(result[key], json!({"count":null,"items":[]}));
     }
+}
+
+#[test]
+fn supporter_previews_follow_space_visibility_and_counts() {
+    let result = overview(
+        &json!({
+            "elec":{"list":[{"avatar":"https://example.org/private.jpg"},{},{},{}],"total":40},
+            "guard":{"desc":"23人加入大航海","item":[{}]}
+        }),
+        "41",
+    )
+    .unwrap();
+    assert_eq!(
+        result["upower"],
+        json!({"avatars":[null,null,null],"count":40})
+    );
+    assert_eq!(result["guards"], json!({"avatars":[null],"count":23}));
+    let empty = overview(
+        &json!({"elec":{"list":[],"total":4},"guard":{"item":[]}}),
+        "41",
+    )
+    .unwrap();
+    assert!(empty["upower"].is_null() && empty["guards"].is_null());
 }
 
 #[test]

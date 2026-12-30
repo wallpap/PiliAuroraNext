@@ -7,6 +7,7 @@ mod collections;
 mod groups;
 mod listings;
 mod overview;
+mod rankings;
 mod search;
 pub use archive::ArchiveCursor;
 pub use collections::CollectionKind;
@@ -27,6 +28,13 @@ pub enum SpaceReader {
 pub(super) enum Relations<'a> {
     Following(&'a str),
     Fans,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SharedFollowing {
+    Same,
+    Followed,
 }
 
 impl Catalog {
@@ -100,16 +108,62 @@ impl Catalog {
                 &session,
             )?
         };
-        Self::relation_page(page, data)
+        let list = Self::relation_list(&data)?;
+        Ok(Self::relation_rows(page, list, data["total"].as_u64()))
     }
 
-    fn relation_page(page: u32, data: Value) -> Result<Value> {
-        let list = match data.get("list") {
-            Some(Value::Array(list)) => list.as_slice(),
-            Some(Value::Null) => &[][..],
-            _ => return Err("用户关系响应缺少列表".into()),
+    pub(super) fn shared_following(
+        &self,
+        kind: SharedFollowing,
+        page: u32,
+        mid: &str,
+        revision: u32,
+    ) -> Result<Value> {
+        let page = valid_page(page)?;
+        check_mid(mid)?;
+        let session = self.main_reader(Some(revision))?;
+        let account = credentials(&session).ok_or("请先设置主账号")?;
+        if account.uid() == mid {
+            return Err("请在其他用户的空间查看关注关系".into());
+        }
+        let path = match kind {
+            SharedFollowing::Same => "/x/relation/same/followings",
+            SharedFollowing::Followed => "/x/relation/followings/followed_upper",
         };
-        Ok(Self::relation_rows(page, list, data["total"].as_u64()))
+        let result = self.get_data_from(
+            path,
+            &[
+                ("vmid", mid),
+                ("pn", &page.to_string()),
+                ("csrf", account.csrf().ok_or("请重新登录主账号")?),
+                ("web_location", "333.789"),
+                (
+                    "x-bili-device-req-json",
+                    r#"{"platform":"web","device":"pc","spmid":"333.789"}"#,
+                ),
+            ],
+            Some(account),
+            SPACE_REFERER,
+        );
+        self.check_role(Role::Main, Some(revision))?;
+        let data = result?;
+        let list = Self::relation_list(&data)?;
+        let mut rows = Self::relation_rows(page, list, None);
+        // These endpoints choose their own page size. The UI counts unique
+        // users across pages and stops when it reaches the reported total.
+        if let Some(total) = data["total"].as_u64() {
+            rows["itemCount"] = json!(total);
+            rows["hasMore"] = json!(!list.is_empty() && (list.len() as u64) < total);
+        }
+        Ok(rows)
+    }
+
+    fn relation_list(data: &Value) -> Result<&[Value]> {
+        match data.get("list") {
+            Some(Value::Array(list)) => Ok(list),
+            Some(Value::Null) => Ok(&[]),
+            _ => Err("用户关系响应缺少列表".into()),
+        }
     }
 
     fn relation_rows(page: u32, list: &[Value], total: Option<u64>) -> Value {
@@ -320,6 +374,81 @@ mod tests {
     use crate::profile::{Command, tests::sample_profile};
     use crate::vod::test_http::serve;
     use std::{net::TcpListener, thread};
+
+    #[test]
+    fn shared_following_uses_the_main_reader_and_rejects_late_pages() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            ..Catalog::default()
+        };
+        let revision = catalog.main_account().unwrap().0;
+        let query = |kind: &str, page: u32| {
+            serde_json::from_value(json!({
+                "action":"sharedFollowing", "kind":kind, "mid":"42", "page":page, "roleRevision":revision
+            })).unwrap()
+        };
+        assert!(Catalog::default().query(query("same", 1)).is_err());
+        assert!(catalog.query(query("followed", 0)).is_err());
+        for (mid, role) in [("42", revision + 1), ("042", revision), ("10001", revision)] {
+            assert!(
+                catalog
+                    .shared_following(SharedFollowing::Same, 1, mid, role)
+                    .is_err()
+            );
+        }
+        let server = thread::spawn(move || {
+            let response = json!({"code":0,"data":{"list":[
+                {"mid":9007199254740993_u64,"uname":"海风","face":"https://example.org/ignored.jpg"}
+            ],"total":3}})
+            .to_string();
+            let (same, _) = serve(&listener, &response, || {});
+            let (followed, _) = serve(
+                &listener,
+                r#"{"code":0,"data":{"list":null,"total":0}}"#,
+                || {},
+            );
+            serve(&listener, &response, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+            (same, followed)
+        });
+        let first = catalog.query(query("same", 1)).unwrap();
+        assert_eq!(first["items"][0]["mid"], "9007199254740993");
+        assert!(first["items"][0]["avatar"].is_null());
+        assert_eq!(first["itemCount"], 3);
+        assert_eq!(first["hasMore"], true);
+        let empty = catalog.query(query("followed", 2)).unwrap();
+        assert_eq!(empty, json!({"items":[], "hasMore":false, "itemCount":0}));
+        assert!(
+            catalog
+                .query(query("same", 2))
+                .unwrap_err()
+                .contains("账号用途")
+        );
+        let (same, followed) = server.join().unwrap();
+        assert!(same.starts_with("GET /x/relation/same/followings?"));
+        assert!(followed.starts_with("GET /x/relation/followings/followed_upper?"));
+        assert!(same.contains("pn=1") && followed.contains("pn=2"));
+        for path in [same, followed] {
+            for key in [
+                "vmid=42",
+                "csrf=sample-a",
+                "web_location=333.789",
+                "x-bili-device-req-json=",
+            ] {
+                assert!(path.contains(key));
+            }
+        }
+    }
 
     #[test]
     fn fans_use_main_and_discard_a_page_after_account_change() {

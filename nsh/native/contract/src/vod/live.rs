@@ -276,7 +276,7 @@ impl Catalog {
         Ok(json!(items))
     }
 
-    fn live_data(&self, path: &str, account: Option<&Credentials>) -> Result<Value> {
+    pub(super) fn live_data(&self, path: &str, account: Option<&Credentials>) -> Result<Value> {
         Self::decode_data(self.get_url(
             &format!("{}{path}", self.live_origin),
             REFERER,

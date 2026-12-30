@@ -14,7 +14,10 @@ import { compactCount } from "./VideoRow";
 type Followed = { mid: string; name: string; avatar?: string | null; signature: string };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
-export function createFollowingSession(mode: "following" | "fans", roleRevision?: number, mid?: string) {
+export type SharedFollowing = "same" | "followed";
+export function createFollowingSession<Mode extends "following" | "fans" | SharedFollowing>(
+  mode: Mode, roleRevision?: number, mid?: string,
+) {
   const input = signal("");
   const keyword = signal("");
   const searchable = mode === "following" && !mid;
@@ -23,6 +26,9 @@ export function createFollowingSession(mode: "following" | "fans", roleRevision?
     feed.reload();
   }) : undefined;
   const feed = createRouteList<Followed>((item) => item.mid, (page) => {
+    if (mode === "same" || mode === "followed") {
+      return host.call("vod.query", { action: "sharedFollowing", kind: mode, page, mid, roleRevision });
+    }
     const tagId = groups?.selected();
     if (tagId != null) return host.call("vod.query", { action: "followGroup", page, tagId, roleRevision });
     return host.call("vod.query", {
@@ -49,17 +55,24 @@ export function createFollowingSession(mode: "following" | "fans", roleRevision?
 
 type FollowingProps = { session: ReturnType<typeof createFollowingSession>; open: (mid: string) => void };
 
-export function Following(props: FollowingProps) {
+export function Following(props: FollowingProps & { showSame?: () => void }) {
   const { list, reload, setVisible, input, keyword, submit, groups } = props.session;
+  const mode = props.session.mode;
+  const refresh = { fans: "刷新粉丝列表", following: "刷新关注列表", same: "刷新共同关注", followed: "刷新也关注了TA的人" };
+  const empty = () => mode === "same" ? "你们还没有共同关注" : mode === "followed" ? "你关注的人中还没有人关注TA"
+    : mode === "fans" ? "暂无粉丝" : keyword() ? "没有找到匹配的关注用户"
+    : groups?.selected() != null ? "该分组暂无关注" : "暂无关注";
   let rows: ListRef | undefined;
   setVisible(true);
   cleanup(() => setVisible(false));
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 760, alignSelf: "center", padding: 16, gap: 10 }}>
       {!props.session.searchable ?
-        <View style={{ alignItems: "flex-end" }}>
-          <LibraryTool name="refresh" label={props.session.mode === "fans" ? "刷新粉丝列表" : "刷新关注列表"}
-            disabled={list.loading()} run={reload} />
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center" }}>
+          {props.showSame && <View style={{ flex: 1, alignItems: "flex-start" }}>
+            <Action label="我们的共同关注" quiet="accent" run={props.showSame} />
+          </View>}
+          <LibraryTool name="refresh" label={refresh[mode]} disabled={list.loading()} run={reload} />
         </View> :
         <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />}
       {groups && !keyword() && (!!groups.items().length || !!groups.error()) && (
@@ -74,8 +87,7 @@ export function Following(props: FollowingProps) {
       <Each of={list.items().length ? [list.position()] : []}>{() => (
         <FollowingRows session={props.session} open={props.open} register={(node) => { rows = node; }} />
       )}</Each>
-      <LibraryFooter centerEmpty refreshEmpty={reload} list={list} empty={props.session.mode === "fans" ? "暂无粉丝" : keyword() ? "没有找到匹配的关注用户"
-        : groups?.selected() != null ? "该分组暂无关注" : "暂无关注"} />
+      <LibraryFooter centerEmpty refreshEmpty={reload} list={list} empty={empty()} />
     </View>
   );
 }
@@ -116,6 +128,7 @@ type InlineOwner = { name: string; avatar?: string | null; expanded: boolean; to
 
 export function CreatorProfile(props: CreatorIdentity & {
   onCard?: (card: CreatorCard) => void; owner?: InlineOwner; space?: SpaceActions;
+  shared?: (kind: SharedFollowing) => void;
 }) {
   const card = signal<CreatorCard | null>(null);
   const busy = signal(false);
@@ -236,6 +249,10 @@ export function CreatorProfile(props: CreatorIdentity & {
               {!props.owner && canFollow() && <FollowButton />}
               {card()?.blocked != null && <Action label={card()?.blocked ? "解除拉黑" : "拉黑"}
                 disabled={busy() || needsRefresh()} run={() => { message.set(""); confirming.set(true); }} />}
+              {card() && props.shared && <>
+                <Action label="共同关注" quiet="accent" run={() => props.shared?.("same")} />
+                <Action label="也关注了TA" quiet="accent" run={() => props.shared?.("followed")} />
+              </>}
             </View>
           ))}
         </View>

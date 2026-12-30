@@ -125,6 +125,13 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    SharedFollowing {
+        kind: social::SharedFollowing,
+        page: u32,
+        mid: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     FollowGroups {
         role_revision: u32,
     },
@@ -215,6 +222,18 @@ pub enum Query {
     #[serde(rename_all = "camelCase")]
     CreatorOverview {
         mid: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    UpowerRank {
+        mid: String,
+        privilege: Option<u32>,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MemberGuard {
+        mid: String,
+        page: u32,
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
@@ -852,6 +871,12 @@ impl Catalog {
                     role_revision,
                 );
             }
+            Query::SharedFollowing {
+                kind,
+                page,
+                mid,
+                role_revision,
+            } => return self.shared_following(kind, page, &mid, role_revision),
             Query::FollowGroups { role_revision } => return self.follow_groups(role_revision),
             Query::FollowGroup {
                 tag_id,
@@ -944,6 +969,20 @@ impl Catalog {
             } => return self.creator_listing(&mid, kind, page, role_revision),
             Query::CreatorOverview { mid, role_revision } => {
                 return self.creator_overview(&mid, role_revision);
+            }
+            Query::UpowerRank {
+                mid,
+                privilege,
+                role_revision,
+            } => {
+                return self.upower_rank(&mid, privilege, role_revision);
+            }
+            Query::MemberGuard {
+                mid,
+                page,
+                role_revision,
+            } => {
+                return self.member_guard(&mid, page, role_revision);
             }
             Query::CreatorOpus {
                 mid,

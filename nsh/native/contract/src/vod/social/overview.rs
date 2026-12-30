@@ -11,6 +11,9 @@ pub(super) fn overview(data: &Value, mid: &str) -> Result<Value> {
     let setting = &data["setting"];
     Ok(json!({
         "filters": opus_filters(&data["tab2"]),
+        "upower": supporters(&data["elec"]["list"], "avatar", data["elec"]["total"].as_u64()),
+        "guards": supporters(&data["guard"]["item"], "face", data["guard"]["desc"].as_str()
+            .and_then(|text| text.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())),
         "videos": section(&data["archive"], 8, video_card, &Value::Null),
         "favorites": section(&data["favourite2"], 1, favorite_card, &setting["fav_video"]),
         "coins": section(&data["coin_archive"], 4, video_card, &setting["coins_video"]),
@@ -22,6 +25,20 @@ pub(super) fn overview(data: &Value, mid: &str) -> Result<Value> {
 
 fn rows(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
+}
+
+fn supporters(list: &Value, avatar: &str, count: Option<u64>) -> Option<Value> {
+    let items = list.as_array().filter(|items| !items.is_empty())?;
+    let avatars: Vec<_> = items
+        .iter()
+        .take(3)
+        .map(|item| {
+            item[avatar]
+                .as_str()
+                .and_then(|url| thumbnail(url, "80w_80h_1c"))
+        })
+        .collect();
+    Some(json!({"count": count, "avatars": avatars}))
 }
 
 fn section(

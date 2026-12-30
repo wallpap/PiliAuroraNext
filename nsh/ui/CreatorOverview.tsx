@@ -3,6 +3,7 @@ import { Button } from "nsh/base";
 import { catalogGap, catalogGrid } from "./CatalogGrid";
 import { Action, color, dateLabel, Loading } from "./Controls";
 import { CreatorArticleCard, type CreatorArticle, type CreatorSeason } from "./CreatorListings";
+import { RankingLink, type Ranking, type Supporters } from "./CreatorRankings";
 import { FolderSummary } from "./Favorites";
 import type { Folder } from "./FavoritesSession";
 import { createRouteList, listViewport } from "./FilteredList";
@@ -20,6 +21,7 @@ export type SpaceVideo = {
 type Section<T> = { count: number | null; items: T[]; visible?: boolean };
 export type RecentKind = "coins" | "likes";
 type Overview = {
+  upower?: Supporters | null; guards?: Supporters | null;
   filters: { value: string; label: string }[];
   videos: Section<SpaceVideo>; coins: Section<SpaceVideo>; likes: Section<SpaceVideo>;
   favorites: Section<Folder>; bangumi: Section<CreatorSeason>; articles: Section<CreatorArticle>;
@@ -134,12 +136,14 @@ export function CreatorOverview(props: GridProps & {
   session: Session; own: boolean; select: (id: string) => void; folder: (folder: Folder) => void;
   show: (section: "archive" | "favorites" | "bangumi" | "opus") => void;
   recent: (kind: RecentKind) => void;
+  ranking: (kind: Ranking) => void;
 }) {
   const { data, loading, error, refresh } = props.session;
   const videoGrid = catalogGrid(() => props.width, 138, 16 / 9, 52);
   const posterGrid = catalogGrid(() => props.width, 98, 3 / 4, 44);
   const wide = () => props.width >= 568;
-  const empty = () => ![data()?.videos, data()?.favorites, data()?.likes, data()?.coins, data()?.articles, data()?.bangumi]
+  const empty = () => !data()?.upower && !data()?.guards &&
+    ![data()?.videos, data()?.favorites, data()?.likes, data()?.coins, data()?.articles, data()?.bangumi]
     .some(section => section?.items.length);
   function Videos(section: { kind: "videos" | RecentKind }) {
     const kind = section.kind;
@@ -162,6 +166,10 @@ export function CreatorOverview(props: GridProps & {
     {loading() && !data() && <Loading label="正在读取空间主页…" />}
     {data() && props.width > 0 && <>
       {!loading() && !error() && empty() && <Text style={{ color: color.secondary }}>空间主页暂无内容</Text>}
+      {(!!data()!.upower || !!data()!.guards) && <View style={{ flexDirection: wide() ? "row" : "column", gap: 8 }}>
+        {data()!.upower && <RankingLink kind="upower" summary={data()!.upower!} open={props.ranking} />}
+        {data()!.guards && <RankingLink kind="guards" summary={data()!.guards!} open={props.ranking} />}
+      </View>}
       <Videos kind="videos" />
       {!!data()!.favorites?.items.length && <>
         <SectionHeader title="收藏" section={data()!.favorites} own={props.own} more={() => props.show("favorites")} />

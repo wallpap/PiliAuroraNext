@@ -56,7 +56,7 @@ import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSes
 
 type ChannelSession = ReturnType<typeof createLiveSession> | ReturnType<typeof createSeasonSession>;
 type Shelf = HistorySession | FavoritesSession | WatchLaterSession | DownloadSession
-  | ReturnType<typeof createFollowingSession> | ChannelSession;
+  | ReturnType<typeof createFollowingSession<"following" | "fans">> | ChannelSession;
 type StaticPage = "personal" | "searchHistory" | "creator" | "dynamics" | "messages" | "savedReplies";
 type LibraryPage = Shelf["mode"] | StaticPage;
 

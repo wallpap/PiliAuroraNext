@@ -7,11 +7,12 @@ import { createCreatorFavorites, CreatorFavorites } from "./CreatorFavorites";
 import { createCreatorListings, CreatorArticles, CreatorBangumi, CreatorCourses } from "./CreatorListings";
 import { createCreatorOpus, CreatorOpus } from "./CreatorOpus";
 import { createCreatorOverview, CreatorOverview, CreatorRecent, type RecentKind } from "./CreatorOverview";
+import { CreatorRankings, rankingNames, type Ranking } from "./CreatorRankings";
 import { CreatorSearch } from "./CreatorSearch";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor, type DynamicNavigation, type TopicScope } from "./Dynamics";
 import type { Folder } from "./FavoritesSession";
-import { createFollowingSession, CreatorProfile, Following } from "./Following";
+import { createFollowingSession, CreatorProfile, Following, type SharedFollowing } from "./Following";
 import type { Preview } from "./Gallery";
 import { LibraryTool } from "./LibraryRow";
 import type { OpenQueue } from "./PlaybackOrder";
@@ -56,6 +57,7 @@ export function CreatorSpace(props: SpaceProps) {
   const archive = createArchive(props.mid, props.revision);
   const overview = createCreatorOverview(props.mid, props.revision);
   const recent = signal<RecentKind | null>(null);
+  const ranking = signal<Ranking | null>(null);
   const { bangumi, articles, courses } = createCreatorListings(props.mid, props.revision);
   const opus = createCreatorOpus(props.mid, props.revision);
   const directory = createCreatorCollections(props.mid, props.revision);
@@ -102,8 +104,15 @@ export function CreatorSpace(props: SpaceProps) {
   const searching = signal(false);
   const nested = signal<SpaceNavigation | null>(null);
   const relations = signal<ReturnType<typeof createFollowingSession> | null>(null);
+  let parentFollowing: ReturnType<typeof createFollowingSession> | null = null;
+  const peer = () => props.revision !== undefined && !!props.viewer && props.viewer !== props.mid;
+  const showShared = (kind: SharedFollowing) => {
+    if (!peer()) return;
+    parentFollowing = relations();
+    relations.set(createFollowingSession(kind, props.revision, props.mid));
+  };
   const composing = () => props.editor?.composing();
-  const covered = () => !!child() || !!relations() || !!selected() || !!playlist() || !!recent() || searching() || composing();
+  const covered = () => !!child() || !!relations() || !!selected() || !!playlist() || !!recent() || !!ranking() || searching() || composing();
   effect(() => {
     const visible = !props.hidden && !covered();
     overview.setVisible(visible && (tab() === "overview" || tab() === "opus"));
@@ -131,9 +140,11 @@ export function CreatorSpace(props: SpaceProps) {
     else if (playlist()) {
       if (!playlist()!.back()) playlist.set(null);
     } else if (recent()) recent.set(null);
+    else if (ranking()) ranking.set(null);
     else if (relations()) {
       relations()?.dispose();
-      relations.set(null);
+      relations.set(parentFollowing);
+      parentFollowing = null;
     } else return opus.back();
     return true;
   };
@@ -141,8 +152,19 @@ export function CreatorSpace(props: SpaceProps) {
     if (child()) return nested()?.title() ?? "";
     if (composing()) return "动态编辑";
     if (playlist()) return playlist()!.row.title;
+    const kind = ranking();
+    if (kind) {
+      const count = overview.data()?.[kind]?.count;
+      return (name() || "作者") + "的" + rankingNames[kind] + (count == null ? "" : `(${count})`);
+    }
     if (recent()) return (props.viewer === props.mid ? "我" : name() || "作者") + (recent() === "coins" ? "的最近投币" : "的推荐");
-    if (relations()) return name() + (relations()?.mode === "fans" ? "的粉丝" : "的关注");
+    const session = relations();
+    if (session?.mode === "same") return `我与${name()}的共同关注`;
+    if (session?.mode === "followed") {
+      const total = session.list.itemCount();
+      return `我关注的${total == null ? "" : total}人也关注了${name()}`;
+    }
+    if (session) return name() + (session.mode === "fans" ? "的粉丝" : "的关注");
     return "";
   };
   const ownFolder = () => {
@@ -164,6 +186,7 @@ export function CreatorSpace(props: SpaceProps) {
   } });
   cleanup(() => {
     relations()?.dispose();
+    parentFollowing?.dispose();
     props.register(null);
   });
 
@@ -177,6 +200,7 @@ export function CreatorSpace(props: SpaceProps) {
       <View style={{ width: width() || undefined, gap: 10 }}>
         {(props.revision === undefined || (!props.hidden && !child())) &&
           <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
+            shared={peer() ? showShared : undefined}
             followingChanged={props.followingChanged} onCard={(card) => name.set(card.name)}
             space={{ goBack: props.hidden || covered() ? undefined : props.goBack, preview: props.preview, search: () => searching.set(true), relations: (mode) => {
               const ownFollowing = mode === "following" && props.viewer === props.mid;
@@ -203,7 +227,7 @@ export function CreatorSpace(props: SpaceProps) {
         {tab() === "opus" && !!overview.error() &&
           <Action label="重试图文筛选" quiet run={overview.refresh} />}
         {tab() === "overview" ? <CreatorOverview session={overview} own={props.viewer === props.mid}
-            select={selected.set} folder={openFolder} recent={recent.set} show={show} open={props.open} width={width()} preview={props.preview} />
+            select={selected.set} folder={openFolder} recent={recent.set} ranking={ranking.set} show={show} open={props.open} width={width()} preview={props.preview} />
           : tab() === "bangumi" ? <CreatorBangumi feed={bangumi} open={props.open} width={width()} preview={props.preview} />
           : tab() === "courses" ? <CreatorCourses feed={courses} open={props.open} width={width()} preview={props.preview} />
           : tab() === "articles" ? <CreatorArticles feed={articles} open={props.open} select={selected.set} width={width()} preview={props.preview} />
@@ -222,10 +246,15 @@ export function CreatorSpace(props: SpaceProps) {
       preview={props.preview} open={props.open} openCreator={openCreator} select={selected.set} close={() => searching.set(false)} />}
     {recent() && <CreatorRecent session={overview} kind={recent()!} hidden={props.hidden}
       width={width()} open={props.open} preview={props.preview} />}
+    {ranking() && <CreatorRankings kind={ranking()!} mid={props.mid} revision={props.revision}
+      hidden={props.hidden || !!child()} open={openCreator} />}
     {playlist() && <CreatorPlaylist session={playlist()!} openCreator={openCreator}
       ownFolder={ownFolder()}
       hidden={props.hidden || !!child()} openQueue={props.openQueue} subscriptionsChanged={props.subscriptionsChanged} />}
-    {relations() && !child() && <Following session={relations()!} open={openCreator} />}
+    <Each of={relations() && !child() && !props.hidden ? [relations()!] : []} key={session => session.mode}>
+      {session => <Following session={session()} open={openCreator}
+        showSame={session().mode === "following" && peer() ? () => showShared("same") : undefined} />}
+    </Each>
     <Each of={selected() ? [selected()!] : []} key={(id) => id}>
       {(id) => <View accessibilityElementsHidden={!!child() || !!composing()}
         style={{ flex: 1, flexDirection: "column", display: child() || composing() ? "none" : "flex" }}>
@@ -234,7 +263,7 @@ export function CreatorSpace(props: SpaceProps) {
           preview={props.preview} openCreator={openCreator} />
       </View>}
     </Each>
-    {props.editor && !child() && !relations() && !playlist() && !recent() && <DynamicEditorPanel editor={props.editor}
+    {props.editor && !child() && !relations() && !playlist() && !recent() && !ranking() && <DynamicEditorPanel editor={props.editor}
       select={selected.set} viewOwn={props.viewOwn} />}
     {child() && <CreatorSpace {...props} initialPosts={false} mid={child()!} register={nested.set} />}
   </View>;
