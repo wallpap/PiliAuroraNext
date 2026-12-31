@@ -240,9 +240,19 @@ export function Player(props: {
     sendSpeed(player().generation, speed);
     props.onSpeed?.(speed);
   };
+  let lastEvent = "";
   cleanup(host.on("preview.player-state", (data) => batch(() => {
     if (!isPlayerState(data)) return;
     if (props.fixture ? data.generation < player().generation : !props.onState?.(data)) return;
+    if (!props.fixture) {
+      const event = data.failed ? "failed" : data.ended ? "ended" : data.buffering ? "buffering" :
+        !data.ready ? "loading" : data.playing ? "playing" : "paused";
+      const key = data.generation + ":" + event;
+      if (key !== lastEvent) {
+        lastEvent = key;
+        void host.call("profile.command", { action: "playerEvent", event }).catch(() => {});
+      }
+    }
     // Apply the first frame's aspect and automatic fullscreen together. A portrait
     // video should never request a landscape rotation while its size propagates.
     const { videoWidth = 0, videoHeight = 0 } = data;

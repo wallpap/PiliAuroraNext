@@ -2,12 +2,15 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
+mod diagnostic_tests;
+
 #[derive(Default)]
 struct Disk {
     bytes: Option<Vec<u8>>,
     searches: Option<Vec<u8>>,
     hidden: Option<Vec<u8>>,
     replies: Option<Vec<u8>>,
+    diagnostics: Option<Vec<u8>>,
     fail: bool,
 }
 
@@ -22,6 +25,7 @@ impl Storage for Memory {
             Document::SearchHistory => &disk.searches,
             Document::SubscriptionMedia => &disk.hidden,
             Document::SavedReplies => &disk.replies,
+            Document::Diagnostics => &disk.diagnostics,
         };
         Ok(bytes.clone().map(Zeroizing::new))
     }
@@ -36,6 +40,7 @@ impl Storage for Memory {
             Document::SearchHistory => &mut disk.searches,
             Document::SubscriptionMedia => &mut disk.hidden,
             Document::SavedReplies => &mut disk.replies,
+            Document::Diagnostics => &mut disk.diagnostics,
         };
         *bytes = Some(plaintext.to_vec());
         Ok(())

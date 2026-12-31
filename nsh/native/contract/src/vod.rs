@@ -922,6 +922,92 @@ impl Catalog {
     }
 
     pub fn query(&self, query: Query) -> Result<Value> {
+        use crate::profile::diagnostics::Category;
+        use Query::*;
+        let category = match &query {
+            Media { .. } => Category::Media,
+            EpisodeMedia { .. } => Category::Episode,
+            CourseMedia { .. } => Category::Course,
+            LiveMedia { .. } => Category::LiveMedia,
+            OfflineMedia { .. } => Category::Offline,
+            PlaybackMetadata { .. }
+            | SubtitleTracks { .. }
+            | SubtitleCues { .. }
+            | DanmakuPage { .. }
+            | OnlineTotal { .. } => Category::Metadata,
+            SaveOfflineProgress { .. } | Resume { .. } | EpisodeResume { .. } | Report { .. } => {
+                Category::Progress
+            }
+            Search { .. }
+            | SearchSuggestions { .. }
+            | SearchBoard { .. }
+            | SearchHistory { .. } => Category::Search,
+            Detail { .. } | Related { .. } | MatchInfo { .. } => Category::Detail,
+            Messages { .. } => Category::Messages,
+            Comments(_) | CommentDynamicId { .. } | CommentWrite { .. } => Category::Comments,
+            LiveAreas
+            | LiveRooms { .. }
+            | FollowedLiveRooms { .. }
+            | LiveChat { .. }
+            | LiveEmotes { .. }
+            | SendLiveChat { .. }
+            | LiveBlockRules { .. }
+            | ChangeLiveBlock { .. } => Category::Live,
+            OfflineIndex
+            | DownloadJobs
+            | DownloadProgress { .. }
+            | CreateDownload { .. }
+            | StartDownload { .. }
+            | PauseDownload { .. }
+            | RemoveDownload { .. } => Category::Downloads,
+            History { .. }
+            | HistoryStatus { .. }
+            | ManageHistory { .. }
+            | Folders { .. }
+            | HideSubscriptionMedia { .. }
+            | SubscriptionContents { .. }
+            | SubscriptionAvailability { .. }
+            | SubscriptionSeason { .. }
+            | FolderDirectory { .. }
+            | CreatorFolderVideos { .. }
+            | Folder { .. }
+            | FolderInfo { .. }
+            | SubscriptionState { .. }
+            | Subscribe { .. }
+            | Unsubscribe { .. }
+            | ManageFolder { .. }
+            | WatchLater { .. }
+            | ManageWatchLater { .. }
+            | SaveWatchLater { .. }
+            | Favorite { .. } => Category::Library,
+            Recommendations { .. }
+            | Popular { .. }
+            | WeeklyIssues
+            | Weekly { .. }
+            | Precious { .. }
+            | Ranking { .. }
+            | SeasonRanking { .. }
+            | Seasons { .. }
+            | SeasonTimeline
+            | SeasonConditions { .. }
+            | SeasonIndex { .. } => Category::Discovery,
+            AccountDashboard { .. }
+            | MainLogin { .. }
+            | ProfileDetails { .. }
+            | EditProfile { .. }
+            | SpacePrivacy { .. }
+            | SaveSpacePrivacy { .. } => Category::Account,
+            _ => Category::Social,
+        };
+        let start = Instant::now();
+        let result = self.execute_query(query);
+        if let Some(profile) = &self.profile {
+            profile.diagnostics.completed(category, start, &result);
+        }
+        result
+    }
+
+    fn execute_query(&self, query: Query) -> Result<Value> {
         let response = match query {
             Query::AccountDashboard { role_revision } => {
                 return self.account_dashboard(role_revision);

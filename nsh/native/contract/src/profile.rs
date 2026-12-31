@@ -2,6 +2,7 @@ mod auth;
 mod backup;
 mod controls;
 mod danmaku;
+pub mod diagnostics;
 pub use danmaku::DanmakuPreferences;
 mod saved_replies;
 mod search_history;
@@ -36,6 +37,7 @@ pub enum Document {
     SearchHistory,
     SubscriptionMedia,
     SavedReplies,
+    Diagnostics,
 }
 
 pub trait Storage: Send + Sync {
@@ -520,6 +522,12 @@ struct Runtime {
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
     Status,
+    Diagnostics {
+        edit: Option<diagnostics::Edit>,
+    },
+    PlayerEvent {
+        event: diagnostics::PlayerEvent,
+    },
     #[serde(rename_all = "camelCase")]
     InspectReplies {
         role_revision: u32,
@@ -601,7 +609,8 @@ impl Command {
 }
 
 pub struct Profile {
-    storage: Box<dyn Storage>,
+    storage: Arc<dyn Storage>,
+    pub(crate) diagnostics: diagnostics::Recorder,
     runtime: Mutex<Runtime>,
     searches: Mutex<Option<Vec<String>>>,
     subscription_media: Mutex<Option<subscription_media::Hidden>>,
@@ -635,8 +644,18 @@ pub(crate) mod tests;
 
 impl Profile {
     pub fn new(storage: impl Storage + 'static) -> Self {
+        Self::with_sampler(storage, |_| None)
+    }
+
+    pub fn with_sampler<S: Storage + 'static>(
+        storage: S,
+        sample: fn(&S) -> Option<diagnostics::Counters>,
+    ) -> Self {
+        let storage = Arc::new(storage);
+        let source = storage.clone();
         Self {
-            storage: Box::new(storage),
+            diagnostics: diagnostics::Recorder::new(storage.clone(), move || sample(&source)),
+            storage,
             runtime: Mutex::new(Runtime::default()),
             searches: Mutex::default(),
             subscription_media: Mutex::default(),
@@ -645,6 +664,33 @@ impl Profile {
     }
 
     pub fn command(&self, command: Command) -> Result<Value> {
+        use diagnostics::Category;
+        let category = match command {
+            Command::Diagnostics { edit } => return self.diagnostics.snapshot(edit),
+            Command::PlayerEvent { event } => {
+                self.diagnostics.player(event);
+                return Ok(Value::Null);
+            }
+            Command::Status => Category::Profile,
+            Command::BeginLogin { .. }
+            | Command::PollLogin { .. }
+            | Command::CompleteLogin { .. }
+            | Command::CancelLogin { .. } => Category::Login,
+            Command::SetPreferences { .. } | Command::ResetBarOrder { .. } => Category::Settings,
+            Command::SearchHistory { .. } | Command::SavedReplies { .. } => Category::Local,
+            Command::InspectReplies { .. }
+            | Command::ExportReplies { .. }
+            | Command::Commit { .. }
+            | Command::Discard { .. } => Category::Backup,
+            _ => Category::Account,
+        };
+        let start = Instant::now();
+        let result = self.execute(command);
+        self.diagnostics.completed(category, start, &result);
+        result
+    }
+
+    fn execute(&self, command: Command) -> Result<Value> {
         match command {
             Command::InspectReplies {
                 role_revision,
@@ -808,6 +854,8 @@ impl Profile {
             }
             Command::CompleteLogin { id } => self.complete_login(&mut state, id),
             Command::InspectReplies { .. }
+            | Command::Diagnostics { .. }
+            | Command::PlayerEvent { .. }
             | Command::ExportReplies { .. }
             | Command::BeginLogin { .. }
             | Command::PollLogin { .. }
@@ -818,6 +866,9 @@ impl Profile {
     }
 
     pub fn inspect(&self, kind: Kind, bytes: &[u8]) -> Result<Value> {
+        if kind == Kind::Diagnostics {
+            return Err("诊断记录仅支持导出".into());
+        }
         if bytes.len() > BACKUP_LIMIT {
             return Err("备份文件超过 2 MiB".into());
         }
@@ -871,12 +922,17 @@ impl Profile {
     }
 
     pub fn export(&self, kind: Kind) -> Result<Vec<u8>> {
+        if kind == Kind::Diagnostics {
+            return serde_json::to_vec_pretty(&self.diagnostics.snapshot(None)?)
+                .map_err(|_| "无法生成诊断文件".into());
+        }
         let mut state = self.runtime.lock().map_err(|_| "无法访问本机数据")?;
         let snapshot = self.load(&mut state)?;
         let value = match kind {
             Kind::Accounts => export_accounts(&snapshot.accounts, &snapshot.roles)?,
             Kind::Settings => export_settings(&snapshot.preferences),
             Kind::Replies(revision) => return self.export_replies(snapshot, revision),
+            Kind::Diagnostics => unreachable!("diagnostics do not depend on the account snapshot"),
         };
         serde_json::to_vec_pretty(&value).map_err(|_| "无法生成备份文件".into())
     }

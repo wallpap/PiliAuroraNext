@@ -50,6 +50,7 @@ import { ArticleSearchFilters, SearchFilters, UserSearchFilters } from "./Search
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
 import { Settings, type SettingsSection } from "./Settings";
+import { Diagnostics } from "./Diagnostics";
 import { automaticDisplayMode } from "./DisplayModeSettings";
 import { createPlaybackMetadata, watchOnlineTotal, type MetadataTarget } from "./PlaybackMetadata";
 import { VideoTool } from "./VideoTool";
@@ -178,7 +179,7 @@ export function Vod() {
   const themeVisible = signal(false);
   const barEditor = signal<BarKey | null>(null);
   const settingsSection = signal<SettingsSection>("all");
-  const settingsOpen = signal<false | "settings" | "blacklist" | "rules">(false);
+  const settingsOpen = signal<false | "settings" | "blacklist" | "rules" | "diagnostics">(false);
   const filterRevision = signal(0);
   const currentLibrary = signal<Shelf | StaticPage | null>(null);
   const shelf = () => {
@@ -600,6 +601,10 @@ export function Vod() {
     }
     if (settingsOpen() && !route()) {
       if (settingsBack?.()) return;
+      if (settingsOpen() === "diagnostics") {
+        settingsOpen.set("settings");
+        return;
+      }
       if (themeVisible()) {
         themeVisible.set(false);
         return;
@@ -1055,6 +1060,7 @@ export function Vod() {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen() === "settings" && !route() && themeVisible()) return "选择应用主题";
     if (settingsOpen() === "settings" && !route() && barEditor()) return barEditor() === "navBarSort" ? "Navbar编辑" : "首页标签页编辑";
+    if (settingsOpen() === "diagnostics" && !route()) return "日志与诊断";
     if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
     if (route()) {
       const page = reading();
@@ -1407,7 +1413,9 @@ export function Vod() {
         : !route() && settingsOpen() === "blacklist" && mainRevision() !== undefined ? null
         : !route() && settingsOpen() === "rules" && mainRevision() !== undefined ?
           <Each of={[mainRevision()!]}>{(revision) => <DanmakuRules revision={revision()} />}</Each>
+        : !route() && settingsOpen() === "diagnostics" ? <Diagnostics registerBack={(handler) => { settingsBack = handler; }} />
         : !route() && settingsOpen() ? <Settings manageRules={() => settingsOpen.set("rules")} onChange={updateProfile} query={settingsQuery} profile={tools.profile}
+          diagnostics={() => settingsOpen.set("diagnostics")}
           section={settingsSection} themeVisible={themeVisible} barEditor={barEditor} registerBack={(handler) => { settingsBack = handler; }}
           manageBlacklist={() => settingsOpen.set("blacklist")} />
         : !route() && library() === "personal" && !creator() ? (

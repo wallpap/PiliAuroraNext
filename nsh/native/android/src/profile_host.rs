@@ -9,6 +9,7 @@ use jni::{
     sys::{jbyteArray, jstring},
 };
 use preview_contract::downloads;
+use preview_contract::profile::diagnostics::Counters;
 use preview_contract::profile::{BACKUP_LIMIT, Document, Kind, Profile, Result, Storage};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -22,6 +23,7 @@ struct Vault {
     searches: GlobalRef,
     subscriptions: GlobalRef,
     replies: GlobalRef,
+    diagnostics: GlobalRef,
 }
 
 impl Vault {
@@ -31,7 +33,25 @@ impl Vault {
             Document::SearchHistory => self.searches.as_obj(),
             Document::SubscriptionMedia => self.subscriptions.as_obj(),
             Document::SavedReplies => self.replies.as_obj(),
+            Document::Diagnostics => self.diagnostics.as_obj(),
         }
+    }
+
+    fn counters(&self) -> Option<Counters> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let rss = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?;
+        let resident_bytes = rss.split_whitespace().next()?.parse::<u64>().ok()? * 1024;
+        let mut env = self.vm.attach_current_thread().ok()?;
+        let result = env
+            .call_static_method("android/os/Process", "getElapsedCpuTime", "()J", &[])
+            .and_then(|value| value.j());
+        let cpu_ms = vault_result(&mut env, result).ok()?.try_into().ok()?;
+        Some(Counters {
+            cpu_ms,
+            resident_bytes,
+        })
     }
 }
 
@@ -116,23 +136,29 @@ pub extern "system" fn Java_com_wallpap_piliauroranext_nshpreview_ProfileHost_in
     searches: JObject<'_>,
     subscriptions: JObject<'_>,
     replies: JObject<'_>,
+    diagnostics: JObject<'_>,
 ) {
     if PROFILE.get().is_none()
-        && let (Ok(vm), Ok(profile), Ok(searches), Ok(subscriptions), Ok(replies)) = (
+        && let (Ok(vm), Ok(profile), Ok(searches), Ok(subscriptions), Ok(replies), Ok(diagnostics)) = (
             env.get_java_vm(),
             env.new_global_ref(&profile),
             env.new_global_ref(&searches),
             env.new_global_ref(&subscriptions),
             env.new_global_ref(&replies),
+            env.new_global_ref(&diagnostics),
         )
     {
-        let _ = PROFILE.set(Arc::new(Profile::new(Vault {
-            vm,
-            profile,
-            searches,
-            subscriptions,
-            replies,
-        })));
+        let _ = PROFILE.set(Arc::new(Profile::with_sampler(
+            Vault {
+                vm,
+                profile,
+                searches,
+                subscriptions,
+                replies,
+                diagnostics,
+            },
+            Vault::counters,
+        )));
     }
 }
 

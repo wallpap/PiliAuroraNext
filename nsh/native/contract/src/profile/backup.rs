@@ -28,6 +28,7 @@ pub enum Kind {
     Accounts,
     Settings,
     Replies(u32),
+    Diagnostics,
 }
 
 impl Kind {
@@ -36,6 +37,7 @@ impl Kind {
             Self::Accounts => "piliaurora-accounts.json",
             Self::Settings => "piliaurora-settings.json",
             Self::Replies(_) => "reply.json",
+            Self::Diagnostics => "piliaurora-diagnostics.json",
         }
     }
 }
@@ -75,6 +77,7 @@ impl Backup {
                 .map_err(|_| "备份必须是有效的 JSON 文件")?;
         let object = || document.as_object().ok_or("备份必须是 JSON 对象");
         match kind {
+            Kind::Diagnostics => Err("诊断记录仅支持导出".into()),
             Kind::Accounts => Self::accounts(object()?),
             Kind::Settings => Self::settings(object()?),
             Kind::Replies(revision) => super::saved_replies::decode(

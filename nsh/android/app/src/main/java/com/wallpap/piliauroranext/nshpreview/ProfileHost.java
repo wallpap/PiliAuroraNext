@@ -51,7 +51,8 @@ final class ProfileHost {
                 new Vault(new File(activity.getFilesDir(), "profile.dat"), KEY_ALIAS),
                 new Vault(new File(activity.getFilesDir(), "search.dat"), KEY_ALIAS + ".search"),
                 new Vault(new File(activity.getFilesDir(), "subscriptions.dat"), KEY_ALIAS + ".subscriptions"),
-                new Vault(new File(activity.getFilesDir(), "replies.dat"), KEY_ALIAS + ".replies"));
+                new Vault(new File(activity.getFilesDir(), "replies.dat"), KEY_ALIAS + ".replies"),
+                new Vault(new File(activity.getFilesDir(), "diagnostics.dat"), KEY_ALIAS + ".diagnostics"));
         nsh.handle("profile.command", (data, reply) -> {
             if (!(data instanceof Map<?, ?> arguments)) {
                 reply.reject("账号操作格式无效");
@@ -71,7 +72,8 @@ final class ProfileHost {
     private void pick(Object data, NshHostReply reply, boolean saving) {
         final String kind;
         final String filename;
-        if (data instanceof String name && (name.equals("accounts") || name.equals("settings"))) {
+        if (data instanceof String name && (name.equals("accounts") || name.equals("settings")
+                || (saving && name.equals("diagnostics")))) {
             kind = name;
             filename = "piliaurora-" + name + ".json";
         } else if (data instanceof Map<?, ?> options && options.get("replies") instanceof Number revision) {
@@ -251,7 +253,8 @@ final class ProfileHost {
         }
     }
 
-    private static native void initialize(Vault profile, Vault searches, Vault subscriptions, Vault replies);
+    private static native void initialize(Vault profile, Vault searches, Vault subscriptions, Vault replies,
+            Vault diagnostics);
     private static native String request(String command);
     private static native String inspect(String kind, byte[] contents);
     private static native byte[] export(String kind);

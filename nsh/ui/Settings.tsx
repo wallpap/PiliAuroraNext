@@ -91,13 +91,14 @@ const groups: Group[] = [
     { name: "inheritSubtitleState", label: "分 P 继承字幕状态", hint: "切换同一视频的分 P 时，沿用字幕开关和可用的语言。" },
   ] },
 ];
-export type SettingsSection = Group["id"] | "all" | "account" | "danmaku";
+export type SettingsSection = Group["id"] | "all" | "account" | "danmaku" | "diagnostics";
 export type SettingsPopup = "mode" | "color" | "widths" | "speeds" | "display" | null;
 const sections: { id: SettingsSection; title: string }[] = [
   { id: "all", title: "全部" },
   { id: "account", title: "账号与备份" },
   ...groups,
   { id: "danmaku", title: "弹幕设置" },
+  { id: "diagnostics", title: "日志与诊断" },
 ];
 const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
 const subtitleModes = ["默认关闭", "优先人工字幕", "仅人工字幕", "静音时允许 AI 字幕"];
@@ -145,6 +146,7 @@ export function Settings(props: {
   registerBack: (handler?: () => boolean) => void;
   themeVisible: { (): boolean; set: (value: boolean) => void };
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
+  diagnostics: () => void;
   query: { (): string; set: (value: string) => void };
   section: { (): SettingsSection; set: (value: SettingsSection) => void };
 }) {
@@ -153,6 +155,7 @@ export function Settings(props: {
   const includes = (id: SettingsSection) => searching() || props.section() === "all" || props.section() === id;
   const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
   const showProfile = () => includes("account") && matches("账号与备份 扫码登录 用途 导入 导出");
+  const showDiagnostics = () => includes("diagnostics") && matches("日志与诊断 应用日志等级 播放日志等级 性能记录 采样间隔 CPU 内存 导出诊断 清除记录 logs");
   const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
   const showAudioQuality = () => matches("播放 默认音质 音频 AAC");
   const showSpeed = () => matches("播放 默认播放倍速 自定义倍速 速度 倍速设置 管理倍速列表 默认倍速 添加倍速 重置倍速");
@@ -332,7 +335,7 @@ export function Settings(props: {
                   <Action label="管理" accessibilityLabel="管理账号与备份" disabled={busy()} run={props.profile} />
                 </View>
               )}
-              {!showProfile() && !showDanmaku() && !results().length && (
+              {!showProfile() && !showDanmaku() && !showDiagnostics() && !results().length && (
                 <Text style={{ color: color.secondary, textAlign: "center", padding: 24 }}>没有匹配的设置</Text>
               )}
               <Each of={results()}>
@@ -486,6 +489,14 @@ export function Settings(props: {
               </View>}
             </>
           ) : busy() && <Loading label="正在读取设置…" />}
+          {showDiagnostics() && <View style={{ flexDirection: "row", alignItems: "center", gap: 8,
+            backgroundColor: color.surface, borderRadius: 20, padding: 12 }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text style={{ color: color.text, fontSize: 15 }}>日志与诊断</Text>
+              <Text style={{ color: color.secondary, fontSize: 12 }}>日志等级、性能记录和诊断导出</Text>
+            </View>
+            <Action label="查看" accessibilityLabel="查看日志与诊断" run={props.diagnostics} />
+          </View>}
         </View>
       </Scroll>
       }</Each>

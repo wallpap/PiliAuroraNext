@@ -12,6 +12,7 @@ use std::{
 };
 
 use preview_contract::downloads::{self, DIRECTORY_LIMIT, RECORD_LIMIT};
+use preview_contract::profile::diagnostics::Counters;
 use preview_contract::profile::{
     BACKUP_LIMIT, Command, Document, Kind, Profile, Result, Storage, read_backup,
 };
@@ -75,6 +76,36 @@ impl ProfileFile {
             Document::SearchHistory => "search.dat",
             Document::SubscriptionMedia => "subscriptions.dat",
             Document::SavedReplies => "replies.dat",
+            Document::Diagnostics => "diagnostics.dat",
+        })
+    }
+
+    fn counters(&self) -> Option<Counters> {
+        use windows::Win32::{
+            Foundation::FILETIME,
+            System::{
+                ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+                Threading::{GetCurrentProcess, GetProcessTimes},
+            },
+        };
+        let ticks =
+            |time: FILETIME| ((time.dwHighDateTime as u64) << 32) | time.dwLowDateTime as u64;
+        let mut memory = PROCESS_MEMORY_COUNTERS::default();
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        // SAFETY: Current-process pseudo handle, with live, correctly sized outputs.
+        unsafe {
+            let process = GetCurrentProcess();
+            GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).ok()?;
+            GetProcessMemoryInfo(
+                process,
+                &mut memory,
+                size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            )
+            .ok()?;
+        }
+        Some(Counters {
+            cpu_ms: (ticks(kernel) + ticks(user)) / 10_000,
+            resident_bytes: memory.WorkingSetSize as u64,
         })
     }
 }
@@ -114,6 +145,37 @@ impl Storage for ProfileFile {
         }
         Ok(())
     }
+}
+
+#[test]
+fn process_metrics_and_diagnostic_storage_work_in_an_isolated_folder() {
+    let folder = std::env::temp_dir().join(format!("nsh-diagnostics-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let lock = folder.join("profile.lock");
+    let file = ProfileFile {
+        folder: folder.clone(),
+        _session_lock: File::create_new(&lock).unwrap(),
+    };
+    let sample = file.counters().unwrap();
+    assert!(sample.resident_bytes > 0);
+    let payload =
+        json!({ "residentBytes": sample.resident_bytes, "cpuMs": sample.cpu_ms }).to_string();
+    let path = file.path(Document::Diagnostics);
+    file.replace(Document::Diagnostics, payload.as_bytes())
+        .unwrap();
+    assert_ne!(fs::read(&path).unwrap(), payload.as_bytes());
+    assert_eq!(
+        file.read(Document::Diagnostics)
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        payload.as_bytes()
+    );
+    assert!(!file.path(Document::Profile).exists());
+    drop(file);
+    fs::remove_file(path).unwrap();
+    fs::remove_file(lock).unwrap();
+    fs::remove_dir(folder).unwrap();
 }
 
 fn dpapi(bytes: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
@@ -161,7 +223,8 @@ pub fn install(
     options: &nsh_platform_windows::AppOptions,
     downloads: Arc<downloads::Library>,
 ) -> std::result::Result<Arc<Profile>, String> {
-    let profile = ProfileFile::open().map(|file| Arc::new(Profile::new(file)));
+    let profile = ProfileFile::open()
+        .map(|file| Arc::new(Profile::with_sampler(file, ProfileFile::counters)));
     let state = profile.clone();
     let signing_in = Arc::new(AtomicBool::new(false));
     // Match Android's FIFO for local edits. DPAPI and sync_all must not block
@@ -239,6 +302,9 @@ pub fn install(
             let Ok(kind) = serde_json::from_value::<Kind>(call.take_data()) else {
                 return call.reject("请选择备份类型");
             };
+            if !saving && kind == Kind::Diagnostics {
+                return call.reject("诊断记录仅支持导出");
+            }
             let profile = match &state {
                 Ok(profile) => profile.clone(),
                 Err(error) => return call.reject(error.clone()),
@@ -342,7 +408,7 @@ fn pick_path(owner: HWND, kind: Kind, saving: bool) -> windows::core::Result<Opt
                 },
         )?;
         dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-            pszName: w!("JSON 备份"),
+            pszName: w!("JSON 文件"),
             pszSpec: w!("*.json"),
         }])?;
         dialog.SetDefaultExtension(w!("json"))?;

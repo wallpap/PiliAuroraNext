@@ -9,6 +9,7 @@ NSH 与 Flutter 可并存。功能、交互和默认值以当前源码与测试�
 | 页面、导航与交互 | [App.tsx](ui/App.tsx) → [Vod.tsx](ui/Vod.tsx) → [页面、会话与同目录测试](ui/) |
 | 请求、账号和下载 | [Rust 入口](native/contract/src/lib.rs)、[查询分发](native/contract/src/vod.rs)、[档案](native/contract/src/profile.rs)、[下载](native/contract/src/downloads.rs) |
 | 播放与原生输出 | [控件](ui/Player.tsx)、[Windows 宿主](native/windows/src/)、[Android 宿主](android/app/src/main/java/com/wallpap/piliauroranext/nshpreview/) |
+| 日志与诊断 | [筛选、采样与导出](ui/Diagnostics.tsx)、[本机记录](native/contract/src/profile/diagnostics.rs) |
 | 对照 Flutter | [功能领域地图](../doc/development/features.md)、[路由表](../lib/router/app_pages.dart) |
 
 ## 构建
@@ -25,6 +26,8 @@ pwsh -File tool/nsh/build.ps1 -Platform android -Smoke -Serial <adb-serial>
 Android 默认构建 `arm64-v8a`。在 x86_64 模拟器上，构建、独立冒烟和样片测试命令均可加 `-AndroidAbi x86_64`，使用模拟器原生库。产物和报告写入各自输出目录的 `x86_64/` 子目录，不覆盖 ARM64 产物。
 
 ## 检查与测试
+
+在「我的 → 设置 → 日志与诊断」中按需调整记录等级或开启进程采样。复现问题后停止采样，点「导出 JSON」。文件包含本机各账号的近期诊断记录和性能样本，界面筛选仅影响显示。分享前请检查文件内容。清除记录会停止采样，已导出的文件需单独管理。
 
 [检查脚本](../tool/nsh/check.ps1)默认检查 UI 和 Rust 合同，任一步失败即停止。UI 与构建共用[锁定的工具链](../tool/nsh/toolchain.ps1)，首次使用会下载并校验 CLI，无需全局安装。仅检查 Rust 时不会下载 NSH。
 
