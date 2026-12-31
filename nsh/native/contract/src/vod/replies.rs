@@ -2,6 +2,7 @@ use serde_json::json;
 
 use super::{filtering::AuthorFilter, library::MutationError, *};
 
+pub(crate) mod archive;
 #[cfg(test)]
 mod tests;
 
@@ -22,17 +23,19 @@ pub enum Subject {
     Video(String),
     Article(String),
     Draw(String),
+    Audio(String),
     Dynamic(String),
     Match(String),
     Course(String),
 }
 
 impl Subject {
-    fn fields(&self) -> Result<(&str, &'static str)> {
+    pub(super) fn fields(&self) -> Result<(&str, &'static str)> {
         let (oid, kind) = match self {
             Self::Video(id) => (id, "1"),
             Self::Article(id) => (id, "12"),
             Self::Draw(id) => (id, "11"),
+            Self::Audio(id) => (id, "14"),
             Self::Dynamic(id) => (id, "17"),
             Self::Match(id) => (id, "27"),
             Self::Course(id) => (id, "33"),
@@ -212,8 +215,12 @@ impl Catalog {
                         let mut receipt = json!({"state":"confirmed", "item":item});
                         if let Some(profile) = &self.profile {
                             let saved = match (&change, item) {
-                                (_, Some(mut row)) => {
+                                (Change::Publish { root, parent, .. }, Some(mut row)) => {
                                     row["subject"] = json!(subject);
+                                    if let Some(root) = root {
+                                        row["root"] = json!(root);
+                                        row["parent"] = json!(parent);
+                                    }
                                     profile.record_reply(revision, row)
                                 }
                                 (Change::Delete { id, .. }, _) => profile

@@ -11,15 +11,15 @@ import { MatchInfo } from "./MatchInfo";
 import type { Contest } from "./MatchCard";
 import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
-import { Comments } from "./Comments";
-import { createCommentSession, type CommentSession } from "./CommentSession";
+import { Comments, MainReply } from "./Comments";
+import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
 import { Action, BackButton, color, Loading } from "./Controls";
 import { applyTheme } from "./Paint";
 import { Discovery, DiscoveryMenu, type EmbeddedChannel } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
 import { paginationActive, setPaginationActive } from "./FilteredList";
 import { createAuthorChecks, type DiscoveryVideo } from "./DiscoveryList";
-import { createDynamicEditor, Dynamics, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
+import { createDynamicEditor, DynamicDetail, DynamicEditorPanel, Dynamics, type DynamicEditor, type DynamicNavigation } from "./Dynamics";
 import type { TopicRoute } from "./DynamicTopics";
 import { createFollowingSession, InlineCreator, Following } from "./Following";
 import { CreatorSpace, type SpaceNavigation } from "./CreatorSpace";
@@ -77,9 +77,13 @@ type Detail = PlaybackDetail & {
 type Resume = { cid: string | null; positionMs: number };
 type ReadingResult = { article: ArticleData } | { articleCollection: ArticleCollectionData };
 type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> }
-  | { match: Contest; discussion: Signal<CommentSession | null> };
+  | { postId: string; postNavigation: Signal<DynamicNavigation | null> }
+  | { subject: Subject; discussion: Signal<CommentSession | null> }
+  | { match: Contest | { id: string }; discussion: Signal<CommentSession | null> };
 
 function readingAddress(page: ReadingPage) {
+  if ("postId" in page) return "post:" + page.postId;
+  if ("subject" in page) return "comments:" + JSON.stringify(page.subject);
   if ("match" in page) return "match:" + page.match.id;
   if ("article" in page) return "cv" + page.article.id;
   if ("articleCollection" in page) return "rl" + page.articleCollection.id;
@@ -362,7 +366,7 @@ export function Vod() {
   };
 
   const refreshDiscovery = () => {
-    for (const page of pages()) if ("match" in page) page.discussion()?.invalidate();
+    for (const page of pages()) if ("discussion" in page) page.discussion()?.invalidate();
     checks.invalidate();
     filterRevision.set(filterRevision() + 1);
     discovery.refresh();
@@ -573,7 +577,12 @@ export function Vod() {
     }
     const page = reading();
     if (page && "navigation" in page && page.navigation()?.back()) return;
-    if (page && "match" in page && page.discussion()?.back()) return;
+    if (page && "discussion" in page && page.discussion()?.back()) return;
+    if (page && "postId" in page && composingDynamic()) {
+      editor()?.back();
+      return;
+    }
+    if (page && "postNavigation" in page && page.postNavigation()?.back()) return;
     if (creator() && !route() && librarySpace()?.back()) return;
     if ((settingsOpen() === "blacklist" || settingsOpen() === "rules") && !route()) {
       if (creator()) creator.set(null);
@@ -754,9 +763,10 @@ export function Vod() {
     discovery.configure(status);
     if (previous && mainChanged && pages().length) {
       const page = reading();
-      pages.set(pages().filter(item => "match" in item));
+      const retained = pages().filter(item => "discussion" in item || "postId" in item);
+      pages.set(retained);
       if (page && "mid" in page) visit({ mid: page.mid, navigation: signal<SpaceNavigation | null>(null) });
-      else if (page && !("match" in page)) void open(readingAddress(page), undefined, undefined, "library");
+      else if (page && ("article" in page || "articleCollection" in page)) void open(readingAddress(page), undefined, undefined, "library");
     }
     const owner = shelf();
     const updateChannel = (session: ChannelSession) => {
@@ -911,20 +921,22 @@ export function Vod() {
     resetComments();
     visit({ mid, navigation: signal<SpaceNavigation | null>(null) });
   };
+  const openPost = (postId: string) => visit({ postId, postNavigation: signal<DynamicNavigation | null>(null) });
+  const viewOwn = () => {
+    const current = editor();
+    if (!current) return;
+    current.viewOwn();
+    if (reading()) showPages([]);
+    selectedDynamic.set(null);
+    topicRoute.set(null);
+    openLibrary("dynamics");
+  };
   function Space(props: { mid: string; initialPosts?: boolean; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
     return <CreatorSpace goBack={back} mid={props.mid} initialPosts={props.initialPosts} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
       followPreferences={{ status: accountStatus, update: updateProfile }}
       viewer={accountStatus()?.roles[0] ?? undefined}
       checks={checks} filterRevision={filterRevision()} topicScope={topicScope} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
-      register={props.register} editor={editor()} viewOwn={() => {
-        const current = editor();
-        if (!current) return;
-        current.viewOwn();
-        if (reading()) showPages([]);
-        selectedDynamic.set(null);
-        topicRoute.set(null);
-        openLibrary("dynamics");
-      }}
+      register={props.register} editor={editor()} viewOwn={viewOwn}
       changeBlock={changeBlock} followingChanged={onFollowingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
         if (reading()) showPages([]);
         settingsOpen.set(false);
@@ -1038,7 +1050,8 @@ export function Vod() {
       const page = reading();
       if (page && "article" in page) return readingComments() ? "专栏评论" : "专栏详情";
       if (page && "articleCollection" in page) return "专栏文集";
-      if (page && "match" in page) return page.discussion()?.thread() ? "评论详情" : "比赛详情";
+      if (page && "postId" in page && composingDynamic()) return "动态编辑";
+      if (page && "discussion" in page) return page.discussion()?.thread() ? "评论详情" : "match" in page ? "比赛详情" : "查看评论";
       if (page && "navigation" in page) return page.navigation()?.title();
       return detached() ? detail()?.video.title : undefined;
     }
@@ -1339,6 +1352,16 @@ export function Vod() {
           return <View accessibilityElementsHidden={hidden()} style={{ flex: 1, flexDirection: "column", minHeight: 0,
             display: hidden() ? "none" : "flex" }}>
             {"mid" in page ? <Space mid={page.mid} hidden={hidden()} register={page.navigation.set} />
+              : "postId" in page ? <>
+                <View accessibilityElementsHidden={!!composingDynamic()} style={{ flex: 1, flexDirection: "column", display: composingDynamic() ? "none" : "flex" }}>
+                  <DynamicDetail id={page.postId} hidden={hidden() || !!composingDynamic()} goBack={back}
+                    registerDetail={page.postNavigation.set} preview={gallery.preview} checks={checks} topicScope={topicScope}
+                    revision={mainRevision()} editor={editor()} openCreator={openReaderSpace} open={openFromLibrary} />
+                </View>
+                {!hidden() && editor() && <DynamicEditorPanel editor={editor()!} select={openPost} viewOwn={viewOwn} />}
+              </>
+              : "subject" in page ? <MainReply subject={page.subject} revision={mainRevision()} hidden={hidden()}
+                preview={gallery.preview} register={page.discussion.set} />
               : "match" in page ? <MatchInfo contest={page.match} revision={mainRevision()} hidden={hidden()}
                 register={page.discussion.set} preview={gallery.preview} open={openFromLibrary} />
               : "articleCollection" in page ? <ArticleCollection data={page.articleCollection} hidden={hidden()}
@@ -1386,7 +1409,10 @@ export function Vod() {
             registerBack={(handler) => { accountSwitchBack = handler; }} />
         )
         : !route() && library() === "savedReplies" ? (
-          <Each of={[mainRevision()!]}>{(revision) => <SavedReplies revision={revision()} preview={gallery.preview} openVideo={openFromLibrary}
+          <Each of={[mainRevision()!]}>{(revision) => <SavedReplies revision={revision()} preview={gallery.preview} open={openFromLibrary}
+            openDiscussion={(subject) => visit({ subject, discussion: signal<CommentSession | null>(null) })}
+            openMatch={(id) => visit({ match: { id }, discussion: signal<CommentSession | null>(null) })}
+            openPost={openPost}
             registerBack={(handler) => { accountSwitchBack = handler; }} />}</Each>
         )
         : !route() && library() === "searchHistory" ? (

@@ -19,7 +19,7 @@ mod offline;
 mod pgc;
 mod playback_metadata;
 mod reactions;
-mod replies;
+pub(crate) mod replies;
 mod search;
 mod social;
 #[cfg(test)]
@@ -378,6 +378,11 @@ pub enum Query {
         role_revision: u32,
     },
     Comments(replies::Read),
+    #[serde(rename_all = "camelCase")]
+    CommentDynamicId {
+        subject: replies::Subject,
+        role_revision: u32,
+    },
     #[serde(rename_all = "camelCase")]
     CommentWrite {
         subject: replies::Subject,
@@ -1183,6 +1188,10 @@ impl Catalog {
                 role_revision,
             } => return self.messages(request, role_revision),
             Query::Comments(read) => return self.comments(read),
+            Query::CommentDynamicId {
+                subject,
+                role_revision,
+            } => serde_json::to_value(self.comment_dynamic_id(&subject, role_revision)?),
             Query::CommentWrite {
                 subject,
                 role_revision,

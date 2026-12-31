@@ -296,10 +296,43 @@ impl Catalog {
         if !positive_id(id) {
             return Err("动态标识无效".into());
         }
+        let result = self.dynamic_data(&[("id", id)], revision)?;
+        let item = &result["item"];
+        let mut post = dynamic_post(item, true)
+            .filter(|item| item.id == id)
+            .ok_or("动态详情与请求目标不符")?;
+        post.attach_links(item);
+        Ok(post)
+    }
+
+    pub(super) fn comment_dynamic_id(
+        &self,
+        subject: &replies::Subject,
+        revision: u32,
+    ) -> Result<String> {
+        if !matches!(
+            subject,
+            replies::Subject::Draw(_) | replies::Subject::Dynamic(_)
+        ) {
+            return Err("评论来源不是动态".into());
+        }
+        let (rid, _) = subject.fields()?;
+        let result = self.dynamic_data(&[("rid", rid), ("type", "2")], Some(revision))?;
+        let item = &result["item"];
+        if comment_subject(&item["basic"]).as_ref() != Some(subject) {
+            return Err("动态详情与评论目标不符".into());
+        }
+        blacklist::uid(&item["id_str"])
+            .or_else(|| blacklist::uid(&item["id"]))
+            .map(|id| id.to_string())
+            .ok_or_else(|| "动态标识无效".into())
+    }
+
+    fn dynamic_data(&self, target: &[(&str, &str)], revision: Option<u32>) -> Result<Value> {
         let session = self.main_reader(revision)?;
         let account = credentials(&session);
-        let mut query = vec![
-            ("id", id),
+        let mut query = target.to_vec();
+        query.extend([
             ("timezone_offset", "-480"),
             ("features", FEATURES),
             ("gaia_source", "Athena"),
@@ -308,19 +341,13 @@ impl Catalog {
                 "x-bili-device-req-json",
                 r#"{"platform":"web","device":"pc","spmid":"333.1330"}"#,
             ),
-        ];
+        ]);
         if let Some(csrf) = account.and_then(Credentials::csrf) {
             query.push(("csrf", csrf));
         }
         let result = self.get_data_for("/x/polymer/web-dynamic/v1/detail", &query, account);
         self.check_role(Role::Main, role_revision(&session))?;
-        let result = result?;
-        let item = &result["item"];
-        let mut post = dynamic_post(item, true)
-            .filter(|item| item.id == id)
-            .ok_or("动态详情与请求目标不符")?;
-        post.attach_links(item);
-        Ok(post)
+        result
     }
 
     pub(super) fn set_dynamic_like(

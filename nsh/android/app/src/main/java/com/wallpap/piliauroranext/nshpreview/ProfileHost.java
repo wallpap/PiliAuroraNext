@@ -69,7 +69,15 @@ final class ProfileHost {
     }
 
     private void pick(Object data, NshHostReply reply, boolean saving) {
-        if (!(data instanceof String kind) || !(kind.equals("accounts") || kind.equals("settings"))) {
+        final String kind;
+        final String filename;
+        if (data instanceof String name && (name.equals("accounts") || name.equals("settings"))) {
+            kind = name;
+            filename = "piliaurora-" + name + ".json";
+        } else if (data instanceof Map<?, ?> options && options.get("replies") instanceof Number revision) {
+            kind = new JSONObject(java.util.Collections.singletonMap("replies", revision.longValue())).toString();
+            filename = "reply.json";
+        } else {
             reply.reject("请选择备份类型");
             return;
         }
@@ -82,7 +90,7 @@ final class ProfileHost {
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(saving ? "application/json" : "*/*");
             if (saving) {
-                intent.putExtra(Intent.EXTRA_TITLE, "piliaurora-" + kind + ".json");
+                intent.putExtra(Intent.EXTRA_TITLE, filename);
             } else {
                 intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
             }

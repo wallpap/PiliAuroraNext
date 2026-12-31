@@ -521,6 +521,15 @@ struct Runtime {
 pub enum Command {
     Status,
     #[serde(rename_all = "camelCase")]
+    InspectReplies {
+        role_revision: u32,
+        text: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    ExportReplies {
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     SavedReplies {
         role_revision: u32,
         remove: Option<String>,
@@ -637,6 +646,18 @@ impl Profile {
 
     pub fn command(&self, command: Command) -> Result<Value> {
         match command {
+            Command::InspectReplies {
+                role_revision,
+                text,
+            } => {
+                return self.inspect(Kind::Replies(role_revision), text.as_bytes());
+            }
+            Command::ExportReplies { role_revision } => {
+                let bytes = self.export(Kind::Replies(role_revision))?;
+                return String::from_utf8(bytes)
+                    .map(Value::String)
+                    .map_err(|_| "无法导出评论".into());
+            }
             Command::BeginLogin { id, uid } => return self.begin_login(id, uid.as_deref()),
             Command::PollLogin { id } => return self.poll_login(id),
             Command::SearchHistory { edit } => return self.search_history(edit),
@@ -786,7 +807,9 @@ impl Profile {
                 Ok(Value::Null)
             }
             Command::CompleteLogin { id } => self.complete_login(&mut state, id),
-            Command::BeginLogin { .. }
+            Command::InspectReplies { .. }
+            | Command::ExportReplies { .. }
+            | Command::BeginLogin { .. }
             | Command::PollLogin { .. }
             | Command::SearchHistory { .. } => {
                 unreachable!("handled before acquiring the profile lock")
@@ -806,9 +829,16 @@ impl Profile {
         if already_imported {
             return Ok(json!({ "alreadyImported": true }));
         }
-        let input = Backup::decode(kind, bytes)?;
         let current = state.snapshot.as_ref().expect("profile loaded");
+        let input = Backup::decode(kind, bytes, current)?;
         let summary = match &input {
+            Backup::Replies { rows, skipped, .. } => Summary {
+                imported: rows.len(),
+                skipped: *skipped,
+                assigned: 0,
+                search_suggestion: None,
+                record_search_history: None,
+            },
             Backup::Accounts { accounts, roles } => Summary {
                 imported: accounts.len(),
                 skipped: 0,
@@ -846,6 +876,7 @@ impl Profile {
         let value = match kind {
             Kind::Accounts => export_accounts(&snapshot.accounts, &snapshot.roles)?,
             Kind::Settings => export_settings(&snapshot.preferences),
+            Kind::Replies(revision) => return self.export_replies(snapshot, revision),
         };
         serde_json::to_vec_pretty(&value).map_err(|_| "无法生成备份文件".into())
     }
@@ -977,6 +1008,11 @@ impl Profile {
             .ok_or("导入摘要已失效，请重新选择文件")?;
         let mut next = current.clone();
         match &pending.input {
+            Backup::Replies { revision, rows, .. } => {
+                let result = self.merge_replies(current, *revision, rows)?;
+                state.pending = None;
+                return Ok(result);
+            }
             Backup::Accounts { accounts, roles } => {
                 for (uid, account) in accounts {
                     next.accounts.insert(uid.clone(), account.clone());

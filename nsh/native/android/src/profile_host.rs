@@ -91,7 +91,12 @@ fn kind(env: &mut JNIEnv<'_>, input: &JString<'_>) -> Result<Kind> {
         .get_string(input)
         .map_err(|_| "无法读取备份类型")?
         .into();
-    serde_json::from_value(Value::String(name)).map_err(|_| "备份类型无效".into())
+    if name.starts_with('{') {
+        serde_json::from_str(&name)
+    } else {
+        serde_json::from_value(Value::String(name))
+    }
+    .map_err(|_| "备份类型无效".into())
 }
 
 fn respond(env: &JNIEnv<'_>, result: Result<Value>) -> jstring {

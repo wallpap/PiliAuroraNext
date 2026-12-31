@@ -6,7 +6,7 @@ import type { Preview } from "./Gallery";
 import { MatchCard, type Contest } from "./MatchCard";
 
 export function MatchInfo(props: {
-  contest: Contest; revision?: number; hidden: boolean; preview: Preview;
+  contest: Pick<Contest, "id"> & Partial<Contest>; revision?: number; hidden: boolean; preview: Preview;
   open: (input: string) => void; register: (session: CommentSession | null) => void;
 }) {
   const { contest, revision } = props;
@@ -23,8 +23,8 @@ export function MatchInfo(props: {
       });
       if (generation !== owner) return;
       if (result.id !== contest.id) throw new Error("未找到比赛详情");
-      detail.set({ ...result, title: result.title || contest.title,
-        room: result.room ?? contest.room, playback: result.playback ?? contest.playback });
+      detail.set({ ...result, title: result.title || contest.title || "",
+        room: result.room ?? contest.room ?? null, playback: result.playback ?? contest.playback ?? null });
     } catch (e) {
       if (generation === owner) error.set(e instanceof Error ? e.message : "读取比赛详情失败");
     }

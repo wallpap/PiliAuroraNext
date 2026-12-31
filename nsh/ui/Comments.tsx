@@ -1,7 +1,7 @@
 import { cleanup, type JSX, List, type ListRef, reduceMotion, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { Preview } from "./Gallery";
-import type { CommentSession } from "./CommentSession";
+import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
 import { Action, color, Tab, Loading } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { CommentBody, CommentRow } from "./CommentRow";
@@ -76,6 +76,21 @@ function Composer(props: { session: CommentSession }) {
       </>}
     </View>
   );
+}
+
+export function MainReply(props: {
+  subject: Subject; revision?: number; hidden: boolean; preview: Preview;
+  register: (session: CommentSession | null) => void;
+}) {
+  const session = createCommentSession(props.subject, props.revision);
+  props.register(session);
+  cleanup(() => {
+    props.register(null);
+    session.dispose();
+  });
+  return <View style={{ flex: 1, minHeight: 0, width: "100%", maxWidth: 792, alignSelf: "center" }}>
+    {!props.hidden && <Comments session={session} preview={props.preview} />}
+  </View>;
 }
 
 export function Comments(props: CommentsProps) {

@@ -182,6 +182,100 @@ fn saved_replies_are_durable_scoped_and_respect_settings_and_storage_errors() {
 }
 
 #[test]
+fn reply_import_merges_only_the_previewed_owner_and_exports_flutter_json() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(&profile, Kind::Accounts, LEGACY);
+    profile.command(Command::Commit { id }).unwrap();
+    let entry = json!({
+        "id":"9007199254740997","oid":"9007199254740995","type":"27","mid":"10001",
+        "root":"9007199254740993","parent":"9007199254740994","ctime":"1700000001",
+        "member":{"name":"账号甲","mid":"10001","face":"//i0.hdslb.com/avatar.png"},
+        "content":{"message":"已更新[笑]","pictures":[{"imgSrc":"https://i0.hdslb.com/post.png"}],
+            "emotes":{"[笑]":{"size":"2","url":"//i1.hdslb.com/smile.png"}}}
+    });
+    let mut duplicate = entry.clone();
+    duplicate["content"]["message"] = json!("旧版本");
+    let other = json!({"id":"9007199254740997","oid":"1","type":"14","mid":"9007199254740999","content":{"message":"账号乙"}});
+    let input = json!([duplicate, other, entry]).to_string();
+    let kind = serde_json::from_value(json!({"replies":1})).unwrap();
+    let preview = profile.inspect(kind, input.as_bytes()).unwrap();
+    let id = preview["id"].as_u64().unwrap() as u32;
+    assert_eq!(preview["summary"]["imported"], 1);
+    assert_eq!(preview["summary"]["skipped"], 2);
+    profile.command(Command::Discard { id }).unwrap();
+    assert!(profile.command(Command::Commit { id }).is_err());
+    assert_eq!(profile.export(kind).unwrap(), b"[]");
+    let id = inspect(&profile, kind, input.as_bytes());
+    profile
+        .record_reply(
+            1,
+            json!({"ownUid":"10001","id":"77","message":"期间发布","author":"账号甲","likes":0,"replies":0,"subject":{"video":"7"}}),
+        )
+        .unwrap();
+    disk.0.lock().unwrap().fail = true;
+    assert!(profile.command(Command::Commit { id }).is_err());
+    disk.0.lock().unwrap().fail = false;
+    let exported = |kind| serde_json::from_slice::<Value>(&profile.export(kind).unwrap()).unwrap();
+    assert_eq!(exported(kind).as_array().unwrap().len(), 1);
+    let merged = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(merged.as_array().unwrap().len(), 2);
+    assert_eq!(merged[0]["subject"], json!({"match":"9007199254740995"}));
+    assert_eq!(merged[0]["message"], "已更新[笑]");
+    assert_eq!(merged[0]["emotes"][0]["size"], 40);
+    let document = exported(kind);
+    assert_eq!(
+        document[0]["content"]["pictures"],
+        entry["content"]["pictures"]
+    );
+    for key in ["id", "mid", "type", "oid", "ctime", "root", "parent"] {
+        assert_eq!(document[0][key], entry[key]);
+    }
+    let id = inspect(&profile, kind, document.to_string().as_bytes());
+    assert_eq!(
+        profile
+            .command(Command::Commit { id })
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let mut conflicting = entry.clone();
+    conflicting["member"]["mid"] = json!("9007199254740999");
+    assert!(
+        profile
+            .inspect(kind, json!([duplicate, conflicting]).to_string().as_bytes())
+            .is_err()
+    );
+    assert_eq!(exported(kind), document);
+    let id = inspect(&profile, kind, input.as_bytes());
+    profile
+        .command(Command::Assign {
+            revision: 1,
+            role: Role::Main,
+            uid: Some("9007199254740999".into()),
+        })
+        .unwrap();
+    assert!(profile.command(Command::Commit { id }).is_err());
+    assert!(profile.export(kind).is_err());
+    assert!(profile.inspect(kind, input.as_bytes()).is_err());
+    let id = inspect(&profile, Kind::Replies(2), input.as_bytes());
+    profile.command(Command::Commit { id }).unwrap();
+    let account_b = exported(Kind::Replies(2));
+    assert_eq!(account_b.as_array().unwrap().len(), 1);
+    assert_eq!(account_b[0]["type"], "14");
+    profile
+        .command(Command::Assign {
+            revision: 2,
+            role: Role::Main,
+            uid: Some("10001".into()),
+        })
+        .unwrap();
+    assert_eq!(exported(Kind::Replies(3)), document);
+}
+
+#[test]
 fn role_switch_is_atomic_and_keeps_the_saved_owner_while_temporarily_private() {
     let disk = Memory::default();
     let profile = Profile::new(disk.clone());

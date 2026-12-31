@@ -1,4 +1,5 @@
 use super::*;
+use crate::vod::replies::archive;
 
 // The runtime guard serializes archive edits with account and preference changes.
 // Each record is a sanitized Comment from the server echo plus its subject.
@@ -40,9 +41,39 @@ impl Profile {
                 self.write_replies(&replies)?;
             }
         }
-        replies.retain(|row| row["ownUid"] == owner.uid());
-        replies.sort_by_key(|row| std::cmp::Reverse(row["created"].as_u64()));
-        Ok(Value::Array(replies))
+        Ok(Value::Array(owned(replies, owner.uid())))
+    }
+
+    pub(super) fn export_replies(&self, snapshot: &Snapshot, revision: u32) -> Result<Vec<u8>> {
+        let owner = reply_owner(snapshot, revision)?;
+        let rows = owned(self.read_replies()?, owner.uid());
+        let entries = rows
+            .iter()
+            .map(archive::encode)
+            .collect::<Result<Vec<_>>>()?;
+        let bytes = serde_json::to_vec(&entries).map_err(|_| "无法导出评论记录")?;
+        if bytes.len() > BACKUP_LIMIT {
+            return Err("评论记录超过 2 MiB".into());
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn merge_replies(
+        &self,
+        snapshot: &Snapshot,
+        revision: u32,
+        rows: &BTreeMap<String, Value>,
+    ) -> Result<Value> {
+        let owner = reply_owner(snapshot, revision)?;
+        // Re-read under the runtime lock so a reply saved after preview survives the merge.
+        let mut replies = self.read_replies()?;
+        replies.retain(|row| {
+            row["ownUid"] != owner.uid()
+                || !row["id"].as_str().is_some_and(|id| rows.contains_key(id))
+        });
+        replies.extend(rows.values().cloned());
+        self.write_replies(&replies)?;
+        Ok(Value::Array(owned(replies, owner.uid())))
     }
 
     fn read_replies(&self) -> Result<Vec<Value>> {
@@ -59,6 +90,31 @@ impl Profile {
         }
         self.storage.replace(Document::SavedReplies, &bytes)
     }
+}
+
+fn owned(mut replies: Vec<Value>, uid: &str) -> Vec<Value> {
+    replies.retain(|row| row["ownUid"] == uid);
+    replies.sort_by_key(|row| std::cmp::Reverse(row["created"].as_u64()));
+    replies
+}
+
+pub(super) fn decode(snapshot: &Snapshot, revision: u32, entries: &[Value]) -> Result<Backup> {
+    let owner = reply_owner(snapshot, revision)?;
+    let count = entries.len();
+    let mut rows = BTreeMap::new();
+    for entry in entries {
+        if let Some((id, row)) = archive::decode(entry, owner.uid())? {
+            rows.insert(id, row);
+        }
+    }
+    if rows.is_empty() {
+        return Err("没有当前主账号可导入的评论记录".into());
+    }
+    Ok(Backup::Replies {
+        revision,
+        skipped: count - rows.len(),
+        rows,
+    })
 }
 
 fn reply_owner(snapshot: &Snapshot, revision: u32) -> Result<Arc<Credentials>> {

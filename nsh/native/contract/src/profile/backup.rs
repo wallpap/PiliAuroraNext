@@ -27,6 +27,7 @@ static PORTABLE_KEY: LazyLock<LessSafeKey> = LazyLock::new(|| {
 pub enum Kind {
     Accounts,
     Settings,
+    Replies(u32),
 }
 
 impl Kind {
@@ -34,6 +35,7 @@ impl Kind {
         match self {
             Self::Accounts => "piliaurora-accounts.json",
             Self::Settings => "piliaurora-settings.json",
+            Self::Replies(_) => "reply.json",
         }
     }
 }
@@ -51,6 +53,11 @@ pub(super) struct Summary {
 }
 
 pub(super) enum Backup {
+    Replies {
+        revision: u32,
+        rows: BTreeMap<String, Value>,
+        skipped: usize,
+    },
     Accounts {
         accounts: BTreeMap<String, Arc<Credentials>>,
         roles: Roles,
@@ -62,14 +69,19 @@ pub(super) enum Backup {
 }
 
 impl Backup {
-    pub fn decode(kind: Kind, bytes: &[u8]) -> Result<Self> {
+    pub fn decode(kind: Kind, bytes: &[u8], snapshot: &super::Snapshot) -> Result<Self> {
         let document: Value =
             serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
                 .map_err(|_| "备份必须是有效的 JSON 文件")?;
-        let object = document.as_object().ok_or("备份必须是 JSON 对象")?;
+        let object = || document.as_object().ok_or("备份必须是 JSON 对象");
         match kind {
-            Kind::Accounts => Self::accounts(object),
-            Kind::Settings => Self::settings(object),
+            Kind::Accounts => Self::accounts(object()?),
+            Kind::Settings => Self::settings(object()?),
+            Kind::Replies(revision) => super::saved_replies::decode(
+                snapshot,
+                revision,
+                document.as_array().ok_or("评论记录必须是 JSON 数组")?,
+            ),
         }
     }
 

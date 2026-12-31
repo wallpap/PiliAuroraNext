@@ -35,10 +35,10 @@ fn write(revision: u32, request: Value) -> Query {
 }
 
 #[test]
-fn post_drawing_and_match_discussions_bind_distinct_namespaces_for_reads_and_writes() {
+fn discussion_targets_bind_distinct_namespaces_for_reads_and_writes() {
     let (catalog, listener, revision) = setup();
     let server = thread::spawn(move || {
-        for kind in [11, 17, 27] {
+        for kind in [11, 14, 17, 27] {
             let (path, _) = serve(
                 &listener,
                 r#"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#,
@@ -58,6 +58,7 @@ fn post_drawing_and_match_discussions_bind_distinct_namespaces_for_reads_and_wri
     });
     for subject in [
         json!({"draw":AID}),
+        json!({"audio":AID}),
         json!({"dynamic":AID}),
         json!({"match":AID}),
     ] {
@@ -75,6 +76,27 @@ fn post_drawing_and_match_discussions_bind_distinct_namespaces_for_reads_and_wri
             "confirmed"
         );
     }
+    server.join().unwrap();
+}
+
+#[test]
+fn comment_sources_resolve_the_post_by_reply_id_and_validate_its_namespace() {
+    let (catalog, listener, revision) = setup();
+    let server = thread::spawn(move || {
+        for kind in [11, 17] {
+            let body = json!({"code":0,"data":{"item":{"id_str":ROOT,
+                "basic":{"comment_id_str":AID,"comment_type":kind}}}});
+            let (path, _) = serve(&listener, &body.to_string(), || {});
+            assert!(path.contains(&format!("/v1/detail?rid={AID}&type=2&")));
+        }
+    });
+    let resolve = || {
+        let query =
+            json!({"action":"commentDynamicId","subject":{"draw":AID},"roleRevision":revision});
+        catalog.query(serde_json::from_value(query).unwrap())
+    };
+    assert_eq!(resolve().unwrap(), ROOT);
+    assert!(resolve().is_err());
     server.join().unwrap();
 }
 
