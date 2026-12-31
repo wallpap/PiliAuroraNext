@@ -589,6 +589,204 @@ void main() {
     });
   }
 
+  Future<_SystemAudioSession> interruptAndroid(
+    _Fixture f, {
+    system_audio.AudioInterruptionType type = .unknown,
+  }) async {
+    f.tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final native = _SystemAudioSession();
+    final handler = AudioSessionHandler(
+      loadSession: () async => native,
+      androidFocusLifecycle: true,
+    );
+    await handler.initSession();
+    final previous = audioSessionHandler;
+    audioSessionHandler = handler;
+    addTearDown(() async {
+      audioSessionHandler = previous;
+      await native.interruptions.close();
+    });
+    handler.attachPlaybackController(f.controller);
+    native.interruptions.add(system_audio.AudioInterruptionEvent(true, type));
+    await f.tester.pump();
+    return native;
+  }
+
+  _recoveryTest('Android 起播：新会话继承永久失焦，首次前台加载后获焦播放', (f) async {
+    final native = await interruptAndroid(f);
+    await f.controller.shutdownPlaybackFacade();
+    await f.tester.pump();
+    final next = _Fixture(f.tester);
+    try {
+      expect(next.controller.currentPlaybackSnapshot.inhibitors, hasLength(1));
+      await next.controller.startWithAudioFocus(
+        next.owner,
+        () => next.load(local: true),
+        initial: true,
+      );
+      expect(native.activations, [true]);
+      expect(next.controller.currentPlaybackSnapshot.inhibitors, isEmpty);
+      expect(next.runtime.player.state.playing, isTrue);
+    } finally {
+      await next.dispose();
+    }
+  });
+
+  _recoveryTest('Android 起播：暂停预载和同会话切片保持失焦，手动重试才申请', (f) async {
+    final native = await interruptAndroid(f);
+    await f.controller.startWithAudioFocus(
+      f.owner,
+      () => f.load(start: .pause),
+      initial: true,
+    );
+    final next = f.controller.attachPlaybackOwner();
+    await f.controller.startWithAudioFocus(
+      next,
+      () => f.load(owner: next, key: 'next'),
+      initial: true,
+    );
+    expect(native.activations, isEmpty);
+    expect(f.runtime.player.state.playing, isFalse);
+    await f.controller.startWithAudioFocus(
+      next,
+      () => f.load(owner: next, key: 'next', start: .preserve),
+    );
+    expect(native.activations, [true]);
+    expect(f.runtime.player.state.playing, isTrue);
+  });
+
+  _recoveryTest('Android 起播：加载期间更新的永久失焦使旧操作失效', (f) async {
+    final native = await interruptAndroid(f);
+    f.runtime.beforeLoad = (_) async {
+      native.interruptions.add(
+        system_audio.AudioInterruptionEvent(true, .unknown),
+      );
+    };
+    await f.controller.startWithAudioFocus(f.owner, f.load);
+    expect(native.activations, isEmpty);
+    expect(f.runtime.player.state.playing, isFalse);
+    await f.controller.onDoubleTapCenter();
+    expect(native.activations, [true]);
+    expect(f.runtime.player.state.playing, isTrue);
+  });
+
+  _recoveryTest('Android 起播：临时失焦仍等待系统恢复', (f) async {
+    final native = await interruptAndroid(f, type: .pause);
+    await f.controller.startWithAudioFocus(f.owner, f.load, initial: true);
+    expect(native.activations, isEmpty);
+    expect(f.runtime.player.state.playing, isFalse);
+    native.interruptions.add(
+      system_audio.AudioInterruptionEvent(false, .pause),
+    );
+    await f.tester.pump();
+    expect(f.runtime.player.state.playing, isTrue);
+  });
+
+  _recoveryTest('Android 起播：点击播放后立即收到新失焦，不替旧操作申请', (f) async {
+    final native = await interruptAndroid(f);
+    await f.load();
+    final attempt = f.controller.play();
+    native.interruptions.add(
+      system_audio.AudioInterruptionEvent(true, .unknown),
+    );
+    await attempt;
+    expect(native.activations, isEmpty);
+    expect(f.runtime.player.state.playing, isFalse);
+    await f.controller.play();
+    expect(native.activations, [true]);
+    expect(f.runtime.player.state.playing, isTrue);
+  });
+
+  _recoveryTest('Android 起播：临时失焦时暂停再立即播放，等待释放完成再申请', (f) async {
+    await f.load();
+    final native = await interruptAndroid(f, type: .pause);
+    final release = Completer<bool>();
+    native.activation = release;
+    final pause = f.controller.pause();
+    await native.activationStarted.future;
+    final play = f.controller.play();
+    release.complete(true);
+    await Future.wait([pause, play]);
+    expect(native.activations, [false, true]);
+    expect(f.runtime.player.state.playing, isTrue);
+  });
+
+  for (final explicitPlay in [false, true]) {
+    _recoveryTest('Android 起播：获焦期间切源，原回执不能启动下一次加载，手动播放 $explicitPlay', (
+      f,
+    ) async {
+      final native = await interruptAndroid(f);
+      final granted = Completer<bool>();
+      native.activation = granted;
+      if (explicitPlay) await f.load();
+      final attempt = explicitPlay
+          ? f.controller.play()
+          : f.controller.startWithAudioFocus(f.owner, f.load);
+      await native.activationStarted.future;
+      expect(native.activations, [true]);
+      await f.load(key: 'other');
+      granted.complete(true);
+      await attempt;
+      expect(native.activations, [true, false]);
+      expect(f.runtime.player.state.playing, isFalse);
+      expect(f.controller.currentPlaybackSnapshot.inhibitors, hasLength(1));
+    });
+  }
+
+  _recoveryTest('Android 起播：后台加载结束时不抢占焦点', (f) async {
+    final native = await interruptAndroid(f);
+    final binding = f.tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    try {
+      await f.controller.startWithAudioFocus(f.owner, f.load, initial: true);
+      expect(native.activations, isEmpty);
+      expect(f.runtime.player.state.playing, isFalse);
+    } finally {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+  });
+
+  _recoveryTest('Android 起播：降音量后永久失焦，重新申请时恢复原音量', (f) async {
+    await f.load();
+    final volume =
+        f.controller.currentPlaybackSnapshot.configuration.desired.volume;
+    final native = await interruptAndroid(f, type: .duck);
+    expect(f.runtime.volumes.last, volume / 2);
+    native.interruptions.add(
+      system_audio.AudioInterruptionEvent(true, .unknown),
+    );
+    await f.tester.pump();
+    expect(f.runtime.player.state.playing, isFalse);
+    await f.controller.play();
+    expect(f.runtime.player.state.playing, isTrue);
+    expect(f.runtime.volumes.last, volume);
+  });
+
+  for (final duckFirst in [false, true]) {
+    _recoveryTest('Android 起播：暂停与降音量交错后一次获焦恢复两者，先降音量 $duckFirst', (f) async {
+      await f.load();
+      final volume =
+          f.controller.currentPlaybackSnapshot.configuration.desired.volume;
+      final native = await interruptAndroid(
+        f,
+        type: duckFirst ? .duck : .pause,
+      );
+      final last = duckFirst
+          ? system_audio.AudioInterruptionType.pause
+          : system_audio.AudioInterruptionType.duck;
+      native.interruptions.add(system_audio.AudioInterruptionEvent(true, last));
+      await f.tester.pump();
+      expect(f.runtime.player.state.playing, isFalse);
+      expect(f.runtime.volumes.last, volume / 2);
+      native.interruptions.add(
+        system_audio.AudioInterruptionEvent(false, last),
+      );
+      await f.tester.pump();
+      expect(f.runtime.player.state.playing, isTrue);
+      expect(f.runtime.volumes.last, volume);
+    });
+  }
+
   _recoveryTest('独立音频焦点：暂停视频确认后接管，销毁回执后才交还', (f) async {
     final previous = audioSessionHandler;
     final handler = _AudioSession();
@@ -2183,6 +2381,9 @@ class _ScreenshotPicker extends FilePickerPlatform {
 }
 
 class _SystemAudioSession implements system_audio.AudioSession {
+  final activations = <bool>[];
+  final activationStarted = Completer<void>();
+  Completer<bool>? activation;
   final interruptions =
       StreamController<system_audio.AudioInterruptionEvent>.broadcast(
         sync: true,
@@ -2205,7 +2406,12 @@ class _SystemAudioSession implements system_audio.AudioSession {
     bool? androidWillPauseWhenDucked,
     system_audio.AudioSessionConfiguration fallbackConfiguration =
         const system_audio.AudioSessionConfiguration.music(),
-  }) async => true;
+  }) async {
+    activations.add(active);
+    if (!activationStarted.isCompleted) activationStarted.complete();
+    return activation?.future ?? true;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

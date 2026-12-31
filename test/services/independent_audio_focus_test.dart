@@ -121,6 +121,34 @@ void main() {
       await lease.close(() async {});
     },
   );
+  for (final android in [true, false]) {
+    test('交错失焦后独立音频按平台恢复播放和音量，Android=$android', () async {
+      await handler.dispose();
+      handler = AudioSessionHandler(
+        loadSession: () async => session,
+        androidFocusLifecycle: android,
+      );
+      final player = _Player();
+      final lease = player.acquire(handler);
+      await lease.setPlaying(true);
+      session.interruptions.add(AudioInterruptionEvent(true, .pause));
+      session.interruptions.add(AudioInterruptionEvent(true, .duck));
+      await _drain();
+      expect(player.playing.last, isFalse);
+      expect(player.volume, 40);
+      session.interruptions.add(AudioInterruptionEvent(false, .duck));
+      await _drain();
+      expect(player.volume, 80);
+      expect(player.playing.last, android);
+      if (!android) {
+        session.interruptions.add(AudioInterruptionEvent(false, .pause));
+        await _drain();
+        expect(player.playing.last, isTrue);
+      }
+      await lease.close(() async {});
+    });
+  }
+
   test('duck restores once and preserves newer user volume', () async {
     final player = _Player();
     final lease = player.acquire(handler);

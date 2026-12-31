@@ -1466,6 +1466,45 @@ class PlPlayerController
     await owner.setPlaybackSpeed(speed, mediaOptions: options);
   }
 
+  /// 首次进入和点击播放、重试可能直接加载媒体，绕过 play()。
+  /// 同一播放器的自动切片、路由交还仍须等待显式播放。
+  Future<void> startWithAudioFocus(
+    PlaybackOwner owner,
+    Future<void> Function() load, {
+    bool initial = false,
+  }) async {
+    final handler = audioSessionHandler;
+    final loss = handler?.androidFocusLossRevision;
+    final previous = _session.requestId;
+    if (loss == null || (initial && previous != 0)) return load();
+
+    final version = _audioSessionVersion;
+    final ownsPage = owner.guard();
+    // query 和 load 在返回 Future 之前已接受请求。
+    final loading = load();
+    final request = _session.requestId;
+    await loading;
+    if (previous == request || version != _audioSessionVersion) return;
+    final loaded = _session.loadId;
+    bool current() =>
+        ownsPage() &&
+        owner.hasLoadedMedia &&
+        identical(handler, audioSessionHandler) &&
+        handler?.androidFocusLossRevision == loss &&
+        request == _session.requestId &&
+        loaded == _session.loadId &&
+        _session.currentSnapshot.phase == PlaybackPhase.ready &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (!current() || !wantsToPlay) return;
+    await _changeAudioSession(
+      owner,
+      true,
+      ++_audioSessionVersion,
+      allowFocusReacquisition: true,
+      isCurrent: current,
+    );
+  }
+
   /// 播放视频
   Future<void> play({
     bool repeat = false,
@@ -1475,6 +1514,9 @@ class PlPlayerController
     final owner = _activeOwner;
     if (owner == null || !owner.isActive) return;
     final version = ++_audioSessionVersion;
+    final handler = audioSessionHandler;
+    final loss = handler?.androidFocusLossRevision;
+    final ownsPage = owner.guard();
     // 播放时自动隐藏控制条
     controls = !hideControls;
     // repeat为true，将从头播放
@@ -1483,7 +1525,10 @@ class PlPlayerController
       _clearSeekUndo();
       await owner.seek(Duration.zero);
     }
-    final result = await owner.setPlaying(true);
+    // 完播后点击播放会同步接受重开请求，以这次请求为准。
+    final playing = owner.setPlaying(true);
+    final request = _session.requestId;
+    final result = await playing;
     if (result.outcome == CommandOutcome.applied ||
         result.outcome == CommandOutcome.accepted) {
       await _changeAudioSession(
@@ -1491,6 +1536,11 @@ class PlPlayerController
         true,
         version,
         allowFocusReacquisition: allowFocusReacquisition && !repeat,
+        isCurrent: () =>
+            ownsPage() &&
+            identical(handler, audioSessionHandler) &&
+            loss == handler?.androidFocusLossRevision &&
+            request == _session.requestId,
       );
     }
   }
@@ -1515,29 +1565,27 @@ class PlPlayerController
     bool active,
     int version, {
     bool allowFocusReacquisition = false,
+    bool Function()? isCurrent,
   }) {
     final handler = audioSessionHandler;
     if (handler == null) return Future<void>.value();
+    bool current() =>
+        version == _audioSessionVersion &&
+        owner.isActive &&
+        identical(owner, _activeOwner) &&
+        identical(handler, audioSessionHandler) &&
+        _session.currentSnapshot.intent.playing == active &&
+        isCurrent?.call() != false;
     late final Future<void> change;
     change = (_audioSessionChange ?? Future<void>.value())
         .then((_) async {
-          if (version != _audioSessionVersion ||
-              !owner.isActive ||
-              !identical(owner, _activeOwner) ||
-              !identical(handler, audioSessionHandler) ||
-              _session.currentSnapshot.intent.playing != active) {
-            return;
-          }
+          if (!current()) return;
           try {
             if (!await handler.changeVideoActive(
               this,
               active,
               allowFocusReacquisition: allowFocusReacquisition,
-              isCurrent: () =>
-                  version == _audioSessionVersion &&
-                  owner.isActive &&
-                  identical(owner, _activeOwner) &&
-                  _session.currentSnapshot.intent.playing == active,
+              isCurrent: current,
             )) {
               logger.w('音频会话未接受${active ? '激活' : '释放'}请求');
             }

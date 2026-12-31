@@ -1168,9 +1168,12 @@ class VideoDetailController with BlockMixin {
       _rememberPlaybackState();
       defaultST = null;
     }
-    await queryVideoUrl(
-      fromReset: true,
-      startPolicy: PlaybackStartPolicy.preserve,
+    await plPlayerController.startWithAudioFocus(
+      playbackOwner,
+      () => queryVideoUrl(
+        fromReset: true,
+        startPolicy: PlaybackStartPolicy.preserve,
+      ),
     );
   }
 

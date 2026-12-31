@@ -464,9 +464,12 @@ adb install --no-incremental -r build/playback-android-focus/competitor/focus-co
 ```
 
 清除上次的 `page-audio-focus.ready` 和 `page-audio-focus.json` 再启动测试包。等待 `files/` 下
-出现 `page-audio-focus.ready`，随即执行 `adb shell am start -W -n local.piliaurora.audiofocusfixture/.FocusActivity`。
+出现 `page-audio-focus.ready`，随即执行 `adb shell am start -S -W -n local.piliaurora.audiofocusfixture/.FocusActivity`。
 报告 `page-audio-focus.json` 要求观测到实际永久失焦事件、切换视频后仍暂停，以及手动播放后重新获焦、
 出帧并推进。辅助包获焦但设备未派发失焦时，报告保留事件和失败阶段，不能算作通过。
+
+启动前创建 `files/page-audio-focus.reopen` 可改测失焦后退出页面并重新进入。探针等待旧播放器释放，
+检查新播放器能按自动播放偏好重新获焦、出帧并推进。删除标记后恢复同一播放器的切换测试。
 
 如需只验证收到回调之后的链路，可在启动测试包前创建 `files/page-audio-focus.inject`，无需启动辅助包。
 探针主动放弃原生焦点，再向 Flutter 注入同一插件回调；新的焦点申请、切源与渲染仍在真机执行。

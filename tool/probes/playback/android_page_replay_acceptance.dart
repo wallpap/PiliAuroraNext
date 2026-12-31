@@ -222,27 +222,37 @@ Future<void> main() async {
             : null,
       );
       report['pausedAfterLoss'] = true;
-      final previousLoad = player.currentPlaybackSnapshot.loadId;
-
-      step = 'switch-while-focus-lost';
-      (next, _) = await openPage(2);
-      await _waitFor(() {
-        final snapshot = next.currentPlaybackSnapshot;
-        return snapshot.phase == PlaybackPhase.ready &&
-                snapshot.loadId != previousLoad &&
-                snapshot.intent.playing &&
-                snapshot.actual.playing == false &&
-                _focusInhibited(next)
-            ? true
-            : null;
-      });
-      if (!identical(player, next)) {
-        throw StateError('switch did not reuse the same playback facade');
+      if (File('${root.path}/$reportName.reopen').existsSync()) {
+        step = 'leave-while-focus-lost';
+        Get.back<void>();
+        await player.playbackReleased.timeout(const Duration(seconds: 12));
+        step = 'reopen-after-focus-loss';
+        (next, _) = await openPage(2);
+        if (identical(player, next)) {
+          throw StateError('expected a new playback facade');
+        }
+        report['reopenedAfterLoss'] = true;
+      } else {
+        final previousLoad = player.currentPlaybackSnapshot.loadId;
+        step = 'switch-while-focus-lost';
+        (next, _) = await openPage(2);
+        await _waitFor(() {
+          final snapshot = next.currentPlaybackSnapshot;
+          return snapshot.phase == PlaybackPhase.ready &&
+                  snapshot.loadId != previousLoad &&
+                  snapshot.intent.playing &&
+                  snapshot.actual.playing == false &&
+                  _focusInhibited(next)
+              ? true
+              : null;
+        });
+        if (!identical(player, next)) {
+          throw StateError('switch did not reuse the same playback facade');
+        }
+        report['pausedAfterSwitch'] = true;
+        step = 'explicit-focus-reacquisition';
+        await next.play();
       }
-      report['pausedAfterSwitch'] = true;
-
-      step = 'explicit-focus-reacquisition';
-      await next.play();
       report['afterReacquisition'] = await _observeFreshPlayback(next);
       if (_focusInhibited(next)) throw StateError('focus inhibitor remained');
     } else {

@@ -28,6 +28,11 @@ class AudioSessionHandler {
   _FocusInterruption? _interruption;
   int _interruptionRevision = 0;
   bool get _interrupted => _interruption != null;
+
+  /// 播放操作只能处理发起时已有的 Android 失焦。
+  int? get androidFocusLossRevision =>
+      _androidFocusLifecycle && _interrupted ? _interruptionRevision : null;
+
   bool _ducked = false;
   bool _active = false;
   PlPlayerController? _playbackController;
@@ -123,13 +128,17 @@ class AudioSessionHandler {
     final revision = _interruptionRevision;
     final reacquiring = interruption == _FocusInterruption.requiresActivation;
     if (active && reacquiring && !allowReacquisition) return true;
+    if (active && _androidFocusLifecycle && interruption == .awaitingGain) {
+      return true;
+    }
     final accepted = await setActive(active);
     if (_disposal != null || revision != _interruptionRevision) return accepted;
     if (!active) {
+      if (_androidFocusLifecycle && accepted) _finishDucking();
       if (_androidFocusLifecycle &&
           interruption == _FocusInterruption.awaitingGain) {
+        // 放弃原申请后无法再等到 gain，排队中的播放仍属于同一次失焦。
         _interruption = _FocusInterruption.requiresActivation;
-        _interruptionRevision++;
       }
       return accepted;
     }
@@ -220,63 +229,46 @@ class AudioSessionHandler {
 
     _interruptions = session.interruptionEventStream.listen((event) {
       if (_disposal != null) return;
-      if (event.type == AudioInterruptionType.duck) {
-        _ducked = event.begin;
-      } else {
-        if (!event.begin &&
-            _interruption == _FocusInterruption.requiresActivation) {
-          return;
-        }
-        _interruptionRevision++;
-        if (!event.begin) {
-          _interruption = null;
-        } else if (_androidFocusLifecycle &&
-            event.type == AudioInterruptionType.unknown) {
-          _interruption = _FocusInterruption.requiresActivation;
-          _active = false;
-        } else {
-          _interruption = _FocusInterruption.awaitingGain;
-        }
-      }
-      final independent = _independent.lastOrNull;
-      if (independent != null) {
-        independent._handleInterruption(event);
-        // 视频即使被独立播放器遮挡，也需保留系统中断状态以供交还。
-        if (event.type == AudioInterruptionType.duck) {
-          // 接管前的视频 duck 快照仍需在系统事件结束时恢复。
-          if (!event.begin) _endDuck();
-          return;
-        }
-      }
       final controller = _playbackController ?? PlPlayerController.instance;
-      if (event.begin) {
-        switch (event.type) {
-          case AudioInterruptionType.duck:
-            final owner = controller?.activePlaybackOwner;
-            if (controller != null &&
-                owner != null &&
-                controller.currentPlaybackSnapshot.intent.playing) {
-              unawaited(_duck(controller, owner));
-            }
-            break;
-          case AudioInterruptionType.pause:
-          case AudioInterruptionType.unknown:
-            _focusInhibitor.begin();
-            if (controller != null) attachPlaybackController(controller);
-            break;
+      if (!event.begin) {
+        // Android 只发一次 GAIN，插件按最后一次失焦把它映射为 duck 或 pause 结束。
+        if (_androidFocusLifecycle || event.type == .duck) _finishDucking();
+        if (!_androidFocusLifecycle && event.type == .duck) return;
+        if (_interruption != .awaitingGain) return;
+        _interruptionRevision++;
+        _interruption = null;
+        _independent.lastOrNull?._setInterrupted(false);
+        unawaited(_focusInhibitor.end());
+        return;
+      }
+      if (event.type == .duck) {
+        _ducked = true;
+        final independent = _independent.lastOrNull;
+        if (independent != null) {
+          independent._beginDuck();
+          return;
+        }
+        final owner = controller?.activePlaybackOwner;
+        if (controller != null &&
+            owner != null &&
+            controller.currentPlaybackSnapshot.intent.playing) {
+          unawaited(_duck(controller, owner));
         }
         return;
       }
 
-      switch (event.type) {
-        case AudioInterruptionType.duck:
-          _endDuck();
-          break;
-        case AudioInterruptionType.pause:
-        case AudioInterruptionType.unknown:
-          unawaited(_focusInhibitor.end());
-          break;
+      _interruptionRevision++;
+      if (_androidFocusLifecycle && event.type == .unknown) {
+        _finishDucking();
+        _interruption = .requiresActivation;
+        _active = false;
+      } else {
+        _interruption = .awaitingGain;
       }
+      _independent.lastOrNull?._setInterrupted(true);
+      // 独立音频接管期间也要记录视频的系统中断，供交还时使用。
+      _focusInhibitor.begin();
+      if (controller != null) attachPlaybackController(controller);
     });
 
     // 拔出耳机是显式用户暂停，需更新播放意图。
@@ -326,6 +318,14 @@ class AudioSessionHandler {
         lease._videoHoldRevision++;
       }
     }
+  }
+
+  void _finishDucking() {
+    if (!_ducked) return;
+    _ducked = false;
+    _independent.lastOrNull?._endDuck();
+    // 独立音频接管之前保存的视频音量也要恢复。
+    _endDuck();
   }
 
   void _endDuck() {
@@ -479,18 +479,18 @@ class IndependentAudioLease {
     );
   }
 
-  void _handleInterruption(AudioInterruptionEvent event) {
+  void _setInterrupted(bool interrupted) {
     if (_closing) return;
-    if (event.type != AudioInterruptionType.duck) {
-      _interrupted = event.begin;
-      _consume(_enqueue(_reconcile));
-      return;
-    }
-    if (!event.begin) {
-      _consume(_ducker.end());
-    } else if (_playing && _current) {
-      _applyDuck();
-    }
+    _interrupted = interrupted;
+    _consume(_enqueue(_reconcile));
+  }
+
+  void _beginDuck() {
+    if (!_closing && _playing && _current) _applyDuck();
+  }
+
+  void _endDuck() {
+    if (!_closing) _consume(_ducker.end());
   }
 
   void _applyDuck() {

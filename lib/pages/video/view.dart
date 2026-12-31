@@ -324,7 +324,13 @@ class _VideoDetailPageVState extends ConsumerState<VideoDetailPageV>
     // 离线源会同步更新共用的播放器状态，避免在新路由构建中刷新旧页。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !current()) return;
-      unawaited(videoDetailController.queryVideoUrl(autoFullScreenFlag: true));
+      unawaited(
+        videoDetailController.plPlayerController.startWithAudioFocus(
+          owner,
+          () => videoDetailController.queryVideoUrl(autoFullScreenFlag: true),
+          initial: true,
+        ),
+      );
     });
     if (videoDetailController.autoPlay) {
       plPlayerController = videoDetailController.plPlayerController;
@@ -451,9 +457,12 @@ class _VideoDetailPageVState extends ConsumerState<VideoDetailPageV>
         return plPlayerController.play();
       }
       if (videoDetailController.videoUrl == null) {
-        return videoDetailController.queryVideoUrl(
-          startPolicy: PlaybackStartPolicy.play,
-          autoFullScreenFlag: true,
+        return plPlayerController.startWithAudioFocus(
+          videoDetailController.playbackOwner,
+          () => videoDetailController.queryVideoUrl(
+            startPolicy: PlaybackStartPolicy.play,
+            autoFullScreenFlag: true,
+          ),
         );
       }
     }
@@ -465,9 +474,12 @@ class _VideoDetailPageVState extends ConsumerState<VideoDetailPageV>
       }
       return plPlayerController.play();
     } else {
-      return videoDetailController.playerInit(
-        autoplay: true,
-        autoFullScreenFlag: true,
+      return plPlayerController.startWithAudioFocus(
+        videoDetailController.playbackOwner,
+        () => videoDetailController.playerInit(
+          autoplay: true,
+          autoFullScreenFlag: true,
+        ),
       );
     }
   }

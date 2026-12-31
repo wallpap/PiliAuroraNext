@@ -246,7 +246,13 @@ class LiveRoomController {
     playbackOwner = plPlayerController.attachPlaybackOwner();
     _bindShutdownTimer();
     scrollController = ScrollController()..addListener(listener);
-    queryLiveUrl(autoFullScreenFlag: true);
+    unawaited(
+      plPlayerController.startWithAudioFocus(
+        playbackOwner,
+        () => queryLiveUrl(autoFullScreenFlag: true),
+        initial: true,
+      ),
+    );
     queryLiveInfoH5();
     unawaited(LiveRoomQueries.recordEntry(roomId));
     if (showSuperChat) {
@@ -256,8 +262,14 @@ class LiveRoomController {
 
   Future<void> retryPlayback() async {
     if (plPlayerController.processing) return;
-    await queryLiveUrl(startPolicy: PlaybackStartPolicy.preserve);
+    await refreshPlayback(startPolicy: PlaybackStartPolicy.preserve);
   }
+
+  Future<void> refreshPlayback({PlaybackStartPolicy? startPolicy}) =>
+      plPlayerController.startWithAudioFocus(
+        playbackOwner,
+        () => queryLiveUrl(startPolicy: startPolicy),
+      );
 
   Future<void> queryLiveUrl({
     bool autoFullScreenFlag = false,

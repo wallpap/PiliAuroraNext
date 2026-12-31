@@ -231,7 +231,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       child = PlayerFocus(
         plPlayerController: plPlayerController,
         onSendDanmaku: _liveRoomController.onSendDanmaku,
-        onRefresh: _liveRoomController.queryLiveUrl,
+        onRefresh: _liveRoomController.refreshPlayback,
         child: child,
       );
     }
@@ -275,7 +275,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
             final bottom = BottomControl(
               plPlayerController: plPlayerController,
               liveRoomCtr: _liveRoomController,
-              onRefresh: _liveRoomController.queryLiveUrl,
+              onRefresh: _liveRoomController.refreshPlayback,
             );
             return ValueListenableBuilder(
               valueListenable: plPlayerController.videoControllerListenable,
