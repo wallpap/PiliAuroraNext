@@ -33,7 +33,8 @@ export function createInbox(revision: number, followingChanged: () => void) {
   const error = signal("");
   const pending = signal(false);
   const request = <Result,>(data: Record<string, unknown>) =>
-    host.call<Result>("vod.query", { action: "messages", roleRevision: revision, request: data });
+    host.call<Result>("vod.query", { action: "messages", roleRevision: revision, request: data },
+      data.kind === "sendImage" ? { timeout: 90000 } : undefined);
   const direct = createDirectMessages(request);
   const selected = signal<Category | null>(null);
   const like = signal<LikeCard | null>(null);

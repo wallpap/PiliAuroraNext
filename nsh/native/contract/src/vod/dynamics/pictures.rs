@@ -10,6 +10,9 @@ pub enum PicturePurpose {
     #[default]
     Dynamic,
     Vote,
+    // A private image is uploaded as part of its conversation write.
+    #[serde(skip)]
+    Message,
 }
 
 impl PicturePurpose {
@@ -17,6 +20,7 @@ impl PicturePurpose {
         match self {
             Self::Dynamic => "new_dyn",
             Self::Vote => "vote",
+            Self::Message => "im",
         }
     }
 }
@@ -66,11 +70,39 @@ impl Catalog {
         revision: u32,
     ) -> Result<Picture> {
         let account = self.dynamics_account(revision)?;
-        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
         let _write = self
             .dynamic_publish_write
             .try_lock()
             .map_err(|_| "正在提交动态，请稍候")?;
+        self.upload_picture(data, purpose, revision, &account)
+            .map(|(picture, _)| picture)
+    }
+
+    pub(in crate::vod) fn upload_message_picture(
+        &self,
+        data: &str,
+        revision: u32,
+        account: &Credentials,
+    ) -> Result<String> {
+        let (picture, kind) =
+            self.upload_picture(data, PicturePurpose::Message, revision, account)?;
+        let size = picture.img_size.ok_or("图片上传回执缺少大小")?;
+        let url = image_source(&picture.img_src).ok_or("私信图片地址无效")?;
+        Ok(json!({
+            "url": url, "width": picture.img_width, "height": picture.img_height,
+            "imageType": kind, "original": 1, "size": size as u64,
+        })
+        .to_string())
+    }
+
+    fn upload_picture(
+        &self,
+        data: &str,
+        purpose: PicturePurpose,
+        revision: u32,
+        account: &Credentials,
+    ) -> Result<(Picture, &'static str)> {
+        let csrf = account.csrf().ok_or("主账号缺少操作凭据")?;
         if data.len() > MAX_BYTES.div_ceil(3) * 4 {
             return Err("单张图片不能超过 4 MiB".into());
         }
@@ -80,7 +112,14 @@ impl Catalog {
             .fill(&mut random)
             .map_err(|_| "无法准备图片上传")?;
         let boundary = format!("----PiliAurora{:032x}", u128::from_ne_bytes(random));
-        let body = multipart(&bytes, &boundary, csrf, purpose)?;
+        let (referer, origin) = match purpose {
+            PicturePurpose::Message => (
+                "https://message.bilibili.com/",
+                "https://message.bilibili.com",
+            ),
+            _ => (DYNAMICS_REFERER, "https://t.bilibili.com"),
+        };
+        let (body, kind) = multipart(&bytes, &boundary, csrf, purpose)?;
         self.check_role(Role::Main, Some(revision))?;
         let result = decode_mutation(
             self.agent
@@ -89,8 +128,8 @@ impl Catalog {
                 .timeout_global(Some(Duration::from_secs(45)))
                 .build()
                 .header("user-agent", USER_AGENT)
-                .header("referer", DYNAMICS_REFERER)
-                .header("origin", "https://t.bilibili.com")
+                .header("referer", referer)
+                .header("origin", origin)
                 .header("cookie", account.cookie_header().as_str())
                 .header(
                     "content-type",
@@ -103,11 +142,16 @@ impl Catalog {
         if !picture.valid() {
             return Err("图片上传回执无效".into());
         }
-        Ok(picture)
+        Ok((picture, kind))
     }
 }
 
-fn multipart(bytes: &[u8], boundary: &str, csrf: &str, purpose: PicturePurpose) -> Result<Vec<u8>> {
+fn multipart(
+    bytes: &[u8],
+    boundary: &str,
+    csrf: &str,
+    purpose: PicturePurpose,
+) -> Result<(Vec<u8>, &'static str)> {
     if bytes.len() > MAX_BYTES {
         return Err("单张图片不能超过 4 MiB".into());
     }
@@ -123,11 +167,11 @@ fn multipart(bytes: &[u8], boundary: &str, csrf: &str, purpose: PicturePurpose) 
         return Err("请选择 JPEG、PNG、GIF 或 WebP 图片".into());
     };
     let mut header = String::new();
-    for (field, value) in [
-        ("category", "daily"),
-        ("biz", purpose.business()),
-        ("csrf", csrf),
-    ] {
+    let category = (!matches!(purpose, PicturePurpose::Message)).then_some(("category", "daily"));
+    for (field, value) in category
+        .into_iter()
+        .chain([("biz", purpose.business()), ("csrf", csrf)])
+    {
         write!(
             &mut header,
             "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n"
@@ -139,7 +183,7 @@ fn multipart(bytes: &[u8], boundary: &str, csrf: &str, purpose: PicturePurpose) 
     body.reserve(bytes.len() + boundary.len() + 8);
     body.extend_from_slice(bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    Ok(body)
+    Ok((body, kind))
 }
 
 #[cfg(test)]
@@ -149,12 +193,12 @@ mod tests {
     #[test]
     fn uses_dynamic_upload_fields_and_rejects_non_images() {
         let bytes = b"\x89PNG\r\n\x1a\nsample";
-        let body = multipart(bytes, "boundary", "sample", PicturePurpose::Dynamic).unwrap();
+        let (body, _) = multipart(bytes, "boundary", "sample", PicturePurpose::Dynamic).unwrap();
         let text = String::from_utf8_lossy(&body);
         assert!(text.contains("name=\"biz\"\r\n\r\nnew_dyn"));
         assert!(text.contains("name=\"file_up\"; filename=\"picture.png\""));
         assert!(text.ends_with("sample\r\n--boundary--\r\n"));
-        let body = multipart(bytes, "boundary", "sample", PicturePurpose::Vote).unwrap();
+        let (body, _) = multipart(bytes, "boundary", "sample", PicturePurpose::Vote).unwrap();
         assert!(String::from_utf8_lossy(&body).contains("name=\"biz\"\r\n\r\nvote"));
         assert!(multipart(b"other", "boundary", "sample", PicturePurpose::Vote).is_err());
     }

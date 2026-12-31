@@ -1,4 +1,4 @@
-import { effect, signal, untracked } from "nsh";
+import { computed, effect, signal, untracked } from "nsh";
 import { createContactManagement } from "./ContactManagement";
 import { listViewport, maxEmptyPages, paginationActive } from "./FilteredList";
 
@@ -14,6 +14,7 @@ type Message = {
 type Page<Row> = { items: Row[]; cursor: string | null };
 export type VideoShare = { aid: string; title: string; author: string; authorId: string; cover: string | null };
 type ShareDraft = { card: VideoShare; cardSent: boolean };
+type Prompt = { kind: "sendImage"; data: string; preview: string } | { kind: "recall"; id: string };
 type Receipt = { state: "sent" | "unknown" } | { state: "rejected"; message: string };
 type Failure = { first: boolean; message: string };
 
@@ -66,15 +67,27 @@ function chatState() {
   const share = signal<ShareDraft | null>(null);
   const note = signal("");
   const feedback = signal("");
+  const prompt = signal<Prompt | null>(null);
+  const cancelPrompt = () => {
+    const current = prompt();
+    if (current?.kind === "sendImage") URL.revokeObjectURL(current.preview);
+    prompt.set(null);
+  };
+  const recalled = signal<ReadonlySet<string>>(new Set());
   const clearShare = () => {
     share.set(null);
     note.set("");
     feedback.set("");
   };
   return {
-    draft: signal(""), share, note, feedback, phase, clearShare,
+    draft: signal(""), share, note, feedback, phase, clearShare, prompt, cancelPrompt, recalled,
+    markRecalled(ids: string[]) {
+      if (ids.some(id => !recalled().has(id))) recalled.set(new Set([...recalled(), ...ids]));
+      const target = prompt();
+      if (target?.kind === "recall" && recalled().has(target.id)) cancelPrompt();
+    },
     beginShare(card: VideoShare) {
-      if (share() || phase() !== "idle") return () => {};
+      if (share() || prompt() || phase() !== "idle") return () => {};
       const initial = { card, cardSent: false };
       feedback.set("");
       share.set(initial);
@@ -96,7 +109,7 @@ function chatState() {
     sending: () => phase() === "sending",
     uncertain: () => phase() === "unknown" || phase() === "review",
     ackError: signal(false),
-    confirmed: "0", rendered: "0", acknowledging: false, recalled: new Set<string>(),
+    confirmed: "0", rendered: "0", acknowledging: false,
     refresh: null as (() => void) | null,
     visible: (): boolean => false,
   };
@@ -169,7 +182,7 @@ export function createDirectMessages(request: Request) {
     const settings = { muted: muted.has(row.peer) };
     if (!state) return { ...row, ...settings };
     const read = row.sequence && compare(state.confirmed, row.sequence) >= 0;
-    const recalled = row.lastId && state.recalled.has(row.lastId);
+    const recalled = row.lastId && state.recalled().has(row.lastId);
     return { ...row, ...settings, unread: read ? 0 : row.unread, preview: recalled ? "消息已撤回" : row.preview };
   });
   const refreshUnread = async () => {
@@ -235,9 +248,34 @@ export function createDirectMessages(request: Request) {
     }
     return { state: "unknown" };
   };
+  const confirm = async (peer: string) => {
+    const state = chat(peer);
+    const prompt = state.prompt();
+    if (!alive || !prompt || !state.visible() || selected()?.peer !== peer || state.share() ||
+        management.pending() === peer || state.phase() !== "idle") return;
+    state.cancelPrompt();
+    const recall = prompt.kind === "recall";
+    if (recall && state.recalled().has(prompt.id)) return;
+    state.phase.set("sending");
+    state.feedback.set(recall ? "正在撤回…" : "正在发送图片…");
+    const receipt = await deliver(recall ? { kind: "recall", peer, id: prompt.id } : { kind: "sendImage", peer, data: prompt.data });
+    if (!alive) return;
+    state.phase.set(receipt.state === "unknown" ? "unknown" : "idle");
+    if (receipt.state === "rejected") return state.feedback.set(receipt.message);
+    if (receipt.state === "sent" && recall) {
+      state.markRecalled([prompt.id]);
+      list.reconcile(peer);
+      state.feedback.set("撤回成功");
+    } else {
+      const operation = recall ? "撤回" : "图片发送";
+      state.feedback.set(receipt.state === "sent" ? "图片已发送" : operation + "结果待确认，请核对聊天记录。");
+      state.refresh?.();
+    }
+    void list.load(true);
+  };
   const send = async (peer: string, share?: ShareDraft) => {
     const state = chat(peer);
-    if (!alive || management.pending() === peer || state.phase() !== "idle") return;
+    if (!alive || management.pending() === peer || state.prompt() || state.phase() !== "idle") return;
     const text = share ? state.note() : state.draft();
     if (share) {
       if (state.share() !== share || (share.cardSent && !text.trim())) return;
@@ -277,7 +315,7 @@ export function createDirectMessages(request: Request) {
   };
   return {
     selected, list, unread, chat, refreshUnread, request, send, acknowledge,
-    management, notice,
+    management, notice, confirm,
     recipients() {
       const picker = contactPages(request, (row) => row);
       return {
@@ -291,7 +329,13 @@ export function createDirectMessages(request: Request) {
     },
     back() {
       if (management.back()) return true;
-      if (!selected()) return false;
+      const contact = selected();
+      if (!contact) return false;
+      const state = chat(contact.peer);
+      if (state.prompt()) {
+        state.cancelPrompt();
+        return true;
+      }
       selected.set(null);
       return true;
     },
@@ -305,6 +349,7 @@ export function createDirectMessages(request: Request) {
       for (const picker of pickers) picker.stop();
       pickers.clear();
       management.dispose();
+      for (const state of chats.values()) state.cancelPrompt();
       chats.clear();
     },
   };
@@ -317,10 +362,11 @@ export function openTimeline(direct: Direct, contact: Contact, visible: () => bo
   const peer = contact.peer;
   const state = direct.chat(peer);
   if (state.phase() === "review") state.phase.set("unknown");
-  const items = signal<Message[]>([]);
+  const rows = signal<Message[]>([]);
+  const items = computed(() => rows().map(message => state.recalled().has(message.id)
+    ? { ...message, text: "消息已撤回", image: undefined, media: undefined, recalled: true } : message));
   const { failure, cursor, commit } = createMessageCursor<string>(value => value);
   const loading = signal(false);
-  const recalled = state.recalled;
   const viewable = signal<Message[]>([]);
   const retryAck = signal(false);
   let generation = 0;
@@ -336,15 +382,16 @@ export function openTimeline(direct: Direct, contact: Contact, visible: () => bo
       if (ticket !== generation) return;
       const merged = new Map((first ? [] : items()).map((message) => [message.id, message]));
       const previous = merged.size;
-      for (const key of result.recalls) recalled.add(key);
+      const recalls = [...result.recalls];
       for (const message of result.items) {
-        if (message.recalled) recalled.add(message.id);
+        if (message.recalled) recalls.push(message.id);
         merged.set(message.id, message);
       }
-      if (result.recalls.length || result.items.some((item) => item.recalled)) direct.list.reconcile(peer);
-      items.set([...merged.values()].map((message) => recalled.has(message.id)
-        ? { ...message, text: "消息已撤回", image: undefined, media: undefined, recalled: true } : message)
-        .sort((left, right) => compare(right.sequence, left.sequence)));
+      if (recalls.length) {
+        state.markRecalled(recalls);
+        direct.list.reconcile(peer);
+      }
+      rows.set([...merged.values()].sort((left, right) => compare(right.sequence, left.sequence)));
       commit(first, result.cursor, merged.size > previous);
       if (first && state.phase() === "unknown") state.phase.set("review");
       if (first && state.ackError()) retryAck.set(true);
@@ -354,9 +401,36 @@ export function openTimeline(direct: Direct, contact: Contact, visible: () => bo
       if (ticket === generation) loading.set(false);
     }
   };
-  const refresh = () => void load(true);
+  let pendingRefresh = false;
+  const refresh = () => {
+    if (state.visible()) return void load(true);
+    // A write finished under another page. Its previous read cannot settle the receipt.
+    ++generation;
+    loading.set(false);
+    pendingRefresh = true;
+  };
   state.refresh = refresh;
   state.visible = () => paginationActive() && visible();
+  let resume = false;
+  let atLatest = false;
+  effect(() => {
+    if (!paginationActive()) {
+      resume = true;
+      atLatest = untracked(() => !loading() && (!rows().length || viewable().some(item => item.id === rows()[0].id)));
+      return;
+    }
+    if (!visible() || state.refresh !== refresh) return;
+    untracked(() => {
+      if (pendingRefresh) refresh();
+      else if (resume && !loading()) {
+        const retry = failure();
+        if (retry) void load(retry.first);
+        else if (atLatest && !state.sending()) refresh();
+      }
+      pendingRefresh = false;
+      resume = false;
+    });
+  });
   effect(() => {
     if (state.refresh !== refresh || !state.visible()) return;
     for (const item of viewable()) {
@@ -375,6 +449,7 @@ export function openTimeline(direct: Direct, contact: Contact, visible: () => bo
     dispose() {
       ++generation;
       if (state.refresh === refresh) {
+        state.cancelPrompt();
         state.refresh = null;
         state.visible = () => false;
       }

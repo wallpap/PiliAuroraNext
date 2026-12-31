@@ -321,6 +321,125 @@ test("private images open above the retained draft and recalled images cannot be
   expect(app.count("label:查看私信图片")).toBe(0);
 });
 
+test("image messages require confirmation, keep the text draft and reconcile a lost receipt without replay", async () => {
+  const writes: unknown[] = [];
+  let finish!: (data: unknown) => void;
+  let reads = 0;
+  const app = await launch((request, revision) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
+    if (request.kind === "sendImage") {
+      writes.push([request, revision]);
+      if (writes.length === 1) return new Promise(resolve => { finish = resolve; });
+      return { state: "sent" };
+    }
+    if (++reads === 2) throw new Error("暂时离线");
+    return page;
+  });
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  app.onPick(() => [{ name: "chat.png", type: "image/png", data: Uint8Array.from(atob(png), byte => byte.charCodeAt(0)) }]);
+  await app.setViewport(320, 610);
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.type("label:私信正文", "单独保留");
+  const pick = async () => {
+    await app.press("label:选择私信图片");
+    await app.waitFor("label:待发送的图片");
+    expect(app.layout("label:发送图片")!.clipped).toBe(false);
+  };
+  await pick();
+  await app.host.send("vod.back");
+  expect(writes).toEqual([]);
+  await pick();
+  await app.press("label:发送图片");
+  expect(app.enabled("label:选择私信图片")).toBe(false);
+  finish({ state: "unknown" });
+  await app.waitFor("label:暂时离线，重试");
+  expect(app.enabled("label:发送")).toBe(false);
+  expect(app.count("label:已核对，继续编辑")).toBe(0);
+  await app.press("label:暂时离线，重试");
+  await app.press("label:已核对，继续编辑");
+  expect(writes).toEqual([[{ kind: "sendImage", peer: "42", data: png }, 8]]);
+  await pick();
+  await app.press("label:发送图片");
+  await app.waitFor("text:图片已发送");
+  expect(app.value("label:私信正文")).toBe("单独保留");
+  expect(writes.length).toBe(2);
+});
+
+test("only outgoing messages offer recall and stale history cannot restore a confirmed image", async () => {
+  const id = "9007199254740993";
+  const writes: unknown[] = [];
+  const app = await launch((request, revision) => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [{ ...contact, lastId: id }], cursor: null };
+    if (request.kind === "recall") {
+      writes.push([request, revision]);
+      if (writes.length === 1) return { state: "rejected", message: "已超过撤回时间" };
+      return { state: "sent" };
+    }
+    return { ...page, items: [{ ...message, media: "ep99" }, { ...message, id, sequence: "9007199254740995", outgoing: true,
+      image: "https://i0.hdslb.com/bfs/im/test.png", text: "[图片]" }] };
+  });
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.type("label:私信正文", "未发出");
+  await app.longPress("id:bubble-30");
+  expect(app.count("label:撤回")).toBe(0);
+  const choose = () => app.longPress("id:bubble-" + id);
+  await choose();
+  await app.press("label:取消");
+  expect(writes.length).toBe(0);
+  await choose();
+  await app.press("label:撤回");
+  await app.waitFor("text:已超过撤回时间");
+  await choose();
+  await app.press("label:撤回");
+  await app.waitFor("text:消息已撤回");
+  expect(app.value("label:私信正文")).toBe("未发出");
+  await app.press("label:刷新记录");
+  expect(app.count("label:查看私信图片")).toBe(0);
+  await app.press("id:vod-back");
+  await app.waitFor("text:消息已撤回");
+  expect(writes).toEqual(Array(2).fill([{ kind: "recall", peer: "42", id }, 8]));
+});
+
+test("a background recall with a lost receipt waits for a fresh visible timeline and never repeats the write", async () => {
+  const writes: unknown[] = [];
+  let finish!: (value: unknown) => void;
+  let reads = 0;
+  const app = await launch(request => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
+    if (request.kind === "recall") {
+      writes.push(request);
+      return new Promise(reply => { finish = reply; });
+    }
+    if (++reads === 2) throw new Error("聊天连接中断");
+    return { ...page, items: [{ ...message, outgoing: true }], recalls: reads > 1 ? [message.id] : [] };
+  });
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.longPress("id:bubble-30");
+  await app.press("label:撤回");
+  await app.setLifecycle("background");
+  finish({ state: "unknown" });
+  await app.waitFor("text:撤回结果待确认，请核对聊天记录。");
+  expect(reads).toBe(1);
+  await app.setLifecycle("active");
+  await app.waitFor("label:聊天连接中断，重试");
+  expect(app.enabled("label:选择私信图片")).toBe(false);
+  await app.setLifecycle("background");
+  await app.setLifecycle("active");
+  await app.waitFor("text:消息已撤回");
+  await app.press("label:已核对，继续编辑");
+  expect(reads).toBe(3);
+  expect(writes).toEqual([{ kind: "recall", peer: "42", id: "30" }]);
+});
+
 test("resizing preserves the chat, switching peers keeps separate drafts and back returns to sessions", async () => {
   const reads: unknown[] = [];
   const app = await launch((request) => {
@@ -348,6 +467,30 @@ test("resizing preserves the chat, switching peers keeps separate drafts and bac
   expect(reads).toEqual(["42", "11", "42"]);
   await app.press("id:vod-back");
   await app.waitFor("label:与乙的私信");
+});
+
+test("resuming at the latest message refreshes the chat and acknowledges only newly displayed rows", async () => {
+  let reads = 0;
+  const acks: unknown[] = [];
+  const app = await launch(request => {
+    if (request.kind === "unread") return {};
+    if (request.kind === "privateUnread") return 0;
+    if (request.kind === "sessions") return { items: [contact], cursor: null };
+    if (request.kind === "readConversation") { acks.push(request.sequence); return true; }
+    if (++reads === 1) return page;
+    return { ...page, items: [{ ...message, id: "31", sequence: "9007199254740995", text: "新私信" }, message] };
+  });
+  await app.press("label:消息");
+  await app.press("label:与收件人的私信");
+  await app.waitFor("text:聊天内容");
+  await app.type("label:私信正文", "稍后发");
+  await app.setLifecycle("background");
+  expect(acks).toEqual([]);
+  await app.setLifecycle("active");
+  await app.waitFor("text:新私信");
+  expect(app.value("label:私信正文")).toBe("稍后发");
+  expect(acks).toEqual(["9007199254740995"]);
+  expect(reads).toBe(2);
 });
 
 test("delays chat history and its visible watermark until the app resumes", async () => {

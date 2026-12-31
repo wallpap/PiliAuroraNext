@@ -40,6 +40,14 @@ pub enum Request {
         peer: String,
         text: String,
     },
+    SendImage {
+        peer: String,
+        data: String,
+    },
+    Recall {
+        peer: String,
+        id: String,
+    },
     SendVideo {
         peer: String,
         card: direct::VideoShare,
@@ -106,8 +114,22 @@ impl Catalog {
                 session.conversation(&peer, cursor.as_deref())
             }
             Request::ReadConversation { peer, sequence } => session.read(&peer, &sequence),
-            Request::SendText { peer, text } => session.send(&peer, Outgoing::Text(text)),
-            Request::SendVideo { peer, card } => session.send(&peer, Outgoing::Video(card)),
+            Request::SendText { peer, text } => {
+                session.send(&peer, || Outgoing::Text(text).encode())
+            }
+            Request::SendVideo { peer, card } => {
+                session.send(&peer, || Outgoing::Video(card).encode())
+            }
+            Request::SendImage { peer, data } => session.send(&peer, || {
+                let content = self.upload_message_picture(&data, revision, &session.account)?;
+                Ok(("2", content))
+            }),
+            Request::Recall { peer, id } => session.send(&peer, || {
+                if !crate::profile::valid_uid(&id) {
+                    return Err("私信标识无效".into());
+                }
+                Ok(("5", id))
+            }),
             Request::Notifications { category, cursor } => {
                 session.notifications(category, cursor.as_ref())
             }
@@ -381,6 +403,88 @@ mod tests {
         net::TcpListener,
         thread,
     };
+
+    #[test]
+    fn sends_private_uploads_and_recalls_once_under_the_original_main_account() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let profile = sample_profile();
+        let catalog = Catalog {
+            profile: Some(profile.clone()),
+            origin: origin.clone(),
+            im_origin: origin,
+            signing_key: Mutex::new(Some((Instant::now(), "sample".into()))),
+            ..Catalog::default()
+        };
+        let revision = catalog.main_account().unwrap().0;
+        let send = |request: Value| {
+            let query = json!({"action":"messages","roleRevision":revision,"request":request});
+            catalog.query(serde_json::from_value(query).unwrap())
+        };
+        for bad in [
+            json!({"kind":"sendImage","peer":"10001","data":"R0lGODlh"}),
+            json!({"kind":"sendImage","peer":"42","data":"YWJj"}),
+            json!({"kind":"recall","peer":"42","id":"01"}),
+        ] {
+            assert_eq!(send(bad).unwrap()["state"], "rejected");
+        }
+        let server = thread::spawn(move || {
+            let serve = |body| {
+                test_http::serve_from(
+                    &listener,
+                    "sample-a",
+                    Some("https://message.bilibili.com/"),
+                    body,
+                    || {},
+                )
+            };
+            let upload = r#"{"code":0,"data":{"image_url":"http://i0.hdslb.com/bfs/im/hello.gif","image_width":31,"image_height":14,"img_size":16.5}}"#;
+            serve(
+                r#"{"code":0,"data":{"image_url":"https://example.org/bfs/im/other.gif","image_width":1,"image_height":1}}"#,
+            );
+            let (path, form) = serve(upload);
+            assert!(path.starts_with("POST /x/dynamic/feed/draw/upload_bfs "));
+            assert!(form.contains("name=\"biz\"\r\n\r\nim\r\n"));
+            assert!(!form.contains("category"));
+            assert!(form.contains("image/gif\r\n\r\nGIF89a"));
+            for kind in ["2", "5"] {
+                let (path, body) = serve(r#"{"code":0,"data":{"msg_key":"9007199254740999"}}"#);
+                assert!(path.starts_with("POST /web_im/v1/web_im/send_msg?"));
+                let fields: std::collections::HashMap<_, _> =
+                    url::form_urlencoded::parse(body.as_bytes()).collect();
+                assert_eq!(fields["msg[sender_uid]"], "10001");
+                assert_eq!(fields["msg[receiver_id]"], "42");
+                assert_eq!(fields["msg[msg_type]"], kind);
+                if kind == "2" {
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&fields["msg[content]"]).unwrap(),
+                        json!({
+                            "url":"https://i0.hdslb.com/bfs/im/hello.gif", "width":31, "height":14,
+                            "imageType":"gif", "original":1, "size":16
+                        })
+                    );
+                } else {
+                    assert_eq!(fields["msg[content]"], "9007199254740993");
+                }
+            }
+            test_http::serve(&listener, upload, || {
+                profile
+                    .command(Command::Assign {
+                        role: Role::Main,
+                        uid: None,
+                        revision: 1,
+                    })
+                    .unwrap();
+            });
+        });
+        let picture = json!({"kind":"sendImage","peer":"42","data":"R0lGODlh"});
+        assert_eq!(send(picture.clone()).unwrap()["state"], "rejected");
+        assert_eq!(send(picture.clone()).unwrap()["state"], "sent");
+        let recall = json!({"kind":"recall","peer":"42","id":"9007199254740993"});
+        assert_eq!(send(recall).unwrap()["state"], "sent");
+        assert!(send(picture).unwrap_err().contains("已变更"));
+        server.join().unwrap();
+    }
 
     #[test]
     fn drops_an_in_flight_notification_response_after_role_change() {

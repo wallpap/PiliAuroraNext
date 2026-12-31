@@ -22,7 +22,7 @@ pub(super) enum Outgoing {
 }
 
 impl Outgoing {
-    fn encode(self) -> Result<(&'static str, String)> {
+    pub(super) fn encode(self) -> Result<(&'static str, String)> {
         match self {
             Self::Text(text) => {
                 if text.trim().is_empty() || text.chars().count() > 500 {
@@ -246,12 +246,16 @@ impl Session<'_> {
         Ok(json!(true))
     }
 
-    pub(super) fn send(&self, peer: &str, message: Outgoing) -> Result<Value> {
+    pub(super) fn send(
+        &self,
+        peer: &str,
+        prepare: impl FnOnce() -> Result<(&'static str, String)>,
+    ) -> Result<Value> {
         // Once posted, send_once always returns a receipt (including unknown). Only
         // preflight failures can be safely retried without checking the timeline.
         Ok(self
             .with_write(peer, || {
-                let (kind, content) = message.encode()?;
+                let (kind, content) = prepare()?;
                 self.send_once(peer, kind, &content)
             })
             .unwrap_or_else(|reason| send_result(Err(MutationError::Rejected(reason)))))
@@ -440,6 +444,10 @@ fn conversation_page(data: &Value, owner: &str, peer: &str) -> Result<Value> {
         }
         let sequence = id(&row["msg_seqno"]).ok_or("私信缺少序号")?;
         let key = id(&row["msg_key"]).ok_or("私信缺少标识")?;
+        // A recall event changes its target and must not become a second chat bubble.
+        if row["msg_type"] == 5 {
+            continue;
+        }
         let recalled = row["msg_status"] == 1 || recalls.contains(&key);
         let body = message_body(row, recalled);
         items.push(json!({
@@ -528,6 +536,7 @@ mod tests {
             for _ in 0..2 {
                 let page = conversation_page(&json!({"messages":messages}), "1", "2").unwrap();
                 assert_eq!(page["recalls"], json!(["99"]));
+                assert_eq!(page["items"].as_array().unwrap().len(), 1);
                 assert!(!page.to_string().contains("不应展示"));
                 assert!(
                     page["items"]

@@ -1,6 +1,7 @@
-import { cleanup, Image, List, signal, Text, View, type JSX } from "nsh";
+import { cleanup, Image, List, Picker, signal, Text, View, type JSX } from "nsh";
 import { messageViewport, openTimeline, type Contact, type Direct } from "./DirectSession";
-import { Button, Input } from "nsh/base";
+import { Input } from "nsh/base";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Action, color, Loading } from "./Controls";
 import { ContactSettings } from "./ContactSettings";
 import { ShareEditor } from "./VideoSharing";
@@ -40,6 +41,10 @@ function Conversation(props: DirectProps & { contact: Contact }) {
   cleanup(timeline.dispose);
   const { items, loading, failure, load, state } = timeline;
   const loadOlder = messageViewport(items, timeline, props.visible);
+  const recall = (id: string) => {
+    if (state.phase() !== "idle" || state.share() || state.prompt() || !state.visible()) return;
+    if (items().some(item => item.id === id && item.outgoing && !item.recalled)) state.prompt.set({ kind: "recall", id });
+  };
   return (
     <View style={{ flex: 1, flexDirection: "column", minWidth: 0, gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -59,13 +64,23 @@ function Conversation(props: DirectProps & { contact: Contact }) {
             {message().recalled ? <Text style={{ color: color.secondary, fontSize: 13, textAlign: "center" }}>消息已撤回</Text> :
             <View style={{ flexDirection: "row", gap: 8, justifyContent: message().outgoing ? "flex-end" : "flex-start" }}>
               {!message().outgoing && <Avatar contact={contact} size={34} />}
-              <View testID={`bubble-${message().id}`} style={{ maxWidth: "80%", borderRadius: 14, padding: 12,
+              <View testID={`bubble-${message().id}`}
+                role={message().media || message().image ? "button" : undefined}
+                focusable={!!message().media || !!message().image}
+                accessibilityLabel={message().media ? mediaLabel(message().media!) : message().image ? "查看私信图片" : undefined}
+                accessibilityHint={message().outgoing ? "长按或右键撤回" : undefined}
+                onLongPress={message().outgoing ? () => recall(message().id) : undefined}
+                onContextMenu={message().outgoing ? () => recall(message().id) : undefined}
+                onPress={message().media || message().image ? () => {
+                  const item = message();
+                  if (state.recalled().has(item.id)) return;
+                  if (item.media) props.openVideo(item.media);
+                  else if (item.image) props.preview([item.image], 0);
+                } : undefined}
+                style={{ maxWidth: "80%", borderRadius: 14, padding: 12,
                 backgroundColor: message().outgoing ? color.accent : color.surface }}>
                 {message().media ? (
-                  <Button accessibilityLabel={mediaLabel(message().media!)} onPress={() => {
-                    const address = message().media;
-                    if (address && !state.recalled.has(message().id)) props.openVideo(address);
-                  }} style={{ width: 208, maxWidth: "100%", gap: 6 }}>
+                  <View style={{ width: 208, maxWidth: "100%", gap: 6 }}>
                     {message().image && <Image src={message().image!} style={{ width: "100%", aspectRatio: 16 / 9, borderRadius: 6 }} />}
                     <Text style={{ color: message().outgoing ? color.background : color.text, numberOfLines: 2, fontSize: 15 }}>
                       {message().text}
@@ -73,14 +88,9 @@ function Conversation(props: DirectProps & { contact: Contact }) {
                     <Text style={{ color: message().outgoing ? color.background : color.accent, fontSize: 13 }}>
                       {mediaLabel(message().media!)}
                     </Text>
-                  </Button>
+                  </View>
                 ) : message().image ? (
-                  <Button accessibilityLabel="查看私信图片" onPress={() => {
-                    const image = message().image;
-                    if (image && !state.recalled.has(message().id)) props.preview([image], 0);
-                  }} style={{ maxWidth: "100%", borderRadius: 8, overflow: "hidden" }}>
-                    <Image src={message().image!} style={{ width: 172, maxWidth: "100%", height: 144, objectFit: "contain" }} />
-                  </Button>
+                  <Image src={message().image!} style={{ width: 172, maxWidth: "100%", height: 144, borderRadius: 8, objectFit: "contain" }} />
                 )
                   : <Text style={{ color: message().outgoing ? color.background : color.text, fontSize: 16, lineHeight: 23 }}>{message().text}</Text>}
               </View>
@@ -93,6 +103,15 @@ function Conversation(props: DirectProps & { contact: Contact }) {
           : !items().length && <Text style={{ color: color.secondary }}>暂无聊天记录</Text>}
       {state.ackError() && <Action label="重试已读确认" run={() => void direct.acknowledge(peer, true)} />}
       {state.share() ? <ShareEditor direct={direct} peer={peer} /> : <TextEditor direct={direct} peer={peer} />}
+      <Each of={state.prompt() ? [state.prompt()!] : []}>{item => {
+        const prompt = item();
+        return <ConfirmDialog title={prompt.kind === "recall" ? "撤回这条私信？" : "发送图片给" + name(contact) + "？"}
+          cancel={state.cancelPrompt} confirmLabel={prompt.kind === "recall" ? "撤回" : "发送图片"}
+          confirm={() => void direct.confirm(peer)} disabled={!state.visible() || state.phase() !== "idle"}>
+          {prompt.kind === "sendImage" && <Image src={prompt.preview} accessibilityLabel="待发送的图片"
+            style={{ width: "100%", height: 180, objectFit: "contain" }} />}
+        </ConfirmDialog>;
+      }}</Each>
     </View>
   );
 }
@@ -100,18 +119,44 @@ function Conversation(props: DirectProps & { contact: Contact }) {
 function TextEditor(props: { direct: Direct; peer: string }) {
   const { direct, peer } = props;
   const state = direct.chat(peer);
+  const picking = signal(false);
+  let alive = true;
+  cleanup(() => { alive = false; });
+  const pick = async () => {
+    const available = () => alive && state.phase() === "idle" && !state.prompt() && direct.selected()?.peer === peer;
+    if (picking() || !available()) return;
+    picking.set(true);
+    state.feedback.set("");
+    try {
+      const [item] = await Picker.pickImages({ multiple: false, limit: 1, maxDimension: 2560 });
+      if (!item || !available()) return;
+      if (!item.file.size || item.file.size > 4 * 1024 * 1024) {
+        state.feedback.set("请选择不超过 4 MiB 的图片");
+        return;
+      }
+      const bytes = await item.file.arrayBuffer();
+      if (!available()) return;
+      state.prompt.set({ kind: "sendImage", data: Buffer.from(bytes).toString("base64"), preview: URL.createObjectURL(item.file) });
+    } catch {
+      if (available()) state.feedback.set("无法读取所选图片，请重新选择");
+    } finally {
+      if (alive) picking.set(false);
+    }
+  };
   return (
     <>
       {!!state.feedback() && <Text style={{ color: color.secondary }}>{state.feedback()}</Text>}
       {state.phase() === "review" && <Action label="已核对，继续编辑" run={() => state.review(false)} />}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Action compact quiet label="图片" accessibilityLabel="选择私信图片" disabled={picking() || state.phase() !== "idle"}
+          run={() => void pick()} />
         <Input accessibilityLabel="私信正文" placeholder="输入私信" multiline maxLength={500}
           readonly={state.phase() !== "idle"} value={state.draft()} onChange={({ value }) => {
             if (state.phase() === "idle") state.draft.set(value);
           }} style={{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 120, padding: 12, fontSize: 16,
             backgroundColor: color.surface, color: color.text, borderRadius: 18 }} />
         <Action label={state.sending() ? "发送中…" : "发送"} primary
-          disabled={!state.draft().trim() || state.phase() !== "idle"} run={() => void direct.send(peer)} />
+          disabled={picking() || !state.draft().trim() || state.phase() !== "idle"} run={() => void direct.send(peer)} />
       </View>
     </>
   );
