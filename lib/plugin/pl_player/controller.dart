@@ -934,11 +934,25 @@ class PlPlayerController
   void activatePlaybackOwner(PlaybackOwner owner) {
     owner.activate();
     if (identical(_activeOwner, owner)) return;
-    _resetProgressHandoff();
-    if (_activeOwner != null && showSeekPreview) _clearPreview();
+    final switching = _activeOwner != null;
     _activeOwner = owner;
     unawaited(_snapshotSubscription?.cancel());
-    _projectPlaybackSnapshot(_session.currentSnapshot, owner);
+    void resetProgress() {
+      _resetProgressHandoff();
+      if (switching && showSeekPreview) _clearPreview();
+    }
+
+    // 新路由在 initState 接管时旧进度条仍在树上，等本帧构建结束再通知它。
+    if (switching &&
+        SchedulerBinding.instance.schedulerPhase == .persistentCallbacks) {
+      final current = owner.guard();
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (current()) resetProgress();
+      });
+    } else {
+      resetProgress();
+      _projectPlaybackSnapshot(_session.currentSnapshot, owner);
+    }
     _snapshotSubscription = owner.snapshots.listen(
       (snapshot) => _projectPlaybackSnapshot(snapshot, owner),
       onError: reportError,

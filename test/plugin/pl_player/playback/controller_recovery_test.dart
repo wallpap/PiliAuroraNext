@@ -939,6 +939,39 @@ void main() {
     expect(f.controller.durationInMilliseconds, 300000);
   });
 
+  _recoveryTest('新页面构建时接管播放器，上一页的进度条能安全取消拖动', (f) async {
+    await f.load(local: true);
+    final drag = f.controller.onSeekStart(42);
+    expect(drag, isNotNull);
+    PlaybackOwner? next;
+    await f.tester.pumpWidget(
+      MaterialApp(
+        home: Stack(
+          children: [
+            VideoProgressTrack(
+              controller: f.controller,
+              videoDetailController: _ProgressPage(),
+              color: Colors.blue,
+              interactive: true,
+            ),
+            Builder(
+              builder: (_) {
+                next ??= f.controller.attachPlaybackOwner();
+                return const SizedBox.shrink();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(f.tester.takeException(), isNull);
+    expect(f.controller.activePlaybackOwner, same(next));
+    expect(f.controller.isSeekDragCurrent(drag), isFalse);
+    expect(f.controller.isSeeking.value, isFalse);
+    await f.load(local: true, owner: next, key: 'next');
+    expect(f.runtime.player.state.playing, isTrue);
+  });
+
   _recoveryTest('切源丢弃旧拖动预览和排队的完播回调', (f) async {
     await f.load(local: true);
     final statuses = <PlayerStatus>[];

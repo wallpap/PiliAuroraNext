@@ -319,7 +319,13 @@ class _VideoDetailPageVState extends ConsumerState<VideoDetailPageV>
 
   // 获取视频资源，初始化播放器
   void videoSourceInit() {
-    videoDetailController.queryVideoUrl(autoFullScreenFlag: true);
+    final owner = videoDetailController.playbackOwner;
+    final current = owner.guard();
+    // 离线源会同步更新共用的播放器状态，避免在新路由构建中刷新旧页。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !current()) return;
+      unawaited(videoDetailController.queryVideoUrl(autoFullScreenFlag: true));
+    });
     if (videoDetailController.autoPlay) {
       plPlayerController = videoDetailController.plPlayerController;
       plPlayerController!
