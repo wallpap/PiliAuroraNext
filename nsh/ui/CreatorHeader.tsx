@@ -16,7 +16,7 @@ export type CreatorCard = {
 
 export type SpaceActions = {
   goBack?: () => void;
-  settings?: () => void;
+  manage?: (page: "profile" | "privacy") => void;
   preview: Preview;
   search: () => void;
   relations: (mode: "fans" | "following") => void;
@@ -89,7 +89,10 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
           style={{ minHeight: 44, justifyContent: "center", borderRadius: 8 }}>
           <Text style={{ color: color.secondary, fontSize: 13 }}>{"UID " + props.mid}</Text>
         </Button>
-        {props.settings && <Action label="空间设置" quiet="accent" run={props.settings} />}
+        {props.manage && <View style={{ flexDirection: "row", gap: 4 }}>
+          <Action label="编辑资料" quiet="accent" run={() => props.manage?.("profile")} />
+          <Action label="空间设置" quiet="accent" run={() => props.manage?.("privacy")} />
+        </View>}
       </View>
     </View>;
   }

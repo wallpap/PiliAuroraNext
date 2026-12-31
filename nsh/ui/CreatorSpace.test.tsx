@@ -58,6 +58,7 @@ test("space privacy is owner-only, reads on demand and discards a closed page's 
     const app = await space(() => undefined, guest, "81");
     await app.waitFor("label:复制 UID");
     expect(app.count("label:空间设置")).toBe(0);
+    expect(app.count("label:编辑资料")).toBe(0);
   }
   const reads: unknown[] = [];
   let late!: (data: unknown) => void;

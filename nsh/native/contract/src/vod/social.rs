@@ -1,9 +1,11 @@
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use super::{library::MutationError, *};
 
 mod archive;
 mod collections;
+mod editor;
 mod groups;
 mod listings;
 mod overview;
@@ -13,6 +15,7 @@ mod search;
 mod web;
 pub use archive::ArchiveCursor;
 pub use collections::CollectionKind;
+pub use editor::ProfileEdit;
 pub use groups::FollowEdit;
 pub use listings::Listing;
 pub use web::CreatorVideos;
@@ -42,6 +45,14 @@ pub enum SharedFollowing {
 }
 
 impl Catalog {
+    fn space_owner(&self, mid: &str, revision: u32) -> Result<Arc<Credentials>> {
+        let (current, account) = self.main_account()?;
+        if current != revision || account.uid() != mid {
+            return Err("主账号已变更，请重新打开空间".into());
+        }
+        Ok(account)
+    }
+
     fn space_reader(&self, reader: SpaceReader) -> Result<Option<RoleAccount>> {
         match reader {
             SpaceReader::SignedIn(revision) => self.main_reader(Some(revision)),
@@ -311,6 +322,24 @@ impl Catalog {
             .as_u64()
             .filter(|attribute| matches!(attribute, 0 | 1 | 2 | 6 | 128))
             .ok_or_else(|| "响应缺少有效关系状态".into())
+    }
+}
+
+fn csrf_path(endpoint: &str, account: &Credentials) -> Result<Zeroizing<String>> {
+    let csrf = account.csrf().ok_or("请重新登录主账号")?;
+    let query = Zeroizing::new(
+        url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", csrf)
+            .finish(),
+    );
+    Ok(Zeroizing::new(format!("{endpoint}?{}", query.as_str())))
+}
+
+fn save_receipt(result: std::result::Result<Value, MutationError>) -> Value {
+    match result {
+        Ok(_) => json!({"state":"saved"}),
+        Err(MutationError::Rejected(message)) => json!({"state":"rejected", "message":message}),
+        Err(MutationError::Unknown) => json!({"state":"unknown"}),
     }
 }
 

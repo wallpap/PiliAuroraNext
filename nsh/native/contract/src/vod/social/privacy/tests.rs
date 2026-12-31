@@ -44,12 +44,14 @@ fn reads_known_binary_settings_and_writes_the_matching_form_once() {
             "live_playback":false, "charge_video":true, "lesson_video":false
         })
     );
-    let save =
-        || {
-            query(json!({"action":"saveSpacePrivacy","mid":MID,"roleRevision":revision,
-        "values":{"fav_video":false,"disable_following":false,"disable_show_school":true}
-    })).unwrap()
-        };
+    let save = || {
+        let values =
+            json!({"fav_video":false,"disable_following":false,"disable_show_school":true});
+        query(json!({
+            "action":"saveSpacePrivacy", "mid":MID, "roleRevision":revision, "values":values
+        }))
+        .unwrap()
+    };
     assert_eq!(save()["state"], "saved");
     assert_eq!(save()["state"], "rejected");
     assert_eq!(save()["state"], "unknown");

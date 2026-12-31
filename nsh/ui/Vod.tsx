@@ -194,11 +194,13 @@ export function Vod() {
     filterRevision: filterRevision(),
   });
   const avatar = signal<string | null>(null);
+  let avatarRequest = 0;
   let initialCard: ReturnType<typeof readIdentity> | undefined;
   const fetchCard = (mid: string, revision: number) => {
+    const owner = ++avatarRequest;
     const request = readIdentity(mid, revision);
     void request.then(card => {
-      if (alive && mainRevision() === revision && accountStatus()?.roles[0] === mid) avatar.set(card.avatar);
+      if (alive && owner === avatarRequest && mainRevision() === revision && accountStatus()?.roles[0] === mid) avatar.set(card.avatar);
     }, () => {});
     return request;
   };
@@ -933,6 +935,7 @@ export function Vod() {
   };
   function Space(props: { mid: string; initialPosts?: boolean; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
     return <CreatorSpace goBack={back} mid={props.mid} initialPosts={props.initialPosts} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
+      updateAvatar={src => { ++avatarRequest; initialCard = undefined; avatar.set(src); }}
       followPreferences={{ status: accountStatus, update: updateProfile }}
       viewer={accountStatus()?.roles[0] ?? undefined}
       checks={checks} filterRevision={filterRevision()} topicScope={topicScope} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}

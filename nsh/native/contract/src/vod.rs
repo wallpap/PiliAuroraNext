@@ -248,6 +248,17 @@ pub enum Query {
         values: BTreeMap<String, bool>,
     },
     #[serde(rename_all = "camelCase")]
+    ProfileDetails {
+        mid: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    EditProfile {
+        mid: String,
+        role_revision: u32,
+        edit: social::ProfileEdit,
+    },
+    #[serde(rename_all = "camelCase")]
     UpowerRank {
         mid: String,
         privilege: Option<u32>,
@@ -834,6 +845,7 @@ pub struct Catalog {
     danmaku_write: Mutex<()>,
     relation_write: Mutex<()>,
     space_privacy_write: Mutex<()>,
+    profile_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     topic_writes: Mutex<HashSet<(u32, u64, dynamics::TopicReaction)>>,
     dynamic_publish_write: Mutex<()>,
@@ -872,6 +884,7 @@ impl Default for Catalog {
             danmaku_write: Mutex::new(()),
             relation_write: Mutex::new(()),
             space_privacy_write: Mutex::new(()),
+            profile_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             topic_writes: Mutex::default(),
             dynamic_publish_write: Mutex::new(()),
@@ -1052,6 +1065,16 @@ impl Catalog {
                 values,
             } => {
                 return self.save_space_privacy(&mid, role_revision, &values);
+            }
+            Query::ProfileDetails { mid, role_revision } => {
+                return self.profile_details(&mid, role_revision);
+            }
+            Query::EditProfile {
+                mid,
+                role_revision,
+                edit,
+            } => {
+                return self.edit_profile(&mid, role_revision, edit);
             }
             Query::UpowerRank {
                 mid,

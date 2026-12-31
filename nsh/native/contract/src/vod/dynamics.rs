@@ -9,6 +9,7 @@ pub use activity::Activity;
 use mentions::Mention;
 use pictures::Picture;
 pub use pictures::PicturePurpose;
+pub(super) use pictures::picture_upload;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
 use topic::PublishTopic;
