@@ -18,6 +18,7 @@ const overview = {
 };
 type Query = {
   action: string; mid: string; roleRevision: number | null; page: number;
+  values?: Record<string, boolean>;
   privilege?: number | null;
   web?: { tid: number; specialType: string | null };
   kind: string; id: string; reverse: boolean; input: string;
@@ -51,6 +52,170 @@ async function space(query: (request: Query) => unknown, guest = false, mid = "4
   await app.waitFor("label:作者投稿关键词");
   return app;
 }
+
+test("space privacy is owner-only, reads on demand and discards a closed page's late response", async () => {
+  for (const guest of [true, false]) {
+    const app = await space(() => undefined, guest, "81");
+    await app.waitFor("label:复制 UID");
+    expect(app.count("label:空间设置")).toBe(0);
+  }
+  const reads: unknown[] = [];
+  let late!: (data: unknown) => void;
+  const app = await space(q => {
+    if (q.action !== "spacePrivacy") return;
+    reads.push([q.mid, q.roleRevision]);
+    if (reads.length === 1) return new Promise(resolve => { late = resolve; });
+    if (reads.length === 2) throw new Error("设置获取失败");
+    return { fav_video: false, disable_following: true };
+  });
+  expect(reads).toEqual([]);
+  expect(app.layout("label:空间设置")?.clipped).toBe(false);
+  await app.press("label:空间设置");
+  await app.waitFor("text:正在读取空间设置…");
+  await app.host.send("vod.back");
+  await app.press("label:空间设置");
+  await app.waitFor("text:设置获取失败");
+  expect(app.accessibility("label:保存")?.disabled).toBe(true);
+  await app.press("label:重试");
+  await app.waitFor("label:公开我的收藏");
+  late({ fav_video: true, comic: true });
+  await app.setViewport(740, 360);
+  expect(app.accessibility("label:公开我的收藏")?.checked).toBe("false");
+  expect(app.accessibility("label:公开我的关注列表")?.checked).toBe("true");
+  expect(app.count("label:公开我的追漫")).toBe(0);
+  expect(reads).toEqual([["42", 7], ["42", 7], ["42", 7]]);
+});
+
+test("space privacy waits for one save on back, retains rejected edits and refreshes the owner overview", async () => {
+  const writes: unknown[] = [];
+  let complete!: (result: unknown) => void;
+  let views = 0;
+  const app = await space(q => {
+    if (q.action === "creatorOverview") return { ...overview, favorites: { ...page(folder), count: 1, visible: ++views > 1 } };
+    if (q.action === "spacePrivacy") return { fav_video: false, disable_following: true, lesson_video: true };
+    if (q.action === "saveSpacePrivacy") {
+      writes.push([q.mid, q.roleRevision, q.values]);
+      if (writes.length === 1) return new Promise(resolve => { complete = resolve; });
+      return { state: "saved" };
+    }
+  });
+  await app.press("label:主页");
+  await app.waitFor("text:仅自己可见");
+  await app.press("label:空间设置");
+  await app.waitFor("label:公开我的收藏");
+  await app.press("label:公开我的关注列表");
+  await app.press("label:公开我的关注列表");
+  expect(app.accessibility("label:保存")?.disabled).toBe(true);
+  await app.press("label:公开我的收藏");
+  await app.press("id:vod-back");
+  await app.waitFor("label:保存中");
+  expect(app.accessibility("label:公开我的收藏")?.disabled).toBe(true);
+  await app.host.send("vod.back");
+  expect(writes.length).toBe(1);
+  complete({ state: "rejected", message: "隐私设置被拒绝" });
+  await app.waitFor("text:隐私设置被拒绝");
+  expect(app.layout("label:公开我的收藏")?.clipped).toBe(false);
+  expect(app.accessibility("label:公开我的收藏")?.checked).toBe("true");
+  expect(views).toBe(1);
+  await app.host.send("vod.back");
+  await app.waitFor("text:公开");
+  expect(writes).toEqual([["42", 7, { fav_video: true }], ["42", 7, { fav_video: true }]]);
+  expect(views).toBe(2);
+});
+
+test("space privacy confirms before another write, supports undo and refreshes changed uploads", async () => {
+  let reads = 0;
+  let archives = 0;
+  const writes: unknown[] = [];
+  const app = await space(q => {
+    if (q.action === "creatorVideos") return page(++archives === 1 ? clip : nextClip);
+    if (q.action === "spacePrivacy") return { disable_show_school: ++reads > 1, charge_video: false };
+    if (q.action === "saveSpacePrivacy") {
+      writes.push(q.values);
+      return { state: writes.length === 1 ? "unknown" : "saved" };
+    }
+  }, false, "42", "windows");
+  await app.waitFor("text:第一集");
+  await app.press("label:空间设置");
+  const school = "label:公开学校信息";
+  const charge = "label:投稿视频列表中展现包月充电专属视频";
+  await app.waitFor(school);
+  expect(app.layout(charge)?.clipped).toBe(false);
+  await app.press(school);
+  await app.press("label:保存");
+  await app.waitFor("text:保存结果待确认，请重新查询空间设置");
+  await app.waitFor("label:重新查询");
+  expect(app.accessibility(school)?.disabled).toBe(true);
+  expect(app.accessibility("label:保存")?.disabled).toBe(true);
+  await app.press("label:重新查询");
+  await app.waitFor(school);
+  expect(app.accessibility(school)?.checked).toBe("true");
+  await app.press(charge);
+  await app.press("label:保存");
+  await app.waitFor("label:保存");
+  expect(app.accessibility("label:保存")?.disabled).toBe(true);
+  await app.press(charge);
+  await app.press("label:撤销修改");
+  expect(app.accessibility(charge)?.checked).toBe("true");
+  await app.host.send("vod.back");
+  await app.waitFor("text:第二集");
+  expect(writes).toEqual([{ disable_show_school: true }, { charge_video: true }]);
+  expect(archives).toBe(2);
+});
+
+test("space privacy scrolls through all three groups and drops late saves after a same-UID credential change", async () => {
+  let revision = 7;
+  const requests: unknown[] = [];
+  let late!: (result: unknown) => void;
+  const app = await open("./App.tsx", {
+    platform: "android", width: 320, height: 600, clock: {},
+    host: { handlers: {
+      "profile.command": () => ({ revision, accounts: ["42"], roles: ["42"], roleRevisions: [revision], preferences: {} }),
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "creator") return { name: "旅人" };
+        if (q.action === "spacePrivacy") {
+          requests.push(q.roleRevision);
+          if (q.roleRevision === 8) return { fav_video: false };
+          return {
+            fav_video: true, bangumi: false, comic: true, coins_video: true, likes_video: false,
+            played_game: true, dress_up: false, disable_following: true, disable_show_fans: true,
+            close_space_medal: false, only_show_wearing: false, disable_show_school: false,
+            live_playback: true, charge_video: true, lesson_video: false,
+          };
+        }
+        if (q.action === "saveSpacePrivacy") {
+          requests.push([q.roleRevision, q.values]);
+          return new Promise(resolve => { late = resolve; });
+        }
+        return page();
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:我的空间 UID 42");
+  await app.press("label:空间设置");
+  await app.waitFor("label:公开我的收藏");
+  expect(app.layout("label:公开我的收藏")!.y < app.layout("label:公开我的追番追剧")!.y).toBe(true);
+  await app.scroll("id:space-privacy", 1200);
+  const lesson = "label:投稿视频列表中展现课堂视频";
+  expect(app.layout("label:勋章墙公开显示所有粉丝勋章")?.clipped).toBe(false);
+  expect(app.layout(lesson)?.clipped).toBe(false);
+  await app.press(lesson);
+  await app.host.send("vod.back");
+  await app.waitFor("label:保存中");
+  await app.setLifecycle("background");
+  revision = 8;
+  await app.setLifecycle("active");
+  await app.waitFor("label:空间设置");
+  await app.press("label:空间设置");
+  await app.waitFor("label:公开我的收藏");
+  late({ state: "saved" });
+  await app.setViewport(680, 320);
+  expect(app.accessibility("label:公开我的收藏")?.checked).toBe("false");
+  expect(app.count(lesson)).toBe(0);
+  expect(requests).toEqual([7, [7, { lesson_video: true }], 8]);
+});
 
 test("my dynamics opens the main account timeline even in incognito and does not change other space defaults", async () => {
   const reads: unknown[] = [];

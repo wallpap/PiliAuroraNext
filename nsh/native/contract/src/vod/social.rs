@@ -7,6 +7,7 @@ mod collections;
 mod groups;
 mod listings;
 mod overview;
+mod privacy;
 mod rankings;
 mod search;
 mod web;

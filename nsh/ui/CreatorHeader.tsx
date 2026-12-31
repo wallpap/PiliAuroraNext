@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, Image, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { BackButton, color } from "./Controls";
+import { Action, BackButton, color } from "./Controls";
 import type { Preview } from "./Gallery";
 import { Hint } from "./Hint";
 import { LineIcon } from "./HomeIcon";
@@ -16,6 +16,7 @@ export type CreatorCard = {
 
 export type SpaceActions = {
   goBack?: () => void;
+  settings?: () => void;
   preview: Preview;
   search: () => void;
   relations: (mode: "fans" | "following") => void;
@@ -82,11 +83,14 @@ export function CreatorHeader(props: SpaceActions & { mid: string; card: Creator
           {props.card.signature.trim().replace(/\n{2,}/g, "\n")}
         </Text>
       </View>}
-      <Button accessibilityLabel="复制 UID" accessibilityDescription={props.mid} tooltip={<Hint label="复制 UID" />}
-        onPress={() => void copy(" UID", props.mid)} hoverStyle={hover()} focusVisibleStyle={focus()}
-        style={{ minHeight: 44, alignSelf: "flex-start", justifyContent: "center", borderRadius: 8 }}>
-        <Text style={{ color: color.secondary, fontSize: 13 }}>{"UID " + props.mid}</Text>
-      </Button>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+        <Button accessibilityLabel="复制 UID" accessibilityDescription={props.mid} tooltip={<Hint label="复制 UID" />}
+          onPress={() => void copy(" UID", props.mid)} hoverStyle={hover()} focusVisibleStyle={focus()}
+          style={{ minHeight: 44, justifyContent: "center", borderRadius: 8 }}>
+          <Text style={{ color: color.secondary, fontSize: 13 }}>{"UID " + props.mid}</Text>
+        </Button>
+        {props.settings && <Action label="空间设置" quiet="accent" run={props.settings} />}
+      </View>
     </View>;
   }
   return <View testID="creator-identity" onLayout={({ bounds }) => wide.set(bounds.size.width >= 568)}>

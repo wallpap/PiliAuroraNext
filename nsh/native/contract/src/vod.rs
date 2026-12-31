@@ -237,6 +237,17 @@ pub enum Query {
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
+    SpacePrivacy {
+        mid: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    SaveSpacePrivacy {
+        mid: String,
+        role_revision: u32,
+        values: BTreeMap<String, bool>,
+    },
+    #[serde(rename_all = "camelCase")]
     UpowerRank {
         mid: String,
         privilege: Option<u32>,
@@ -822,6 +833,7 @@ pub struct Catalog {
     comment_writes: Mutex<HashSet<(u32, replies::Subject)>>,
     danmaku_write: Mutex<()>,
     relation_write: Mutex<()>,
+    space_privacy_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     topic_writes: Mutex<HashSet<(u32, u64, dynamics::TopicReaction)>>,
     dynamic_publish_write: Mutex<()>,
@@ -859,6 +871,7 @@ impl Default for Catalog {
             comment_writes: Mutex::default(),
             danmaku_write: Mutex::new(()),
             relation_write: Mutex::new(()),
+            space_privacy_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             topic_writes: Mutex::default(),
             dynamic_publish_write: Mutex::new(()),
@@ -1029,6 +1042,16 @@ impl Catalog {
             } => return self.creator_listing(&mid, kind, page, role_revision),
             Query::CreatorOverview { mid, role_revision } => {
                 return self.creator_overview(&mid, role_revision);
+            }
+            Query::SpacePrivacy { mid, role_revision } => {
+                return self.space_privacy(&mid, role_revision);
+            }
+            Query::SaveSpacePrivacy {
+                mid,
+                role_revision,
+                values,
+            } => {
+                return self.save_space_privacy(&mid, role_revision, &values);
             }
             Query::UpowerRank {
                 mid,

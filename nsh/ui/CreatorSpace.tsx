@@ -16,6 +16,7 @@ import { createFollowingSession, CreatorProfile, Following, type FollowPreferenc
 import type { Preview } from "./Gallery";
 import { LibraryTool } from "./LibraryRow";
 import type { OpenQueue } from "./PlaybackOrder";
+import { SpacePrivacy } from "./SpacePrivacy";
 import type { SubscriptionChanged } from "./Subscription";
 
 export type SpaceNavigation = {
@@ -103,6 +104,8 @@ export function CreatorSpace(props: SpaceProps) {
   const detail = signal<DynamicNavigation | null>(null);
   const child = signal<string | null>(null);
   const searching = signal(false);
+  const privacy = signal(false);
+  let privacyBack: (() => void) | undefined;
   const nested = signal<SpaceNavigation | null>(null);
   const relations = signal<ReturnType<typeof createFollowingSession> | null>(null);
   let parentFollowing: ReturnType<typeof createFollowingSession> | null = null;
@@ -113,7 +116,7 @@ export function CreatorSpace(props: SpaceProps) {
     relations.set(createFollowingSession(kind, props.revision, props.mid));
   };
   const composing = () => props.editor?.composing();
-  const covered = () => !!child() || !!relations() || !!selected() || !!playlist() || !!recent() || !!ranking() || searching() || composing();
+  const covered = () => !!child() || !!relations() || !!selected() || !!playlist() || !!recent() || !!ranking() || searching() || privacy() || composing();
   effect(() => {
     const visible = !props.hidden && !covered();
     overview.setVisible(visible && (tab() === "overview" || tab() === "opus"));
@@ -137,7 +140,8 @@ export function CreatorSpace(props: SpaceProps) {
     } else if (composing()) props.editor?.back();
     else if (selected()) {
       if (!detail()?.back()) selected.set(null);
-    } else if (searching()) searching.set(false);
+    } else if (privacy()) privacyBack?.();
+    else if (searching()) searching.set(false);
     else if (playlist()) {
       if (!playlist()!.back()) playlist.set(null);
     } else if (recent()) recent.set(null);
@@ -204,11 +208,13 @@ export function CreatorSpace(props: SpaceProps) {
           <CreatorProfile mid={props.mid} revision={props.revision} changeBlock={props.changeBlock}
             shared={peer() ? showShared : undefined}
             followingChanged={props.followingChanged} onCard={(card) => name.set(card.name)}
-            space={{ goBack: props.hidden || covered() ? undefined : props.goBack, preview: props.preview, search: () => searching.set(true), relations: (mode) => {
-              const ownFollowing = mode === "following" && props.viewer === props.mid;
-              relations.set(createFollowingSession(mode, props.revision, ownFollowing ? undefined : props.mid,
-                { viewer: props.viewer, preferences: props.followPreferences, changed: props.followingChanged }));
-            } }} />}
+            space={{ goBack: props.hidden || covered() ? undefined : props.goBack, preview: props.preview,
+              settings: props.revision !== undefined && props.viewer === props.mid ? () => privacy.set(true) : undefined,
+              search: () => searching.set(true), relations: (mode) => {
+                const ownFollowing = mode === "following" && props.viewer === props.mid;
+                relations.set(createFollowingSession(mode, props.revision, ownFollowing ? undefined : props.mid,
+                  { viewer: props.viewer, preferences: props.followPreferences, changed: props.followingChanged }));
+              } }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginHorizontal: width() < 320 ? -14 : 0 }}>
           <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
             <Tab label="主页" compact={compact()} selected={tab() === "overview"} run={() => show("overview")} />
@@ -246,6 +252,12 @@ export function CreatorSpace(props: SpaceProps) {
               open={props.open} openQueue={props.openQueue} searchPublic={props.searchPublic} />}
       </View>
     </Scroll>
+    {privacy() && <SpacePrivacy mid={props.mid} revision={props.revision!} hidden={props.hidden}
+      register={back => { privacyBack = back; }} close={() => privacy.set(false)}
+      changed={uploads => {
+        overview.refresh();
+        if (uploads && archive.page.started()) archive.search(archive.submitted(), true);
+      }} />}
     {searching() && <CreatorSearch mid={props.mid} name={name()} revision={props.revision} checks={props.checks}
       filterRevision={props.filterRevision} hidden={props.hidden || !!selected() || !!child() || !!composing()}
       preview={props.preview} open={props.open} openCreator={openCreator} select={selected.set} close={() => searching.set(false)} />}
