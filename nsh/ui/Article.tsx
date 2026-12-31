@@ -1,16 +1,19 @@
 import { cleanup, Clipboard, Image, List, openUrl, platform, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import type { Subject } from "./CommentSession";
 import type { Preview } from "./Gallery";
 import { Action, color, dateLabel } from "./Controls";
 import { UserAvatar } from "./UserAvatar";
 import { LibraryTool } from "./LibraryRow";
 
+export const opusAddress = (id: string) => "https://www.bilibili.com/opus/" + id;
+
 export function ReadingActions(props: { id: string } & (
-  | { kind: "专栏"; large: boolean; toggle: () => void }
+  | { kind: "专栏" | "图文"; large: boolean; toggle: () => void }
   | { kind: "文集"; busy: boolean; reload: () => void }
 )) {
   const path = props.kind === "专栏" ? "cv" : "mobile-readlist/rl";
-  const url = "https://www.bilibili.com/read/" + path + props.id;
+  const url = props.kind === "图文" ? opusAddress(props.id) : "https://www.bilibili.com/read/" + path + props.id;
   const android = platform.os === "android";
   const openFailed = android ? "无法打开外部应用，请复制链接后用浏览器打开" : "无法打开浏览器";
   const notice = signal("");
@@ -35,7 +38,7 @@ export function ReadingActions(props: { id: string } & (
       <Action label={android ? "外部打开" : "浏览器打开"} quiet run={() => void run("browse")} />
       <Action label="复制链接" quiet run={() => void run("copy")} />
       <View style={{ flexGrow: 1 }} />
-      {props.kind === "专栏"
+      {props.kind !== "文集"
         ? <Action label={props.large ? "标准字号" : "大字号"} selected={props.large} compact run={props.toggle} />
         : <LibraryTool name="refresh" label="刷新文集" disabled={props.busy} run={props.reload} />}
     </View>
@@ -47,16 +50,16 @@ type Block =
   | { kind: "text" | "heading" | "code"; text: string }
   | { kind: "image"; url: string; ratio: number }
   | { kind: "divider" };
-export type ArticleData = { id: string; title: string; author: string; mid?: string; avatar?: string | null;
+export type ArticleData = { id: string; opusSubject?: Subject; title: string; author: string; mid?: string; avatar?: string | null;
   publishTime?: number | null; collection?: { id: string; title: string }; blocks: Block[]; truncated: boolean };
 
 // The reader owns a single immutable edition. Cell accessors can be reused for
 // another block of a different kind as the user scrolls through a long article.
-function Paragraph(props: { block: Block; large: boolean; preview: () => void }) {
+function Paragraph(props: { block: Block; kind: string; large: boolean; preview: () => void }) {
   return (
     <View style={{ width: "100%", paddingVertical: 7 }}>
       {props.block.kind === "image" ? (
-        <Button accessibilityLabel="查看专栏图片" onPress={props.preview}>
+        <Button accessibilityLabel={"查看" + props.kind + "图片"} onPress={props.preview}>
           <Image src={props.block.url} style={{ width: "100%", aspectRatio: props.block.ratio, objectFit: "contain", borderRadius: 8 }} />
         </Button>
       ) : props.block.kind === "divider" ? (
@@ -84,7 +87,8 @@ export function Article(props: {
   const images = data.blocks.filter((block) => block.kind === "image");
   const pictures = images.map((image) => image.url);
   const large = signal(false);
-  const meta = [data.publishTime && dateLabel(data.publishTime), `cv${data.id}`].filter(Boolean).join(" · ");
+  const kind = data.opusSubject ? "图文" : "专栏";
+  const meta = [data.publishTime && dateLabel(data.publishTime), (data.opusSubject ? "图文 " : "cv") + data.id].filter(Boolean).join(" · ");
   return (
     <View selectable accessibilityElementsHidden={props.hidden} style={{
       flex: 1, minWidth: 0, maxWidth: 820,
@@ -104,7 +108,7 @@ export function Article(props: {
               <Text style={{ fontSize: 12, color: color.secondary }}>{meta}</Text>
             </View>
           </View>
-          <ReadingActions kind="专栏" id={data.id} large={large()} toggle={() => large.set(!large())} />
+          <ReadingActions kind={kind} id={data.id} large={large()} toggle={() => large.set(!large())} />
           {data.collection && <Button accessibilityLabel={"查看文集：" + data.collection.title}
             onPress={() => props.open("rl" + data.collection!.id)} activeStyle={{ opacity: 0.75 }}
             focusVisibleStyle={{ backgroundColor: color.divider }}
@@ -118,7 +122,7 @@ export function Article(props: {
         footer={<Text style={{ color: color.secondary, textAlign: "center", fontSize: 13, paddingVertical: 20 }}>
           {data.truncated ? "文章过长，仅显示部分正文。" : "— 全文完 —"}
         </Text>}>
-        {(block) => <Paragraph block={block()} large={large()} preview={() => {
+        {(block) => <Paragraph block={block()} kind={kind} large={large()} preview={() => {
           const image = block();
           if (image.kind === "image") props.preview(pictures, images.indexOf(image));
         }} />}

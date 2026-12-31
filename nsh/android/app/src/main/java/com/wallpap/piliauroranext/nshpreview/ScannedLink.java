@@ -10,7 +10,7 @@ final class ScannedLink {
     private static final String LIVE = "https://live.bilibili.com";
     private static final Pattern CONTENT = Pattern.compile(
             "/(?:video/(?:av[1-9][0-9]*|BV[A-Za-z0-9]{10})|(?:bangumi|cheese)/play/(?:ep|ss)[1-9][0-9]*"
-                    + "|(?:read/(?:cv|(?:mobile-)?readlist/rl)|bubble/home/)[1-9][0-9]*)/?");
+                    + "|(?:read/(?:cv|(?:mobile-)?readlist/rl)|bubble/home/|opus/)[1-9][0-9]*)/?");
 
     static String parse(String raw) {
         if (raw == null || raw.length() > 2048) return null;

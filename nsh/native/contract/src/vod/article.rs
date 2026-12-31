@@ -2,6 +2,7 @@ use super::*;
 
 mod collection;
 mod html;
+mod opus;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +30,8 @@ pub(super) struct Page {
 #[serde(rename_all = "camelCase")]
 struct Article {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opus_subject: Option<replies::Subject>,
     title: String,
     author: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,6 +123,15 @@ impl Body {
     fn picture(&mut self, picture: &Value) {
         if let Some(url) = picture["url"].as_str() {
             self.image(url, picture["width"].as_f64(), picture["height"].as_f64());
+        }
+    }
+
+    fn paragraphs(&mut self, paragraphs: &Value) {
+        for paragraph in paragraphs.as_array().into_iter().flatten() {
+            self.paragraph(paragraph);
+            if self.truncated {
+                break;
+            }
         }
     }
 
@@ -218,14 +230,7 @@ fn project(id: &str, data: &Value) -> Result<Page> {
         return Err("文章与请求目标不符，请重试".into());
     }
     let mut body = Body::default();
-    if let Some(paragraphs) = nonempty(&data["opus"]["content"]["paragraphs"]) {
-        for paragraph in paragraphs {
-            body.paragraph(paragraph);
-            if body.truncated {
-                break;
-            }
-        }
-    }
+    body.paragraphs(&data["opus"]["content"]["paragraphs"]);
     if body.blocks.is_empty() {
         if let Some(ops) = nonempty(&data["ops"]) {
             body.operations(ops);
@@ -253,6 +258,7 @@ fn project(id: &str, data: &Value) -> Result<Page> {
     Ok(Page {
         article: Article {
             id: id.to_owned(),
+            opus_subject: None,
             title,
             author,
             mid: blacklist::uid(&data["author"]["mid"]).map(|id| id.to_string()),
@@ -270,6 +276,10 @@ fn project(id: &str, data: &Value) -> Result<Page> {
 impl Catalog {
     pub(super) fn article(&self, id: &str) -> Result<Page> {
         let session = self.role_account(Role::Main);
+        self.article_for(id, &session)
+    }
+
+    fn article_for(&self, id: &str, session: &Option<RoleAccount>) -> Result<Page> {
         let data = self.signed_role(
             "/x/article/view",
             &[
@@ -278,10 +288,10 @@ impl Catalog {
                 ("web_location", "333.976"),
             ],
             Role::Main,
-            &session,
+            session,
         )?;
         let result = project(id, &data)?;
-        self.check_role(Role::Main, role_revision(&session))?;
+        self.check_role(Role::Main, role_revision(session))?;
         Ok(result)
     }
 }

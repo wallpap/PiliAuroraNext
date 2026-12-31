@@ -5,7 +5,7 @@ import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
-import { Article, type ArticleData } from "./Article";
+import { Article, opusAddress, type ArticleData } from "./Article";
 import { ArticleCollection, type ArticleCollectionData } from "./ArticleCollection";
 import { Bubble } from "./Bubble";
 import { MatchInfo } from "./MatchInfo";
@@ -88,7 +88,7 @@ function readingAddress(page: ReadingPage) {
   if ("postId" in page) return "post:" + page.postId;
   if ("subject" in page) return "comments:" + JSON.stringify(page.subject);
   if ("match" in page) return "match:" + page.match.id;
-  if ("article" in page) return "cv" + page.article.id;
+  if ("article" in page) return page.article.opusSubject ? opusAddress(page.article.id) : "cv" + page.article.id;
   if ("articleCollection" in page) return "rl" + page.articleCollection.id;
   return "space:" + page.mid;
 }
@@ -320,9 +320,10 @@ export function Vod() {
   });
   const openComments = () => {
     const aid = currentAid();
-    const cv = article()?.id;
+    const document = article();
     const lesson = courseLesson();
-    const subject = cv ? { article: cv } : lesson ? { course: lesson } : aid ? { video: aid } : null;
+    const subject = document ? document.opusSubject ?? { article: document.id }
+      : lesson ? { course: lesson } : aid ? { video: aid } : null;
     if (!subject) return;
     if (!comments()) comments.set(createCommentSession(subject, mainRevision()));
     commentsOpen.set(true);
@@ -483,7 +484,8 @@ export function Vod() {
       if (revision !== routeRevision) return;
       if ("bubble" in result) return visit({ bubble: result.bubble, sorting: signal(false) });
       if ("article" in result || "articleCollection" in result) {
-        if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开专栏");
+        if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开" +
+          ("article" in result && result.article.opusSubject ? "图文" : "专栏"));
         visit(result);
         return;
       }
@@ -1056,7 +1058,7 @@ export function Vod() {
     if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
     if (route()) {
       const page = reading();
-      if (page && "article" in page) return readingComments() ? "专栏评论" : "专栏详情";
+      if (page && "article" in page) return (page.article.opusSubject ? "图文" : "专栏") + (readingComments() ? "评论" : "详情");
       if (page && "articleCollection" in page) return "专栏文集";
       if (page && "postId" in page && composingDynamic()) return "动态编辑";
       if (page && "discussion" in page) return page.discussion()?.thread() ? "评论详情" : "match" in page ? "比赛详情" : "查看评论";

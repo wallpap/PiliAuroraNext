@@ -304,7 +304,7 @@ public final class MainActivity extends Activity {
         String link = videoLink(intent);
         if (link != null && intent.getComponent() == null && intent.getPackage() == null
                 && intent.getSelector() == null && link.matches(
-                        "https://www[.]bilibili[.]com/read/(cv|mobile-readlist/rl|readlist/rl)[1-9][0-9]*")) {
+                        "https://www[.]bilibili[.]com/(?:read/(?:cv|mobile-readlist/rl|readlist/rl)|opus/)[1-9][0-9]*")) {
             Intent chooser = Intent.createChooser(intent, "外部打开");
             chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[] { getComponentName() });
             super.startActivity(chooser);

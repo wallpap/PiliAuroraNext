@@ -13,10 +13,10 @@ function page(title: string, count = 1, total = count) {
   return { items, received: count, total, catalog };
 }
 
-type Query = { action: string; input: string; id: string; roleRevision: number | null;
+type Query = { action: string; input: string; id: string; roleRevision: number | null; subject?: unknown;
   sort: number | null; category: string | null; page: number };
 async function start(read: (query: Query) => unknown, options: {
-  revision?: () => number; windows?: boolean; input?: boolean;
+  revision?: () => number; windows?: boolean; input?: boolean; opus?: (url: string) => unknown;
 } = {}) {
   const requests: Query[] = [];
   const app = await open("./App.tsx", {
@@ -30,10 +30,11 @@ async function start(read: (query: Query) => unknown, options: {
       "vod.query": (data: unknown) => {
         const q = data as Query;
         requests.push(q);
+        if (q.action === "detail" && q.input.includes("/opus/")) return options.opus?.(q.input);
         if (q.action === "detail") return { bubble: q.input.split("/").pop() };
         if (q.action === "bubble") return read(q);
         if (q.action === "dynamicDetail") return { id: q.id, author: "旅人", avatar: null, published: "",
-          title: null, text: "图文全文", topic: null, pictures: [], video: null, original: null, like: null };
+          title: null, text: "动态摘要", opus: true, topic: null, pictures: [], video: null, original: null, like: null };
         return { items: [], hasMore: false };
       },
     } },
@@ -65,7 +66,7 @@ test("bubble link opens from search, retries the same page, counts raw rows and 
   await app.setViewport(1024, 640);
   expect(app.layout("label:沿途1")!.x > app.layout("label:沿途0")!.x).toBe(true);
   await app.press("label:沿途1");
-  await app.waitFor("text:图文全文");
+  await app.waitFor("text:动态摘要");
   await app.host.send("vod.back");
   await app.waitFor("label:沿途1");
   expect(requests.filter(q => q.action === "dynamicDetail").map(q => q.id)).toEqual(["1234567890123456701"]);
@@ -97,7 +98,7 @@ test("bubble tabs keep independent scroll and same-directory refresh, retire rem
   await app.press("label:游记");
   expect(app.layout("label:游记13")?.y).toBe(other);
   await app.press("label:游记13");
-  await app.waitFor("text:图文全文");
+  await app.waitFor("text:动态摘要");
   await app.host.send("vod.back");
   expect(app.layout("label:游记13")?.y).toBe(other);
   await app.press("label:游记");
@@ -108,6 +109,43 @@ test("bubble tabs keep independent scroll and same-directory refresh, retire rem
   await app.waitFor("label:精选");
   await app.press("label:精选");
   expect(reads().map(q => q.category)).toEqual([null, "42", null, null, "9"]);
+});
+
+test("bubble posts keep the summary on full-text errors and use the opus URL and draw discussion when retried", async () => {
+  const post = "1234567890123456700";
+  const address = "https://www.bilibili.com/opus/" + post;
+  const attempts: string[] = [];
+  const { app, requests, reads } = await start(() => page("沿途"), {
+    opus(input) {
+      attempts.push(input);
+      if (attempts.length <= 2) throw new Error("需要额外验证");
+      return { article: { id: post, title: "山中", author: "旅人", opusSubject: { draw: "9007199254740999" },
+        blocks: [{ kind: "text", text: "长图文正文" }], truncated: false } };
+    },
+  });
+  await app.waitFor("label:沿途0");
+  await app.press("label:沿途0");
+  await app.press("label:阅读图文全文");
+  await app.waitFor("text:需要额外验证");
+  await app.press("id:vod-back");
+  await app.waitFor("text:动态摘要");
+  await app.press("label:阅读图文全文");
+  await app.press("label:重试");
+  await app.waitFor("text:长图文正文");
+  await app.press("label:复制链接");
+  expect(app.clipboard()).toBe(address);
+  await app.press("label:外部打开");
+  expect(app.openedUrls()).toEqual([address]);
+  await app.press("label:评论");
+  await app.waitFor("text:图文评论");
+  expect(requests.filter(q => q.action === "comments").map(q => q.subject)).toEqual([{ draw: "9007199254740999" }]);
+  await app.host.send("vod.back");
+  await app.host.send("vod.back");
+  await app.waitFor("text:动态摘要");
+  await app.host.send("vod.back");
+  await app.waitFor("label:沿途0");
+  expect(attempts).toEqual([address, address, address]);
+  expect(reads().length).toBe(1);
 });
 
 test("bubble sorting dismisses on back and replaces the whole query including pending tab reads", async () => {

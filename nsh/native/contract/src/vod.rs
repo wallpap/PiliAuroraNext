@@ -1582,6 +1582,7 @@ impl Catalog {
             ContentLink::Course(id) => serde_json::to_value(self.course_detail(&id)?),
             ContentLink::Live(id) => serde_json::to_value(self.live_detail(&id)?),
             ContentLink::Bubble(id) => return Ok(serde_json::json!({"bubble": id})),
+            ContentLink::Opus(id) => serde_json::to_value(self.opus(&id)?),
             ContentLink::Article(id) => serde_json::to_value(self.article(&id)?),
             ContentLink::ArticleCollection(id) => {
                 serde_json::to_value(self.article_collection(&id)?)
@@ -2058,6 +2059,7 @@ enum ContentLink {
     Course(String),
     Live(String),
     Bubble(String),
+    Opus(String),
     Article(String),
     ArticleCollection(String),
     Short(Url, Option<u32>),
@@ -2090,7 +2092,7 @@ fn content_link(input: &str) -> Result<ContentLink> {
     if let Some(id) = article::rl_id(input) {
         return Ok(ContentLink::ArticleCollection(id.to_owned()));
     }
-    let invalid = "请输入 B 站视频、番剧、直播、专栏或小站链接，或对应编号";
+    let invalid = "请输入 B 站视频、番剧、直播、专栏、图文或小站链接，或对应编号";
     if input.len() > 2048 {
         return Err(invalid.into());
     }
@@ -2132,14 +2134,22 @@ fn content_link(input: &str) -> Result<ContentLink> {
         Some("www.bilibili.com" | "m.bilibili.com" | "bilibili.com") => {
             let mut segments = url.path_segments().ok_or(invalid)?;
             let section = segments.next();
-            if section == Some("bubble") {
-                if segments.next() == Some("home")
-                    && let Some(id) = segments.next().filter(|id| crate::profile::valid_uid(id))
-                    && segments.all(str::is_empty)
-                {
-                    return Ok(ContentLink::Bubble(id.to_owned()));
+            if matches!(section, Some("bubble" | "opus")) {
+                if section == Some("bubble") && segments.next() != Some("home") {
+                    return Err(invalid.into());
                 }
-                return Err(invalid.into());
+                let id = segments
+                    .next()
+                    .filter(|id| crate::profile::valid_uid(id))
+                    .ok_or(invalid)?;
+                if !segments.all(str::is_empty) {
+                    return Err(invalid.into());
+                }
+                return Ok(if section == Some("bubble") {
+                    ContentLink::Bubble(id.to_owned())
+                } else {
+                    ContentLink::Opus(id.to_owned())
+                });
             }
             if section == Some("read") {
                 let link = match segments.next().ok_or(invalid)? {

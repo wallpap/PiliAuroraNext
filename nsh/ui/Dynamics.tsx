@@ -1,5 +1,6 @@
 import { Hint } from "./Hint";
 import { cleanup, computed, effect, host, Image, List, type ListRef, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { opusAddress } from "./Article";
 import { LineIcon } from "./HomeIcon";
 import { Button, TextView } from "nsh/base";
 import { dynamicText, type PostLinks, type PostSpan } from "./DynamicText";
@@ -34,6 +35,7 @@ type Post = {
   pictures: string[];
   video: Video | null;
   articleId?: string;
+  opus?: boolean;
   commentSubject?: Subject;
   like: Like | null;
   reposts?: number;
@@ -112,7 +114,8 @@ function PostBody(props: CreatorLink & PostLinks & { original?: boolean; post: P
       {!!props.post.pictures.length && <PictureGrid pictures={props.post.pictures} id={`detail-${props.post.id}`}
         label={`${props.post.author}的动态`} preview={props.preview} />}
       {props.post.video && <VideoRow responsive video={props.post.video} open={() => props.open(props.post.video!.bvid)} />}
-      {props.post.articleId && <Action label="阅读专栏全文" run={() => props.open(`cv${props.post.articleId}`)} />}
+      {props.post.articleId ? <Action label="阅读专栏全文" run={() => props.open(`cv${props.post.articleId}`)} />
+        : props.post.opus && <Action label="阅读图文全文" run={() => props.open(opusAddress(props.post.id))} />}
     </>
   );
 }

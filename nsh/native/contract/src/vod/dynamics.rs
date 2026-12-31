@@ -74,6 +74,8 @@ pub(super) struct DynamicPost {
     video: Option<VideoCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     article_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    opus: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     comment_subject: Option<replies::Subject>,
     like: Option<DynamicLike>,
@@ -649,7 +651,7 @@ fn article_id(basic: &Value, article: &Value) -> Option<String> {
     Some(id.to_string())
 }
 
-fn comment_subject(basic: &Value) -> Option<replies::Subject> {
+pub(super) fn comment_subject(basic: &Value) -> Option<replies::Subject> {
     // The post ID and its discussion can live in different namespaces.
     let id = blacklist::uid(&basic["comment_id_str"])?.to_string();
     Some(match blacklist::uid(&basic["comment_type"])? {
@@ -705,6 +707,7 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
             .or_else(|| nonempty_text(&article["title"]))
             .map(str::to_owned),
         article_id: article_id(&item["basic"], article),
+        opus: opus.is_object(),
         comment_subject: comment_subject(&item["basic"]),
         text,
         spans: Vec::new(),
@@ -968,6 +971,7 @@ mod tests {
         assert_eq!(post.id, "903455619683459751");
         assert_eq!(post.mid.as_deref(), Some("9007199254740999"));
         assert_eq!(post.text, "转发正文");
+        assert!(post.opus);
         assert_eq!(
             post.pictures,
             ["https://i0.hdslb.com/bfs/new_dyn/a.jpg@720w.webp"]
