@@ -220,13 +220,13 @@ export function Vod() {
     embedded.set(id);
     if (id && discovery.hasChannelBack()) discovery.back();
   };
-  const followingChanged = (revision: number | undefined) => {
+  const followingChanged = (revision: number | undefined, refreshList = true) => {
     if (!alive || revision !== mainRevision()) return;
     const live = channels.get("live");
     if (live?.mode === "live") live.followingChanged();
     const owner = shelf();
     if (owner?.mode === "live") owner.followingChanged();
-    if (owner?.mode === "following") owner.reload();
+    if (refreshList && owner?.mode === "following") owner.reload();
   };
   const onFollowingChanged = () => {
     const revision = mainRevision();
@@ -243,7 +243,12 @@ export function Vod() {
     }
     if (page === "later" || page === "favorites" || page === "subscriptions" || page === "following" || page === "fans") {
       if (!status?.roles[0]) return null;
-      if (page === "following" || page === "fans") return createFollowingSession(page, mainRevision()!);
+      if (page === "following" || page === "fans") {
+        const revision = mainRevision()!;
+        return createFollowingSession(page, revision, undefined, {
+          preferences: { status: accountStatus, update: updateProfile }, changed: () => followingChanged(revision, false),
+        });
+      }
       return page === "later" ? createWatchLaterSession(status.roleRevisions[0]) : createFavoritesSession(status.roleRevisions[0], undefined, page,
         status.preferences.hideInvalidSubscriptionVideos === true);
     }
@@ -730,7 +735,7 @@ export function Vod() {
       resetComments();
       videoPanel.set(null);
       inbox()?.dispose();
-      inbox.set(mid ? createInbox(revision) : null);
+      inbox.set(mid ? createInbox(revision, () => followingChanged(revision)) : null);
       if (!mid && (library() === "messages" || library() === "savedReplies")) selectLibrary(fromPersonal ? "personal" : rootPage());
       if (!mid && (settingsOpen() === "blacklist" || settingsOpen() === "rules")) settingsOpen.set("settings");
       dynamicsVisited.set(library() === "dynamics");
@@ -908,6 +913,7 @@ export function Vod() {
   };
   function Space(props: { mid: string; initialPosts?: boolean; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
     return <CreatorSpace goBack={back} mid={props.mid} initialPosts={props.initialPosts} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
+      followPreferences={{ status: accountStatus, update: updateProfile }}
       viewer={accountStatus()?.roles[0] ?? undefined}
       checks={checks} filterRevision={filterRevision()} topicScope={topicScope} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
       register={props.register} editor={editor()} viewOwn={() => {

@@ -7,6 +7,7 @@ import { badge, DirectMessages, messageTime } from "./DirectMessages";
 import { createDirectMessages, createMessageCursor, messageViewport } from "./DirectSession";
 import { paginationActive } from "./FilteredList";
 import { LikeDetail, type LikeCard } from "./LikeDetail";
+import { createFollowingSession, Following } from "./Following";
 
 const categories = { reply: "回复我的", at: "@我的", like: "收到的赞", system: "系统通知" };
 type Category = keyof typeof categories;
@@ -25,7 +26,9 @@ type Notice = {
 };
 type Page = { items: Notice[]; cursor: Cursor | null; ack: string | null };
 
-export function createInbox(revision: number) {
+export function createInbox(revision: number, followingChanged: () => void) {
+  const fans = signal<ReturnType<typeof createFollowingSession<"fans">> | null>(null);
+  const closeFans = () => { fans()?.dispose(); fans.set(null); };
   const counts = signal<Counts>({});
   const error = signal("");
   const pending = signal(false);
@@ -63,8 +66,13 @@ export function createInbox(revision: number) {
   void refresh();
   return {
     request, counts, pending, error, refresh, direct, selected, like,
+    fans, closeFans,
+    openFans() {
+      if (alive && !fans()) fans.set(createFollowingSession("fans", revision, undefined, { newest: true, changed: followingChanged }));
+    },
     nextCheck: () => Math.max(0, lastCheck + 5 * 60_000 - Date.now()),
     title() {
+      if (fans()) return "新增粉丝";
       if (like()) return "点赞详情";
       const category = selected();
       if (category) return badge(categories[category], counts()[category]);
@@ -78,6 +86,10 @@ export function createInbox(revision: number) {
       void refresh();
     },
     back() {
+      if (fans()) {
+        if (!fans()!.back()) closeFans();
+        return true;
+      }
       if (like()) {
         like.set(null);
         return true;
@@ -93,7 +105,7 @@ export function createInbox(revision: number) {
       changes[category] = (changes[category] ?? 0) + 1;
       counts.set({ ...counts(), [category]: 0 });
     },
-    dispose() { alive = false; direct.dispose(); },
+    dispose() { alive = false; closeFans(); direct.dispose(); },
   };
 }
 
@@ -245,6 +257,7 @@ function Shortcuts(props: { inbox: Inbox }) {
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 6 }}>
         <Text style={{ flex: 1, fontSize: 15, color: color.secondary }}>{badge("私信", inbox.direct.unread())}</Text>
+        <Action quiet compact label="新增粉丝" run={inbox.openFans} />
         <Action quiet compact label="刷新会话" disabled={inbox.pending() || inbox.direct.list.loading()}
           run={inbox.refreshAll} />
       </View>
@@ -259,13 +272,16 @@ export function Messages(props: {
 }) {
   const { inbox } = props;
   const selected = inbox.selected;
-  cleanup(() => { inbox.like.set(null); selected.set(null); });
+  cleanup(() => { inbox.closeFans(); inbox.like.set(null); selected.set(null); });
   return (
     <View style={{ flex: 1, flexDirection: "column", alignSelf: "center", width: "100%", maxWidth: inbox.direct.selected() ? 1160 : 752, paddingHorizontal: 12, paddingBottom: 8 }}>
-      <View accessibilityElementsHidden={!!selected()} style={{ flex: 1, flexDirection: "column", display: selected() ? "none" : "flex" }}>
+      <Each of={inbox.fans() && props.visible() ? [inbox.fans()!] : []}>{session =>
+        <Following session={session()} open={props.openCreator} />}
+      </Each>
+      <View accessibilityElementsHidden={!!selected() || !!inbox.fans()} style={{ flex: 1, flexDirection: "column", display: selected() || inbox.fans() ? "none" : "flex" }}>
         <DirectMessages preview={props.preview} direct={inbox.direct} refresh={inbox.refreshAll} refreshing={inbox.pending()}
           header={<Shortcuts inbox={inbox} />}
-          openVideo={props.openVideo} visible={() => !selected() && props.visible()} />
+          openVideo={props.openVideo} visible={() => !selected() && !inbox.fans() && props.visible()} />
       </View>
       <Each of={selected() ? [selected()!] : []}>
         {(category) => <Notifications inbox={inbox} category={category()} openVideo={props.openVideo}

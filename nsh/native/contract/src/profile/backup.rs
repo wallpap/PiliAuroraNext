@@ -226,6 +226,12 @@ impl Backup {
         for (partition, key, target, message) in [
             (
                 setting,
+                "followOrderType",
+                &mut preferences.follow_order_type,
+                "关注排序无效",
+            ),
+            (
+                setting,
                 "defaultHomePage",
                 &mut preferences.default_home_page,
                 "默认启动页无效",
@@ -313,6 +319,9 @@ pub(super) fn export_settings(preferences: &Preferences) -> Value {
         setting.insert("subtitleBgOpaticy".into(), opacity);
     }
     let mut video = Map::new();
+    if let Some(index) = preferences.follow_order_type {
+        setting.insert("followOrderType".into(), json!(index));
+    }
     if let Some(order) = &preferences.nav_bar_sort {
         setting.insert("navBarSort".into(), json!(order));
     }

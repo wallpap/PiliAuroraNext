@@ -1,26 +1,38 @@
 import { cleanup, host, List, type ListRef, reduceMotion, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { ConfirmBlock, type ChangeBlock } from "./Blacklist";
-import { Action, BackButton, color } from "./Controls";
+import { Action, BackButton, color, dateLabel } from "./Controls";
 import { CreatorVideos, type WatchedUpload } from "./CreatorArchive";
 import { CreatorHeader, type CreatorCard, type SpaceActions } from "./CreatorHeader";
 import { createRouteList, listViewport } from "./FilteredList";
 import { createFollowGroups, FollowGroups } from "./FollowGroups";
+import { createFollowEdits, FollowEdits } from "./FollowEdits";
+import { createMemberEditor, FollowMember, follows, type Followed } from "./FollowMember";
+import type { AccountStatus } from "./Profile";
 import { LibraryFooter, LibrarySearch } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
 import { UserAvatar } from "./UserAvatar";
 import { compactCount } from "./VideoRow";
 
-type Followed = { mid: string; name: string; avatar?: string | null; signature: string };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
+
+export type FollowPreferences = { status: () => AccountStatus | null; update: (status: AccountStatus) => void };
+type Options = { viewer?: string; newest?: boolean; preferences?: FollowPreferences; changed?: () => void };
 
 export type SharedFollowing = "same" | "followed";
 export function createFollowingSession<Mode extends "following" | "fans" | SharedFollowing>(
-  mode: Mode, roleRevision?: number, mid?: string,
+  mode: Mode, roleRevision?: number, mid?: string, options: Options = {},
 ) {
+  const owner = roleRevision !== undefined && (!mid || options.viewer === mid);
+  const newest = !!options.newest;
+  const preferences = options.preferences;
+  const attention = signal(preferences?.status()?.preferences.followOrderType === 1);
+  const savingOrder = signal(false);
+  const orderError = signal("");
+  let alive = true;
   const input = signal("");
   const keyword = signal("");
-  const searchable = mode === "following" && !mid;
+  const searchable = mode === "following" && owner;
   const groups = searchable && roleRevision !== undefined ? createFollowGroups(roleRevision, () => {
     input.set("");
     feed.reload();
@@ -30,12 +42,39 @@ export function createFollowingSession<Mode extends "following" | "fans" | Share
       return host.call("vod.query", { action: "sharedFollowing", kind: mode, page, mid, roleRevision });
     }
     const tagId = groups?.selected();
-    if (tagId != null) return host.call("vod.query", { action: "followGroup", page, tagId, roleRevision });
+    const sorting = mode === "following" && attention() && !keyword() ? { attention: true } : {};
+    if (tagId != null) return host.call("vod.query", { action: "followGroup", page, tagId, roleRevision, ...sorting });
     return host.call("vod.query", {
       action: mode, page, roleRevision: roleRevision ?? null, ...(mid ? { mid } : {}),
-      ...(searchable ? { keyword: keyword() } : {}),
+      ...(searchable ? { keyword: keyword() } : {}), ...sorting, ...(newest ? { newest: true } : {}),
     });
   });
+  const reload = () => { feed.reload(); void groups?.reload(); };
+  const edits = groups ? createFollowEdits(roleRevision!, groups, reload) : undefined;
+  const member = owner && (edits || mode === "fans") ? createMemberEditor(roleRevision, edits, newest,
+    item => feed.list.items().includes(item), changed => {
+      reload();
+      if (changed) options.changed?.();
+    }) : undefined;
+  const toggleOrder = async () => {
+    const status = preferences?.status();
+    if (!alive || !preferences || !status || !searchable || savingOrder() || status.roleRevisions[0] !== roleRevision) return;
+    savingOrder.set(true);
+    orderError.set("");
+    try {
+      const next = await host.call<AccountStatus>("profile.command", { action: "setPreferences", revision: status.revision,
+        preferences: { followOrderType: attention() ? 0 : 1 } });
+      preferences.update(next);
+      if (alive && next.roleRevisions[0] === roleRevision) {
+        attention.set(preferences.status()?.preferences.followOrderType === 1);
+        if (!keyword()) feed.reload();
+      }
+    } catch (error) {
+      if (alive) orderError.set(errorText(error));
+    } finally {
+      if (alive) savingOrder.set(false);
+    }
+  };
   const submit = (text: string) => {
     groups?.selected.set(null);
     input.set(text.trim());
@@ -43,20 +82,21 @@ export function createFollowingSession<Mode extends "following" | "fans" | Share
     feed.reload();
   };
   return {
-    mode, list: feed.list, input, keyword, submit, searchable, groups,
+    mode, list: feed.list, input, keyword, submit, searchable, groups, edits, member, newest,
+    attention, savingOrder, orderError, toggleOrder,
     setVisible(visible: boolean) {
       feed.setVisible(visible);
       if (visible) groups?.start();
     },
-    reload() { feed.reload(); void groups?.reload(); },
-    dispose() { feed.dispose(); groups?.dispose(); },
+    reload, back: () => edits?.close() || member?.close() || false,
+    dispose() { alive = false; feed.dispose(); groups?.dispose(); edits?.dispose(); member?.dispose(); },
   };
 }
 
 type FollowingProps = { session: ReturnType<typeof createFollowingSession>; open: (mid: string) => void };
 
 export function Following(props: FollowingProps & { showSame?: () => void }) {
-  const { list, reload, setVisible, input, keyword, submit, groups } = props.session;
+  const { list, reload, setVisible, input, keyword, submit, groups, edits, member, attention, savingOrder, orderError, toggleOrder } = props.session;
   const mode = props.session.mode;
   const refresh = { fans: "刷新粉丝列表", following: "刷新关注列表", same: "刷新共同关注", followed: "刷新也关注了TA的人" };
   const empty = () => mode === "same" ? "你们还没有共同关注" : mode === "followed" ? "你关注的人中还没有人关注TA"
@@ -74,10 +114,19 @@ export function Following(props: FollowingProps & { showSame?: () => void }) {
           </View>}
           <LibraryTool name="refresh" label={refresh[mode]} disabled={list.loading()} run={reload} />
         </View> :
-        <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />}
-      {groups && !keyword() && (!!groups.items().length || !!groups.error()) && (
-        <FollowGroups groups={groups} scrollToTop={() => rows?.scrollToOffset({ offset: 0, animated: !reduceMotion() })} />
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <LibrarySearch label="搜索关注的用户" input={input} submit={submit} loading={list.loading()} reload={reload} />
+          </View>
+          {!keyword() && <Action compact quiet="accent" label={attention() ? "最常访问" : "最近关注"}
+            disabled={savingOrder()} run={() => void toggleOrder()} />}
+        </View>}
+      {!!orderError() && <Text style={{ color: color.error }}>{orderError()}</Text>}
+      {groups && edits && !keyword() && (
+        <FollowGroups groups={groups} manage={edits.manage} scrollToTop={() => rows?.scrollToOffset({ offset: 0, animated: !reduceMotion() })} />
       )}
+      {edits && <FollowEdits editor={edits} />}
+      {member && <FollowMember editor={member} />}
       {!!keyword() && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text style={{ flex: 1, color: color.secondary, numberOfLines: 1 }}>{`关注搜索 · ${keyword()}`}</Text>
@@ -93,7 +142,7 @@ export function Following(props: FollowingProps & { showSame?: () => void }) {
 }
 
 function FollowingRows(props: FollowingProps & { register: (node?: ListRef) => void }) {
-  const { list } = props.session;
+  const { list, member, mode, newest } = props.session;
   cleanup(() => props.register(undefined));
   const columns = signal(1);
   const viewport = listViewport(list, columns);
@@ -102,8 +151,13 @@ function FollowingRows(props: FollowingProps & { register: (node?: ListRef) => v
       onLayout={({ bounds }) => columns.set(bounds.size.width >= 640 ? 2 : 1)} numColumns={columns()}
       contentStyle={{ columnGap: 16 }}
       each={list.items()} keyExtractor={(item) => item.mid} estimatedItemSize={72} style={{ flex: 1 }}>
-      {(item) => (
-        <Button accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}
+      {(item) => {
+        const edit = () => { if (!list.loading()) void member?.open(item()); };
+        const remove = member && mode === "fans" && !newest ? edit : undefined;
+        const label = () => newest ? follows(item()) ? "取消关注" : "回关" : item().attribute === -1 ? "关注" : "已关注";
+        return <View style={{ flex: 1, minWidth: 0, flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <View role="button" focusable accessibilityLabel={`查看 ${item().name} 的投稿`} onPress={() => props.open(item().mid)}
+          onLongPress={remove} onContextMenu={remove} accessibilityHint={remove ? "长按或右键移除粉丝" : undefined}
           hoverStyle={{ backgroundColor: color.surface }} activeStyle={{ opacity: 0.7 }}
           focusVisibleStyle={{ backgroundColor: color.divider }}
           style={{ flex: 1, minWidth: 0, minHeight: 72, flexDirection: "row", alignItems: "center", gap: 12,
@@ -112,12 +166,16 @@ function FollowingRows(props: FollowingProps & { register: (node?: ListRef) => v
           <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
             <Text style={{ color: color.text, fontSize: 16, fontWeight: "600", numberOfLines: 1 }}>{item().name}</Text>
             <Text style={{ color: color.secondary, fontSize: 13, numberOfLines: 1 }}>
-              {item().signature.trim() || `UID ${item().mid}`}
+              {newest && item().time ? dateLabel(item().time!) + " 关注了你" : item().signature.trim() || `UID ${item().mid}`}
             </Text>
           </View>
-          <Text style={{ color: color.secondary, fontSize: 20 }}>›</Text>
-        </Button>
-      )}
+          {!member && <Text style={{ color: color.secondary, fontSize: 20 }}>›</Text>}
+        </View>
+        {remove ? <LibraryTool name="remove" label={"移除粉丝 " + item().name} disabled={list.loading()} run={remove} />
+          : member && (!newest || item().attribute === 0 || follows(item())) && <Action compact label={label()}
+            accessibilityLabel={label() + " " + item().name} disabled={list.loading()} run={edit} />}
+        </View>;
+      }}
     </List>
   );
 }

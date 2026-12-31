@@ -9,6 +9,7 @@ export type Preferences = Partial<DanmakuOptions> & ControlPreferences & {
   tabBarSort?: number[] | null;
   navBarSort?: number[] | null;
   defaultHomePage?: number | null;
+  followOrderType?: number | null;
   directExitOnBack?: boolean | null;
   useSideBar?: boolean | null;
   optTabletNav?: boolean | null;

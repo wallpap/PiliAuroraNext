@@ -119,12 +119,16 @@ pub enum Query {
     #[serde(rename_all = "camelCase")]
     Fans {
         page: u32,
+        #[serde(default)]
+        newest: bool,
         mid: Option<String>,
         role_revision: Option<u32>,
     },
     #[serde(rename_all = "camelCase")]
     Following {
         page: u32,
+        #[serde(default)]
+        attention: bool,
         #[serde(default)]
         keyword: String,
         mid: Option<String>,
@@ -142,8 +146,20 @@ pub enum Query {
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
+    EditFollow {
+        edit: social::FollowEdit,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    FollowDetails {
+        mid: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
     FollowGroup {
         tag_id: i64,
+        #[serde(default)]
+        attention: bool,
         page: u32,
         role_revision: u32,
     },
@@ -915,12 +931,13 @@ impl Catalog {
             Query::Related { bvid } => serde_json::to_value(self.related(&bvid)?),
             Query::Following {
                 page,
+                attention,
                 keyword,
                 mid,
                 role_revision,
             } => {
                 return self.relations(
-                    social::Relations::Following(&keyword),
+                    social::Relations::Following(&keyword, attention),
                     page,
                     mid.as_deref(),
                     role_revision,
@@ -933,18 +950,27 @@ impl Catalog {
                 role_revision,
             } => return self.shared_following(kind, page, &mid, role_revision),
             Query::FollowGroups { role_revision } => return self.follow_groups(role_revision),
+            Query::EditFollow {
+                edit,
+                role_revision,
+            } => return self.edit_follow(edit, role_revision),
+            Query::FollowDetails { mid, role_revision } => {
+                return self.follow_details(&mid, role_revision);
+            }
             Query::FollowGroup {
                 tag_id,
+                attention,
                 page,
                 role_revision,
-            } => return self.follow_group(tag_id, page, role_revision),
+            } => return self.follow_group(tag_id, page, attention, role_revision),
             Query::Fans {
                 page,
+                newest,
                 mid,
                 role_revision,
             } => {
                 return self.relations(
-                    social::Relations::Fans,
+                    social::Relations::Fans { newest },
                     page,
                     mid.as_deref(),
                     role_revision,

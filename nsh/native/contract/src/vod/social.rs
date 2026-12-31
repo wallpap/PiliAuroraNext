@@ -11,6 +11,7 @@ mod rankings;
 mod search;
 pub use archive::ArchiveCursor;
 pub use collections::CollectionKind;
+pub use groups::FollowEdit;
 pub use listings::Listing;
 
 // The original card and archive queries omitted roleRevision. New clients send
@@ -26,8 +27,8 @@ pub enum SpaceReader {
 }
 
 pub(super) enum Relations<'a> {
-    Following(&'a str),
-    Fans,
+    Following(&'a str, bool),
+    Fans { newest: bool },
 }
 
 #[derive(Deserialize)]
@@ -55,15 +56,15 @@ impl Catalog {
     ) -> Result<Value> {
         let page = valid_page(page)?;
         let keyword = match kind {
-            Relations::Following(text) => text.trim(),
-            Relations::Fans => "",
+            Relations::Following(text, _) => text.trim(),
+            Relations::Fans { .. } => "",
         };
         if keyword.chars().count() > 120 {
             return Err("关注搜索词不能超过 120 个字符".into());
         }
         // Older clients sent just a page and a keyword for their own following list.
         let session =
-            if mid.is_none() && revision.is_none() && matches!(kind, Relations::Following(_)) {
+            if mid.is_none() && revision.is_none() && matches!(kind, Relations::Following(..)) {
                 self.role_account(Role::Main)
             } else {
                 self.main_reader(revision)?
@@ -82,11 +83,16 @@ impl Catalog {
         ];
         let data = if keyword.is_empty() {
             let path = match kind {
-                Relations::Following(_) => {
-                    params.push(("order_type", ""));
+                Relations::Following(_, attention) => {
+                    params.push(("order_type", if attention { "attention" } else { "" }));
                     "/x/relation/followings"
                 }
-                Relations::Fans => "/x/relation/fans",
+                Relations::Fans { newest } => {
+                    if !newest {
+                        params.push(("order_type", "attention"));
+                    }
+                    "/x/relation/fans"
+                }
             };
             let result = self.get_data_for(path, &params, account);
             self.check_role(Role::Main, role_revision(&session))?;
@@ -177,6 +183,8 @@ impl Catalog {
                     "name": strip_highlights(name),
                     "avatar": entry["face"].as_str().and_then(|path| thumbnail(path, "96w_96h_1c")),
                     "signature": entry["sign"].as_str().unwrap_or_default(),
+                    "attribute": entry["attribute"].as_i64(),
+                    "time": entry["mtime"].as_u64(),
                 }))
             })
             .collect();
@@ -324,6 +332,16 @@ impl Catalog {
         act: &str,
         account: &Credentials,
     ) -> std::result::Result<(), MutationError> {
+        self.modify_relation_from(mid, act, "11", account)
+    }
+
+    fn modify_relation_from(
+        &self,
+        mid: &str,
+        act: &str,
+        source: &str,
+        account: &Credentials,
+    ) -> std::result::Result<(), MutationError> {
         let csrf = account
             .csrf()
             .ok_or_else(|| MutationError::Rejected("主账号缺少操作凭据".into()))?;
@@ -333,7 +351,7 @@ impl Catalog {
             &[
                 ("fid", mid),
                 ("act", act),
-                ("re_src", "11"),
+                ("re_src", source),
                 ("gaia_source", "web_main"),
                 ("spmid", "333.1387"),
                 ("extend_content", &extend.to_string()),
@@ -477,7 +495,14 @@ mod tests {
             });
             path
         });
-        let read = |page| catalog.relations(Relations::Fans, page, None, Some(revision));
+        let read = |page| {
+            catalog.relations(
+                Relations::Fans { newest: false },
+                page,
+                None,
+                Some(revision),
+            )
+        };
         let page = read(1).unwrap();
         assert_eq!(page["items"][0]["mid"], "9007199254740993");
         assert_eq!(page["hasMore"], false);
@@ -509,7 +534,7 @@ mod tests {
             }
         });
         let result = catalog
-            .relations(Relations::Following(" Alice "), 1, None, None)
+            .relations(Relations::Following(" Alice ", false), 1, None, None)
             .unwrap();
         server.join().unwrap();
         assert_eq!(result["items"][0]["name"], "Alice");

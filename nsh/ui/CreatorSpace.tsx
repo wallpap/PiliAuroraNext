@@ -12,7 +12,7 @@ import { CreatorSearch } from "./CreatorSearch";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createTimeline, DynamicDetail, DynamicEditorPanel, TimelineRows, type DynamicEditor, type DynamicNavigation, type TopicScope } from "./Dynamics";
 import type { Folder } from "./FavoritesSession";
-import { createFollowingSession, CreatorProfile, Following, type SharedFollowing } from "./Following";
+import { createFollowingSession, CreatorProfile, Following, type FollowPreferences, type SharedFollowing } from "./Following";
 import type { Preview } from "./Gallery";
 import { LibraryTool } from "./LibraryRow";
 import type { OpenQueue } from "./PlaybackOrder";
@@ -44,6 +44,7 @@ type SpaceProps = {
   register: (navigation: SpaceNavigation | null) => void;
   changeBlock: ChangeBlock;
   followingChanged?: () => void;
+  followPreferences: FollowPreferences;
   searchPublic: (keyword: string, mid: string) => void;
 };
 
@@ -142,6 +143,7 @@ export function CreatorSpace(props: SpaceProps) {
     } else if (recent()) recent.set(null);
     else if (ranking()) ranking.set(null);
     else if (relations()) {
+      if (relations()?.back()) return true;
       relations()?.dispose();
       relations.set(parentFollowing);
       parentFollowing = null;
@@ -204,7 +206,8 @@ export function CreatorSpace(props: SpaceProps) {
             followingChanged={props.followingChanged} onCard={(card) => name.set(card.name)}
             space={{ goBack: props.hidden || covered() ? undefined : props.goBack, preview: props.preview, search: () => searching.set(true), relations: (mode) => {
               const ownFollowing = mode === "following" && props.viewer === props.mid;
-              relations.set(createFollowingSession(mode, props.revision, ownFollowing ? undefined : props.mid));
+              relations.set(createFollowingSession(mode, props.revision, ownFollowing ? undefined : props.mid,
+                { viewer: props.viewer, preferences: props.followPreferences, changed: props.followingChanged }));
             } }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginHorizontal: width() < 320 ? -14 : 0 }}>
           <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>

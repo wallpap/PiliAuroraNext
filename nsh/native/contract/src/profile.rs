@@ -73,6 +73,7 @@ pub struct Preferences {
     pub tab_bar_sort: Option<Vec<u8>>,
     pub nav_bar_sort: Option<Vec<u8>>,
     pub default_home_page: Option<u8>,
+    pub follow_order_type: Option<u8>,
     pub direct_exit_on_back: Option<bool>,
     pub use_side_bar: Option<bool>,
     pub opt_tablet_nav: Option<bool>,
@@ -122,6 +123,9 @@ impl Preferences {
     fn validate(&self) -> Result<()> {
         self.danmaku.validate()?;
         self.controls.validate()?;
+        if self.follow_order_type.is_some_and(|index| index > 1) {
+            return Err("关注排序无效".into());
+        }
         if self.default_home_page.is_some_and(|index| index >= 3) {
             return Err("默认启动页无效".into());
         }
@@ -201,6 +205,7 @@ impl Preferences {
             self.tab_bar_sort.is_some(),
             self.nav_bar_sort.is_some(),
             self.default_home_page.is_some(),
+            self.follow_order_type.is_some(),
             self.direct_exit_on_back.is_some(),
             self.use_side_bar.is_some(),
             self.opt_tablet_nav.is_some(),
@@ -260,6 +265,7 @@ impl Preferences {
             self.nav_bar_sort = imported.nav_bar_sort;
         }
         self.default_home_page = imported.default_home_page.or(self.default_home_page);
+        self.follow_order_type = imported.follow_order_type.or(self.follow_order_type);
         self.direct_exit_on_back = imported.direct_exit_on_back.or(self.direct_exit_on_back);
         self.use_side_bar = imported.use_side_bar.or(self.use_side_bar);
         self.opt_tablet_nav = imported.opt_tablet_nav.or(self.opt_tablet_nav);

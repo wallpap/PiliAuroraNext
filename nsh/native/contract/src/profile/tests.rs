@@ -424,6 +424,32 @@ fn search_boards_round_trip_independently_and_reject_non_boolean_settings() {
 }
 
 #[test]
+fn following_order_persists_and_uses_the_flutter_setting_key() {
+    let disk = Memory::default();
+    let profile = Profile::new(disk.clone());
+    let id = inspect(
+        &profile,
+        Kind::Settings,
+        br#"{"setting":{"followOrderType":1},"video":{}}"#,
+    );
+    let status = profile.command(Command::Commit { id }).unwrap();
+    assert_eq!(status["preferences"]["followOrderType"], 1);
+    let edit = |order: u8| {
+        let request = json!({"action":"setPreferences", "revision":status["revision"], "preferences":{"followOrderType":order}});
+        profile.command(serde_json::from_value(request).unwrap())
+    };
+    assert!(edit(2).is_err());
+    edit(0).unwrap();
+    let reopened = Profile::new(disk);
+    let exported: Value =
+        serde_json::from_slice(&reopened.export(Kind::Settings).unwrap()).unwrap();
+    assert_eq!(
+        exported,
+        json!({"setting":{"followOrderType":0},"video":{}})
+    );
+}
+
+#[test]
 fn navigation_settings_round_trip_flutter_order_and_reset_only_one_bar() {
     let disk = Memory::default();
     let profile = Profile::new(disk.clone());
