@@ -191,8 +191,10 @@ fn reply_import_merges_only_the_previewed_owner_and_exports_flutter_json() {
         "id":"9007199254740997","oid":"9007199254740995","type":"27","mid":"10001",
         "root":"9007199254740993","parent":"9007199254740994","ctime":"1700000001",
         "member":{"name":"账号甲","mid":"10001","face":"//i0.hdslb.com/avatar.png"},
-        "content":{"message":"已更新[笑]","pictures":[{"imgSrc":"https://i0.hdslb.com/post.png"}],
-            "emotes":{"[笑]":{"size":"2","url":"//i1.hdslb.com/smile.png"}}}
+        "content":{"message":"已更新[笑]","pictures":[{"imgSrc":"https://i0.hdslb.com/post.png","imgWidth":240}],
+            "emotes":{"[笑]":{"size":"2","url":"//i1.hdslb.com/smile.png"}}},
+        "replies":[{"id":"9007199254740998","content":{"message":"楼中楼"}}],
+        "translatedContent":{"message":"译文"},"replyControl":{"showTranslation":true}
     });
     let mut duplicate = entry.clone();
     duplicate["content"]["message"] = json!("旧版本");
@@ -223,14 +225,25 @@ fn reply_import_merges_only_the_previewed_owner_and_exports_flutter_json() {
     assert_eq!(merged[0]["subject"], json!({"match":"9007199254740995"}));
     assert_eq!(merged[0]["message"], "已更新[笑]");
     assert_eq!(merged[0]["emotes"][0]["size"], 40);
+    assert!(!merged.to_string().contains("楼中楼"));
+    assert!(!merged.to_string().contains("译文"));
     let document = exported(kind);
+    assert_eq!(document[0], entry);
+    let reopened = Profile::new(disk.clone());
     assert_eq!(
-        document[0]["content"]["pictures"],
-        entry["content"]["pictures"]
+        reopened.export(kind).unwrap(),
+        profile.export(kind).unwrap()
     );
-    for key in ["id", "mid", "type", "oid", "ctime", "root", "parent"] {
-        assert_eq!(document[0][key], entry[key]);
-    }
+    assert_eq!(
+        reopened
+            .command(Command::SavedReplies {
+                role_revision: 1,
+                remove: None,
+                clear: false
+            })
+            .unwrap(),
+        merged
+    );
     let id = inspect(&profile, kind, document.to_string().as_bytes());
     assert_eq!(
         profile
