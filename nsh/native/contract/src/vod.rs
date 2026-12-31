@@ -466,6 +466,17 @@ pub enum Query {
         room: String,
     },
     #[serde(rename_all = "camelCase")]
+    LiveEmotes {
+        room: String,
+        role_revision: u32,
+    },
+    #[serde(rename_all = "camelCase")]
+    SendLiveChat {
+        room: String,
+        role_revision: u32,
+        content: live::ChatContent,
+    },
+    #[serde(rename_all = "camelCase")]
     LiveBlockRules {
         room: String,
         role_revision: u32,
@@ -1224,6 +1235,15 @@ impl Catalog {
             }
             Query::LiveMedia { room, line } => serde_json::to_value(self.live_media(&room, line)?),
             Query::LiveChat { room } => return self.live_chat(&room),
+            Query::LiveEmotes {
+                room,
+                role_revision,
+            } => return self.live_emotes(&room, role_revision),
+            Query::SendLiveChat {
+                room,
+                role_revision,
+                content,
+            } => return self.send_live_chat(&room, role_revision, content),
             Query::LiveBlockRules {
                 room,
                 role_revision,

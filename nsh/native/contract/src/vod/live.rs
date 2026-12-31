@@ -1,6 +1,8 @@
 mod block;
+mod chat;
 
 pub use block::BlockRule;
+pub use chat::ChatContent;
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -291,10 +293,23 @@ impl Catalog {
                     .or_else(|| item["nickname"].as_str())
                     .unwrap_or("观众");
                 let uid = block::uid(&item["user"]["uid"]).or_else(|| block::uid(&item["uid"]));
-                Some(json!({ "user": user, "message": message, "uid": uid }))
+                let mut row = json!({ "user": user, "message": message, "uid": uid });
+                if let Some(url) = chat::emote_image(&item["emoticon"]) {
+                    row["emote"] = Value::String(url);
+                }
+                Some(row)
             })
             .collect();
         Ok(json!(items))
+    }
+
+    fn live_chat_account(&self, room: &str, revision: u32) -> Result<Arc<Credentials>> {
+        check_room(room)?;
+        let (current, account) = self.main_account()?;
+        if current != revision {
+            return Err("主账号已变更，请重新打开直播弹幕".into());
+        }
+        Ok(account)
     }
 
     pub(super) fn live_data(&self, path: &str, account: Option<&Credentials>) -> Result<Value> {

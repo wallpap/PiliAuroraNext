@@ -9,15 +9,16 @@ import type { Preview } from "./Gallery";
 import { cancelChannelSwipe, toolStyle } from "./HomeNavigation";
 import { ControlShade } from "./PlayerControls";
 import { Action, color, Tab } from "./Controls";
-import { createRouteList, listViewport } from "./FilteredList";
+import { createRouteList, listViewport, paginationActive } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 import { compactCount } from "./VideoRow";
 import { createLiveBlocks, LiveBlocks } from "./LiveBlocks";
+import { createLiveDraft, LiveComposer } from "./LiveComposer";
 
 type Room = { id: string; title: string; author?: string; cover: string | null;
   area?: string | null; watched?: string | null; mid?: string; streaming?: boolean; fans?: number | null;
   avatar?: string | null; systemCover?: string | null };
-type Message = { user: string; message: string; uid?: string | null };
+type Message = { user: string; message: string; uid?: string | null; emote?: string };
 const errorText = (failure: unknown) => failure instanceof Error ? failure.message : "请求失败，请重试";
 
 type Area = { id: number; parentId: number; name: string };
@@ -610,14 +611,21 @@ export function LivePanel(props: {
         </Text>
         <Action label={props.expanded ? "收起近期弹幕" : "近期弹幕"} selected={props.expanded} run={props.toggle} />
       </View>
-      <Each of={props.expanded && props.visible ? [props.room.id + ":" + props.revision] : []} key={owner => owner}>
-        {() => <RecentLiveChat room={props.room.id} revision={props.revision} />}
+      <Each of={[props.room.id + ":" + props.revision]} key={owner => owner}>
+        {() => {
+          const draft = createLiveDraft();
+          const room = props.room.id;
+          const revision = props.revision;
+          return <Each of={props.expanded && props.visible && paginationActive() ? [room] : []}>
+            {() => <RecentLiveChat room={room} revision={revision} draft={draft} />}
+          </Each>;
+        }}
       </Each>
     </View>
   );
 }
 
-function RecentLiveChat(props: { room: string; revision?: number }) {
+function RecentLiveChat(props: { room: string; revision?: number; draft: ReturnType<typeof createLiveDraft> }) {
   const room = props.room;
   const blocks = createLiveBlocks(room, props.revision);
   const messages = signal<Message[]>([]);
@@ -625,6 +633,7 @@ function RecentLiveChat(props: { room: string; revision?: number }) {
   const error = signal("");
   const busy = signal(false);
   let active = true;
+  let refreshPending = false;
   let next: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => {
     active = false;
@@ -645,7 +654,8 @@ function RecentLiveChat(props: { room: string; revision?: number }) {
     } finally {
       if (active) {
         busy.set(false);
-        next = setTimeout(() => void load(), 12000);
+        next = setTimeout(() => void load(), refreshPending ? 0 : 12000);
+        refreshPending = false;
       }
     }
   };
@@ -656,7 +666,13 @@ function RecentLiveChat(props: { room: string; revision?: number }) {
         <Text style={{ color: color.secondary, fontSize: 13 }}>近期弹幕 · 每 12 秒更新</Text>
         <LibraryTool name="refresh" label="刷新近期弹幕" disabled={busy()} run={() => void load()} />
       </View>
-      {props.revision !== undefined && <LiveBlocks session={blocks} />}
+      {props.revision !== undefined && <>
+        <LiveComposer room={room} revision={props.revision} draft={props.draft} refresh={() => {
+          if (busy()) refreshPending = true;
+          else void load();
+        }} />
+        <LiveBlocks session={blocks} />
+      </>}
       {!!error() && <Text style={{ color: color.text }}>{error()}</Text>}
       {!visible().length && !error() && blocks.ready() && <Text style={{ color: color.secondary }}>
         {busy() ? "正在读取近期弹幕…" : "暂无近期弹幕"}
@@ -667,7 +683,9 @@ function RecentLiveChat(props: { room: string; revision?: number }) {
             <Text style={{ maxWidth: "32%", color: color.accent, fontSize: 13, lineHeight: 21, numberOfLines: 1 }}>
               {message().user}
             </Text>
-            <Text style={{ flex: 1, minWidth: 0, color: color.text, fontSize: 14, lineHeight: 21 }}>{message().message}</Text>
+            {message().emote ? <Image src={message().emote!} accessibilityLabel={message().message}
+              style={{ width: 48, height: 48 }} /> :
+              <Text style={{ flex: 1, minWidth: 0, color: color.text, fontSize: 14, lineHeight: 21 }}>{message().message}</Text>}
           </View>
         )}
       </Each>

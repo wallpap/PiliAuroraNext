@@ -41,17 +41,8 @@ fn rules(data: &Value) -> Result<Value> {
 }
 
 impl Catalog {
-    fn live_block_account(&self, room: &str, revision: u32) -> Result<Arc<Credentials>> {
-        check_room(room)?;
-        let (current, account) = self.main_account()?;
-        if current != revision {
-            return Err("主账号已变更，请刷新弹幕屏蔽规则".into());
-        }
-        Ok(account)
-    }
-
     pub(in crate::vod) fn live_block_rules(&self, room: &str, revision: u32) -> Result<Value> {
-        let account = self.live_block_account(room, revision)?;
+        let account = self.live_chat_account(room, revision)?;
         let path = self.signed_path(
             "/xlive/web-room/v1/index/getInfoByUser",
             [
@@ -74,7 +65,7 @@ impl Catalog {
         rule: BlockRule,
         remove: bool,
     ) -> Result<Value> {
-        let account = self.live_block_account(room, revision)?;
+        let account = self.live_chat_account(room, revision)?;
         let csrf = account.csrf().ok_or("请重新登录主账号")?;
         let mut form = vec![("csrf", csrf), ("csrf_token", csrf)];
         let path = match &rule {
