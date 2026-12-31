@@ -15,6 +15,7 @@ mod library;
 mod live;
 mod matches;
 mod messaging;
+mod music;
 mod offline;
 mod pgc;
 mod playback_metadata;
@@ -78,6 +79,28 @@ pub enum Query {
     MatchInfo {
         cid: String,
         role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MusicTags {
+        bvid: String,
+        cid: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MusicDetail {
+        id: String,
+        role_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MusicVideos {
+        id: String,
+        recommend_revision: Option<u32>,
+    },
+    #[serde(rename_all = "camelCase")]
+    MusicWish {
+        id: String,
+        active: bool,
+        role_revision: u32,
     },
     SearchBoard {
         board: search::Board,
@@ -856,6 +879,7 @@ pub struct Catalog {
     profile_write: Mutex<()>,
     dynamic_like_write: Mutex<()>,
     topic_writes: Mutex<HashSet<(u32, u64, dynamics::TopicReaction)>>,
+    music_writes: Mutex<HashSet<(u32, String)>>,
     dynamic_publish_write: Mutex<()>,
     messaging: messaging::Writes,
     season_follow_write: Mutex<()>,
@@ -895,6 +919,7 @@ impl Default for Catalog {
             profile_write: Mutex::new(()),
             dynamic_like_write: Mutex::new(()),
             topic_writes: Mutex::default(),
+            music_writes: Mutex::default(),
             dynamic_publish_write: Mutex::new(()),
             messaging: messaging::Writes::default(),
             season_follow_write: Mutex::new(()),
@@ -942,7 +967,12 @@ impl Catalog {
             | SearchSuggestions { .. }
             | SearchBoard { .. }
             | SearchHistory { .. } => Category::Search,
-            Detail { .. } | Related { .. } | MatchInfo { .. } => Category::Detail,
+            Detail { .. }
+            | Related { .. }
+            | MatchInfo { .. }
+            | MusicDetail { .. }
+            | MusicTags { .. }
+            | MusicVideos { .. } => Category::Detail,
             Messages { .. } => Category::Messages,
             Comments(_) | CommentDynamicId { .. } | CommentWrite { .. } => Category::Comments,
             LiveAreas
@@ -1016,6 +1046,25 @@ impl Catalog {
             Query::MatchInfo { cid, role_revision } => {
                 serde_json::to_value(self.match_info(&cid, role_revision)?)
             }
+            Query::MusicTags {
+                bvid,
+                cid,
+                role_revision,
+            } => {
+                return self.music_tags(&bvid, &cid, role_revision);
+            }
+            Query::MusicDetail { id, role_revision } => {
+                return self.music_detail(&id, role_revision);
+            }
+            Query::MusicVideos {
+                id,
+                recommend_revision,
+            } => return self.music_videos(&id, recommend_revision),
+            Query::MusicWish {
+                id,
+                active,
+                role_revision,
+            } => return self.music_wish(&id, active, role_revision),
             Query::SearchBoard { board, revision } => {
                 serde_json::to_value(self.search_board(board, revision)?)
             }
@@ -1608,6 +1657,22 @@ impl Catalog {
         Ok(session)
     }
 
+    fn recommend_reader(&self, expected: Option<u32>) -> Result<Option<RoleAccount>> {
+        let reader = self
+            .profile
+            .as_ref()
+            .map(|profile| profile.role_account(Role::Recommend))
+            .transpose()?;
+        let current = match expected {
+            Some(_) => role_revision(&reader) == expected,
+            None => credentials(&reader).is_none(),
+        };
+        if !current {
+            return Err("推荐账号已变更，请刷新页面".into());
+        }
+        Ok(reader)
+    }
+
     fn check_role(&self, role: Role, expected: Option<u32>) -> Result<()> {
         if role_revision(&self.role_account(role)) != expected {
             return Err("账号用途已变更，请重新加载".into());
@@ -1668,6 +1733,7 @@ impl Catalog {
             ContentLink::Course(id) => serde_json::to_value(self.course_detail(&id)?),
             ContentLink::Live(id) => serde_json::to_value(self.live_detail(&id)?),
             ContentLink::Bubble(id) => return Ok(serde_json::json!({"bubble": id})),
+            ContentLink::Music(id) => return Ok(serde_json::json!({"music": id})),
             ContentLink::Opus(id) => serde_json::to_value(self.opus(&id)?),
             ContentLink::Article(id) => serde_json::to_value(self.article(&id)?),
             ContentLink::ArticleCollection(id) => {
@@ -2145,6 +2211,7 @@ enum ContentLink {
     Course(String),
     Live(String),
     Bubble(String),
+    Music(String),
     Opus(String),
     Article(String),
     ArticleCollection(String),
@@ -2178,7 +2245,7 @@ fn content_link(input: &str) -> Result<ContentLink> {
     if let Some(id) = article::rl_id(input) {
         return Ok(ContentLink::ArticleCollection(id.to_owned()));
     }
-    let invalid = "请输入 B 站视频、番剧、直播、专栏、图文或小站链接，或对应编号";
+    let invalid = "请输入 B 站视频、番剧、直播、专栏、图文、小站或音乐链接，或对应编号";
     if input.len() > 2048 {
         return Err(invalid.into());
     }
@@ -2189,6 +2256,9 @@ fn content_link(input: &str) -> Result<ContentLink> {
         || url.password().is_some()
     {
         return Err(invalid.into());
+    }
+    if url.host_str() == Some("music.bilibili.com") {
+        return music::link(&url).ok_or_else(|| "音乐链接无效".into());
     }
     let page = url
         .query_pairs()

@@ -49,6 +49,20 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
                 <data android:scheme="http" />
+                <data android:host="music.bilibili.com" />
+                <data android:path="/h5/music-detail" />
+                <data android:path="/h5/music-detail/" />
+                <data android:path="/h5-music-detail" />
+                <data android:path="/h5-music-detail/" />
+                <data android:path="/pc/music-detail" />
+                <data android:path="/pc/music-detail/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
                 <data android:host="live.bilibili.com" android:pathAdvancedPattern="/[0-9]+" />
                 <data android:pathAdvancedPattern="/[0-9]+/" />
             </intent-filter>

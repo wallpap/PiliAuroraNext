@@ -114,7 +114,7 @@ export function SavedReplies(props: {
     if ("article" in subject) return <Action quiet label="查看专栏" disabled={busy()} run={() => props.open("cv" + subject.article)} />;
     if ("course" in subject) return <Action quiet label="查看课堂" disabled={busy()} run={() => props.open("pugvep" + subject.course)} />;
     if ("match" in subject) return <Action quiet label="查看比赛" disabled={busy()} run={() => props.openMatch(subject.match)} />;
-    if ("audio" in subject) return null;
+    if ("audio" in subject || "music" in subject) return null;
     return <Action quiet label="查看动态" disabled={busy()} run={() => void resolvePost(subject)} />;
   }
   void load();

@@ -434,7 +434,9 @@ test("an offline retry reads its saved position once and handoff prefers the con
   await playback.select(offline, parts[0]);
   await playback.retry();
   expect(playback.plan()?.positionMs).toBe(5432);
+  expect(playback.positionMs()).toBe(5432);
   playback.observe({ ...frame, generation: 2, playing: false, positionMs: 0 });
+  expect(playback.positionMs()).toBe(0);
   await playback.handoff();
   expect(playback.plan()).toMatchObject({ ticket: 3, positionMs: 0, autoplay: false });
   await playback.select(offline, parts[0], 0, false);

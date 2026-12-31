@@ -9,6 +9,7 @@ import { Article, opusAddress, type ArticleData } from "./Article";
 import { ArticleCollection, type ArticleCollectionData } from "./ArticleCollection";
 import { Bubble } from "./Bubble";
 import { MatchInfo } from "./MatchInfo";
+import { MusicDetail, musicAddress } from "./MusicDetail";
 import type { Contest } from "./MatchCard";
 import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
@@ -78,13 +79,19 @@ type Detail = PlaybackDetail & {
 };
 type Resume = { cid: string | null; positionMs: number };
 type ReadingResult = { article: ArticleData } | { articleCollection: ArticleCollectionData };
+type MusicOrigin = { bvid: string; cid: string; positionMs?: number; queue?: LibraryQueue; revision?: number };
+const musicPage = (music: string, origin?: MusicOrigin) => ({
+  music, origin, videos: signal(false), discussion: signal<CommentSession | null>(null),
+});
 type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> }
+  | ReturnType<typeof musicPage>
   | { bubble: string; sorting: Signal<boolean> }
   | { postId: string; postNavigation: Signal<DynamicNavigation | null> }
   | { subject: Subject; discussion: Signal<CommentSession | null> }
   | { match: Contest | { id: string }; discussion: Signal<CommentSession | null> };
 
 function readingAddress(page: ReadingPage) {
+  if ("music" in page) return musicAddress(page.music);
   if ("bubble" in page) return "https://www.bilibili.com/bubble/home/" + page.bubble;
   if ("postId" in page) return "post:" + page.postId;
   if ("subject" in page) return "comments:" + JSON.stringify(page.subject);
@@ -481,8 +488,9 @@ export function Vod() {
         if (revision !== routeRevision) return;
       }
       const main = mainRevision();
-      const result = await query<Detail | ReadingResult | { bubble: string }>({ action: "detail", input: address });
+      const result = await query<Detail | ReadingResult | { bubble: string } | { music: string }>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
+      if ("music" in result) return visit(musicPage(result.music));
       if ("bubble" in result) return visit({ bubble: result.bubble, sorting: signal(false) });
       if ("article" in result || "articleCollection" in result) {
         if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开" +
@@ -586,6 +594,7 @@ export function Vod() {
     }
     const page = reading();
     if (page && "bubble" in page && page.sorting()) return page.sorting.set(false);
+    if (page && "music" in page && page.videos()) return page.videos.set(false);
     if (page && "navigation" in page && page.navigation()?.back()) return;
     if (page && "discussion" in page && page.discussion()?.back()) return;
     if (page && "postId" in page && composingDynamic()) {
@@ -680,6 +689,13 @@ export function Vod() {
       videoPanel.set(null);
       return;
     }
+    if (page && "music" in page && page.origin && page.origin.revision === mainRevision()) {
+      const { bvid, cid, positionMs, queue: source } = page.origin;
+      pages.set(pages().slice(0, -1));
+      queue.set(source?.current() ? source : undefined);
+      void open(bvid, cid, positionMs, "playlist");
+      return;
+    }
     closeDetail(page ? pages().slice(0, -1) : pages());
   };
   const closeDetail = (remaining: ReadingPage[]) => {
@@ -699,6 +715,21 @@ export function Vod() {
       if (!homeStarted) startHome();
       else discovery.refresh();
     }
+  };
+  const openMusic = (id: string) => {
+    const video = detail();
+    const part = playback.selected();
+    if (!video || !part) return;
+    const path = pages();
+    for (const [index, page] of path.entries()) {
+      if ("music" in page && page.music === id) {
+        // A BGM tag targets the song even when its related list opened this video.
+        page.videos.set(false);
+        return closeDetail(path.slice(0, index + 1));
+      }
+    }
+    closeDetail([...path, musicPage(id, { bvid: video.video.bvid, cid: part.cid,
+      positionMs: playback.positionMs(), queue: queue(), revision: mainRevision() })]);
   };
   const submit = (value: string) => {
     const text = value.trim();
@@ -1067,6 +1098,7 @@ export function Vod() {
       if (page && "article" in page) return (page.article.opusSubject ? "图文" : "专栏") + (readingComments() ? "评论" : "详情");
       if (page && "articleCollection" in page) return "专栏文集";
       if (page && "postId" in page && composingDynamic()) return "动态编辑";
+      if (page && "music" in page) return page.videos() ? "使用该音乐的稿件" : page.discussion()?.thread() ? "评论详情" : "音乐详情";
       if (page && "discussion" in page) return page.discussion()?.thread() ? "评论详情" : "match" in page ? "比赛详情" : "查看评论";
       if (page && "navigation" in page) return page.navigation()?.title();
       return detached() ? detail()?.video.title : undefined;
@@ -1118,7 +1150,8 @@ export function Vod() {
           parts={detail()!.parts} current={playback.selected()} select={selectPart} />
           : detail()?.season ? <SeasonIntro season={detail()!.season!} video={detail()!.video}
           intro={detail()!.intro} description={detail()!.description} /> : interactiveVideo() ? <VideoTitle title={detail()!.video.title} description={detail()!.description}
-          online={online()} intro={detail()!.intro} bvid={detail()!.video.bvid} /> : <>
+          online={online()} intro={detail()!.intro} bvid={detail()!.video.bvid}
+          cid={playback.selected()?.cid} revision={mainRevision()} openMusic={openMusic} /> : <>
           <Text style={{ color: color.text, fontSize: 18, fontWeight: "600" }}>{detail()?.video.title}</Text>
           {!!online() && <Text style={{ color: color.secondary, fontSize: 12 }}>{online()}人正在看</Text>}
           {!!detail()?.description && <Text style={{ color: color.secondary, fontSize: 14 }}>{detail()?.description}</Text>}
@@ -1380,6 +1413,9 @@ export function Vod() {
               </>
               : "subject" in page ? <MainReply subject={page.subject} revision={mainRevision()} hidden={hidden()}
                 preview={gallery.preview} register={page.discussion.set} />
+              : "music" in page ? <MusicDetail id={page.music} revision={mainRevision()} hidden={hidden()}
+                recommendRevision={accountStatus()?.roleRevisions[2]} filterRevision={filterRevision()} videos={page.videos}
+                register={page.discussion.set} preview={gallery.preview} open={openFromLibrary} openCreator={openReaderSpace} />
               : "match" in page ? <MatchInfo contest={page.match} revision={mainRevision()} hidden={hidden()}
                 register={page.discussion.set} preview={gallery.preview} open={openFromLibrary} />
               : "articleCollection" in page ? <ArticleCollection data={page.articleCollection} hidden={hidden()}

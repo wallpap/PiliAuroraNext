@@ -27,6 +27,7 @@ pub enum Subject {
     Dynamic(String),
     Match(String),
     Course(String),
+    Music(String),
 }
 
 impl Subject {
@@ -39,6 +40,7 @@ impl Subject {
             Self::Dynamic(id) => (id, "17"),
             Self::Match(id) => (id, "27"),
             Self::Course(id) => (id, "33"),
+            Self::Music(id) => (id, "47"),
         };
         // Require a canonical ID so aliases cannot bypass the pending write.
         if !crate::profile::valid_uid(oid) {

@@ -13,7 +13,7 @@
       { "host": "*.hdslb.com", "schemes": ["https"], "methods": ["GET"] },
       { "host": "archive.biliimg.com", "schemes": ["https"], "methods": ["GET"] }
     ] },
-    "host": ["preview.contract", "preview.ready", "preview.player-state", "preview.player-info", "preview.danmaku-hit", "vod.query", "vod.open", "vod.back", "vod.has-back", "vod.system-bars", "vod.fullscreen", "vod.pip", "vod.pip-state", "display.modes", "display.preferred", "qr.scan", "profile.command", "profile.import", "profile.export", "legacy.downloads", "legacy.restore"],
+    "host": ["preview.contract", "preview.ready", "preview.player-state", "preview.player-info", "preview.danmaku-hit", "vod.query", "vod.open", "vod.back", "vod.has-back", "vod.system-bars", "vod.fullscreen", "vod.pip", "vod.pip-state", "display.modes", "display.preferred", "qr.scan", "music.search", "profile.command", "profile.import", "profile.export", "legacy.downloads", "legacy.restore"],
     "windows": { "kinds": ["normal"], "levels": ["normal", "floating"], "max": 2 }
   }
 }

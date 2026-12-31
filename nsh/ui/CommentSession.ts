@@ -19,7 +19,7 @@ type Receipt =
   | { state: "rejected"; message: string }
   | { state: "unknown" };
 export type Subject = { video: string } | { article: string } | { draw: string } | { dynamic: string }
-  | { audio: string } | { course: string } | { match: string };
+  | { audio: string } | { course: string } | { match: string } | { music: string };
 type Target = { subject: Subject; roleRevision: number | null };
 type Read = Target & { action: "comments"; root: string | null; page: number; offset: string; hot: boolean };
 type Write = Target & { action: "commentWrite"; request: Change };

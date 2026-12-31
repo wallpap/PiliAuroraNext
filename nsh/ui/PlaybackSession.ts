@@ -273,6 +273,7 @@ export function createPlaybackSession(
   };
   return {
     selected, plan, speed, volume, resolving, status, failed, qualityError, progressError: offline.error,
+    positionMs: () => selection()?.positionMs,
     live: () => !!selection()?.video.live,
     stopAutoplay: () => {
       clearTimeout(reconnect);

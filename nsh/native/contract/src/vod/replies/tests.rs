@@ -38,7 +38,7 @@ fn write(revision: u32, request: Value) -> Query {
 fn discussion_targets_bind_distinct_namespaces_for_reads_and_writes() {
     let (catalog, listener, revision) = setup();
     let server = thread::spawn(move || {
-        for kind in [11, 14, 17, 27] {
+        for kind in [11, 14, 17, 27, 47] {
             let (path, _) = serve(
                 &listener,
                 r#"{"code":0,"data":{"replies":[],"cursor":{"is_end":true}}}"#,
@@ -61,6 +61,7 @@ fn discussion_targets_bind_distinct_namespaces_for_reads_and_writes() {
         json!({"audio":AID}),
         json!({"dynamic":AID}),
         json!({"match":AID}),
+        json!({"music":AID}),
     ] {
         let read = json!({"action":"comments","subject":subject,"roleRevision":revision,
             "root":null,"page":1,"offset":"","hot":true});

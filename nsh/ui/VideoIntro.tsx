@@ -1,4 +1,4 @@
-import { Canvas, List, Path2D, signal, Text, View, type ListRef } from "nsh";
+import { Canvas, cleanup, host, List, Path2D, signal, Text, View, type ListRef } from "nsh";
 import { Button } from "nsh/base";
 import { Action, color, dateLabel, Tab } from "./Controls";
 import { partKey, partTitle, type Part } from "./PlaybackSession";
@@ -25,7 +25,40 @@ export function VideoTabs(props: { related?: boolean; comments: boolean; count?:
   );
 }
 
-export function VideoTitle(props: { title: string; description: string; online?: string; intro?: Intro; bvid: string }) {
+function MusicTags(props: { bvid: string; cid: string; revision?: number; open: (id: string) => void }) {
+  type Tag = { id: string; name: string };
+  const tags = signal<Tag[]>([]);
+  const failed = signal(false);
+  let alive = true;
+  cleanup(() => { alive = false; });
+  const load = async () => {
+    failed.set(false);
+    try {
+      const rows = await host.call<Tag[]>("vod.query", {
+        action: "musicTags", bvid: props.bvid, cid: props.cid, roleRevision: props.revision ?? null,
+      });
+      if (alive) tags.set(rows);
+    } catch {
+      if (alive) failed.set(true);
+    }
+  };
+  void load();
+  return <>
+    {failed() && <Action quiet label="重新获取音乐标签" run={() => void load()} />}
+    {!!tags().length && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+      <Each of={tags()}>{tag => <Button accessibilityLabel={"查看音乐 " + tag().name} onPress={() => props.open(tag().id)}
+        style={{ maxWidth: "100%", minHeight: 40, paddingHorizontal: 10, justifyContent: "center",
+          backgroundColor: color.secondaryContainer, borderRadius: 12 }}>
+        <Text style={{ numberOfLines: 2, color: color.onSecondaryContainer, fontSize: 13 }}>
+          {"♫ BGM：" + tag().name.replace(/^发现/, "")}
+        </Text>
+      </Button>}</Each>
+    </View>}
+  </>;
+}
+
+export function VideoTitle(props: { title: string; description: string; online?: string; intro?: Intro; bvid: string;
+  cid?: string; revision?: number; openMusic: (id: string) => void }) {
   const expanded = signal(false);
   const views = () => props.intro?.views;
   const danmaku = () => props.intro?.danmaku;
@@ -58,6 +91,9 @@ export function VideoTitle(props: { title: string; description: string; online?:
       {expanded() && <>
         <Text style={{ color: color.secondary, fontSize: 13 }}>{props.bvid}</Text>
         {!!props.description && <Text style={{ color: color.secondary, fontSize: 14, lineHeight: 21 }}>{props.description}</Text>}
+        <Each of={props.cid ? [`${props.bvid}:${props.cid}:${props.revision}`] : []} key={key => key}>
+          {() => <MusicTags bvid={props.bvid} cid={props.cid!} revision={props.revision} open={props.openMusic} />}
+        </Each>
       </>}
     </View>
   );

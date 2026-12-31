@@ -38,9 +38,22 @@ final class ScannedLink {
             case "www.bilibili.com", "m.bilibili.com", "bilibili.com" ->
                     CONTENT.matcher(path).matches() ? SITE + path + query : null;
             case "live.bilibili.com" -> path.matches("/[1-9][0-9]*/?") ? LIVE + path : null;
+            case "music.bilibili.com" -> musicLink(path, uri.getRawQuery());
             case "b23.tv" -> path.matches("/[a-zA-Z0-9_-]+/?") ? "https://b23.tv" + path + query : null;
             default -> null;
         };
+    }
+
+    private static String musicLink(String path, String query) {
+        if (query == null || !path.matches("/(?:pc/|h5/|h5-)music-detail/?")) return null;
+        String id = null;
+        for (String field : query.split("&")) {
+            if (field.equals("music_id")) return null;
+            if (!field.startsWith("music_id=")) continue;
+            if (id != null || !field.matches("music_id=MA[A-Za-z0-9]{1,62}")) return null;
+            id = field.substring("music_id=".length());
+        }
+        return id == null ? null : "https://music.bilibili.com/h5/music-detail?music_id=" + id;
     }
 
     private static String nativeLink(String host, String path, String query) {

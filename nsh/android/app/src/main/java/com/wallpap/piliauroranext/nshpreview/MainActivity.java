@@ -2,6 +2,8 @@ package com.wallpap.piliauroranext.nshpreview;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.app.SearchManager;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -11,6 +13,7 @@ import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
@@ -171,6 +174,7 @@ public final class MainActivity extends Activity {
                 if (data instanceof String key) applyDisplayMode(key);
             }));
             nsh.handle("qr.scan", (data, reply) -> runOnUiThread(() -> openScanner(data, reply)));
+            nsh.handle("music.search", (data, reply) -> runOnUiThread(() -> reply.resolve(searchMusic(data))));
         }
         nsh.handle("vod.has-back", (data, reply) -> hasBack = Boolean.TRUE.equals(data));
         nsh.handle("vod.pip", (data, reply) -> runOnUiThread(() -> {
@@ -311,6 +315,23 @@ public final class MainActivity extends Activity {
             return;
         }
         super.startActivity(intent);
+    }
+
+    private boolean searchMusic(Object data) {
+        if (!foreground || isFinishing() || isDestroyed() || !(data instanceof Map<?, ?> song)
+                || !(song.get("title") instanceof String title) || title.isBlank()) return false;
+        Intent search = new Intent(MediaStore.INTENT_ACTION_MEDIA_SEARCH)
+                .addCategory(Intent.CATEGORY_DEFAULT)
+                .putExtra(SearchManager.QUERY, title)
+                .putExtra(MediaStore.EXTRA_MEDIA_TITLE, title);
+        if (song.get("artist") instanceof String artist) search.putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist);
+        if (song.get("album") instanceof String album) search.putExtra(MediaStore.EXTRA_MEDIA_ALBUM, album);
+        try {
+            startActivity(search);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     private void openScanner(Object data, NshHostReply reply) {

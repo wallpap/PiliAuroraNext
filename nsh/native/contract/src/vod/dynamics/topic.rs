@@ -95,24 +95,8 @@ fn topic_items(data: &Value) -> Result<Vec<Value>> {
 }
 
 impl Catalog {
-    fn topic_recommend_reader(&self, expected: Option<u32>) -> Result<Option<RoleAccount>> {
-        let reader = self
-            .profile
-            .as_ref()
-            .map(|profile| profile.role_account(Role::Recommend))
-            .transpose()?;
-        let current = match expected {
-            Some(_) => role_revision(&reader) == expected,
-            None => credentials(&reader).is_none(),
-        };
-        if !current {
-            return Err("推荐账号已变更，请刷新页面".into());
-        }
-        Ok(reader)
-    }
-
     pub(in crate::vod) fn recommended_topics(&self, revision: Option<u32>) -> Result<Value> {
-        let reader = self.topic_recommend_reader(revision)?;
+        let reader = self.recommend_reader(revision)?;
         let result = self.get_data_for(
             "/x/topic/web/dynamic/rcmd",
             &[
@@ -175,10 +159,7 @@ impl Catalog {
         if scope.main.credentials.as_ref().map(|_| scope.main.revision) != revision {
             return Err("主账号已变更，请刷新页面".into());
         }
-        Ok((
-            Some(scope),
-            self.topic_recommend_reader(recommend_revision)?,
-        ))
+        Ok((Some(scope), self.recommend_reader(recommend_revision)?))
     }
 
     pub(in crate::vod) fn dynamic_topic(&self, id: &str, revision: Option<u32>) -> Result<Value> {

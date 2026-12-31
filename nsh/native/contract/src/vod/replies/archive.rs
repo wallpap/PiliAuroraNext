@@ -58,6 +58,7 @@ pub(crate) fn decode(entry: &Value, owner: &str) -> Result<Option<(String, Value
         17 => Subject::Dynamic(oid),
         27 => Subject::Match(oid),
         33 => Subject::Course(oid),
+        47 => Subject::Music(oid),
         _ => return Ok(None),
     };
     let id = number(&entry["id"])?;
