@@ -4,6 +4,23 @@ use super::*;
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PicturePurpose {
+    #[default]
+    Dynamic,
+    Vote,
+}
+
+impl PicturePurpose {
+    fn business(&self) -> &'static str {
+        match self {
+            Self::Dynamic => "new_dyn",
+            Self::Vote => "vote",
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Picture {
     #[serde(alias = "image_url")]
@@ -23,24 +40,29 @@ impl Picture {
             && self
                 .img_size
                 .is_none_or(|size| size.is_finite() && size >= 0.0)
-            && self.img_src.len() <= 2048
-            && Url::parse(&self.img_src).is_ok_and(|url| {
-                matches!(url.scheme(), "http" | "https")
-                    && url
-                        .host_str()
-                        .is_some_and(|host| host.ends_with(".hdslb.com"))
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.port().is_none()
-                    && url.path().starts_with("/bfs/")
-            })
+            && valid_image_url(&self.img_src)
     }
+}
+
+pub(super) fn valid_image_url(src: &str) -> bool {
+    src.len() <= 2048
+        && Url::parse(src).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url
+                    .host_str()
+                    .is_some_and(|host| host.ends_with(".hdslb.com"))
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.port().is_none()
+                && url.path().starts_with("/bfs/")
+        })
 }
 
 impl Catalog {
     pub(in crate::vod) fn upload_dynamic_picture(
         &self,
         data: &str,
+        purpose: PicturePurpose,
         revision: u32,
     ) -> Result<Picture> {
         let account = self.dynamics_account(revision)?;
@@ -58,7 +80,7 @@ impl Catalog {
             .fill(&mut random)
             .map_err(|_| "无法准备图片上传")?;
         let boundary = format!("----PiliAurora{:032x}", u128::from_ne_bytes(random));
-        let body = multipart(&bytes, &boundary, csrf)?;
+        let body = multipart(&bytes, &boundary, csrf, purpose)?;
         self.check_role(Role::Main, Some(revision))?;
         let result = decode_mutation(
             self.agent
@@ -85,7 +107,7 @@ impl Catalog {
     }
 }
 
-fn multipart(bytes: &[u8], boundary: &str, csrf: &str) -> Result<Vec<u8>> {
+fn multipart(bytes: &[u8], boundary: &str, csrf: &str, purpose: PicturePurpose) -> Result<Vec<u8>> {
     if bytes.len() > MAX_BYTES {
         return Err("单张图片不能超过 4 MiB".into());
     }
@@ -101,7 +123,11 @@ fn multipart(bytes: &[u8], boundary: &str, csrf: &str) -> Result<Vec<u8>> {
         return Err("请选择 JPEG、PNG、GIF 或 WebP 图片".into());
     };
     let mut header = String::new();
-    for (field, value) in [("category", "daily"), ("biz", "new_dyn"), ("csrf", csrf)] {
+    for (field, value) in [
+        ("category", "daily"),
+        ("biz", purpose.business()),
+        ("csrf", csrf),
+    ] {
         write!(
             &mut header,
             "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n"
@@ -123,12 +149,14 @@ mod tests {
     #[test]
     fn uses_dynamic_upload_fields_and_rejects_non_images() {
         let bytes = b"\x89PNG\r\n\x1a\nsample";
-        let body = multipart(bytes, "boundary", "sample").unwrap();
+        let body = multipart(bytes, "boundary", "sample", PicturePurpose::Dynamic).unwrap();
         let text = String::from_utf8_lossy(&body);
         assert!(text.contains("name=\"biz\"\r\n\r\nnew_dyn"));
         assert!(text.contains("name=\"file_up\"; filename=\"picture.png\""));
         assert!(text.ends_with("sample\r\n--boundary--\r\n"));
-        assert!(multipart(b"other", "boundary", "sample").is_err());
+        let body = multipart(bytes, "boundary", "sample", PicturePurpose::Vote).unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("name=\"biz\"\r\n\r\nvote"));
+        assert!(multipart(b"other", "boundary", "sample", PicturePurpose::Vote).is_err());
     }
 
     #[test]
@@ -140,7 +168,7 @@ mod tests {
         .unwrap();
         assert!(picture.valid());
         let payload = publish_payload(
-            mentions::contents("", &[]).unwrap(),
+            mentions::contents("", &[], None).unwrap(),
             None,
             "1_1700000000_1000",
             std::slice::from_ref(&picture),

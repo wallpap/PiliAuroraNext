@@ -752,7 +752,9 @@ export function createDynamicEditor(revision: number) {
   const composing = signal(false);
   const choosing = signal<DraftPicker>(null);
   const back = () => {
-    if (choosing()) choosing.set(null);
+    const picker = choosing();
+    if (picker && typeof picker === "object") picker.back();
+    else if (picker) choosing.set(null);
     else composing.set(false);
   };
   const reload = signal(0);
@@ -762,20 +764,26 @@ export function createDynamicEditor(revision: number) {
   const releasePictures = () => {
     for (const picture of draft()?.pictures ?? []) URL.revokeObjectURL(picture.preview);
   };
-  const dispose = () => { alive = false; topics.dispose(); releasePictures(); };
+  const dispose = () => {
+    alive = false;
+    const picker = choosing();
+    if (picker && typeof picker === "object") picker.dispose();
+    topics.dispose();
+    releasePictures();
+  };
   const verified = (current: DynamicDraft) => {
     draft.set({ ...current, checked: true, message: "已读取我的动态。核对后可以继续编辑草稿。" });
   };
   const beginDraft = (repost: RepostTarget | null, topic?: Topic) => {
     if (!alive) return;
-    choosing.set(null);
+    if (typeof choosing() === "string") choosing.set(null);
     if (!draft()) draft.set({ repost, topic, text: "", pictures: [], phase: "editing", checked: false, message: "" });
     publication.set(null);
     composing.set(true);
   };
-  const editDraft = (text: string, mentions: DynamicDraft["mentions"]) => {
+  const editDraft = (text: string, mentions: DynamicDraft["mentions"], vote?: DynamicDraft["vote"]) => {
     const current = draft();
-    if (alive && current?.phase === "editing") draft.set({ ...current, text, mentions, message: "" });
+    if (alive && current?.phase === "editing") draft.set({ ...current, text, mentions, vote, message: "" });
   };
   const editTopic = (topic?: Topic) => {
     const current = draft();
@@ -831,6 +839,7 @@ export function createDynamicEditor(revision: number) {
       result = await host.call<PublishResult>("vod.query", {
         action: "publishDynamic", message: current.text, repostId: current.repost?.id ?? null,
         ...(current.topic ? { topic: current.topic } : {}),
+        ...(current.vote ? { vote: current.vote } : {}),
         ...(current.mentions?.length ? { mentions: current.mentions } : {}),
         roleRevision: revision, ...(pictures.length ? { pictures } : {}),
       });

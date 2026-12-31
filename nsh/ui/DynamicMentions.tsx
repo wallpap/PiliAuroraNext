@@ -1,6 +1,7 @@
 import { cleanup, host, List, type ListRef, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { compactPicker, DynamicPicker } from "./DynamicPicker";
+import type { VoteLink } from "./DynamicVote";
 import { Action, color, Loading } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
@@ -13,7 +14,7 @@ type User = { mid: string; name: string };
 export type MentionMemory = { keyword: string; selected: User[]; offset: number };
 export type Mention = User & { start: number };
 export type Range = { start: number; end: number };
-type Body = { text: string; mentions?: Mention[] };
+type Body = { text: string; mentions?: Mention[]; vote?: VoteLink };
 
 // Prefer the old selection when identical names make a prefix/suffix diff ambiguous.
 export function editRange(before: string, after: string, selection: Range): Range {
@@ -44,7 +45,10 @@ export function replaceRange(body: Body, range: Range, text: string, users: User
     caret += name.length + 2;
   }
   mentions.sort((a, b) => a.start - b.start);
-  return { text, mentions, caret };
+  let vote = body.vote;
+  if (vote && vote.start >= range.end) vote = { ...vote, start: vote.start + delta };
+  else if (vote && vote.start + vote.title.length > range.start) vote = undefined;
+  return { text, mentions, caret, vote };
 }
 
 type Candidate = User & { avatar?: string | null; fans?: number | null };

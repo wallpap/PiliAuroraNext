@@ -340,19 +340,22 @@ pub enum Query {
     #[serde(rename_all = "camelCase")]
     UploadDynamicPicture {
         data: String,
+        #[serde(default)]
+        purpose: dynamics::PicturePurpose,
         role_revision: u32,
     },
     #[serde(rename_all = "camelCase")]
-    PublishDynamic {
-        message: String,
-        repost_id: Option<String>,
-        #[serde(default)]
-        pictures: Vec<dynamics::Picture>,
-        #[serde(default)]
-        mentions: Vec<dynamics::Mention>,
-        topic: Option<dynamics::PublishTopic>,
+    DynamicVoteDraft {
+        id: String,
         role_revision: u32,
     },
+    #[serde(rename_all = "camelCase")]
+    SaveDynamicVote {
+        id: Option<String>,
+        draft: dynamics::VoteDraft,
+        role_revision: u32,
+    },
+    PublishDynamic(dynamics::Publication),
     #[serde(rename_all = "camelCase")]
     Messages {
         request: messaging::Request,
@@ -1124,23 +1127,20 @@ impl Catalog {
             } => serde_json::to_value(self.set_dynamic_like(&id, liked, role_revision)?),
             Query::UploadDynamicPicture {
                 data,
+                purpose,
                 role_revision,
-            } => serde_json::to_value(self.upload_dynamic_picture(&data, role_revision)?),
-            Query::PublishDynamic {
-                message,
-                repost_id,
-                pictures,
-                mentions,
-                topic,
+            } => {
+                serde_json::to_value(self.upload_dynamic_picture(&data, purpose, role_revision)?)
+            }
+            Query::DynamicVoteDraft { id, role_revision } => {
+                serde_json::to_value(self.dynamic_vote_draft(&id, role_revision)?)
+            }
+            Query::SaveDynamicVote {
+                id,
+                draft,
                 role_revision,
-            } => serde_json::to_value(self.publish_dynamic(
-                &message,
-                repost_id.as_deref(),
-                &pictures,
-                &mentions,
-                topic.as_ref(),
-                role_revision,
-            )?),
+            } => return self.save_dynamic_vote(id.as_deref(), draft, role_revision),
+            Query::PublishDynamic(request) => serde_json::to_value(self.publish_dynamic(request)?),
             Query::Messages {
                 request,
                 role_revision,

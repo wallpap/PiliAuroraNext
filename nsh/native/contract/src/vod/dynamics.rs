@@ -3,13 +3,17 @@ mod mentions;
 mod pictures;
 mod rich_text;
 mod topic;
+mod vote;
 
 pub use activity::Activity;
-pub use mentions::Mention;
-pub use pictures::Picture;
+use mentions::Mention;
+use pictures::Picture;
+pub use pictures::PicturePurpose;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::json;
-pub use topic::{PublishTopic, TopicReaction};
+use topic::PublishTopic;
+pub use topic::TopicReaction;
+pub use vote::VoteDraft;
 
 use super::{
     filtering::{AuthorFilter, Decision},
@@ -89,6 +93,20 @@ struct DynamicLike {
 pub(super) enum DynamicLikeResult {
     Applied { liked: bool, count: Option<u64> },
     Unknown,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Publication {
+    message: String,
+    repost_id: Option<String>,
+    #[serde(default)]
+    pictures: Vec<Picture>,
+    #[serde(default)]
+    mentions: Vec<Mention>,
+    topic: Option<PublishTopic>,
+    vote: Option<vote::VoteLink>,
+    role_revision: u32,
 }
 
 #[derive(Serialize)]
@@ -364,19 +382,14 @@ impl Catalog {
         Ok(account)
     }
 
-    pub(super) fn publish_dynamic(
-        &self,
-        message: &str,
-        repost_id: Option<&str>,
-        pictures: &[Picture],
-        mentions: &[Mention],
-        topic: Option<&PublishTopic>,
-        revision: u32,
-    ) -> Result<PublishDynamicResult> {
-        let message = if mentions.is_empty() {
-            message.trim()
+    pub(super) fn publish_dynamic(&self, request: Publication) -> Result<PublishDynamicResult> {
+        let revision = request.role_revision;
+        let pictures = &request.pictures;
+        let repost_id = request.repost_id.as_deref();
+        let message = if request.mentions.is_empty() && request.vote.is_none() {
+            request.message.trim()
         } else {
-            message
+            request.message.as_str()
         };
         if pictures.len() > 9
             || (!pictures.is_empty() && repost_id.is_some())
@@ -392,7 +405,10 @@ impl Catalog {
         if repost_id.is_some_and(|id| !positive_id(id)) {
             return Err("转发动态的标识无效".into());
         }
-        let contents = mentions::contents(message, mentions)?;
+        if repost_id.is_some() && request.vote.is_some() {
+            return Err("转发动态不能发起投票".into());
+        }
+        let contents = mentions::contents(message, &request.mentions, request.vote.as_ref())?;
         let _write = self
             .dynamic_publish_write
             .try_lock()
@@ -410,10 +426,9 @@ impl Catalog {
             .as_secs();
         let upload_id = format!("{}_{timestamp}_{sequence}", account.uid());
         let mut payload = publish_payload(contents, repost_id, &upload_id, pictures);
-        if let Some(topic) = topic {
+        if let Some(topic) = request.topic {
             payload["dyn_req"]["topic"] = topic.payload()?;
         }
-        let payload = payload.to_string();
         let query = url::form_urlencoded::Serializer::new(String::new())
             .extend_pairs([
                 ("platform", "web"),
@@ -426,18 +441,29 @@ impl Catalog {
             ])
             .finish();
         self.check_role(Role::Main, Some(revision))?;
-        let result = decode_mutation(
+        let result =
+            self.post_dynamic_json("/x/dynamic/feed/create/dyn", &query, &payload, &account);
+        self.check_role(Role::Main, Some(revision))?;
+        Ok(publish_result(result))
+    }
+
+    fn post_dynamic_json(
+        &self,
+        path: &str,
+        query: &str,
+        payload: &Value,
+        account: &Credentials,
+    ) -> std::result::Result<Value, MutationError> {
+        decode_mutation(
             self.agent
-                .post(format!("{}/x/dynamic/feed/create/dyn?{query}", self.origin))
+                .post(format!("{}{path}?{query}", self.origin))
                 .header("user-agent", USER_AGENT)
                 .header("referer", DYNAMICS_REFERER)
                 .header("origin", "https://t.bilibili.com")
                 .header("cookie", account.cookie_header().as_str())
                 .header("content-type", "application/json")
-                .send(payload.as_str()),
-        );
-        self.check_role(Role::Main, Some(revision))?;
-        Ok(publish_result(result))
+                .send(payload.to_string().as_str()),
+        )
     }
 }
 
@@ -852,7 +878,7 @@ mod tests {
     #[test]
     fn encodes_text_and_repost_as_distinct_publish_scenes() {
         let id = "903455619683459751";
-        let contents = mentions::contents("动态正文", &[]).unwrap();
+        let contents = mentions::contents("动态正文", &[], None).unwrap();
         let post = publish_payload(contents, None, "1_1700000000_1000", &[]);
         assert_eq!(
             post["dyn_req"]["content"]["contents"],
@@ -861,7 +887,7 @@ mod tests {
         assert_eq!(post["dyn_req"]["scene"], 1);
         assert_eq!(post["dyn_req"]["upload_id"], "1_1700000000_1000");
         assert!(post.get("web_repost_src").is_none());
-        let contents = mentions::contents("", &[]).unwrap();
+        let contents = mentions::contents("", &[], None).unwrap();
         let repost = publish_payload(contents, Some(id), "1_1700000000_1001", &[]);
         assert_eq!(repost["dyn_req"]["scene"], 4);
         assert_eq!(repost["dyn_req"]["content"]["contents"][0]["raw_text"], "");

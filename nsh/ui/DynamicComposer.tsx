@@ -1,19 +1,21 @@
 import { cleanup, Image, type InputRef, Picker, Scroll, signal, type Signal, Text, View } from "nsh";
 import { editRange, type Mention, type MentionMemory, MentionPicker, type Range, replaceRange } from "./DynamicMentions";
 import { createTopicSearch, type Topic, TopicIcon, TopicPicker } from "./DynamicTopics";
+import { createVoteEditor, DynamicVote, type VoteEditor, type VoteLink } from "./DynamicVote";
 import { Button, Input } from "nsh/base";
 import { Action, color } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LineIcon } from "./HomeIcon";
 
 export type RepostTarget = { id: string; author: string; summary: string };
-export type DraftPicker = "mention" | "topic" | null;
+export type DraftPicker = "mention" | "topic" | VoteEditor | null;
 export type UploadedPicture = { img_src: string; img_width: number; img_height: number; img_size?: number };
 type Attachment = { file: File; preview: string; uploaded?: UploadedPicture };
 export type DynamicDraft = {
   repost: RepostTarget | null;
   text: string;
   mentions?: Mention[];
+  vote?: VoteLink;
   topic?: Topic;
   pictures: Attachment[];
   phase: "editing" | "sending" | "unknown";
@@ -30,7 +32,7 @@ export function DynamicComposer(props: {
   revision: number;
   choosing: Signal<DraftPicker>;
   changeTopic: (topic?: Topic) => void;
-  changeText: (text: string, mentions: Mention[]) => void;
+  changeText: (text: string, mentions: Mention[], vote?: VoteLink) => void;
   changePictures: (pictures: Attachment[]) => void;
   submit: () => void;
   discard: () => void;
@@ -42,6 +44,10 @@ export function DynamicComposer(props: {
   const confirming = signal(false);
   const pickError = signal("");
   const choosing = props.choosing;
+  const voteEditor = () => {
+    const picker = choosing();
+    return typeof picker === "object" ? picker : null;
+  };
   const memory: MentionMemory = { keyword: "", selected: [], offset: 0 };
   const lookup = createTopicSearch(props.revision);
   const editing = () => draft().phase === "editing" && !picking() && !confirming() && !choosing();
@@ -57,7 +63,8 @@ export function DynamicComposer(props: {
     const range = editRange(draft().text, text, selection);
     const caret = range.end + text.length - draft().text.length;
     const next = replaceRange(draft(), range, text);
-    props.changeText(text, next.mentions);
+    if (draft().vote && !next.vote) pickError.set("投票标题已修改，已移除投票链接");
+    props.changeText(text, next.mentions, next.vote);
     selection = { start: caret, end: caret };
     if (text.slice(range.start, caret) === "@") choose({ start: range.start, end: caret });
   };
@@ -70,16 +77,43 @@ export function DynamicComposer(props: {
       choosing.set(null);
       return;
     }
-    const { mentions, caret } = replaceRange(draft(), insertion, text, users);
-    props.changeText(text, mentions);
+    const { mentions, caret, vote } = replaceRange(draft(), insertion, text, users);
+    const detached = !!draft().vote && !vote;
+    props.changeText(text, mentions, vote);
     selection = { start: caret, end: caret };
-    pickError.set("");
+    pickError.set(detached ? "投票标题已修改，已移除投票链接" : "");
     choosing.set(null);
     field?.focus();
     field?.setSelection(caret);
   };
   let alive = true;
   cleanup(() => { alive = false; });
+  const editVote = (remove = false) => {
+    const current = draft();
+    if (!editing() || current.repost) return;
+    const existing = current.vote;
+    const range = existing ? { start: existing.start, end: existing.start + existing.title.length } : selection;
+    const before = current.text.slice(0, range.start);
+    const after = current.text.slice(range.end);
+    const insertVote = (saved?: Pick<VoteLink, "id" | "title">) => {
+      const trailing = saved ? (existing ? after : " " + after) : after.replace(/^ /, "");
+      const text = before + (saved?.title ?? "") + trailing;
+      const { mentions } = replaceRange(current, range, text);
+      props.changeText(text, mentions, saved && { ...saved, start: range.start });
+      const caret = range.start + (saved?.title.length ?? 0) + Number(!existing && !!saved);
+      selection = { start: caret, end: caret };
+      pickError.set("");
+      if (alive) field?.setSelection(caret);
+    };
+    if (remove && existing) return insertVote();
+    const available = 1000 - Array.from(before + after).length - Number(!existing);
+    const picker = createVoteEditor(props.revision, existing?.id, available, saved => {
+      if (choosing() !== picker) return;
+      choosing.set(null);
+      if (saved && draft() === current) insertVote(saved);
+    });
+    choosing.set(picker);
+  };
   const pick = async () => {
     const current = draft();
     if (!editing() || current.repost || current.pictures.length >= 9) return;
@@ -117,7 +151,8 @@ export function DynamicComposer(props: {
         props.changeTopic(topic);
         choosing.set(null);
       }} />}
-      <View accessibilityElementsHidden={!!choosing()} style={{ flex: 1, width: "100%", maxWidth: 752,
+      {voteEditor() && <DynamicVote editor={voteEditor()!} />}
+      <View accessibilityElementsHidden={!!choosing()} style={{ display: voteEditor() ? "none" : "flex", flex: 1, width: "100%", maxWidth: 752,
         alignSelf: "center" }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, padding: 10,
         borderBottomWidth: 1, borderBottomColor: color.divider }}>
@@ -164,8 +199,11 @@ export function DynamicComposer(props: {
             onChange={({ value }) => change(value)}
             style={{ minHeight: 136, maxHeight: 280, fontSize: 16, color: color.text,
               placeholderColor: color.secondary, backgroundColor: "transparent" }} />
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <Action label="@ 用户" disabled={!editing()} run={() => choose(selection)} />
+            {!draft().repost && <Action label={draft().vote ? "编辑投票" : "发起投票"} disabled={!editing()} run={() => editVote()} />}
+            {draft().vote && <Action quiet label="移除投票" disabled={!editing()} run={() => editVote(true)} />}
+            <View style={{ flex: 1 }} />
             <Text style={{ color: color.secondary, fontSize: 12 }}>{`${Array.from(draft().text).length}/1000`}</Text>
           </View>
         </View>

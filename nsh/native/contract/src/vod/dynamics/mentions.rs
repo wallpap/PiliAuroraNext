@@ -65,11 +65,13 @@ fn plain(text: &str) -> Value {
     json!({ "raw_text": text, "type": 1, "biz_id": "" })
 }
 
-pub(super) fn contents(message: &str, mentions: &[Mention]) -> Result<Vec<Value>> {
-    const INVALID: &str = "动态提及信息无效，请重新选择用户";
-    let mut result = Vec::new();
-    let mut remaining = message;
-    let mut offset = 0;
+pub(super) fn contents(
+    message: &str,
+    mentions: &[Mention],
+    vote: Option<&vote::VoteLink>,
+) -> Result<Vec<Value>> {
+    const INVALID: &str = "动态正文已变更，请重新选择提及或投票";
+    let mut tokens = Vec::with_capacity(mentions.len() + usize::from(vote.is_some()));
     for mention in mentions {
         if !crate::profile::valid_uid(&mention.mid)
             || mention.name.trim().is_empty()
@@ -77,21 +79,31 @@ pub(super) fn contents(message: &str, mentions: &[Mention]) -> Result<Vec<Value>
         {
             return Err(INVALID.into());
         }
+        tokens.push((mention.start, format!("@{}", mention.name), 2, &mention.mid));
+    }
+    if let Some(vote) = vote {
+        vote.validate()?;
+        let index = tokens.partition_point(|(start, ..)| *start < vote.start);
+        tokens.insert(index, (vote.start, vote.title.clone(), 4, &vote.id));
+    }
+    let mut result = Vec::new();
+    let mut remaining = message;
+    let mut offset = 0;
+    for (start, token, kind, id) in tokens {
         let mut chars = remaining.chars();
-        while offset < mention.start {
+        while offset < start {
             offset += chars.next().ok_or(INVALID)?.len_utf16();
         }
-        if offset != mention.start {
+        if offset != start {
             return Err(INVALID.into());
         }
         let before = &remaining[..remaining.len() - chars.as_str().len()];
         if !before.is_empty() {
             result.push(plain(before));
         }
-        let token = format!("@{}", mention.name);
         remaining = chars.as_str().strip_prefix(&token).ok_or(INVALID)?;
         offset += token.encode_utf16().count();
-        result.push(json!({ "raw_text": token, "type": 2, "biz_id": mention.mid }));
+        result.push(json!({ "raw_text": token, "type": kind, "biz_id": id }));
     }
     if !remaining.is_empty() || result.is_empty() {
         result.push(plain(remaining));
@@ -177,7 +189,7 @@ mod tests {
     #[test]
     fn mentions_only_selected_occurrences_and_preserves_spacing_and_string_ids() {
         let users = [user(6, "9007199254740993"), user(9, "7")];
-        let parts = contents(" 🌙@月 @月 @月 ", &users).unwrap();
+        let parts = contents(" 🌙@月 @月 @月 ", &users, None).unwrap();
         let payload = publish_payload(parts, Some("42"), "1_1700000000_1001", &[]);
         assert_eq!(
             payload["dyn_req"]["content"]["contents"],
@@ -194,10 +206,10 @@ mod tests {
     #[test]
     fn rejects_split_surrogates_overlaps_invalid_ids_and_stale_text() {
         for start in [1, 3, usize::MAX] {
-            assert!(contents("🌙@月", &[user(start, "1")]).is_err());
+            assert!(contents("🌙@月", &[user(start, "1")], None).is_err());
         }
-        assert!(contents("@月", &[user(0, "1"), user(0, "2")]).is_err());
-        assert!(contents("@月", &[user(0, "0")]).is_err());
-        assert!(contents("@星", &[user(0, "1")]).is_err());
+        assert!(contents("@月", &[user(0, "1"), user(0, "2")], None).is_err());
+        assert!(contents("@月", &[user(0, "0")], None).is_err());
+        assert!(contents("@星", &[user(0, "1")], None).is_err());
     }
 }
