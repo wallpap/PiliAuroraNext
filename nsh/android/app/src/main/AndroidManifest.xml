@@ -38,6 +38,8 @@
                 <data android:pathAdvancedPattern="/read/mobile-readlist/rl[1-9][0-9]*/" />
                 <data android:pathAdvancedPattern="/read/readlist/rl[1-9][0-9]*" />
                 <data android:pathAdvancedPattern="/read/readlist/rl[1-9][0-9]*/" />
+                <data android:pathAdvancedPattern="/bubble/home/[1-9][0-9]*" />
+                <data android:pathAdvancedPattern="/bubble/home/[1-9][0-9]*/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

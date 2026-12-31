@@ -7,6 +7,7 @@ import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
 import { Article, type ArticleData } from "./Article";
 import { ArticleCollection, type ArticleCollectionData } from "./ArticleCollection";
+import { Bubble } from "./Bubble";
 import { MatchInfo } from "./MatchInfo";
 import type { Contest } from "./MatchCard";
 import { DanmakuRules } from "./DanmakuRules";
@@ -77,11 +78,13 @@ type Detail = PlaybackDetail & {
 type Resume = { cid: string | null; positionMs: number };
 type ReadingResult = { article: ArticleData } | { articleCollection: ArticleCollectionData };
 type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> }
+  | { bubble: string; sorting: Signal<boolean> }
   | { postId: string; postNavigation: Signal<DynamicNavigation | null> }
   | { subject: Subject; discussion: Signal<CommentSession | null> }
   | { match: Contest | { id: string }; discussion: Signal<CommentSession | null> };
 
 function readingAddress(page: ReadingPage) {
+  if ("bubble" in page) return "https://www.bilibili.com/bubble/home/" + page.bubble;
   if ("postId" in page) return "post:" + page.postId;
   if ("subject" in page) return "comments:" + JSON.stringify(page.subject);
   if ("match" in page) return "match:" + page.match.id;
@@ -476,8 +479,9 @@ export function Vod() {
         if (revision !== routeRevision) return;
       }
       const main = mainRevision();
-      const result = await query<Detail | ReadingResult>({ action: "detail", input: address });
+      const result = await query<Detail | ReadingResult | { bubble: string }>({ action: "detail", input: address });
       if (revision !== routeRevision) return;
+      if ("bubble" in result) return visit({ bubble: result.bubble, sorting: signal(false) });
       if ("article" in result || "articleCollection" in result) {
         if (mainRevision() !== main) throw new Error("主账号已变更，请重新打开专栏");
         visit(result);
@@ -578,6 +582,7 @@ export function Vod() {
       return;
     }
     const page = reading();
+    if (page && "bubble" in page && page.sorting()) return page.sorting.set(false);
     if (page && "navigation" in page && page.navigation()?.back()) return;
     if (page && "discussion" in page && page.discussion()?.back()) return;
     if (page && "postId" in page && composingDynamic()) {
@@ -765,7 +770,7 @@ export function Vod() {
     discovery.configure(status);
     if (previous && mainChanged && pages().length) {
       const page = reading();
-      const retained = pages().filter(item => "discussion" in item || "postId" in item);
+      const retained = pages().filter(item => "discussion" in item || "postId" in item || "bubble" in item);
       pages.set(retained);
       if (page && "mid" in page) visit({ mid: page.mid, navigation: signal<SpaceNavigation | null>(null) });
       else if (page && ("article" in page || "articleCollection" in page)) void open(readingAddress(page), undefined, undefined, "library");
@@ -1355,6 +1360,8 @@ export function Vod() {
           return <View accessibilityElementsHidden={hidden()} style={{ flex: 1, flexDirection: "column", minHeight: 0,
             display: hidden() ? "none" : "flex" }}>
             {"mid" in page ? <Space mid={page.mid} hidden={hidden()} register={page.navigation.set} />
+              : "bubble" in page ? <Bubble id={page.bubble} revision={mainRevision()} hidden={hidden()}
+                sorting={page.sorting} goBack={back} openPost={openPost} />
               : "postId" in page ? <>
                 <View accessibilityElementsHidden={!!composingDynamic()} style={{ flex: 1, flexDirection: "column", display: composingDynamic() ? "none" : "flex" }}>
                   <DynamicDetail id={page.postId} hidden={hidden() || !!composingDynamic()} goBack={back}

@@ -1,4 +1,5 @@
 mod activity;
+mod bubble;
 mod mentions;
 mod pictures;
 mod rich_text;
