@@ -7,7 +7,7 @@ import { LibraryFooter } from "./LibraryControls";
 import { listQueue, type OpenQueue } from "./PlaybackOrder";
 import { VideoRow, type Video } from "./VideoRow";
 
-const archiveOrders = [
+export const archiveOrders = [
   { id: "pubdate", label: "最新发布" },
   { id: "click", label: "最多播放" },
   { id: "stow", label: "最多收藏" },

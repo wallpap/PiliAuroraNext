@@ -9,10 +9,12 @@ mod listings;
 mod overview;
 mod rankings;
 mod search;
+mod web;
 pub use archive::ArchiveCursor;
 pub use collections::CollectionKind;
 pub use groups::FollowEdit;
 pub use listings::Listing;
+pub use web::CreatorVideos;
 
 // The original card and archive queries omitted roleRevision. New clients send
 // an explicit null for a guest, even if a main account is assigned before I/O.
@@ -235,66 +237,6 @@ impl Catalog {
             "following": following,
             "blocked": relation.map(|attr| attr == 128),
         }))
-    }
-
-    pub(super) fn creator_videos(
-        &self,
-        mid: &str,
-        page: u32,
-        cursor: Option<&ArchiveCursor>,
-        keyword: &str,
-        order: &str,
-        reader: SpaceReader,
-    ) -> Result<Value> {
-        check_mid(mid)?;
-        if !matches!(order, "pubdate" | "click" | "stow" | "relevance") {
-            return Err("投稿排序无效".into());
-        }
-        let keyword = keyword.trim();
-        if keyword.chars().count() > 120 {
-            return Err("投稿搜索词不能超过 120 个字符".into());
-        }
-        let page = valid_page(page)?;
-        let session = self.space_reader(reader)?;
-        // Space.SearchArchive supplies the space search's own ranking. The
-        // sortable archive still uses web search for its explicit sort modes.
-        if order == "relevance" {
-            if keyword.is_empty() || cursor.is_some() {
-                return Err("空间视频搜索需要关键词和页码".into());
-            }
-            return self.search_uploads(mid, keyword, page, &session);
-        }
-        if let Some(cursor) = cursor {
-            if !keyword.is_empty() || order == "stow" {
-                return Err("该投稿查询不支持游标分页".into());
-            }
-            return self.creator_archive(mid, page, order, cursor, &session);
-        }
-        let data = self.signed_role_from(
-            "/x/space/wbi/arc/search",
-            &[
-                ("mid", mid),
-                ("pn", &page.to_string()),
-                ("ps", &PAGE_SIZE.to_string()),
-                ("tid", "0"),
-                ("keyword", keyword),
-                ("order", order),
-                ("platform", "web"),
-                ("web_location", "333.1387"),
-                ("order_avoided", "true"),
-            ],
-            Role::Main,
-            &session,
-            &format!("{SPACE_REFERER}{mid}"),
-        )?;
-        let list = match data["list"].get("vlist") {
-            Some(Value::Array(list)) => list.as_slice(),
-            Some(Value::Null) => &[][..],
-            _ => return Err("作者投稿响应缺少列表".into()),
-        };
-        let count = data["page"]["count"].as_u64();
-        let has_more = has_next_page(page, list.len(), count);
-        Ok(json!({"items": Self::video_cards(list, None), "hasMore": has_more, "count": count}))
     }
 
     pub(super) fn set_following(&self, mid: &str, selected: bool, revision: u32) -> Result<Value> {

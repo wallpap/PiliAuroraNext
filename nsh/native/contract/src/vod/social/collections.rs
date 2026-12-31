@@ -1,7 +1,6 @@
 use super::*;
 
 const DIRECTORY_SIZE: usize = 10;
-const ARCHIVE_SIZE: usize = 30;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,13 +106,13 @@ impl Catalog {
         page: u32,
         reverse: bool,
         revision: Option<u32>,
-    ) -> Result<VideoPage> {
+    ) -> Result<Value> {
         check_mid(mid)?;
         if !positive_id(id) {
             return Err("合集或列表标识无效".into());
         }
-        let pn = valid_page(page)?.to_string();
-        let ps = ARCHIVE_SIZE.to_string();
+        let pn = web::page_number(page)?.to_string();
+        let ps = web::WEB_PAGE_SIZE.to_string();
         let mut params = vec![
             ("mid", mid),
             (kind.id_field(), id),
@@ -150,15 +149,12 @@ impl Catalog {
             Some(Value::Null) => &[],
             _ => return Err("合集或列表响应缺少视频".into()),
         };
-        Ok(VideoPage {
-            items: Self::video_cards(rows, None),
-            has_more: has_next_page_of_size(
-                page,
-                ARCHIVE_SIZE,
-                rows.len(),
-                data["page"]["total"].as_u64(),
-            ),
-        })
+        let count = data["page"]["total"].as_u64();
+        Ok(json!({
+            "items": Self::video_cards(rows, None),
+            "count": count,
+            "hasMore": has_next_page_of_size(page, web::WEB_PAGE_SIZE, rows.len(), count),
+        }))
     }
 }
 
@@ -234,6 +230,7 @@ mod tests {
             }))
         };
         let first = videos(&items[0], 1, true);
+        assert_eq!(first["count"], 31);
         assert_eq!(first["hasMore"], true);
         assert_eq!(first["items"].as_array().unwrap().len(), 1);
         assert_eq!(first["items"][0]["duration"], 75);

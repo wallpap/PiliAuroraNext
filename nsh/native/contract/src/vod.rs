@@ -217,17 +217,7 @@ pub enum Query {
         #[serde(default)]
         role_revision: social::SpaceReader,
     },
-    #[serde(rename_all = "camelCase")]
-    CreatorVideos {
-        mid: String,
-        page: u32,
-        cursor: Option<social::ArchiveCursor>,
-        #[serde(default)]
-        keyword: String,
-        order: Option<String>,
-        #[serde(default)]
-        role_revision: social::SpaceReader,
-    },
+    CreatorVideos(social::CreatorVideos),
     #[serde(rename_all = "camelCase")]
     CreatorCollections {
         mid: String,
@@ -1025,23 +1015,7 @@ impl Catalog {
                 return main_login(body, account.uid()).map(Value::Bool);
             }
             Query::Creator { mid, role_revision } => return self.creator(&mid, role_revision),
-            Query::CreatorVideos {
-                mid,
-                page,
-                cursor,
-                keyword,
-                order,
-                role_revision,
-            } => {
-                return self.creator_videos(
-                    &mid,
-                    page,
-                    cursor.as_ref(),
-                    &keyword,
-                    order.as_deref().unwrap_or("pubdate"),
-                    role_revision,
-                );
-            }
+            Query::CreatorVideos(query) => return self.creator_videos(query),
             Query::CreatorCollections {
                 mid,
                 page,
@@ -1084,14 +1058,16 @@ impl Catalog {
                 page,
                 reverse,
                 role_revision,
-            } => serde_json::to_value(self.creator_collection_videos(
-                &mid,
-                kind,
-                &id,
-                page,
-                reverse,
-                role_revision,
-            )?),
+            } => {
+                return self.creator_collection_videos(
+                    &mid,
+                    kind,
+                    &id,
+                    page,
+                    reverse,
+                    role_revision,
+                );
+            }
             Query::SetFollowing {
                 mid,
                 selected,

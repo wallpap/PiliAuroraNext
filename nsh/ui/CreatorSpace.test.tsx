@@ -19,14 +19,15 @@ const overview = {
 type Query = {
   action: string; mid: string; roleRevision: number | null; page: number;
   privilege?: number | null;
+  web?: { tid: number; specialType: string | null };
   kind: string; id: string; reverse: boolean; input: string;
   collected: boolean; order: string; keyword: string; cursor?: string; target: unknown;
   request: { kind: string; liked: boolean };
 };
 
-async function space(query: (request: Query) => unknown, guest = false, mid = "42") {
+async function space(query: (request: Query) => unknown, guest = false, mid = "42", platform: "android" | "windows" = "android") {
   const app = await open("./App.tsx", {
-    platform: "android", width: 320, height: 800, clock: {},
+    platform, width: 320, height: 800, clock: {},
     host: { handlers: {
       "profile.command": { revision: 1, accounts: ["42"], roles: [guest ? null : "42", null, null, null],
         roleRevisions: [7, 0, 0, 0], preferences: { playRepeat: 0 } },
@@ -420,6 +421,202 @@ test("my likes fit below the toolbar and refresh each covered view only on retur
   await app.waitFor("label:查看更多最近点赞的视频");
   await app.waitFor("label:第二集");
   expect(reads).toEqual([home, likes, likes, home]);
+});
+
+const webTags = [{ name: "充电", tid: 0, specialType: "charging", count: 32 }, { name: "课堂", tid: 196, count: 1 }];
+const uploads = (pn: number) => Array.from({ length: 30 }, (_, i) => ({
+  ...first, title: `第${pn}页视频${i + 1}`, bvid: "av" + ((pn - 1) * 30 + i + 1),
+}));
+
+test("web uploads jump beyond 100 pages, validate input and restore the original space draft", async () => {
+  const reads: unknown[] = [];
+  const app = await space(q => {
+    if (!q.web) return;
+    reads.push([q.mid, q.roleRevision, q.order, q.web.tid, q.web.specialType, q.page, q.cursor]);
+    return { items: uploads(q.page), count: 3031, hasMore: q.page < 102, tags: webTags };
+  }, true, "81");
+  await app.type("label:作者投稿关键词", "草稿");
+  expect(app.layout("label:网页投稿")?.clipped).toBe(false);
+  await app.press("label:网页投稿");
+  await app.waitFor("label:第1页视频1");
+  expect(app.accessibility("label:上一页")?.disabled).toBe(true);
+  for (const label of ["最多收藏", "刷新视频列表", "上一页", "跳至指定页", "下一页", "全部类型 3031", "课堂 1"]) {
+    expect(app.layout("label:" + label)?.clipped).toBe(false);
+  }
+  await app.press("label:下一页");
+  await app.waitFor("label:第2页视频1");
+  await app.press("label:跳至指定页");
+  expect(app.value("label:页数")).toBe("2");
+  await app.host.send("vod.back");
+  await app.waitFor("text:2 / 102");
+  expect(app.count("label:页数")).toBe(0);
+  await app.press("label:跳至指定页");
+  await app.clear("label:页数");
+  await app.type("label:页数", "1.5");
+  await app.press("label:跳转");
+  await app.waitFor("text:请输入有效页数");
+  await app.clear("label:页数");
+  await app.type("label:页数", "999");
+  await app.submit("label:页数");
+  await app.waitFor("label:第102页视频1");
+  expect(app.accessibility("label:下一页")?.disabled).toBe(true);
+  await app.press("label:上一页");
+  await app.waitFor("label:第101页视频1");
+  await app.press("label:最多收藏");
+  await app.waitFor("label:第1页视频1");
+  await app.press("id:vod-back");
+  await app.waitFor("label:作者投稿关键词");
+  expect(app.value("label:作者投稿关键词")).toBe("草稿");
+  expect(app.accessibility("label:最新发布")?.selected).toBe(true);
+  expect(reads).toEqual([1, 2, 102, 101, 1].map((pn, i) =>
+    ["81", null, i === 4 ? "stow" : "pubdate", 0, null, pn, undefined]));
+});
+
+test("web upload categories reject stale pages, keep the all count and retry a failed jump", async () => {
+  let late!: (value: unknown) => void;
+  let attempts = 0;
+  const reads: unknown[] = [];
+  const app = await space(q => {
+    if (!q.web) return;
+    reads.push([q.roleRevision, q.order, q.web.tid, q.web.specialType, q.page]);
+    if (q.web.tid === 196) return new Promise(resolve => { late = resolve; });
+    if (!q.web.specialType) return { ...page(first), count: 90, tags: webTags };
+    if (q.page === 2 && !attempts++) throw new Error("跳页失败");
+    return { ...page(q.page === 1 ? first : second), count: 32 };
+  }, false, "42", "windows");
+  await app.setViewport(940, 600);
+  await app.press("label:网页投稿");
+  await app.press("label:课堂 1");
+  await app.press("label:充电 32");
+  await app.waitFor("text:1 / 2");
+  late({ ...page({ ...first, title: "迟到的课堂" }), count: 1 });
+  await app.press("label:最多播放");
+  await app.waitFor("text:共 32 视频");
+  expect(app.accessibility("label:充电 32")?.selected).toBe(true);
+  await app.press("label:下一页");
+  await app.waitFor("text:跳页失败");
+  await app.press("label:重试");
+  await app.waitFor("label:第二集");
+  expect(app.count("label:迟到的课堂")).toBe(0);
+  expect(app.count("text:2 / 2")).toBe(1);
+  await app.press("label:全部类型 90");
+  await app.waitFor("text:1 / 3");
+  expect(reads).toEqual([
+    [7, "pubdate", 0, null, 1], [7, "pubdate", 196, null, 1], [7, "pubdate", 0, "charging", 1],
+    [7, "click", 0, "charging", 1], [7, "click", 0, "charging", 2], [7, "click", 0, "charging", 2],
+    [7, "click", 0, null, 1],
+  ]);
+});
+
+test("web collections share page jumps, retry the following page and keep the selected order", async () => {
+  const reads: unknown[] = [];
+  const opened: string[] = [];
+  let attempts = 0;
+  const app = await space(q => {
+    if (q.action === "creatorCollections") return page(season, series);
+    if (q.action !== "creatorCollectionVideos") return playback(q, opened);
+    reads.push([q.kind, q.id, q.reverse, q.page]);
+    if (q.kind === "series") return { ...page(), count: 0 };
+    if (q.page === 1) return { items: uploads(1), count: 61, hasMore: true };
+    if (q.page === 2) return { items: [first], count: 61, hasMore: true };
+    if (!attempts++) throw new Error("后续页失败");
+    return page(first, second);
+  });
+  await app.press("label:全部合集/列表");
+  await app.press("label:合集 · 山川");
+  await app.waitFor("text:1 / 3");
+  await app.press("label:倒序");
+  await app.press("label:下一页");
+  await app.waitFor("text:后续页失败");
+  expect(app.count("text:2 / 3")).toBe(1);
+  expect(app.layout("label:从第 2 页连续播放")?.clipped).toBe(false);
+  await app.press("label:重试");
+  await app.waitFor("label:第二集");
+  expect(app.count("label:第一集")).toBe(1);
+  expect(app.count("text:3 / 3")).toBe(1);
+  await app.press("label:从第 2 页连续播放");
+  await app.waitFor("text:正在缓冲…");
+  expect(opened).toEqual([first.bvid]);
+  await app.host.send("vod.back");
+  await app.waitFor("text:3 / 3");
+  expect(app.count("label:第二集")).toBe(1);
+  await app.press("label:刷新视频列表");
+  await app.waitFor("text:1 / 3");
+  expect(app.accessibility("label:倒序")?.selected).toBe(true);
+  await app.press("id:vod-back");
+  await app.press("label:列表 · 河流");
+  await app.waitFor("text:共 0 视频");
+  expect(app.count("label:跳至指定页")).toBe(0);
+  expect(reads).toEqual([
+    ["season", id, false, 1], ["season", id, true, 1], ["season", id, true, 2],
+    ["season", id, true, 3], ["season", id, true, 3], ["season", id, true, 1], ["series", id, false, 1],
+  ]);
+});
+
+test("web series recover from a shrinking count and open a new queue at the revised last page", async () => {
+  const reads: number[] = [];
+  const opened: string[] = [];
+  const app = await space(q => {
+    if (q.action === "creatorCollections") return page(series);
+    if (q.action !== "creatorCollectionVideos") return playback(q, opened);
+    reads.push(q.page);
+    if (q.page === 1) return { ...page(...uploads(1)), count: 3010 };
+    if (q.page === 101) return { ...page(), count: 45 };
+    return page(second);
+  }, true);
+  await app.press("label:全部合集/列表");
+  await app.press("label:列表 · 河流");
+  await app.press("label:跳至指定页");
+  await app.clear("label:页数");
+  await app.type("label:页数", "101");
+  await app.press("label:跳转");
+  await app.waitFor("label:返回末页");
+  await app.press("label:返回末页");
+  await app.waitFor("text:2 / 2");
+  await app.press("label:第二集");
+  await app.waitFor("text:正在缓冲…");
+  expect(opened).toEqual([second.bvid]);
+  await app.press("id:vod-back");
+  await app.waitFor("text:2 / 2");
+  expect(reads).toEqual([1, 101, 2]);
+});
+
+test("web uploads discard pending results after a credential change for the same UID", async () => {
+  let revision = 7;
+  let late!: (value: unknown) => void;
+  const reads: unknown[] = [];
+  const app = await open("./App.tsx", {
+    width: 360, height: 740, platform: "android", clock: {},
+    host: { handlers: {
+      "profile.command": () => ({ revision, accounts: ["42"], roles: ["42"], roleRevisions: [revision], preferences: {} }),
+      "vod.query": (data: unknown) => {
+        const q = data as Query;
+        if (q.action === "creator") return { name: "旅人" };
+        if (q.web) {
+          reads.push([q.roleRevision, q.page]);
+          if (q.roleRevision === 7) return new Promise(resolve => { late = resolve; });
+          return { ...page(second), count: 1 };
+        }
+        return page();
+      },
+    } },
+  });
+  await app.press("label:我的");
+  await app.press("label:我的空间 UID 42");
+  await app.press("label:网页投稿");
+  await app.waitFor("label:刷新视频列表");
+  await app.setLifecycle("background");
+  revision++;
+  await app.setLifecycle("active");
+  await app.waitFor("label:网页投稿");
+  await app.press("label:网页投稿");
+  await app.waitFor("label:第二集");
+  late({ ...page(first), count: 3031, tags: webTags });
+  await app.setViewport(740, 360);
+  expect(app.count("label:第一集")).toBe(0);
+  expect(app.count("label:充电 32")).toBe(0);
+  expect(app.count("text:1 / 1")).toBe(1);
+  expect(reads).toEqual([[7, 1], [8, 1]]);
 });
 
 test("guest collections keep mixed IDs separate and retain the archive and directory across back", async () => {

@@ -1,6 +1,7 @@
 import { cleanup, effect, host, List, signal, Text, View } from "nsh";
 import { Action, color, dateLabel, Tab } from "./Controls";
-import type { DiscoveryVideo } from "./DiscoveryList";
+import { archiveOrders } from "./CreatorArchive";
+import { createWebPages, WebPageBar, type SpaceUpload } from "./CreatorWeb";
 import { FolderSummary } from "./Favorites";
 import { orders, type Folder } from "./FavoritesSession";
 import { createRouteList, listViewport } from "./FilteredList";
@@ -60,24 +61,25 @@ export function CreatorCollections(props: {
   </>;
 }
 
-type Source = { collection: CreatorCollection } | { folder: Folder };
+type Source = { collection: CreatorCollection } | { folder: Folder } | { uploads: string };
 
 export function createCreatorPlaylist(mid: string, revision: number | undefined, source: Source) {
-  const row = "collection" in source ? source.collection : source.folder;
+  const row = "collection" in source ? source.collection : "folder" in source ? source.folder
+    : { kind: "uploads" as const, id: mid, title: source.uploads };
   const kind = row.kind ?? "folder";
-  const reverse = signal(false);
   const order = signal<(typeof orders)[number][0]>("mtime");
   const folder = "folder" in source ? source.folder : undefined;
   const count = signal(folder?.count);
   const input = signal("");
   const keyword = signal("");
-  type Page = { items: DiscoveryVideo[]; hasMore: boolean; total?: number };
-  const feed = createRouteList<DiscoveryVideo>((video) => video.bvid, async (page): Promise<Page> => {
-    const common = { kind, id: row.id, page, roleRevision: revision ?? null };
+  const web = folder ? null : createWebPages(mid, revision, "collection" in source ? source.collection : undefined);
+  type Page = { items: SpaceUpload[]; hasMore: boolean; total?: number };
+  const feed = web ?? createRouteList<SpaceUpload>((video) => video.bvid, async (page): Promise<Page> => {
     const position = feed.list.position();
-    const result = await host.call<Page>("vod.query", "collection" in source
-      ? { action: "creatorCollectionVideos", ...common, mid, reverse: reverse() }
-      : { action: "creatorFolderVideos", ...common, keyword: keyword(), order: order() });
+    const result = await host.call<Page>("vod.query", {
+      action: "creatorFolderVideos", kind, id: row.id, page, roleRevision: revision ?? null,
+      keyword: keyword(), order: order(),
+    });
     if (page === 1 && result.total != null && feed.list.started() && position === feed.list.position()) count.set(result.total);
     return result;
   });
@@ -87,8 +89,9 @@ export function createCreatorPlaylist(mid: string, revision: number | undefined,
     feed.reload();
   };
   return {
-    feed, row, kind, revision, order, input, keyword, submit, reverse, folder, count,
+    feed, row, kind, revision, order, input, keyword, submit, web, folder, count,
     back() {
+      if (web) return web.back();
       if (!keyword()) return false;
       submit("");
       return true;
@@ -98,19 +101,21 @@ export function createCreatorPlaylist(mid: string, revision: number | undefined,
 
 export function CreatorPlaylist(props: {
   session: ReturnType<typeof createCreatorPlaylist>; hidden: boolean; openQueue: OpenQueue;
+  open: (address: string) => void;
   subscriptionsChanged: SubscriptionChanged; openCreator: (mid: string) => void; ownFolder: boolean;
 }) {
-  const { feed, row, folder, kind, revision, reverse, order, input, keyword, submit } = props.session;
+  const { feed, row, folder, kind, revision, web, order, input, keyword, submit } = props.session;
   const { list, reload } = feed;
   const representative = () => list.items().find((item) => !!item.aid);
   effect(() => feed.setVisible(!props.hidden));
   cleanup(feed.dispose);
   const sort = (value: boolean) => {
-    if (reverse() === value) return;
-    reverse.set(value);
+    if (!web || web.reverse() === value) return;
+    web.reverse.set(value);
     reload();
   };
   const play = (video?: Video, playAll = false) => {
+    if (video && kind === "uploads") return props.open(video.bvid);
     if (video) props.openQueue(video.bvid, listQueue(row.title, list, list.items, playAll));
   };
   const width = signal(0);
@@ -129,9 +134,16 @@ export function CreatorPlaylist(props: {
       </View>
     </>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }} onLayout={({ bounds }) => width.set(bounds.size.width)}>
-      {!folder && <>
-        <Tab label="默认" selected={!reverse()} run={() => sort(false)} />
-        <Tab label="倒序" selected={reverse()} run={() => sort(true)} />
+      {web && kind === "uploads" && <Each of={archiveOrders}>{(item) =>
+        <Tab label={item().label} compact={width() < 320} selected={web.order() === item().id} run={() => {
+          if (web.order() === item().id) return;
+          web.order.set(item().id);
+          reload();
+        }} />}
+      </Each>}
+      {web && kind !== "uploads" && <>
+        <Tab label="默认" selected={!web.reverse()} run={() => sort(false)} />
+        <Tab label="倒序" selected={web.reverse()} run={() => sort(true)} />
       </>}
       {!!keyword() && <Action compact label="清除搜索" run={() => submit("")} />}
       <View style={{ flex: 1 }} />
@@ -142,15 +154,18 @@ export function CreatorPlaylist(props: {
         {(video) => <Subscription id={row.id} revision={revision!} changed={props.subscriptionsChanged}
           target={{ kind: "season", aid: video().aid!, bvid: video().bvid }} />}
       </Each>
-      <Action quiet label="播放全部" disabled={!list.items().length} run={() => play(list.items()[0], true)} />
+      {kind !== "uploads" && <Action quiet label={web && web.first() > 1 ? "连续播放" : "播放全部"}
+        accessibilityLabel={web && web.first() > 1 ? "从第 " + web.first() + " 页连续播放" : undefined}
+        disabled={!list.items().length} run={() => play(list.items()[0], true)} />}
       {kind !== "folder" && <LibraryTool name="refresh" label="刷新视频列表" disabled={list.loading()} run={reload} />}
     </View>
+    {web && <WebPageBar pages={web} hidden={props.hidden} />}
     <Each of={list.items().length ? [list.position()] : []}>{() => {
       const viewport = listViewport(list, columns);
       return <List {...viewport} initialScrollIndex={viewport.initialScrollIndex || undefined}
         each={list.items()} keyExtractor={(video) => video.bvid} numColumns={columns()}
         onRefresh={reload} refreshing={list.loading()} estimatedItemSize={101} style={{ flex: 1 }} contentStyle={{ columnGap: 16 }}>
-        {(video) => <VideoRow responsive video={video()} open={() => play(video())} />}
+        {(video) => <VideoRow responsive video={video()} history={video().history} open={() => play(video())} />}
       </List>;
     }}</Each>
     <LibraryFooter list={list} centerEmpty empty={keyword() ? "没有找到可播放的条目" : "暂无视频"} />

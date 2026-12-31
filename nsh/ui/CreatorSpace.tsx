@@ -226,6 +226,8 @@ export function CreatorSpace(props: SpaceProps) {
           <Action label="视频" selected={tab() === "archive"} quiet={tab() !== "archive"} run={() => show("archive")} />
           <Action label="图文" selected={tab() === "opus"} quiet={tab() !== "opus"} run={() => show("opus")} />
           <Action label="专栏" selected={tab() === "articles"} quiet={tab() !== "articles"} run={() => show("articles")} />
+          {tab() === "archive" && <Action label="网页投稿" compact quiet="accent" run={() =>
+            playlist.set(createCreatorPlaylist(props.mid, props.revision, { uploads: (name() || "作者") + "的网页投稿" }))} />}
         </View>}
         {tab() === "opus" && !!overview.error() &&
           <Action label="重试图文筛选" quiet run={overview.refresh} />}
@@ -251,7 +253,7 @@ export function CreatorSpace(props: SpaceProps) {
       width={width()} open={props.open} preview={props.preview} />}
     {ranking() && <CreatorRankings kind={ranking()!} mid={props.mid} revision={props.revision}
       hidden={props.hidden || !!child()} open={openCreator} />}
-    {playlist() && <CreatorPlaylist session={playlist()!} openCreator={openCreator}
+    {playlist() && <CreatorPlaylist session={playlist()!} openCreator={openCreator} open={props.open}
       ownFolder={ownFolder()}
       hidden={props.hidden || !!child()} openQueue={props.openQueue} subscriptionsChanged={props.subscriptionsChanged} />}
     <Each of={relations() && !child() && !props.hidden ? [relations()!] : []} key={session => session.mode}>
