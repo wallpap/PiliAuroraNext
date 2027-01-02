@@ -15,6 +15,7 @@ TEST_DIRECTORIES = {
     'android': 'tool/probes/android',
     'windows': 'tool/probes/windows',
     'engine': 'tool/engine',
+    'engine-package': 'third_party/flutter_engine',
     'windows-engine': 'tool/engine/windows_frame_pacing',
     'packaging': 'tool/packaging',
     'android-analysis': 'tool/experiments/android',
