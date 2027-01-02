@@ -6,9 +6,10 @@ import { Surface } from "./Paint";
 import { HomeIcon, LineIcon } from "./HomeIcon";
 import { UserAvatar } from "./UserAvatar";
 import type { Preview } from "./Gallery";
-import { cancelChannelSwipe, toolStyle } from "./HomeNavigation";
+import { toolStyle } from "./HomeNavigation";
+import { cancelTabSwipe } from "./TabSwipe";
 import { ControlShade } from "./PlayerControls";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, showScrollbars } from "./Controls";
 import { createRouteList, listViewport, paginationActive } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 import { compactCount } from "./VideoRow";
@@ -352,7 +353,7 @@ function FollowPreview(props: LiveProps) {
       <Text style={{ color: color.outline, fontSize: 13 }}>更多</Text>
       <LineIcon path="M9 6L15 12L9 18" stroke={color.outline} size={16} />
     </Button>
-    {!!list.items().length && <Scroll horizontal style={{ height: 80, flexGrow: 0 }}>
+    {!!list.items().length && <Scroll scrollbar={showScrollbars} horizontal style={{ height: 80, flexGrow: 0 }}>
       <Each of={list.items().slice(0, 9)}>{room => {
         const creator = () => { if (room().mid) props.openCreator(room().mid!); };
         return <View role="button" focusable accessibilityLabel={"观看" + (room().author || room().title) + "的直播"}
@@ -380,8 +381,8 @@ function LiveDirectory(props: Pick<LiveProps, "session"> & { width: number }) {
       <Text style={{ flex: 1, color: color.text, fontSize: 16, fontWeight: "600" }}>全部标签</Text>
       <LibraryTool name="refresh" label="刷新分区目录" disabled={list.loading()} run={refresh} />
     </View>
-    <View onTouchStartCapture={cancelChannelSwipe}>
-      <Scroll horizontal style={{ height: 44, flexGrow: 0 }}>
+    <View onTouchStartCapture={cancelTabSwipe}>
+      <Scroll scrollbar={showScrollbars} horizontal style={{ height: 44, flexGrow: 0 }}>
         <Each of={list.items()}>{(item, index) => <Tab label={item().name} selected={index() === group()}
           run={() => group.set(index())} />}</Each>
       </Scroll>
@@ -390,7 +391,7 @@ function LiveDirectory(props: Pick<LiveProps, "session"> & { width: number }) {
       const owner = item();
       let release: (() => void) | undefined;
       cleanup(() => release?.());
-      return <List each={owner.areas} numColumns={columns()} estimatedItemSize={80}
+      return <List scrollbar={showScrollbars} each={owner.areas} numColumns={columns()} estimatedItemSize={80}
         ref={node => { release = props.session.bindList(node); }}
         initialScrollIndex={props.session.groupPositions.get(owner)}
         onViewableItemsChange={({ viewableItems }) => {
@@ -415,10 +416,10 @@ function ChannelHeader(props: LiveProps) {
   const { area, areas, chooseArea, sort, tags, chooseSort } = detail() ?? home;
   const selected = (value: Area) => area()?.id === value.id && area()?.parentId === value.parentId;
   const selectedSort = () => sort() === undefined ? tags()[0]?.sortType : sort();
-  return <View onTouchStartCapture={cancelChannelSwipe}>
+  return <View onTouchStartCapture={cancelTabSwipe}>
     {!detail() && signedIn() && <FollowPreview {...props} />}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Scroll horizontal style={{ flex: 1, minWidth: 0, height: 24 }} contentStyle={{ gap: 12, paddingRight: 8 }}>
+      <Scroll scrollbar={showScrollbars} horizontal style={{ flex: 1, minWidth: 0, height: 24 }} contentStyle={{ gap: 12, paddingRight: 8 }}>
         {!detail() && <ChannelChip name="推荐" label="推荐直播" selected={!area()} run={() => { if (area()) chooseArea(); }} />}
         <Each of={areas()}>{item => <ChannelChip name={item().name} selected={selected(item())}
           run={() => { if (!selected(item())) chooseArea(item()); }} />}</Each>
@@ -436,7 +437,7 @@ function ChannelHeader(props: LiveProps) {
       </Button>}
       <LibraryTool name="refresh" label="刷新推荐" disabled={active().list.loading()} run={refresh} />
     </View>
-    {!!tags().length && <Scroll horizontal style={{ height: 23, flexGrow: 0 }} contentStyle={{ gap: 12 }}>
+    {!!tags().length && <Scroll scrollbar={showScrollbars} horizontal style={{ height: 23, flexGrow: 0 }} contentStyle={{ gap: 12 }}>
       <Each of={tags()}>{tag => <ChannelChip small name={tag().name} selected={selectedSort() === tag().sortType}
         run={() => { if (selectedSort() !== tag().sortType) chooseSort(tag().sortType); }} />}</Each>
     </Scroll>}

@@ -1,8 +1,8 @@
 import { Hint } from "./Hint";
-import { type GestureResponderEvent, type JSX, type InputRef, type ListRef, type ViewRef, cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View } from "nsh";
+import { type JSX, type InputRef, type ListRef, type ViewRef, cleanup, Clipboard, computed, effect, List, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { EmptyState } from "./EmptyState";
 import { Button, Input } from "nsh/base";
-import { Action, BackButton, color, Loading } from "./Controls";
+import { Action, BackButton, color, Loading, showScrollbars } from "./Controls";
 import { cardWidth } from "./CatalogGrid";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { tabs, type createDiscoverySession } from "./DiscoverySession";
@@ -15,7 +15,8 @@ import type { Preview } from "./Gallery";
 import type { Preferences } from "./Profile";
 import { PopularLinks } from "./PopularLinks";
 import { HomeIcon, LineIcon } from "./HomeIcon";
-import { channelSwipeGeneration, HomeTools, toolStyle, type HomeActions } from "./HomeNavigation";
+import { tabSwipe } from "./TabSwipe";
+import { HomeTools, toolStyle, type HomeActions } from "./HomeNavigation";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SearchHints, type RecordingProps } from "./SearchHistory";
 import { SearchHome } from "./SearchHome";
@@ -256,7 +257,7 @@ function SearchTabs(props: { session: Session }) {
   };
   return <View style={{ minWidth: 0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Scroll testID="search-tabs" horizontal style={{ flex: 1, minWidth: 0, height: 46 }}
+      <Scroll scrollbar={showScrollbars} testID="search-tabs" horizontal style={{ flex: 1, minWidth: 0, height: 46 }}
         contentStyle={{ flexDirection: "row", alignItems: "center" }}>
         <Each of={tabs}>{(entry) => {
           const selected = () => tab() === entry().id;
@@ -361,29 +362,18 @@ export function Discovery(props: RecordingProps & {
     props.selectEmbedded(null);
     selectFeed(id);
   };
-  let swipe: { identifier: number; pageX: number; pageY: number; generation: number; keyword?: string } | undefined;
-  const startSwipe = ({ identifier, pageX, pageY, touches }: GestureResponderEvent) => {
-    swipe = touches.length === 1 ? {
-      identifier, pageX, pageY, generation: channelSwipeGeneration(), keyword: search()?.keyword,
-    } : undefined;
-  };
-  const endSwipe = ({ identifier, pageX, pageY }: GestureResponderEvent) => {
-    const start = swipe;
-    swipe = undefined;
-    if (!start || start.identifier !== identifier || start.generation !== channelSwipeGeneration() || start.keyword !== search()?.keyword) return;
-    const dx = pageX - start.pageX;
-    if (Math.abs(dx) < Math.max(48, Math.abs(pageY - start.pageY) * 2)) return;
+  const swipe = tabSwipe(() => search()?.keyword, step => {
     if (search()) {
       const index = tabs.findIndex(tab => tab.id === props.session.tab());
-      const target = tabs[index - Math.sign(dx)];
+      const target = tabs[index + step];
       if (target) props.session.selectTab(target.id);
       return;
     }
     if (!home()) return;
     const current = props.channels.findIndex(channel => channel.id === selectedChannel());
-    const next = props.channels[current - Math.sign(dx)];
+    const next = props.channels[current + step];
     if (next) openChannel(next.id);
-  };
+  });
   const submitted = () => !!search() && input() === search()!.keyword;
 
   return (
@@ -475,8 +465,7 @@ export function Discovery(props: RecordingProps & {
             </Button>
           )}</Each>
         </View>}
-        <View style={{ flex: 1, minHeight: 0 }} onTouchStartCapture={startSwipe} onTouchEndCapture={endSwipe}
-          onTouchCancelCapture={() => { swipe = undefined; }}>
+        <View style={{ flex: 1, minHeight: 0 }} {...swipe}>
           {embedded() ? props.content() : <>
             {!search() && props.session.hasChannelBack() && <View style={{ flexDirection: "row", alignItems: "center", gap: 12,
               paddingHorizontal: inset, minHeight: 56 }}>

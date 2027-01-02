@@ -2,9 +2,9 @@ import { cleanup, host, Image, List, type ListRef, reduceMotion, Scroll, signal,
 import { Button } from "nsh/base";
 import type { Preview } from "./Gallery";
 import { LineIcon } from "./HomeIcon";
-import { cancelChannelSwipe } from "./HomeNavigation";
+import { cancelTabSwipe } from "./TabSwipe";
 import { LibraryTool } from "./LibraryRow";
-import { Action, color, Loading, Tab } from "./Controls";
+import { Action, color, Loading, Tab, showScrollbars } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 
@@ -166,7 +166,7 @@ export function Seasons(props: SeasonProps & { signedIn: boolean; embedded?: boo
         <View style={{ flex: 1 }} />
         <LibraryTool name="refresh" label="刷新" disabled={active().list.loading()} run={props.session.refresh} />
       </View>}
-      {index() && cinema() && <Scroll horizontal onTouchStartCapture={cancelChannelSwipe} style={{ height: 44, flexGrow: 0 }}>
+      {index() && cinema() && <Scroll scrollbar={showScrollbars} horizontal onTouchStartCapture={cancelTabSwipe} style={{ height: 44, flexGrow: 0 }}>
         <Each of={cinemaTabs}>{(tab) => <Tab label={tab().title} selected={index()?.kind === tab().kind}
           run={() => showIndex(tab().kind)} />}</Each>
       </Scroll>}
@@ -261,7 +261,7 @@ function SeasonStrip(props: SeasonProps & { items: Season[]; day?: Day }) {
     position: () => horizontal, items: () => props.items,
     prefetch: props.day ? undefined : () => { if (key === recent.position()) recent.prefetch(); },
   });
-  return <List horizontal onTouchStartCapture={cancelChannelSwipe} {...viewport} each={props.items} estimatedItemSize={stripWidth} style={{ height: stripHeight }}
+  return <List horizontal onTouchStartCapture={cancelTabSwipe} {...viewport} each={props.items} estimatedItemSize={stripWidth} style={{ height: stripHeight }}
     keyExtractor={(item, index) => item.id + ":" + (item.episode ?? index)} contentStyle={{ gap: inset }}>
     {(item) => <SeasonCard item={item()} small channel open={props.open} gallery={props.preview} />}
   </List>;
@@ -316,7 +316,7 @@ function IndexFilters(props: { index: ReturnType<typeof createIndex> }) {
   const visible = () => count() > 5 && !expanded() ? Math.floor(count() / 2) : count();
   return <View>
     <Each of={groups()?.slice(0, visible()) ?? []}>{(group) => (
-      <Scroll horizontal onTouchStartCapture={cancelChannelSwipe} style={{ height: 44 }} contentStyle={{ gap: 6 }}>
+      <Scroll scrollbar={showScrollbars} horizontal onTouchStartCapture={cancelTabSwipe} style={{ height: 44 }} contentStyle={{ gap: 6 }}>
         <Each of={group().options}>{(option) => {
           const selected = () => filters()[group().field] === option().value;
           return <Action label={option().name} selected={selected()} quiet={!selected()}
@@ -341,7 +341,7 @@ function Timeline(props: SeasonProps) {
     <Each of={items().length ? [timeline.list.position()] : []}>{() => <>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
         <Text style={heading()}>追番时间表</Text>
-        <List horizontal onTouchStartCapture={cancelChannelSwipe} each={items()} keyExtractor={day => day.date} estimatedItemSize={110}
+        <List scrollbar={showScrollbars} horizontal onTouchStartCapture={cancelTabSwipe} each={items()} keyExtractor={day => day.date} estimatedItemSize={110}
           initialScrollIndex={Math.max(0, items().indexOf(selected()))} style={{ flex: 1, height: 46 }}>
           {(day) => {
             const active = () => day().date === selected()?.date;

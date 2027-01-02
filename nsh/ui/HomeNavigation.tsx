@@ -1,18 +1,10 @@
 import { Hint } from "./Hint";
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Controls";
+import { color, showScrollbars } from "./Controls";
 import { HomeIcon, NavigationIcon, type libraryIcons } from "./HomeIcon";
 import { UserAvatar } from "./UserAvatar";
 import type { NavigationLayout, RootTab } from "./Navigation";
-
-// A nested horizontal strip sees touch capture after the home pager does.
-// Its own gesture takes precedence for the rest of that touch sequence.
-let swipeGeneration = 0;
-export const channelSwipeGeneration = () => swipeGeneration;
-export function cancelChannelSwipe() {
-  swipeGeneration++;
-}
 
 export type HomeActions = {
   settings: () => void;
@@ -119,7 +111,7 @@ function Destinations(props: { nav: Navigation; rail?: boolean }) {
 
 export function HomeRail(props: { nav: Navigation; personal: Destination[]; tools?: HomeActions; search: () => void }) {
   if (props.tools) return (
-    <Scroll testID="home-rail" style={{ width: props.nav.drawer ? 130 : 80, borderRightWidth: 1, borderRightColor: color.surface }}
+    <Scroll scrollbar={showScrollbars} testID="home-rail" style={{ width: props.nav.drawer ? 130 : 80, borderRightWidth: 1, borderRightColor: color.surface }}
       contentStyle={{ flexGrow: 1, paddingHorizontal: 12, paddingTop: 20 }}>
       <HomeTools actions={props.tools} search={props.search} />
       <View style={{ flexGrow: 1, justifyContent: "center", gap: 10 }}>
@@ -128,7 +120,7 @@ export function HomeRail(props: { nav: Navigation; personal: Destination[]; tool
     </Scroll>
   );
   return (
-    <Scroll testID="home-rail" style={{ width: 144, borderRightWidth: 1, borderRightColor: color.divider }}
+    <Scroll scrollbar={showScrollbars} testID="home-rail" style={{ width: 144, borderRightWidth: 1, borderRightColor: color.divider }}
       contentStyle={{ padding: 8, gap: 2 }}>
       {props.nav.layout.tabs.length > 1 && <Destinations nav={props.nav} rail />}
       <View style={{ height: 1, marginVertical: 8, backgroundColor: color.divider }} />

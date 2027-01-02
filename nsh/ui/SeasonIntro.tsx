@@ -1,6 +1,7 @@
+import { cancelTabSwipe } from "./TabSwipe";
 import { Canvas, Image, Path2D, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import type { Intro } from "./VideoIntro";
 import { compactCount, VideoStats, type Video } from "./VideoRow";
 
@@ -72,7 +73,7 @@ export function SeasonIntro(props: {
 }
 
 export function SeasonTabs(props: { season: SeasonInfo; open: (address: string) => void }) {
-  return <Scroll horizontal style={{ height: 44 }} contentStyle={{ gap: 6 }}>
+  return <Scroll scrollbar={showScrollbars} onTouchStartCapture={cancelTabSwipe} horizontal style={{ height: 44 }} contentStyle={{ gap: 6 }}>
     <Each of={props.season.editions ?? []}>{(item) => {
       const current = () => item().id === props.season.id;
       return <Action label={item().title} selected={current()} primary={current()}

@@ -1,6 +1,7 @@
+import { cancelTabSwipe } from "./TabSwipe";
 import { List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color, Tab } from "./Controls";
+import { color, Tab, showScrollbars } from "./Controls";
 import { LibraryTool } from "./LibraryRow";
 import { Subscription, type SubscriptionChanged } from "./Subscription";
 import { PartArt } from "./VideoIntro";
@@ -45,7 +46,7 @@ export function VideoCollection(props: {
           label={descending() ? "顺序显示" : "倒序显示"} run={reverse} />}
       </View>
       {props.collection.sections.length > 1 && (
-        <List each={props.collection.sections} horizontal estimatedItemSize={112} style={{ height: 46 }}
+        <List scrollbar={showScrollbars} onTouchStartCapture={cancelTabSwipe} each={props.collection.sections} horizontal estimatedItemSize={112} style={{ height: 46 }}
           contentStyle={{ gap: 8 }} initialScrollIndex={selected()}>
           {(section, index) => (
             <Tab label={section().title || `第 ${index() + 1} 组`} selected={selected() === index()}
