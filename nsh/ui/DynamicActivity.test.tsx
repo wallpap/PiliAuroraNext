@@ -68,7 +68,9 @@ test("activity tabs load lazily, retry with the same UID and page, and preserve 
   });
   expect(reads.length).toBe(0);
   await app.press("label:评论");
+  await app.press("label:撰写评论");
   await app.type("label:评论内容", "草稿");
+  await app.press("label:收起编辑器");
   await app.press("label:查看点赞列表");
   await app.waitFor("text:记录飞行");
   await app.waitFor("text:Lv.6+");
@@ -83,7 +85,9 @@ test("activity tabs load lazily, retry with the same UID and page, and preserve 
   await app.press("label:查看转发列表");
   await app.waitFor("text:暂无转发");
   await app.press("label:评论");
+  await app.press("label:撰写评论");
   expect(app.value("label:评论内容")).toBe("草稿");
+  await app.press("label:收起编辑器");
   await app.press("label:查看点赞列表");
   await app.waitFor("label:进入丙的空间");
   await app.host.send("vod.back");

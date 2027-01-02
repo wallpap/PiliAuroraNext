@@ -125,20 +125,21 @@ export function createCommentSession(subject: Subject, revision?: number,
   const draft = signal(empty);
   const deleting = signal<Comment | null>(null);
   const writing = signal(false);
+  const composing = signal(false);
   const notice = signal("");
   const uncertain = () => active().uncertain();
   const needsReview = () => uncertain() || draft().state === "unknown";
   const busy = () => writing() || active().loading();
-  const canWrite = () => alive && visible && revision !== undefined && !busy() && !uncertain() && !active().previous();
-  let visible = false;
+  const visible = signal(false);
+  const canWrite = () => alive && visible() && revision !== undefined && !busy() && !uncertain() && !active().previous();
   let alive = true;
   let generation = 0;
   let invalidated = false;
 
   const setVisible = (value: boolean) => {
     if (!alive) return;
-    visible = value;
-    if (visible) active().show();
+    visible.set(value);
+    if (value) active().show();
     else active().setVisible(false);
   };
   const changeParent = (item: Comment | null) => {
@@ -158,10 +159,11 @@ export function createCommentSession(subject: Subject, revision?: number,
     active().setVisible(false);
     thread()?.reader.dispose();
     batch(() => {
+      composing.set(false);
       if (!root) main.set(next);
       thread.set(root ? { root, reader: next } : null);
       changeParent(root);
-      if (visible) next.show();
+      if (visible()) next.show();
     });
   };
   const switchSort = (hot: boolean) => {
@@ -175,7 +177,8 @@ export function createCommentSession(subject: Subject, revision?: number,
   };
   const back = () => {
     if (writing()) return true;
-    if (deleting()) deleting.set(null);
+    if (composing()) composing.set(false);
+    else if (deleting()) deleting.set(null);
     else if (thread() && parent()?.id !== thread()!.root.id) changeParent(thread()!.root);
     else if (thread()) select(main(), null);
     else return false;
@@ -234,12 +237,15 @@ export function createCommentSession(subject: Subject, revision?: number,
     if (result.state === "rejected") {
       notice.set(result.message);
     } else if (result.state === "unknown") {
-      if (change.kind === "publish") setDraft({ ...submitted, state: "unknown" });
-      else {
+      if (change.kind === "publish") {
+        composing.set(false);
+        setDraft({ ...submitted, state: "unknown" });
+      } else {
         active().uncertain.set(true);
         invalidateOther();
       }
     } else if (change.kind === "publish") {
+      composing.set(false);
       setDraft(empty);
       updateReplies(1);
       if (result.item) {
@@ -273,13 +279,21 @@ export function createCommentSession(subject: Subject, revision?: number,
   };
   return {
     signedIn: revision !== undefined, active, thread, parent, total: () => main().count(), hot: () => main() === popular,
-    draft, deleting, busy, canWrite, writing, notice, uncertain, needsReview,
+    readers() {
+      const current = active();
+      const readers = [popular, latest].filter(reader => reader === current || reader.started());
+      if (current.root) readers.push(current);
+      return readers;
+    },
+    draft, composing, deleting, busy, canWrite, writing, notice, uncertain, needsReview,
     setVisible, switchSort, openThread, back, refresh, invalidate,
     closeThread() {
       if (alive && thread() && !writing()) select(main(), null);
     },
-    replyTo(item: Comment) {
-      if (alive && thread() && !writing()) changeParent(item);
+    replyTo(item: Comment, openComposer = false) {
+      if (!alive || !thread() || writing()) return;
+      changeParent(item);
+      if (openComposer) composing.set(true);
     },
     edit(text: string) {
       if (alive && !writing() && draft().state === "editing") setDraft({ text, state: "editing" });

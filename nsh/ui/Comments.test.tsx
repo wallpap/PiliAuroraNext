@@ -219,9 +219,9 @@ test("comments open lazily and keep the main viewport across replies, ordering a
   await app.waitFor("text:楼中楼回复");
   await app.press("id:vod-back");
   expect(app.layout(button)?.clipped).toBe(false);
-  await app.press("label:最新");
+  await app.press("label:切换到最新");
   await app.waitFor("text:最新评论");
-  await app.press("label:最热");
+  await app.press("label:切换到最热");
   expect(app.layout(button)?.clipped).toBe(false);
   expect(app.accessibility("label:评论")?.selected).toBe(true);
   await app.press("label:简介");
@@ -323,9 +323,9 @@ test("votes synchronize both orders and deletion is confirmed before invalidatin
     return { state: "confirmed" };
   }, true, 1150, 800);
   await app.press("label:评论");
-  await app.press("label:最新");
+  await app.press("label:切换到最新");
   await app.press(`id:comment-like-${root}`);
-  await app.press("label:最热");
+  await app.press("label:切换到最热");
   expect(app.count("label:已赞 6")).toBe(1);
   await app.press(`id:comment-dislike-${root}`);
   expect(app.count("label:赞 5")).toBe(1);
@@ -339,7 +339,7 @@ test("votes synchronize both orders and deletion is confirmed before invalidatin
   expect(requests).toEqual(["hot", "new", { kind: "like", id: root, enabled: true },
     { kind: "dislike", id: root, enabled: true }, { kind: "dislike", id: root, enabled: false },
     { kind: "delete", id: root, author: "1" }, "hot"]);
-  await app.press("label:最新");
+  await app.press("label:切换到最新");
   expect(requests[7]).toBe("new");
   expect(app.count("text:主评论")).toBe(0);
 });
@@ -393,9 +393,9 @@ test("a refresh keeps confirmed rows until a successful replacement and never un
   expect(app.count("text:读取失败")).toBe(1);
   await app.press("label:简介");
   await app.press("label:评论");
-  await app.press("label:最新");
+  await app.press("label:切换到最新");
   expect(app.count("label:已赞 6")).toBe(1);
-  await app.press("label:最热");
+  await app.press("label:切换到最热");
   await app.press("label:刷新并核对");
   expect(app.count("label:已赞 6")).toBe(1);
   expect(writes).toBe(1);

@@ -119,7 +119,7 @@ export function CommentRow(props: { preview: Preview; session: CommentSession; r
           caption={item().replies ? compactCount(item().replies) : "回复"} testID={`comment-thread-${item().id}`}
           disabled={session.writing()} run={() => session.openThread(item())} />
           : session.signedIn && <Tool icon="reply" label="回复" caption="回复" testID={`comment-reply-${item().id}`}
-            disabled={session.writing()} run={() => session.replyTo(item())} />}
+            disabled={session.writing()} run={() => session.replyTo(item(), platform.os === "android")} />}
         {session.signedIn && !!item().ownUid && <Tool icon="delete" label="删除" testID={`comment-delete-${item().id}`}
           disabled={disabled()} run={() => session.deleting.set(item())} />}
       </View>

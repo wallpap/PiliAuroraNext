@@ -148,7 +148,9 @@ test("music discussion keeps drafts through an MV, a thread and a refresh but re
   const { app, calls } = await start({ info: () => ({ ...song, oid: target, mv: { address: bvid, cid: "22" } }) });
   await app.waitFor("text:讨论内容");
   expect(calls("comments")[0]).toMatchObject({ subject: { music: oid }, roleRevision: 9 });
+  await app.press("label:撰写评论");
   await app.type("label:评论内容", "草稿");
+  await app.press("label:收起编辑器");
   await app.press("label:1 条回复");
   await app.waitFor("text:回复观众");
   expect(app.count("text:晨光")).toBe(0);
@@ -158,13 +160,18 @@ test("music discussion keeps drafts through an MV, a thread and a refresh but re
   expect(calls("media")[0].cid).toBe("22");
   await app.press("id:vod-back");
   await app.waitFor("text:晨光");
+  await app.press("label:撰写评论");
   expect(app.value("label:评论内容")).toBe("草稿");
+  await app.press("label:收起编辑器");
   await app.press("label:刷新音乐详情");
+  await app.press("label:撰写评论");
   expect(app.value("label:评论内容")).toBe("草稿");
+  await app.press("label:收起编辑器");
   target = "37";
   await app.press("label:刷新音乐详情");
   await app.waitFor("text:讨论内容");
   expect(calls("comments").at(-1)).toMatchObject({ subject: { music: target } });
+  await app.press("label:撰写评论");
   expect(app.value("label:评论内容")).toBe("");
 });
 
@@ -217,7 +224,9 @@ test("music recommendations discard late rows on their own account change and re
 test("reopening the same BGM from a related video returns to the song and keeps its draft", async () => {
   const { app, calls } = await start({ info: () => ({ ...song, oid }) });
   await app.waitFor("text:讨论内容");
+  await app.press("label:撰写评论");
   await app.type("label:评论内容", "未发评论");
+  await app.press("label:收起编辑器");
   await app.press("label:查看使用稿件");
   await app.waitFor("label:相关视频");
   await app.press("label:相关视频");
@@ -226,7 +235,9 @@ test("reopening the same BGM from a related video returns to the song and keeps 
   await app.waitFor("label:查看音乐 发现晨光");
   await app.press("label:查看音乐 发现晨光");
   expect(app.count("text:晨光")).toBe(1);
+  await app.press("label:撰写评论");
   expect(app.value("label:评论内容")).toBe("未发评论");
+  await app.press("label:收起编辑器");
   expect(calls("musicDetail").length).toBe(1);
   await app.press("id:vod-back");
   expect(app.count("label:展开视频简介")).toBe(0);
