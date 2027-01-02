@@ -10,6 +10,31 @@ pub(super) struct Span {
     address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     topic_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emote: Option<Emote>,
+}
+
+#[derive(Serialize)]
+struct Emote {
+    url: String,
+    size: u8,
+}
+
+fn emote(node: &Value) -> Option<Emote> {
+    if node["type"] != "RICH_TEXT_NODE_TYPE_EMOJI" {
+        return None;
+    }
+    let emoji = &node["emoji"];
+    let url = ["webp_url", "gif_url", "icon_url"]
+        .into_iter()
+        .find_map(|key| {
+            let path = emoji[key].as_str().filter(|path| path.len() <= 2048)?;
+            image_source(path)
+        })?;
+    Some(Emote {
+        url,
+        size: if emoji["size"] == 2 { 40 } else { 20 },
+    })
 }
 
 fn sources(body: &Value) -> [&Value; 2] {
@@ -62,6 +87,29 @@ fn address(node: &Value) -> Option<String> {
     None
 }
 
+// Timeline cards are buttons themselves. Only the detail exposes link targets.
+pub(super) fn preview(body: &Value, text: &str) -> Vec<Span> {
+    if !sources(body).iter().any(|source| {
+        source["rich_text_nodes"].as_array().is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|node| node["type"] == "RICH_TEXT_NODE_TYPE_EMOJI")
+        })
+    }) {
+        return Vec::new();
+    }
+    let mut result = spans(body, text);
+    if !result.iter().any(|span| span.emote.is_some()) {
+        return Vec::new();
+    }
+    for span in &mut result {
+        span.mid = None;
+        span.topic_id = None;
+        span.address = None;
+    }
+    result
+}
+
 pub(super) fn spans(body: &Value, text: &str) -> Vec<Span> {
     for source in sources(body) {
         let Some(nodes) = source["rich_text_nodes"].as_array() else {
@@ -78,6 +126,7 @@ pub(super) fn spans(body: &Value, text: &str) -> Vec<Span> {
             let end = start + text.len();
             let mut offset = 0;
             let mut spans = Vec::new();
+            let mut images = 0;
             for node in nodes {
                 let left = offset.max(start);
                 offset += label(node, original).len();
@@ -91,17 +140,22 @@ pub(super) fn spans(body: &Value, text: &str) -> Vec<Span> {
                     Some("RICH_TEXT_NODE_TYPE_TOPIC") => (None, rid(), None),
                     _ => (None, None, address(node)),
                 };
+                let emote = if images < 128 { emote(node) } else { None };
+                images += usize::from(emote.is_some());
                 spans.push(Span {
+                    emote,
                     text: combined[left..right].to_owned(),
                     mid,
                     topic_id,
                     address,
                 });
             }
-            if spans
-                .iter()
-                .any(|span| span.mid.is_some() || span.topic_id.is_some() || span.address.is_some())
-            {
+            if spans.iter().any(|span| {
+                span.emote.is_some()
+                    || span.mid.is_some()
+                    || span.topic_id.is_some()
+                    || span.address.is_some()
+            }) {
                 return spans;
             }
             break;
@@ -153,6 +207,28 @@ mod tests {
                 {"text":"@乙"},{"text":"地址"},{"text":"#话题#"}
             ])
         );
+    }
+
+    #[test]
+    fn emotes_require_exact_text_and_allowed_sources_in_cards_and_details() {
+        let body = json!({"desc":{"rich_text_nodes":[
+            {"type":"RICH_TEXT_NODE_TYPE_AT","rid":"42","text":"@甲"},
+            {"type":"RICH_TEXT_NODE_TYPE_EMOJI","orig_text":"[大]",
+             "emoji":{"webp_url":"https://example.org/icon.webp","icon_url":"//i1.hdslb.com/a.png?q=1","size":2}},
+            {"type":"RICH_TEXT_NODE_TYPE_EMOJI","text":"[坏]","emoji":{"icon_url":"https://example.org/icon.png"}}
+        ]}});
+        let text = "@甲[大][坏]";
+        assert!(preview(&body, "[大]").is_empty());
+        let card = serde_json::to_value(preview(&body, text)).unwrap();
+        assert_eq!(card[0], json!({"text":"@甲"}));
+        assert_eq!(
+            card[1],
+            json!({"text":"[大]","emote":{"url":"https://i1.hdslb.com/a.png","size":40}})
+        );
+        assert_eq!(card[2], json!({"text":"[坏]"}));
+        let detail = serde_json::to_value(spans(&body, text)).unwrap();
+        assert_eq!(detail[0]["mid"], "42");
+        assert_eq!(detail[1], card[1]);
     }
 
     #[test]

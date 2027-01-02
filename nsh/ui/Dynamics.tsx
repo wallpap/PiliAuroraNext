@@ -1,3 +1,4 @@
+import { Emote } from "./Emote";
 import { Hint } from "./Hint";
 import { cleanup, computed, effect, host, Image, List, type ListRef, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
 import { opusAddress } from "./Article";
@@ -100,7 +101,8 @@ function PostText(props: { post: Post; short?: boolean; links?: PostLinks }) {
       ) : !!props.post.text && <Text style={{
         color: color.text, fontSize: props.short ? 15 : 16, lineHeight: props.short ? 23 : 24,
         numberOfLines: props.short ? 6 : undefined,
-      }}>{props.post.text}</Text>}
+      }}>{props.post.spans?.length ? props.post.spans.map(span => span.emote
+        ? <Emote item={{ ...span.emote, text: span.text }} /> : span.text) : props.post.text}</Text>}
     </>
   );
 }

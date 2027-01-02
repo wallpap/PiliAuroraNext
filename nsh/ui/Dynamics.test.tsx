@@ -157,13 +157,15 @@ test("author links return to the retained timeline or the original repost detail
 test("inline dynamic links route only the pressed node", () => {
   const opened: string[] = [];
   const body = dynamicText([
-    { text: "@星河", mid: "9007199254740999" }, { text: " 你好[笑]\n" },
+    { text: "@星河", mid: "9007199254740999" }, { text: " 你好" },
+    { text: "[笑]", emote: { url: "https://i1.hdslb.com/a.png", size: 20 } }, { text: "\n" },
     { text: "原文", address: "https://www.bilibili.com/read/cv42" }, { text: "原文", address: "rl42" },
     { text: "#白夜#", topicId: "9007199254740998" },
   ], { openCreator: (id) => opened.push("creator:" + id), open: (input) => opened.push(input),
     openTopic: (id, name) => opened.push(name + id) });
   const paragraph = body.document.blocks[0];
   if (paragraph.type !== "paragraph") throw new Error("missing paragraph");
+  expect(paragraph.content[2]).toEqual({ type: "image", src: "https://i1.hdslb.com/a.png", alt: "[笑]", width: 20, height: 20 });
   for (const node of paragraph.content) if (node.type === "link") body.onLinkPress(node);
   body.onLinkPress({ url: "https://example.org/" });
   expect(opened).toEqual(["creator:9007199254740999", "https://www.bilibili.com/read/cv42", "rl42", "白夜9007199254740998"]);

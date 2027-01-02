@@ -71,6 +71,20 @@ test("a failed comment emote falls back to the original token", async () => {
   await app.waitFor("text:前[坏]后");
 });
 
+test("Android retries inline emotes independently and restores text after the last image fails", async () => {
+  const url = "https://i0.hdslb.com/missing.webp";
+  const gif = "https://i0.hdslb.com/missing.gif";
+  const app = await launch(() => page([{ ...top, message: "前[大]中[坏]后", emotes: [
+    { text: "[大]", size: 40, url, fallback: [gif, picture] },
+    { text: "[坏]", size: 20, url, fallback: [gif] },
+  ] }]), true, 360, 840, "android");
+  await app.failImages("https://i0.hdslb.com/missing.*");
+  await app.press("label:评论");
+  await app.waitFor("text:前\uFFFC中[坏]后");
+  expect(app.layout("label:[大]")?.height).toBe(40);
+  expect(app.count("label:[坏]")).toBe(0);
+});
+
 test("picture comments open at the tapped index and preserve the original in a reply thread", async () => {
   const app = await launch((q) => q.action === "comments" && q.root ? page([reply])
     : page([{ ...top, pictures: [picture, picture] }]), true, 360, 900);

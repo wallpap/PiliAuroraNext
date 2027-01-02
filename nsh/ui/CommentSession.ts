@@ -2,7 +2,7 @@ import { batch, computed, host, signal } from "nsh";
 import { createFilteredList } from "./FilteredList";
 
 export type Vote = "like" | "dislike";
-export type CommentEmote = { text: string; url: string; size: 20 | 40 };
+export type CommentEmote = { text: string; url: string; fallback?: string[]; size: 20 | 40 };
 export type Comment = {
   id: string; author: string; message: string; likes: number; replies: number; pinned: boolean;
   avatar?: string | null; created?: number | null; pictures?: string[];

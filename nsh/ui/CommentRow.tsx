@@ -1,8 +1,9 @@
+import { Emote } from "./Emote";
 import { Hint } from "./Hint";
-import { Canvas, Image, Path2D, signal, Text, View } from "nsh";
+import { Canvas, Image, Path2D, platform, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { PictureGrid, type Preview } from "./Gallery";
-import type { Comment, CommentEmote, CommentSession } from "./CommentSession";
+import type { Comment, CommentSession } from "./CommentSession";
 import { color, dateLabel } from "./Controls";
 import { HomeIcon } from "./HomeIcon";
 import { likePath } from "./Paint";
@@ -45,14 +46,6 @@ function Tool(props: {
       {content()}
     </Button>
   ) : <View accessible accessibilityLabel={props.label} style={style}>{content()}</View>;
-}
-
-function Emote(props: { item: CommentEmote }) {
-  const failed = signal(false);
-  return <>{failed() ? <Text>{props.item.text}</Text> :
-    <Image src={props.item.url} accessibilityLabel={props.item.text} copyText={props.item.text}
-      style={{ width: props.item.size, height: props.item.size, verticalAlign: "middle" }}
-      onError={() => failed.set(true)} />}</>;
 }
 
 function messageParts({ message, emotes }: Comment) {

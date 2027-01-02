@@ -1,6 +1,6 @@
 import type { TextViewInline, TextViewDocument } from "nsh/base";
 
-export type PostSpan = { text: string; mid?: string; address?: string; topicId?: string };
+export type PostSpan = { text: string; emote?: { url: string; size: 20 | 40 }; mid?: string; address?: string; topicId?: string };
 export type PostLinks = {
   openCreator: (mid: string) => void;
   open: (address: string) => void;
@@ -10,6 +10,10 @@ export type PostLinks = {
 export function dynamicText(spans: PostSpan[], links: PostLinks) {
   const targets = new Map<string, PostSpan>();
   const content = spans.map((span, index): TextViewInline => {
+    if (span.emote) {
+      const { url, size } = span.emote;
+      return { type: "image", src: url, alt: span.text, width: size, height: size };
+    }
     const text: TextViewInline = { type: "text", text: span.text };
     if (!span.mid && !span.address && !span.topicId) return text;
     const url = "#link-" + index;

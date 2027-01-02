@@ -337,15 +337,24 @@ fn comment_emotes(content: &Value, message: &str) -> Vec<Value> {
             if text.trim().is_empty() || text.len() > 128 || !message.contains(text) {
                 return None;
             }
-            let url = ["webp_url", "gif_url", "url"].into_iter().find_map(|key| {
-                let path = entry[key].as_str().filter(|path| path.len() <= 2048)?;
-                image_source(path)
-            })?;
-            let size = match entry["meta"]["size"].as_u64() {
-                Some(2) => 40,
-                _ => 20,
-            };
-            Some(json!({ "text": text, "url": url, "size": size }))
+            let mut sources = Vec::new();
+            for key in ["webp_url", "gif_url", "url"] {
+                if let Some(url) = entry[key]
+                    .as_str()
+                    .filter(|path| path.len() <= 2048)
+                    .and_then(image_source)
+                    && !sources.contains(&url)
+                {
+                    sources.push(url);
+                }
+            }
+            let (url, fallback) = sources.split_first()?;
+            let size = if entry["meta"]["size"] == 2 { 40 } else { 20 };
+            let mut emote = json!({ "text": text, "url": url, "size": size });
+            if !fallback.is_empty() {
+                emote["fallback"] = json!(fallback);
+            }
+            Some(emote)
         })
         .take(64)
         .collect()

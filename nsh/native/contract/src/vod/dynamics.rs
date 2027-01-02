@@ -598,7 +598,11 @@ impl DynamicPost {
     }
 
     fn remove_highlights(&mut self) {
-        self.text = strip_highlights(&self.text);
+        let plain = strip_highlights(&self.text);
+        if plain != self.text {
+            self.spans.clear();
+            self.text = plain;
+        }
         self.title = self.title.as_deref().map(strip_highlights);
         if let Some(original) = &mut self.original {
             original.remove_highlights();
@@ -709,8 +713,8 @@ fn dynamic_post(item: &Value, include_original: bool) -> Option<DynamicPost> {
         article_id: article_id(&item["basic"], article),
         opus: opus.is_object(),
         comment_subject: comment_subject(&item["basic"]),
+        spans: rich_text::preview(body, &text),
         text,
-        spans: Vec::new(),
         collection_id: None,
         pictures,
         video: card(&major["archive"]).or_else(|| card(&major["ugc_season"])),
