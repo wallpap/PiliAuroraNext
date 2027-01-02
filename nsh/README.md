@@ -54,7 +54,7 @@ pwsh -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -ExerciseRotation
 
 ## 依赖来源
 
-工具链与依赖版本见构建脚本、[Cargo.lock](native/Cargo.lock) 和 [Gradle 锁文件](android/app/gradle.lockfile)。更新 Android 依赖时用构建参数 `-WriteDependencyLocks` 同步锁文件。
+[CLI](../tool/nsh/toolchain.ps1) 和 [Android AAR](../tool/nsh/build.ps1) 共用 NSH 发布版本，各自校验下载文件。[Windows 依赖](native/windows/Cargo.toml)和 [Cargo.lock](native/Cargo.lock) 需与该版本一致。更新 Gradle 管理的 Android 依赖时用构建参数 `-WriteDependencyLocks` 同步[锁文件](android/app/gradle.lockfile)。
 
 Android 扫一扫通过系统 Camera2 和照片选择器取图，使用 Google Maven 的 `com.google.mlkit:barcode-scanning:17.3.0` 随包模型在本机识别二维码，适用 [ML Kit 服务条款](https://developers.google.com/ml-kit/terms)。
 

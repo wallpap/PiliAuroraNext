@@ -107,11 +107,11 @@ function Get-NshAar {
     if (!(Test-Path -LiteralPath $aar)) {
         $archive = Get-VerifiedArchive (Join-Path $nshTools 'nsh-embed-android.zip') `
             "$nshRelease/nsh-embed-android.zip" `
-            'b241c14a66efad45cc1ae0eab13db18245f201ba8e853934e26f4dd0cce7820b'
+            'ee26cd193524c8117a3e01326942d1c3b61872ddf0dd88f1b31b57998711cf1c'
         Expand-Archive -LiteralPath $archive -DestinationPath $nshTools -Force
     }
     if ((Get-FileHash -LiteralPath $aar -Algorithm SHA256).Hash -ne
-        '68873adde0b0eadcfe08c9dfd259b27d8cde49da63b905afa200de4355a6abc1') {
+        'f9d79d331e4008af5cd6420c71048f9b5a4160ef0ceeabe5c6a1fe8219ec9f3c') {
         throw "SHA-256 mismatch for $aar"
     }
     $aar
