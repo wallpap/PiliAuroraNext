@@ -243,15 +243,17 @@ test("manual playlist reads survive playing frames but lose navigation rights on
   playback.close();
 });
 
-test("pending recommendations cannot take over a replay, a changed filter or a new media ticket", async () => {
-  let filter = "0", tickets = 0;
+test("pending recommendations cannot take over a replay, changed preferences or a new media ticket", async () => {
+  let filter = "0", tickets = 0, allow = true, requests = 0;
   let release!: () => void;
   const opened: string[] = [];
   const playback = createPlaybackSession(() => null, async () => ({ ticket: ++tickets }));
   const order = createPlaybackOrder({
     playback, repeat: () => 4, media: () => media, checks: createAuthorChecks(),
     filterKey: () => filter, canLeave: () => true, open: (address) => opened.push(address),
+    allowRelated: () => allow,
     recommendations: () => new Promise((resolve) => {
+      requests++;
       release = () => resolve([{ bvid: next, title: "", author: "", cover: null }]);
     }),
   });
@@ -259,17 +261,26 @@ test("pending recommendations cannot take over a replay, a changed filter or a n
     if (playback.observe(sample)) order.observe(sample, () => {});
   };
   await playback.select(media, parts[1]);
-  for (const reason of ["cancel", "replay", "filter", "ticket"]) {
+  for (const reason of ["cancel", "replay", "filter", "preference", "ticket"]) {
+    allow = true;
     send(frame(1, "22"));
     send(frame(1, "22", true));
     expect(order.pending()).toBe(true);
     if (reason === "cancel") order.cancel();
     if (reason === "replay") send(frame(1, "22"));
     if (reason === "filter") filter = "1";
+    if (reason === "preference") allow = false;
     if (reason === "ticket") await playback.select(media, parts[0]);
     release();
     await Promise.resolve();
     expect(order.pending()).toBe(false);
+    if (!allow) {
+      const before = requests;
+      send(frame(1, "22"));
+      send(frame(1, "22", true));
+      expect(requests).toBe(before);
+      expect(order.error()).toBe("");
+    }
   }
   expect(opened).toEqual([]);
   playback.close();

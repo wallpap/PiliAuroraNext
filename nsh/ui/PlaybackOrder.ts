@@ -99,6 +99,7 @@ export function createPlaybackOrder(options: {
   filterKey: () => string;
   checks: AuthorChecks;
   recommendations: (bvid: string) => Promise<DiscoveryVideo[]>;
+  allowRelated?: () => boolean;
 }) {
   const { playback, media } = options;
   const currentQueue = () => {
@@ -106,7 +107,11 @@ export function createPlaybackOrder(options: {
     if (queue?.current()) return queue;
   };
   // Explicit play-all starts a sequential queue without changing the saved mode.
-  const repeat = () => currentQueue()?.playAll?.() ? sequential : options.repeat();
+  const repeat = () => {
+    const mode = options.repeat();
+    if (currentQueue()?.playAll?.() || (mode === related && options.allowRelated?.() === false)) return sequential;
+    return mode;
+  };
   const pending = signal(false);
   const error = signal("");
   let playing: number | undefined;
