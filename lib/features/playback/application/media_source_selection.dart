@@ -117,15 +117,17 @@ class _CdnSources {
     : originals = urls.where((url) => url.trim().isNotEmpty).toList() {
     try {
       for (final url in originals) {
-        if (_mirrorRegex.hasMatch(url)) {
+        if (_mirrorRegex.firstMatch(url) case final mirror?) {
           final uri = Uri.parse(url);
           if (uri.queryParameters['os'] != 'mcdn') {
-            // 精确匹配使用接口原文，避免重新编码或借用其它主机的签名。
-            _signedMirrors.putIfAbsent(uri.host, () => url);
+            // 仅去掉镜像的显式端口，避免重编码签名。原始地址仍参与回退。
+            final port = mirror[1];
+            final signed = port == null ? url : url.replaceFirst(port, '');
+            _signedMirrors.putIfAbsent(uri.host, () => signed);
             // Akamai 的令牌不能借给普通 CDN，只参与原始签名地址选择。
             if (uri.host.endsWith('.akamaized.net')) continue;
             if (_primary == null) {
-              _primary = url;
+              _primary = signed;
               _primaryUri = uri;
             }
             continue;
@@ -157,7 +159,7 @@ class _CdnSources {
 
   static const _proxyTf = 'proxy-tf-all-ws.bilivideo.com';
   static final _mirrorRegex = RegExp(
-    r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)/upgcxcode',
+    r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[\w-]+)\.(?:bilivideo|akamaized)\.(?:com|net)(:\d{1,5})?/upgcxcode',
   );
   static final _mCdnTfRegex = RegExp(
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
@@ -199,7 +201,12 @@ class _CdnSources {
               .toString();
         }
         if (service == CDNService.backupUrl || !rewriteHosts) return _primary!;
-        return uri.replace(host: service.host).toString();
+        return uri
+            .replace(
+              host: service.host,
+              port: uri.isScheme('http') ? 80 : 443,
+            )
+            .toString();
       }
       if (_mcdnUpgcxcode case final url?) {
         // MCDN 的专用端口（如 4483）只适用于原节点，镜像使用协议默认端口。

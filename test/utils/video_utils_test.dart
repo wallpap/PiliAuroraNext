@@ -285,6 +285,40 @@ void main() {
     );
   });
 
+  test('带端口的 UPOS 镜像保留签名和原始回退，改写主机不携带节点端口', () async {
+    const source =
+        'https://upos-sz-mirrorcosov.bilivideo.com:4483/upgcxcode/v.m4s'
+        '?os=cosovbv&sig=A%2bb%2F&key=1&key=2';
+    final expected = source.replaceFirst(':4483', '');
+    await GStorage.setting.put(SettingBoxKey.enableMultiCdn, true);
+    await GStorage.setting.put(SettingBoxKey.cdnFallbackOrder, ['ali']);
+    for (final service in [CDNService.backupUrl, CDNService.cosov]) {
+      final urls = MediaSourceSelection.getCdnUrls([
+        source,
+      ], defaultCDNService: service);
+      expect(urls.first, expected);
+      expect(Uri.parse(urls[1]).host, CDNService.ali.host);
+      expect(Uri.parse(urls[1]).hasPort, isFalse);
+      expect(urls.last, source);
+    }
+    expect(
+      MediaSourceSelection.getCdnUrl(
+        [source],
+        defaultCDNService: CDNService.baseUrl,
+      ),
+      source,
+    );
+    await GStorage.setting.put(SettingBoxKey.disableAudioCDN, true);
+    expect(
+      MediaSourceSelection.getCdnUrls(
+        [source],
+        defaultCDNService: CDNService.hw,
+        isAudio: true,
+      ),
+      [expected, source],
+    );
+  });
+
   test('MCDN 改写到镜像时使用默认端口，原始候选保留来源端口', () async {
     await GStorage.setting.put(SettingBoxKey.enableMultiCdn, true);
     await GStorage.setting.put(SettingBoxKey.cdnFallbackOrder, ['hw']);
