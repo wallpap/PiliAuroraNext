@@ -32,7 +32,7 @@ Android 默认构建 `arm64-v8a`。在 x86_64 模拟器上，构建、独立冒�
 [检查脚本](../tool/nsh/check.ps1)默认检查 UI 和 Rust 合同，任一步失败即停止。UI 与构建共用[锁定的工具链](../tool/nsh/toolchain.ps1)，首次使用会下载并校验 CLI，无需全局安装。仅检查 Rust 时不会下载 NSH。
 
 ```powershell
-pwsh -File tool/nsh/check.ps1                 # 全部
+pwsh -File tool/nsh/check.ps1                 # UI 和 Rust 合同
 pwsh -File tool/nsh/check.ps1 -Scope ui       # TSX 检查与测试
 pwsh -File tool/nsh/check.ps1 -Scope contract # preview-contract 格式、Clippy 与测试
 ```
@@ -42,7 +42,7 @@ pwsh -File tool/nsh/check.ps1 -Scope contract # preview-contract 格式、Clippy
 普通[冒烟测试](../tool/nsh/smoke.ps1)只检查启动和桥接，不能代替播放验证。准备 FFmpeg（含 libx264）和 ffprobe，再按平台运行：
 
 ```powershell
-python tool/nsh/prepare_fixtures.py --profile 1080p30
+uv run --locked python tool/nsh/prepare_fixtures.py --profile 1080p30
 $fixture = 'build/nsh/fixtures/1080p30'
 pwsh -File tool/nsh/smoke.ps1 -Platform windows -PlaybackFixture $fixture -ExercisePlayback
 
@@ -50,7 +50,9 @@ pwsh -File tool/nsh/build.ps1 -Platform android -PlaybackFixture $fixture
 pwsh -File tool/nsh/playback_android.ps1 -Serial <adb-serial> -ExerciseRotation
 ```
 
-切源和音画标记见[样片生成参数](../tool/nsh/prepare_fixtures.py)，窗口交接见 [Windows 离线探针](../tool/nsh/playback_offline_windows.ps1)，备份兼容性见 [Flutter 数据夹具](../tool/nsh/export_data_fixtures_test.dart)。
+Android 旋转测试前先锁定设备当前方向。需要验证切源时，生成样片加 `--with-alternate`，重新构建 Android 样片包，并在播放测试命令中加 `-SourceSwitches 2`。含 `alternate/` 的样片包与普通样片包输出到不同目录。
+
+准备好 1080p30 样片后，运行 `fvm flutter test --no-pub tool/nsh/export_data_fixtures_test.dart` 生成[合成迁移数据](../tool/nsh/export_data_fixtures_test.dart)。音画标记见[样片生成参数](../tool/nsh/prepare_fixtures.py)，窗口交接见 [Windows 离线探针](../tool/nsh/playback_offline_windows.ps1)。
 
 ## 依赖来源
 

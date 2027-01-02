@@ -10,6 +10,7 @@ param(
     [string]$PlaybackFixture,
     [string]$LibmpvDirectory,
     [switch]$WriteDependencyLocks,
+    [switch]$TestHost,
     [switch]$Smoke,
     [string]$Serial,
     [ValidateSet('arm64-v8a', 'x86_64')]
@@ -37,6 +38,9 @@ if ($Platform -eq 'windows' -and ($PlaybackFixture -or $WriteDependencyLocks -or
 }
 if ($Platform -ne 'windows' -and $LibmpvDirectory) {
     throw '-LibmpvDirectory requires -Platform windows.'
+}
+if ($TestHost -and $Platform -ne 'windows') {
+    throw '-TestHost requires -Platform windows.'
 }
 if ($LibmpvDirectory) {
     $LibmpvDirectory = (Resolve-Path -LiteralPath $LibmpvDirectory).Path
@@ -144,6 +148,11 @@ try {
         $env:PILIAURORA_NSH_BUNDLE = Join-Path $bundle 'bundle.nshc'
         $env:PILIAURORA_NSH_CAPABILITIES = Join-Path $bundle 'capabilities.json'
         $env:PILIAURORA_NSH_APP_CONFIG = Join-Path $bundle 'app.json'
+        if ($TestHost) {
+            # Host tests compile the embedded bundle with the same inputs as the preview.
+            cargo test --locked --release -p piliaurora-nsh-preview
+            if ($LASTEXITCODE -ne 0) { throw 'Windows host tests failed.' }
+        }
         cargo build --locked --release -p piliaurora-nsh-preview
         if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed.' }
         $artifact = Join-Path $output 'piliaurora-nsh-preview.exe'
