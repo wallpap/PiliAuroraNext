@@ -28,6 +28,7 @@ async function launch(handler: (q: Query) => unknown, signedIn = true, width = 3
           case "media": return { ticket: 1, quality: 64, qualities: [64] };
           case "messages": return (q.request as { kind: string }).kind === "unread" ? {} : 0;
           case "resume": return null;
+          case "related": return [];
           case "videoReaction": return { state: "current", snapshot: { like: false, coin: 0, favorite: false } };
           case "commentWrite": case "comments":
             if ((q.subject as { video?: string })?.video !== aid || q.roleRevision !== (signedIn ? 9 : null)) throw new Error("评论归属错误");
@@ -555,4 +556,220 @@ test("filter changes invalidate both orders without losing the draft or acceptin
   expect(session.active().items()).toEqual([]);
   expect(session.draft().text).toBe("主草稿");
   session.dispose();
+});
+
+test("disabled video and season replies have no hidden swipe target or background requests", async () => {
+  for (const isSeason of [false, true]) {
+    const reads: unknown[] = [];
+    const app = await open("./App.tsx", { platform: "android", width: 390, height: 844, clock: {},
+      host: { params: { startVideo: isSeason ? "ss11" : "av1234" }, handlers: {
+        "profile.command": { revision: 1, accounts: [], roles: [], roleRevisions: [], preferences: {
+          showVideoReply: isSeason, showBangumiReply: !isSeason, showRelatedVideo: false, playRepeat: 4,
+        } },
+        "vod.query": (query: unknown) => {
+          const { action } = query as { action: string };
+          if (action === "detail") return { aid, isSeason, selected: isSeason ? "1" : "44",
+            video: { bvid: "BV1Kb411W75N", title: "评论测试", author: "作者" },
+            parts: [{ cid: "44", number: 1, title: "开头", ...(isSeason ? { episodeId: "1", episodeAid: aid } : {}) }] };
+          if (action === "media" || action === "episodeMedia") return { ticket: 1 };
+          if (action === "related" || action === "comments") reads.push(query);
+          return null;
+        },
+      } },
+    });
+    await app.waitFor("label:简介");
+    expect(app.count("label:评论")).toBe(0);
+    expect(app.count("text:相关推荐")).toBe(0);
+    await app.drag("id:vod-intro", { x: -108 });
+    await app.clock!.runFor(300);
+    expect(app.accessibility("label:简介")?.selected).toBe(true);
+    expect(app.count("id:comment-list")).toBe(0);
+    expect(reads).toEqual([]);
+  }
+});
+
+test("Android previews a drag without reading comments and cancels interrupted or vertical gestures", async () => {
+  let reads = 0;
+  const app = await launch(() => { reads++; return page([top]); }, false, 390, 844, "android");
+  const start = { type: "down", target: "id:vod-intro", position: { x: 260, y: 120 } } as const;
+  const move = { type: "move", position: { x: 151, y: 120 } } as const;
+  await app.touch([{ id: 1, actions: [start, move] }]);
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
+  expect(app.count("text:正在加载评论…")).toBe(1);
+  await app.touch([{ id: 1, actions: [{ type: "cancel" }] }]);
+  await app.clock!.runFor(260);
+  expect(app.count("text:正在加载评论…")).toBe(0);
+  await app.touch([{ id: 1, actions: [start, { type: "move", position: { x: 258, y: 91 } }, move, { type: "up" }] }]);
+  await app.drag("id:vod-intro", { x: -36 });
+  await app.touch([{ id: 1, actions: [start, move, { type: "move", position: { x: 250, y: 120 } }, { type: "up" }] }]);
+  await app.touch([{ id: 1, actions: [start, move] }]);
+  await app.setViewport(820, 430);
+  await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
+  await app.clock!.runFor(260);
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
+  expect(app.count("id:comment-list")).toBe(0);
+  expect(reads).toBe(0);
+});
+
+test("Android keeps the exact comment scroll position across rapid tab changes and back", async () => {
+  const items = Array.from({ length: 48 }, (_, i) => row(String(i + 1), "正文".repeat(i % 5 * 9 + 1)));
+  let reads = 0;
+  const app = await launch(() => { reads++; return page(items); }, false, 390, 844, "android");
+  await app.press("label:评论");
+  await app.clock!.runFor(300);
+  await app.scroll("id:comment-list", 1473);
+  await app.clock!.runFor(300);
+  const marker = items.map(item => "id:comment-thread-" + item.id).find(id => app.layout(id)?.clipped === false)!;
+  const before = app.layout(marker)!;
+  expect(before.clipped).toBe(false);
+  await app.host.send("vod.back");
+  expect(app.count("id:comment-list")).toBe(0);
+  await app.press("label:评论");
+  await app.press("label:简介");
+  await app.press("label:评论");
+  await app.clock!.runFor(300);
+  expect(app.layout(marker)).toEqual(before);
+  expect(app.count("label:撰写评论")).toBe(0);
+  await app.press("label:评论");
+  await app.clock!.runFor(600);
+  expect(app.layout("id:comment-thread-1")?.clipped).toBe(false);
+  expect(app.count("label:撰写评论")).toBe(1);
+  expect(reads).toBe(1);
+});
+
+test("Android keeps the exact parent row under a reply panel and across sort changes with a folded player", async () => {
+  const items = Array.from({ length: 48 }, (_, i) => row(String(i + 1), "评论".repeat(i % 6 * 9 + 1), { replies: 1 }));
+  const reads: string[] = [];
+  const app = await launch(q => {
+    if (q.action !== "comments") throw new Error("unexpected write");
+    reads.push(q.root ?? (q.hot ? "hot" : "new"));
+    return page(q.root ? [reply] : q.hot ? items : [row("55", "时间排序")]);
+  }, false, 390, 844, "android");
+  await app.host.send("preview.player-state", { generation: 1, source: "BV1Kb411W75N:44", ready: true,
+    playing: false, failed: false, videoWidth: 720, videoHeight: 1280, positionMs: 3100, durationMs: 60000, message: "" });
+  await app.press("label:评论");
+  await app.clock!.runFor(300);
+  await app.scroll("id:comment-list", 1845);
+  await app.scroll("id:comment-list", -90);
+  await app.clock!.runFor(300);
+  const selected = items.find(item => {
+    const layout = app.layout("id:comment-thread-" + item.id);
+    return layout && !layout.clipped && layout.y > 200;
+  })!;
+  expect(Number(selected.id) > 5).toBe(true);
+  const target = "id:comment-thread-" + selected.id;
+  const before = app.layout(target);
+  await app.press(target);
+  await app.waitFor("text:楼中楼回复");
+  await app.clock!.runFor(300);
+  expect(app.count("label:切换到最新")).toBe(0);
+  expect(app.count(target)).toBe(0);
+  expect(app.layout("label:返回评论列表")!.y).toBe(app.layout("id:player-viewport")!.height);
+  await app.drag("id:comment-list", { x: 110 });
+  await app.press("label:返回评论列表");
+  await app.clock!.runFor(300);
+  expect(app.layout(target)).toEqual(before);
+  await app.press("label:切换到最新");
+  await app.waitFor("text:时间排序");
+  await app.press("label:切换到最热");
+  await app.clock!.runFor(300);
+  expect(app.layout(target)).toEqual(before);
+  await app.press(target);
+  await app.host.send("vod.back");
+  await app.clock!.runFor(300);
+  expect(app.layout(target)).toEqual(before);
+  await app.press("label:评论");
+  await app.clock!.runFor(600);
+  expect(app.layout("id:comment-thread-1")?.clipped).toBe(false);
+  expect(reads).toEqual(["hot", selected.id, "new", selected.id]);
+});
+
+test("Android swiping across a comment photo changes tabs without opening the gallery", async () => {
+  const app = await launch(() => page([{ ...top, pictures: [picture] }]), false, 390, 844, "android");
+  const photo = "label:楼主的评论第 1 张图片";
+  await app.press("label:评论");
+  await app.clock!.runFor(300);
+  await app.drag(photo, { x: 105 });
+  await app.clock!.runFor(300);
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
+  expect(app.count("label:关闭图片")).toBe(0);
+  await app.press("label:评论");
+  await app.clock!.runFor(300);
+  await app.press(photo);
+  expect(app.count("label:关闭图片")).toBe(1);
+});
+
+test("Android swipes between detail tabs, pulls to refresh, and returns from the editor before the list", async () => {
+  let reads = 0;
+  const app = await launch(q => {
+    if (q.action !== "comments") throw new Error("unexpected write");
+    reads++;
+    return page([top]);
+  }, true, 390, 844, "android");
+  await app.drag("id:vod-intro", { x: -16, y: -96 });
+  expect(reads).toBe(0);
+  await app.drag("id:vod-intro", { x: -108, y: 5 });
+  await app.waitFor("id:comment-list");
+  expect(app.count("label:评论内容")).toBe(0);
+  expect(reads).toBe(1);
+  await app.drag("id:comment-list", { y: 168 });
+  await app.clock!.runFor(500);
+  expect(reads).toBe(2);
+  await app.press("label:撰写评论");
+  await app.type("label:评论内容", "草稿");
+  await app.host.send("vod.back");
+  await app.waitFor("label:撰写评论");
+  await app.drag("id:comment-list", { x: 110 });
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
+  await app.press("label:评论");
+  await app.press("label:撰写评论");
+  expect(app.value("label:评论内容")).toBe("草稿");
+  expect(reads).toBe(2);
+});
+
+test("Android floating comment tools follow scroll direction and guests return from login to the same list", async () => {
+  const requests: string[] = [];
+  const app = await launch(q => {
+    requests.push(q.action);
+    return page(Array.from({ length: 40 }, (_, i) => row(String(i + 1), "评论" + i)));
+  }, false, 390, 844, "android");
+  await app.press("label:评论");
+  await app.waitFor("label:撰写评论");
+  expect(app.count("label:刷新评论")).toBe(0);
+  expect(app.layout("label:切换到最新")!.y < app.layout("text:评论0")!.y).toBe(true);
+  await app.scroll("id:comment-list", 640);
+  await app.clock!.runFor(200);
+  expect(app.count("label:撰写评论")).toBe(0);
+  expect(app.count("label:切换到最新")).toBe(0);
+  await app.scroll("id:comment-list", -130);
+  await app.clock!.runFor(200);
+  expect(app.enabled("label:撰写评论")).toBe(true);
+  expect(app.layout("label:切换到最新")?.clipped).toBe(false);
+  await app.press("label:撰写评论");
+  await app.waitFor("label:扫码登录");
+  await app.host.send("vod.back");
+  await app.waitFor("id:comment-list");
+  expect(app.count("label:评论内容")).toBe(0);
+  expect(requests).toEqual(["comments"]);
+});
+
+test("Android reply sheet keeps the selected parent when dismissed and never resends on back", async () => {
+  const posted: unknown[] = [];
+  const app = await launch(q => {
+    if (q.action === "comments") return page(q.root ? [reply] : [top]);
+    posted.push(q.request);
+    return { state: "confirmed", item: row("51", "已回复") };
+  }, true, 390, 844, "android");
+  await app.press("label:评论");
+  await app.press("label:1 条回复");
+  await app.drag("id:comment-list", { x: 96 });
+  await app.press("id:comment-reply-" + child);
+  await app.type("label:回复评论", "已回复");
+  await app.press("label:收起编辑器");
+  await app.press("label:撰写回复");
+  expect(app.value("label:回复评论")).toBe("已回复");
+  await app.press("label:发布回复");
+  await app.waitFor("label:撰写回复");
+  await app.host.send("vod.back");
+  expect(posted).toEqual([{ kind: "publish", message: "已回复", root, parent: child }]);
 });

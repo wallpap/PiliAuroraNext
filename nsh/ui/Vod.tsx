@@ -1,8 +1,10 @@
 import { SeasonIntro, SeasonTabs, type SeasonInfo } from "./SeasonIntro";
 import { CourseIntro, type CourseInfo } from "./CourseIntro";
-import { batch, cleanup, computed, effect, host, lifecycle, Overlay, platform, reduceMotion, Scroll, type ScrollRef, signal, type Signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, host, lifecycle, Overlay, platform, reduceMotion, Scroll, type ScrollRef, signal, type Signal, Text, untracked, View, type ViewStyle } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
+import { createHeaderScroll } from "./VideoHeader";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import { tabSlide, tabSwipe } from "./TabSwipe";
 import type { WatchedUpload } from "./CreatorArchive";
 import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
@@ -16,7 +18,7 @@ import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments, MainReply } from "./Comments";
 import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
-import { Action, BackButton, color, enterStyle, Loading } from "./Controls";
+import { Action, BackButton, color, enterStyle, Loading, showScrollbars } from "./Controls";
 import { applyTheme } from "./Paint";
 import { Discovery, DiscoveryMenu, type EmbeddedChannel } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
@@ -43,7 +45,7 @@ import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
 import { controlDefaults, createPlayerSettings } from "./PlayerSettings";
 import { createPlaybackOrder, listQueue, type LibraryQueue, type OpenQueue } from "./PlaybackOrder";
-import { Player, type PlayerState } from "./Player";
+import { Player, type DanmakuActions, type PlayerState } from "./Player";
 import { PlayerButton } from "./PlayerControls";
 import { Profile, profileStatus, type AccountStatus } from "./Profile";
 import { relatedVideos, RelatedVideos } from "./RelatedVideos";
@@ -186,6 +188,7 @@ export function Vod() {
   let profileBack: (() => boolean) | undefined;
   let settingsBack: (() => boolean) | undefined;
   let accountSwitchBack: (() => void) | undefined;
+  const danmakuActions = signal<DanmakuActions>();
   let playerBack: (() => void) | null = null;
   const settingsQuery = signal<string | null>(null);
   const themeVisible = signal(false);
@@ -329,7 +332,10 @@ export function Vod() {
     });
   };
   const videoPanel = signal<VideoPanel>(null);
-  const relatedOpen = signal(false);
+  const showRelated = () => settings.controls().showRelatedVideo &&
+    interactiveVideo() && !detail()?.isSeason && !detail()?.course && !detail()?.live;
+  const showReply = () => !!detail()?.course || (detail()?.isSeason
+    ? settings.controls().showBangumiReply : settings.controls().showVideoReply);
   const collectionOpen = signal(false);
   const comments = signal<CommentSession | null>(null);
   const commentsOpen = signal(false);
@@ -353,6 +359,7 @@ export function Vod() {
   const openComments = () => {
     const aid = currentAid();
     const document = article();
+    if (!document && !showReply()) return;
     const lesson = courseLesson();
     const subject = document ? document.opusSubject ?? { article: document.id }
       : lesson ? { course: lesson } : aid ? { video: aid } : null;
@@ -491,7 +498,6 @@ export function Vod() {
     videoSpace.set(null);
     allParts.set(false);
     videoPanel.set(null);
-    relatedOpen.set(false);
     collectionOpen.set(false);
     resetComments();
     chatOpen.set(false);
@@ -740,7 +746,6 @@ export function Vod() {
     videoSpace.set(null);
     playback.close();
     queue.set(undefined);
-    relatedOpen.set(false);
     collectionOpen.set(false);
     resetComments();
     chatOpen.set(false);
@@ -844,6 +849,7 @@ export function Vod() {
     }
     recordingError.set("");
     accountStatus.set(status);
+    if (detail() && !showReply()) commentsOpen.set(false);
     discovery.configure(status);
     if (previous && mainChanged && pages().length) {
       const page = reading();
@@ -1181,12 +1187,82 @@ export function Vod() {
     else (desktopVideo() ? relatedScroll : introScroll)?.scrollTo({ y: 0, animated: !reduceMotion() });
   };
 
+  function VideoPages() {
+    const width = signal(0);
+    const drag = signal<number | null>(null);
+    const tabs = () => !allParts() && (interactiveVideo() || !!courseLesson());
+    const sliding = () => platform.os === "android" && tabs() && showReply();
+    const scope = computed(() => {
+      const session = comments();
+      if (!sliding() || !width() || fullScreen() || inPip() || videoSpace() || videoPanel() || gallery.selection() ||
+          (readingComments() && (session?.thread() || session?.writing() || session?.deleting() || session?.composing()))) return null;
+      return [detail()?.video.bvid, selectedPart(), mainRevision(), width(), readingComments()].join("/");
+    });
+    const swipe = tabSwipe(scope, step => {
+      if (readingComments() !== (step > 0)) selectVideoTab(step > 0);
+    }, drag.set);
+    effect(() => {
+      scope();
+      drag.set(null);
+    });
+    const progress = () => Math.max(0, Math.min(1, Number(readingComments()) - (drag() ?? 0) / Math.max(1, width())));
+    const pane = (replies: boolean): ViewStyle => {
+      const active = readingComments() === replies;
+      return {
+        position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
+        pointerEvents: active ? "auto" : "none",
+        display: active || sliding() ? "flex" : "none",
+        ...sliding() && tabSlide(Number(replies) - progress(), drag() !== null),
+      };
+    };
+    return <View {...swipe} accessibilityElementsHidden={fullScreen()} style={{
+      display: fullScreen() ? "none" : "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0,
+      borderLeftWidth: splitDetail() ? 1 : 0, borderLeftColor: color.divider,
+    }}>
+      {tabs() && !(sliding() && readingComments() && comments()?.thread()) &&
+        <VideoTabs related={desktopVideo()} showReply={showReply()} comments={readingComments()}
+        progress={progress()} dragging={drag() !== null} count={comments()?.total() ?? detail()?.intro?.replies}
+        danmaku={!detached() && metadataTarget() ? {
+          enabled: settings.danmaku().enableShowDanmaku, actions: danmakuActions(),
+        } : undefined}
+        select={selectVideoTab} />}
+      <View onLayout={({ bounds }) => width.set(bounds.size.width)}
+        style={{ flex: 1, minHeight: 0, overflow: "hidden", display: allParts() ? "none" : "flex" }}>
+        <View accessibilityElementsHidden={readingComments()} style={pane(false)}>
+          {desktopVideo() ? (
+            <Scroll scrollbar={showScrollbars} ref={(ref) => { relatedScroll = ref; }}
+              testID="vod-related" style={{ flex: 1 }} contentStyle={{ padding: 12 }}>
+              <Each of={[`${detail()!.video.bvid}:${filterRevision()}`]}>
+                {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
+              </Each>
+            </Scroll>
+          ) : <VideoInfo />}
+        </View>
+        <View accessibilityElementsHidden={!readingComments()} style={pane(true)}>
+          {comments() && (sliding() || readingComments()) ?
+            <Comments preview={gallery.preview} session={comments()!} visible={readingComments()}
+              signIn={() => videoPanel.set("signin")}
+              videoHeader={videoHeader}
+              bindScroll={(scroll) => { scrollComments = scroll; }} />
+            : drag() !== null && <Loading label="正在加载评论…" />}
+        </View>
+      </View>
+      {allParts() && <VideoParts parts={detail()!.parts} current={playback.selected()} all
+        select={selectPart} toggle={() => allParts.set(false)} />}
+    </View>;
+  }
+
   function VideoInfo() {
     const hidden = () => !desktopVideo() && hideIntro();
+    const header = createHeaderScroll(videoHeader, () => !hidden());
     return (
-      <Scroll ref={(ref) => { introScroll = ref; }} testID="vod-intro" accessibilityElementsHidden={hidden()}
-        style={{ flex: 1, minHeight: 0, flexDirection: "column", display: hidden() ? "none" : "flex" }}
-        contentStyle={{ padding: detailInset, gap: 12 }}>
+      <Scroll scrollbar={showScrollbars} ref={(ref) => { introScroll = ref; header.bind(ref); }} testID="vod-intro" accessibilityElementsHidden={hidden()}
+        style={{ flex: 1, minHeight: 0, flexDirection: "column", marginTop: header.margin() }}
+        onLayout={({ bounds }) => header.height.set(bounds.size.height)}
+        onScroll={({ offset }) => header.scroll(offset.y)}
+        contentStyle={{ paddingHorizontal: detailInset, paddingBottom: detailInset, gap: 12,
+          minHeight: inlineHeader() ? header.height() + header.padding() : undefined,
+          paddingTop: detailInset + header.padding() }}>
         {!detail()?.season && <View style={{ flexDirection: desktopVideo() ? "row" : "column", gap: 12 }}>
           <View style={{ flex: desktopVideo() ? 1 : undefined, minWidth: 0 }}>
             {detail()?.authorId && !detail()?.offline ? (
@@ -1239,9 +1315,6 @@ export function Vod() {
         <View style={{ alignItems: "flex-start", gap: 8 }}>
           {detail()?.live && <LivePanel room={detail()!.live!} revision={mainRevision()} expanded={chatOpen()} visible={!fullScreen()}
             toggle={() => chatOpen.set(!chatOpen())} />}
-          <Each of={!desktopVideo() && relatedOpen() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
-            {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
-          </Each>
           {collectionOpen() && detail()?.collection && (
             <VideoCollection collection={detail()!.collection!} bvid={detail()!.video.bvid} cid={selectedPart()}
               aid={detail()!.aid} revision={mainRevision()} subscriptionsChanged={subscriptionsChanged}
@@ -1259,6 +1332,9 @@ export function Vod() {
                 openFromLibrary(entry.address);
               }} />
           )}
+          <Each of={!desktopVideo() && showRelated() ? [`${detail()!.video.bvid}:${filterRevision()}`] : []}>
+            {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
+          </Each>
         </View>
       </Scroll>
     );
@@ -1271,8 +1347,6 @@ export function Vod() {
         <VideoTool icon="download" caption={download.busy() ? "准备中" : "下载"}
           label={download.busy() ? "正在准备下载…" : "选择下载画质"}
           disabled={!downloadTarget() || download.busy()} run={() => videoPanel.set("download")} />
-        {!desktopVideo() && !detail()?.isSeason && <VideoTool icon="related" caption="相关推荐"
-          label={relatedOpen() ? "收起相关推荐" : "相关推荐"} selected={relatedOpen()} run={() => relatedOpen.set(!relatedOpen())} />}
         {detail()?.collection && <VideoTool icon="collection" caption="合集"
           label={collectionOpen() ? "收起合集" : "查看合集"} selected={collectionOpen()} run={() => collectionOpen.set(!collectionOpen())} />}
       </View>
@@ -1311,7 +1385,7 @@ export function Vod() {
   });
   const expandPortrait = () => screen.portrait() && settings.controls().enableVerticalExpand;
   const desktopVideo = computed(() => splitDetail() && viewport().width >= 1280 && viewport().height >= 600 &&
-    interactiveVideo() && !detail()?.isSeason && !detail()?.live && !screen.portrait());
+    showRelated() && !screen.portrait());
   const playerColumn = () => {
     const width = viewport().width;
     const available = detailSize().height || viewport().height;
@@ -1322,10 +1396,33 @@ export function Vod() {
   const playerHeight = () => {
     const available = detailSize().height || viewport().height;
     if (fullScreen() || inPip()) return available;
-    const limit = desktopVideo() ? available - 150 : splitDetail() ? available : available * (readingComments() ? 0.49 : 0.65);
+    if (platform.os === "android" && !splitDetail() && screen.portrait() && viewport().height > viewport().width) {
+      // Flutter sizes vertical video before subtracting the system bars. In a
+      // nearly square window leave the tabs and one row reachable.
+      const expanded = Math.max(viewport().height * 0.65, playerWidth());
+      return Math.min(expanded, Math.max(available * 0.65, available - 44 - 56));
+    }
+    const limit = desktopVideo() ? available - 150 : splitDetail() ? available : available * 0.65;
     if (screen.portrait()) return limit;
     return Math.min(limit, playerWidth() * 9 / 16);
   };
+  const headerOffset = signal(0);
+  const pausedTicket = signal<number>();
+  const inlineHeader = () => platform.os === "android" && !splitDetail() && !fullScreen() && !inPip() &&
+    !allParts() && !detail()?.live && viewport().height > viewport().width && !!plan();
+  const pinnedHeight = () => Math.min(playerHeight(), playerWidth() * 9 / 16);
+  const headerLimit = () => inlineHeader() ? Math.max(0, playerHeight() - (pausedTicket() === plan()?.ticket ? 56 : pinnedHeight())) : 0;
+  const headerInset = computed(() => Math.min(headerOffset(), headerLimit()));
+  const videoHeader = {
+    limit: headerLimit, inset: headerInset, move: headerOffset.set,
+    covered: () => !!videoPanel() || !!videoSpace(),
+  };
+  const headerRatio = () => Math.max(0, pinnedHeight() - (playerHeight() - headerInset())) / Math.max(1, pinnedHeight() - 56);
+  effect(() => {
+    plan()?.ticket;
+    inlineHeader();
+    headerOffset.set(0);
+  });
   const order = createPlaybackOrder({
     playback, media: detail, repeat: settings.repeat, checks, queue,
     recommendations: relatedVideos, allowRelated: () => settings.controls().showRelatedVideo,
@@ -1364,6 +1461,9 @@ export function Vod() {
     onLiveLine: playback.changeLiveLine,
     onState: (state: PlayerState) => {
       if (!playback.observe(state)) return false;
+      const paused = state.ready && !state.failed && (state.ended || !(state.playWhenReady ?? state.playing));
+      if (state.ready && !state.failed && !paused && pausedTicket() === state.generation) headerOffset.set(0);
+      if (state.ready || state.failed) pausedTicket.set(paused ? state.generation : undefined);
       if (state.ready && !state.failed) void metadata.firstFrame(volume() === 0 || !!state.systemMuted);
       if (state.ready && state.playing && !state.failed && !state.ended) {
         markWatched?.();
@@ -1384,6 +1484,8 @@ export function Vod() {
       style={{
         flex: 1, backgroundColor: inPip() || fullScreen() ? "#000000" : color.background,
         paddingTop: inPip() || fullScreen() ? 0 : "env(safe-area-inset-top)",
+        paddingLeft: inPip() || fullScreen() ? 0 : "env(safe-area-inset-left)",
+        paddingRight: inPip() || fullScreen() ? 0 : "env(safe-area-inset-right)",
         paddingBottom: inPip() || fullScreen() ? 0 : "env(safe-area-inset-bottom)",
       }}
     >
@@ -1588,13 +1690,15 @@ export function Vod() {
                 </View>
               ) : <Player
                 width={playerWidth()}
-                height={playerHeight()} onPortrait={(value) => screen.portrait.set(value)}
+                height={playerHeight() - headerInset()} headerRatio={headerRatio()}
+                onPortrait={(value) => screen.portrait.set(value)}
                 {...playbackProps}
                 back={back}
                 actions={() => <ActionBar compact />} actionOpen={!!videoPanel()}
                 shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts() || !!videoSpace()}
                 compact={inPip()}
                 registerBack={(handler) => { playerBack = handler; }}
+                registerDanmaku={danmakuActions.set}
                 enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
                 detach={desktopWindowAvailable ? () => movePlayer(true) : undefined}
                 fullScreen={fullScreen()}
@@ -1603,26 +1707,7 @@ export function Vod() {
               {desktopVideo() && <VideoInfo />}
               {!inPip() && !!pipError() && <Text style={{ color: color.secondary }}>{pipError()}</Text>}
             </View>
-            {!inPip() && <View accessibilityElementsHidden={fullScreen()} style={{
-              display: fullScreen() ? "none" : "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0,
-              borderLeftWidth: splitDetail() ? 1 : 0, borderLeftColor: color.divider,
-            }}>
-              {!allParts() && (interactiveVideo() || !!courseLesson()) && <VideoTabs related={desktopVideo()} comments={readingComments()}
-                count={comments()?.total() ?? detail()?.intro?.replies}
-                select={selectVideoTab} />}
-              {desktopVideo() ? (
-                !allParts() && !readingComments() && <Scroll ref={(ref) => { relatedScroll = ref; }}
-                  testID="vod-related" style={{ flex: 1 }} contentStyle={{ padding: 12 }}>
-                  <Each of={[`${detail()!.video.bvid}:${filterRevision()}`]}>
-                    {() => <RelatedVideos bvid={detail()!.video.bvid} checks={checks} open={openFromLibrary} />}
-                  </Each>
-                </Scroll>
-              ) : <VideoInfo />}
-              {allParts() && <VideoParts parts={detail()!.parts} current={playback.selected()} all
-                select={selectPart} toggle={() => allParts.set(false)} />}
-              {readingComments() && <Comments preview={gallery.preview} session={comments()!}
-                bindScroll={(scroll) => { scrollComments = scroll; }} />}
-            </View>}
+            {!inPip() && <VideoPages />}
           </View>
         ) : (
           <View style={{ padding: 16, gap: 12 }}>

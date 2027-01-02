@@ -1,5 +1,5 @@
 import { Hint } from "./Hint";
-import { batch, cleanup, computed, effect, host, nativeComponent, Overlay, pixelRatio, platform, Scroll, signal, Text, View,
+import { batch, cleanup, computed, createMotion, effect, host, nativeComponent, Overlay, pixelRatio, platform, Scroll, signal, Text, View,
   type Bounds, type JSX, type NativeComponentRef, type ViewRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowAvailable } from "nsh/desktop";
 import { Button } from "nsh/base";
@@ -76,9 +76,12 @@ const liveQualities: Record<number, string> = {
 };
 
 type Panel = "liveLine" | "quality" | "speed" | "volume" | "subtitles" | "chapters" | "playlist" | "danmaku" | "messages" | "compose" | "time" | "order" | "fit" | "sleep" | "info";
+export type DanmakuActions = { compose: () => void; toggle: () => void };
+
 export function Player(props: {
   width: number;
   height?: number;
+  headerRatio?: number;
   onPortrait?: (value: boolean) => void;
   windowTools?: () => JSX.Element;
   actions?: () => JSX.Element;
@@ -94,6 +97,7 @@ export function Player(props: {
   message?: string;
   retry?: () => void;
   shortcutsDisabled?: boolean;
+  registerDanmaku?: (actions?: DanmakuActions) => void;
   registerBack?: (handler: (() => void) | null) => void;
   toggleFullscreen?: () => void;
   speed?: number;
@@ -308,6 +312,18 @@ export function Player(props: {
   const canFullscreen = () => desktopWindowAvailable || !!props.toggleFullscreen;
   const height = () => props.windowTools ? "100%" : props.height;
   const visible = signal(true);
+  effect(() => {
+    if (!props.registerDanmaku || !ready() || !supportsDanmaku() || !target() || props.compact || fullscreen()) return;
+    props.registerDanmaku({
+      compose: () => {
+        visible.set(true);
+        extras.set(false);
+        compose();
+      },
+      toggle: toggleDanmaku,
+    });
+    cleanup(() => props.registerDanmaku?.());
+  });
   const canLock = computed(() => fullscreen() && !props.compact && ready() && (props.settings?.controls().showFsLockBtn ?? true));
   const locked = signal(false);
   const toggleLock = () => {
@@ -322,15 +338,21 @@ export function Player(props: {
   }
   effect(() => { if (!canLock()) locked.set(false); });
   effect(() => {
-    const handler = locked() ? toggleLock : sheetOpen() || panel() === "time" || choosingLine() || hit() ? collapse : null;
+    const handler = locked() ? toggleLock : sheetOpen() || panel() === "time" || panel() === "compose" || choosingLine() || hit() ? collapse : null;
     props.registerBack?.(handler);
     cleanup(() => props.registerBack?.(null));
   });
   const touching = signal(false);
-  const showControls = () => !props.compact && !locked() &&
+  const folded = () => (props.headerRatio ?? 0) >= 0.25;
+  const resumeLabel = () => player().ended ? "重新播放" : player().positionMs > 0 ? "继续播放" : "立即播放";
+  const showControls = () => !props.compact && !folded() && !locked() &&
     (visible() || !!props.retry || !!props.settings?.error() || !!props.order?.pending());
+  const controlsMotion = createMotion();
+  effect(() => {
+    if (showControls()) void controlsMotion.play("fadeIn", { duration: 150 });
+  });
   const showProgress = () => {
-    if (props.compact || props.live || seekGeneration() === undefined || showControls()) return false;
+    if (props.compact || folded() || props.live || seekGeneration() === undefined || showControls()) return false;
     const mode = props.settings?.controls().btmProgressBehavior ?? 0;
     return mode === 0 || (mode === 2 && fullscreen()) || (mode === 3 && !fullscreen());
   };
@@ -462,7 +484,7 @@ export function Player(props: {
             </Text>
           </>
         )}
-        {!props.compact && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
+        {!props.compact && !folded() && <PlayerGestures frame={player()} ready={ready()} playing={playing()} live={props.live}
           pickOwner={pickOwner()}
           pick={(request, x, y) => surface?.command("pick-danmaku", { generation: player().generation, request, x, y })}
           openHit={(row, anchor) => batch(() => {
@@ -484,12 +506,12 @@ export function Player(props: {
           toggleMute={props.fixture ? undefined : toggleMute} toggleDanmaku={supportsDanmaku() ? toggleDanmaku : undefined}
           step={supportsOrder() ? (direction) => { if (props.order?.canStep(direction)) props.order.step(direction); } : undefined}
           detach={props.detach} />}
-        {undo.offer() && !props.compact && !locked() && !menuOpen() && ready() &&
+        {undo.offer() && !props.compact && !folded() && !locked() && !menuOpen() && ready() &&
           <View style={{ position: "absolute", bottom: 78, right: 12, borderRadius: 16, backgroundColor: "#00000099",
             marginRight: "env(safe-area-inset-right)", marginBottom: fullscreen() ? "env(safe-area-inset-bottom)" : 0 }}>
             <PlayerButton overlay label="撤销跳转" text={`撤销跳转 · ${playbackTime(undo.offer()!.from)}`} run={undoSeek} />
           </View>}
-        {zoom() !== 1 && !undo.offer() && !props.compact && !locked() && !menuOpen() && ready() &&
+        {zoom() !== 1 && !undo.offer() && !props.compact && !folded() && !locked() && !menuOpen() && ready() &&
           <View style={{ position: "absolute", top: "50%", marginTop: -22, right: 12,
             marginRight: "env(safe-area-inset-right)", borderRadius: 16, backgroundColor: "#00000099" }}>
             <PlayerButton overlay label="还原画面" text={`还原 · ${Math.round(zoom() * 100)}%`} run={() => zoom.set(1)} />
@@ -499,7 +521,7 @@ export function Player(props: {
           left: 20, marginLeft: "env(safe-area-inset-left)", borderRadius: 12, backgroundColor: "#00000060" }}>
           <PlayerButton overlay label={locked() ? "解锁" : "锁定"} icon={locked() ? "lock" : "unlock"} run={toggleLock} />
         </View>}
-        {showControls() && (props.back || props.windowTools || (props.fixture && props.enterPip)) && <View testID="player-header" style={{
+        {showControls() && (props.back || props.windowTools || (props.fixture && props.enterPip)) && <View testID="player-header" style={{ opacity: controlsMotion.opacity,
           position: "absolute", top: 0, left: 0, right: 0, pointerEvents: "box-none",
           flexDirection: "row", alignItems: "center", gap: 8,
           paddingLeft: fullscreen() ? "calc(env(safe-area-inset-left) + 12px)" : 4,
@@ -534,7 +556,7 @@ export function Player(props: {
               if (!narrow() || !panel()) extras.set(false);
             }
           }}
-          style={{ position: "absolute", bottom: 0, left: 0, right: 0,
+          style={{ position: "absolute", bottom: 0, left: 0, right: 0, opacity: controlsMotion.opacity,
             paddingLeft: props.fixture ? 0 : fullscreen() ? "calc(env(safe-area-inset-left) + 12px)" : 6,
             paddingRight: props.fixture ? 0 : fullscreen() ? "calc(env(safe-area-inset-right) + 12px)" : 6,
             paddingBottom: fullscreen() ? "calc(env(safe-area-inset-bottom) + 6px)" : 2 }}>
@@ -592,6 +614,16 @@ export function Player(props: {
           {props.order?.pending() && <Action label="取消自动连播" run={props.order!.cancel} />}
           {!!props.order?.error() && <Text style={{ color: "#ffffffde" }}>{props.order!.error()}</Text>}
         </View>}
+        {folded() && <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0,
+          opacity: Math.min(1, (props.headerRatio ?? 0) * 2), backgroundColor: color.background }}>
+          <View style={{ height: 56, flexDirection: "row", alignItems: "center", paddingHorizontal: 6 }}>
+            {props.back && <BackButton run={props.back} />}
+            <View style={{ flex: 1, alignItems: "center" }}>
+              <PlayerButton selected label={resumeLabel()} text={resumeLabel()} disabled={!ready()} run={() => command("toggle")} />
+            </View>
+            {canFullscreen() && <PlayerButton label="全屏播放" icon="expand" run={toggleFullscreen} />}
+          </View>
+        </View>}
       </View>
       {props.fixture && !fullscreen() && !props.compact && <Text style={{ color: color.secondary }}>
         {hasAlternate ? `${sourceLabel()} · ${player().message}` : player().message}
@@ -614,7 +646,7 @@ export function Player(props: {
         }}</Each>}
       {showControls() && ready() && panel() === "playlist" && playlist() &&
         <PlaylistPanel order={props.order!} side={barWidth() >= 680} close={collapse} />}
-      {(showControls() || !!hit()) && (ready() || choosingLine()) && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
+      {(showControls() || !!hit() || (folded() && panel() === "compose")) && (ready() || choosingLine()) && !sheetOpen() && (panel() !== null || (narrow() && extras())) &&
         <Overlay anchor={hit()?.anchor ?? bar} placement={!hit() && (fullscreen() || props.fixture) ? "top" : "bottom"}
           margin={6} offset={hit() ? 16 : 4}
           onCancel={collapse} onPressOutside={collapse}

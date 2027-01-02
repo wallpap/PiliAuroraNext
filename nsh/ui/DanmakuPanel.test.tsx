@@ -6,7 +6,7 @@ type Query = { action: string; cid: string; roleRevision: number; operation: { k
 type PageQuery = { segment: number; page: number; cid: string };
 async function launch(compose: boolean | null, preferences = {}, guest = false,
   page?: (query: PageQuery) => unknown, durationMs = 60000,
-  write?: () => Promise<unknown>) {
+  write?: () => Promise<unknown>, interactive = false) {
   const writes: Query["operation"][] = [];
   let ticket = 0;
   const app = await open("./App.tsx", {
@@ -17,8 +17,9 @@ async function launch(compose: boolean | null, preferences = {}, guest = false,
       "vod.query": (data: unknown) => {
         const q = data as Query;
         switch (q.action) {
-          case "detail": return { video: { bvid, title: "测试", author: "" },
+          case "detail": return { aid: interactive ? "17" : null, video: { bvid, title: "测试", author: "" },
             parts: [{ cid: "11", number: 1, title: "上" }, { cid: "22", number: 2, title: "下" }], selected: "11" };
+          case "videoReaction": return { state: "current", snapshot: { like: false, coin: 0, favorite: false } };
           case "media": return { ticket: ++ticket };
           case "danmakuPage": return page?.(data as PageQuery) ??
             { items: [{ id, text: "你好", ms: 5000, mine: false }], hasMore: false };
@@ -329,4 +330,23 @@ test("list reads likes before voting, confirms reports and closes on a timestamp
   expect(writes).toEqual([{ kind: "like", id, liked: true }, { kind: "report", id, reason: 6, content: "" }]);
   await app.press("label:跳转弹幕 你好");
   expect(app.count("label:收起弹幕互动")).toBe(0);
+});
+
+test("the video tab bar reaches the same danmaku draft after player controls hide", async () => {
+  const { app, writes } = await launch(null, {}, false, undefined, 60000, undefined, true);
+  await app.setViewport(320, 800);
+  await app.clock!.runFor(3500);
+  expect(app.count("id:player-controls")).toBe(0);
+  const send = "label:在播放页发弹幕";
+  expect(app.layout(send)?.clipped).toBe(false);
+  expect(app.layout("label:在播放页关闭弹幕")?.clipped).toBe(false);
+  expect(app.layout(send)!.y).toBe(app.layout("label:评论")!.y);
+  await app.press(send);
+  await app.type("label:弹幕内容", "切换标签也保留");
+  await app.host.send("vod.back");
+  expect(app.count("label:弹幕内容")).toBe(0);
+  await app.press("label:评论");
+  await app.press(send);
+  expect(app.value("label:弹幕内容")).toBe("切换标签也保留");
+  expect(writes).toEqual([]);
 });

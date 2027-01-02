@@ -70,12 +70,11 @@ test("collection follows the current cid and recommendation cards expose the ori
   await app.scroll("id:vod-intro", 800);
   expect(app.accessibility("label:进阶")?.selected).toBe(true);
   expect(app.accessibility("label:进阶课程")?.selected).toBe(true);
+  expect(app.layout("label:进阶课程")!.y < app.layout("text:相关推荐")!.y).toBe(true);
   await app.press("label:基础");
   expect(app.accessibility("label:基础课程")?.selected).toBe(false);
   await app.press("label:收起合集");
-  await app.press("label:相关推荐");
   await app.waitFor("id:vod-card-BV1xx411c7mD");
-  await app.scroll("id:vod-intro", 800);
   expect(app.layout("label:推荐视频")?.clipped).toBe(false);
   expect(app.count("text:300")).toBe(1);
   expect(app.count("text:7")).toBe(1);
@@ -84,7 +83,6 @@ test("collection follows the current cid and recommendation cards expose the ori
 
 test("the video intro scrolls through all recommendations without an extra action", async () => {
   const { app } = await launch(parts, "11", false, 25);
-  await app.press("label:相关推荐");
   await app.waitFor("label:推荐视频");
   await app.scroll("id:vod-intro", 3400);
   await app.waitFor("label:推荐视频24");
@@ -105,6 +103,158 @@ test("the video intro scrolls through all recommendations without an extra actio
   await app.host.send("vod.back");
   await app.waitFor("id:vod-related");
   expect(app.accessibility("label:相关视频")?.selected).toBe(true);
+});
+
+test("Android scrolls a paused header into a resume bar, pins playback and expands it without replacing media", async () => {
+  const { app, media } = await launch(parts, "11", false, 25, "android");
+  const frame = { generation: 1, source: video.bvid + ":11", ready: true, playing: false, failed: false,
+    videoWidth: 1920, videoHeight: 1080, positionMs: 13000, durationMs: 60000, message: "" };
+  const height = () => app.layout("id:player-viewport")!.height;
+  await app.host.send("preview.player-state", frame);
+  expect(height()).toBe(180);
+  await app.scroll("id:vod-intro", 72);
+  expect(height()).toBe(108);
+  await app.scroll("id:vod-intro", 180);
+  expect(height()).toBe(56);
+  expect(app.layout("label:继续播放")?.clipped).toBe(false);
+  expect(app.count("id:player-controls")).toBe(0);
+  await app.press("label:在播放页发弹幕");
+  await app.waitFor("label:弹幕内容");
+  await app.host.send("vod.back");
+  expect(height()).toBe(56);
+  await app.press("label:继续播放");
+  await app.host.send("preview.player-state", { ...frame, playing: true });
+  expect(height()).toBe(180);
+  await app.scroll("id:vod-intro", 160);
+  expect(height()).toBe(180);
+  await app.host.send("preview.player-state", frame);
+  expect(height()).toBe(180);
+  await app.host.send("preview.player-state", { ...frame, playing: true, videoWidth: 720, videoHeight: 1280 });
+  await app.scroll("id:vod-intro", height() - 180);
+  expect(height()).toBe(180);
+  await app.press("label:简介");
+  await app.clock!.runFor(600);
+  expect(height() > 400).toBe(true);
+  expect(media).toEqual(["11"]);
+});
+
+test("Android portrait height uses the whole screen and short pages can collapse the player", async () => {
+  const { app, media } = await launch(parts, "11", false, 0, "android", { top: 24, bottom: 24, left: 0, right: 0 });
+  const frame = { generation: 1, source: video.bvid + ":11", ready: true, playing: true, failed: false,
+    videoWidth: 720, videoHeight: 1280, positionMs: 13000, durationMs: 60000, message: "" };
+  const height = () => app.layout("id:player-viewport")!.height;
+  await app.host.send("preview.player-state", frame);
+  expect(height()).toBe(546);
+  await app.drag("id:vod-intro", { x: -123 });
+  await app.waitFor("text:暂无评论");
+  await app.clock!.runFor(300);
+  expect(height()).toBe(546);
+  const gap = () => app.layout("text:暂无评论")!.y - app.layout("label:评论")!.y;
+  const initialGap = gap();
+  await app.scroll("id:comment-list", 480);
+  expect(height()).toBe(180);
+  expect(gap()).toBe(initialGap);
+  await app.host.send("preview.player-state", { ...frame, playing: false });
+  await app.scroll("id:comment-list", 200);
+  expect(height()).toBe(56);
+  await app.press("label:评论");
+  await app.clock!.runFor(600);
+  expect(height()).toBe(546);
+  await app.press("label:简介");
+  await app.clock!.runFor(300);
+  await app.scroll("id:vod-intro", 550);
+  expect(height()).toBe(56);
+  await app.press("label:简介");
+  await app.clock!.runFor(600);
+  expect(height()).toBe(546);
+  expect(media).toEqual(["11"]);
+});
+
+test("Android can unfold the shared player from either tab before refreshing a short discussion", async () => {
+  const { app, reads, media } = await launch(parts, "11", false, 0, "android");
+  await app.host.send("preview.player-state", { generation: 1, source: video.bvid + ":11", ready: true,
+    playing: false, failed: false, videoWidth: 720, videoHeight: 1280, positionMs: 3000, durationMs: 60000, message: "" });
+  const height = () => app.layout("id:player-viewport")!.height;
+  const expanded = height();
+  const author = () => app.layout("label:关注")!.y - app.layout("label:简介")!.y;
+  const original = author();
+  await app.scroll("id:vod-intro", 320);
+  await app.drag("id:vod-intro", { x: -115 });
+  await app.waitFor("text:暂无评论");
+  await app.clock!.runFor(300);
+  expect(height()).toBe(expanded - 320);
+  const gap = () => app.layout("text:暂无评论")!.y - app.layout("label:评论")!.y;
+  const before = gap();
+  await app.scroll("id:comment-list", -100);
+  expect(height()).toBe(expanded - 220);
+  expect(gap()).toBe(before);
+  await app.scroll("id:comment-list", -220);
+  expect(height()).toBe(expanded);
+  expect(reads.filter(x => x === "comments").length).toBe(1);
+  await app.scroll("id:comment-list", 560);
+  expect(height()).toBe(56);
+  await app.host.send("vod.back");
+  await app.clock!.runFor(300);
+  expect(author()).toBe(original);
+  await app.scroll("id:vod-intro", -128);
+  expect(height()).toBe(184);
+  expect(author()).toBe(original);
+  await app.scroll("id:vod-intro", -500);
+  expect(height()).toBe(expanded);
+  expect(media).toEqual(["11"]);
+});
+
+test("resuming a folded portrait video restores its full height without scrolling the recommendations", async () => {
+  const { app, media } = await launch(parts, "11", false, 24, "android");
+  const frame = { generation: 1, source: video.bvid + ":11", ready: true, playing: false, failed: false,
+    videoWidth: 720, videoHeight: 1280, positionMs: 13000, durationMs: 60000, message: "" };
+  const height = () => app.layout("id:player-viewport")!.height;
+  await app.host.send("preview.player-state", frame);
+  const expanded = height();
+  await app.scroll("id:vod-intro", 930);
+  expect(height()).toBe(56);
+  const position = () => app.layout("label:推荐视频")!.y - app.layout("label:简介")!.y;
+  const before = position();
+  await app.press("label:继续播放");
+  await app.host.send("preview.player-state", { ...frame, playing: true });
+  await app.clock!.runFor(300);
+  expect(height()).toBe(expanded);
+  expect(position()).toBe(before);
+  await app.scroll("id:vod-intro", 72);
+  expect(height()).toBe(expanded - 72);
+  expect(position()).toBe(before);
+  expect(media).toEqual(["11"]);
+});
+
+test("Android tabs share a portrait player's height without padding an empty discussion or resetting the intro", async () => {
+  const { app, media } = await launch(parts, "11", false, 24, "android");
+  const frame = { generation: 1, source: video.bvid + ":11", ready: true, playing: false, failed: false,
+    videoWidth: 720, videoHeight: 1280, positionMs: 13000, durationMs: 60000, message: "" };
+  await app.host.send("preview.player-state", frame);
+  const height = () => app.layout("id:player-viewport")!.height;
+  const expanded = height();
+  expect(expanded > 400).toBe(true);
+  await app.press("label:评论");
+  await app.waitFor("text:暂无评论");
+  expect(height()).toBe(expanded);
+  const gap = () => app.layout("text:暂无评论")!.y - app.layout("label:评论")!.y;
+  const initialGap = gap();
+  await app.press("label:简介");
+  await app.scroll("id:vod-intro", 750);
+  expect(height()).toBe(56);
+  const before = app.layout("label:推荐视频4");
+  await app.press("label:评论");
+  await app.clock!.runFor(260);
+  expect(height()).toBe(56);
+  expect(gap()).toBe(initialGap);
+  await app.host.send("vod.back");
+  expect(height()).toBe(56);
+  expect(app.layout("label:推荐视频4")).toEqual(before);
+  await app.press("label:评论");
+  await app.press("label:评论");
+  await app.clock!.runFor(600);
+  expect(height()).toBe(expanded);
+  expect(media).toEqual(["11"]);
 });
 
 test("narrow intro keeps owner, statistics and six tools in bounds; comments preserve the expanded title", async () => {
@@ -218,4 +368,15 @@ test("part selection and download use the same confirmed source, not the old not
   expect(media).toEqual(["11", "22"]);
   expect(downloads).toEqual(parts.map((part) => ({ source: video.bvid, cid: part.cid, quality: 64,
     title: video.title, part: `P${part.number} ${part.title}` })));
+});
+
+test("swiping the Android episode strip does not switch detail tabs or reload the video", async () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({ number: i + 1, cid: String(i + 1), title: "分集" + i }));
+  const { app, reads, media } = await launch(entries, "1", false, 1, "android");
+  await app.drag("id:vod-parts", { x: -120 });
+  expect(app.accessibility("label:简介")?.selected).toBe(true);
+  expect(reads).toEqual(["creator"]);
+  await app.drag("label:展开视频简介", { x: -90 });
+  await app.waitFor("id:comment-list");
+  expect(media).toEqual(["1"]);
 });

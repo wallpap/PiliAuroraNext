@@ -1,6 +1,10 @@
-import { Canvas, cleanup, host, List, Path2D, signal, Text, View, type ListRef } from "nsh";
+import { cancelTabSwipe, tabSlide } from "./TabSwipe";
+import { TabMark } from "./Paint";
+import { PlayerButton } from "./PlayerControls";
+import type { DanmakuActions } from "./Player";
+import { Canvas, cleanup, host, List, Path2D, reduceMotion, signal, Text, View, type ListRef } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color, dateLabel, Tab } from "./Controls";
+import { Action, color, dateLabel, Tab, showScrollbars } from "./Controls";
 import { partKey, partTitle, type Part } from "./PlaybackSession";
 import { compactCount, VideoStats } from "./VideoRow";
 
@@ -10,17 +14,33 @@ export type Intro = {
   replies: number | null; published: number | null;
 };
 
-export function VideoTabs(props: { related?: boolean; comments: boolean; count?: number | null; select: (comments: boolean) => void }) {
+export function VideoTabs(props: {
+  related?: boolean; showReply: boolean; comments: boolean; count?: number | null; select: (comments: boolean) => void;
+  progress: number; dragging: boolean;
+  danmaku?: { enabled: boolean; actions?: DanmakuActions };
+}) {
   const topHint = "再次点按回到顶部";
   const commentHint = () => [props.count == null ? "" : `${props.count} 条评论`, props.comments && topHint]
     .filter(Boolean).join("，") || undefined;
   return (
     <View style={{ flexDirection: "row", borderBottomWidth: 1, borderBottomColor: color.divider }}>
-      <Tab width={96} label={props.related ? "相关视频" : "简介"} selected={!props.comments}
-        hint={props.comments ? undefined : topHint} run={() => props.select(false)} />
-      <Tab width={96} label="评论" selected={props.comments} run={() => props.select(true)}
-        caption={props.count == null ? "评论" : `评论 ${compactCount(props.count)}`}
-        hint={commentHint()} />
+      <View style={{ flexDirection: "row", width: props.showReply ? 192 : 96, flexShrink: 1 }}>
+        <Tab sharedIndicator width={96} label={props.related ? "相关视频" : "简介"} selected={!props.comments}
+          hint={props.comments ? undefined : topHint} run={() => props.select(false)} />
+        {props.showReply && <Tab sharedIndicator width={96} label="评论" selected={props.comments} run={() => props.select(true)}
+          caption={props.count == null ? "评论" : `评论 ${compactCount(props.count)}`} hint={commentHint()} />}
+        {props.showReply && <View style={{ position: "absolute", left: 0, bottom: 0, width: "50%", height: 8, pointerEvents: "none",
+          ...tabSlide(props.progress, props.dragging) }}>
+          <TabMark />
+        </View>}
+      </View>
+      {props.danmaku && <>
+        <View style={{ flex: 1 }} />
+        <PlayerButton label="在播放页发弹幕" text="发弹幕" disabled={!props.danmaku.actions}
+          run={() => props.danmaku?.actions?.compose()} />
+        <PlayerButton label={props.danmaku.enabled ? "在播放页关闭弹幕" : "在播放页开启弹幕"} icon="danmaku"
+          selected={props.danmaku.enabled} disabled={!props.danmaku.actions} run={() => props.danmaku?.actions?.toggle()} />
+      </>}
     </View>
   );
 }
@@ -74,12 +94,13 @@ export function VideoTitle(props: { title: string; description: string; online?:
         focusVisibleStyle={{ backgroundColor: color.divider }} activeStyle={{ opacity: 0.7 }}>
         <Text style={{ flex: 1, minWidth: 0, color: color.text, fontSize: 17, fontWeight: "600", lineHeight: 23,
           numberOfLines: expanded() ? undefined : 2 }}>{props.title}</Text>
-        <Canvas accessible={false} style={{ width: 20, height: 20, pointerEvents: "none" }} draw={(cx) => {
+        <Canvas accessible={false} style={{ width: 20, height: 20, pointerEvents: "none",
+          rotate: expanded() ? "180deg" : "0deg", transitionProperty: "rotate", transitionDuration: reduceMotion() ? 0 : 180 }} draw={(cx) => {
           cx.strokeStyle = color.secondary;
           cx.lineWidth = 2;
           cx.lineJoin = "round";
           cx.lineCap = "round";
-          cx.stroke(new Path2D(expanded() ? "M4 13 L10 7 L16 13" : "M4 7 L10 13 L16 7"));
+          cx.stroke(new Path2D("M4 7 L10 13 L16 7"));
         }} />
       </Button>
       {!!stats() && <View accessible accessibilityLabel={stats()}
@@ -145,7 +166,7 @@ export function VideoParts(props: {
           </Button>
         )}
       </View>
-      <List testID={props.all ? "vod-all-parts" : "vod-parts"} each={props.parts} horizontal={!props.all}
+      <List scrollbar={showScrollbars} onTouchStartCapture={cancelTabSwipe} testID={props.all ? "vod-all-parts" : "vod-parts"} each={props.parts} horizontal={!props.all}
         estimatedItemSize={props.all ? 48 : 142} initialScrollIndex={props.all ? start : undefined} keyExtractor={partKey}
         ref={(node) => { strip = node; }} onLayout={({ bounds }) => {
           if (pending && strip && bounds.size.width > 0) {
