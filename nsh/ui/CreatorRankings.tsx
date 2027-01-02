@@ -1,6 +1,6 @@
 import { cleanup, effect, host, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color, Tab } from "./Controls";
+import { color, Tab, showScrollbars } from "./Controls";
 import { createFilteredList, listViewport } from "./FilteredList";
 import { LineIcon } from "./HomeIcon";
 import { LibraryFooter } from "./LibraryControls";
@@ -107,7 +107,7 @@ export function CreatorRankings(props: {
     style={{ flex: 1, flexDirection: "column", width: "100%", maxWidth: 760, alignSelf: "center", paddingHorizontal: 12, paddingBottom: 8,
       display: props.hidden ? "none" : "flex", gap: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center" }}>
-      <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
+      <Scroll scrollbar={showScrollbars} horizontal style={{ flex: 1, minWidth: 0 }}>
         <Each of={levels().length > 1 ? levels() : []}>{(level, index) => {
           // Flutter uses the first tab for the unfiltered response, even if it carries a tier ID.
           const privilege = () => index() === 0 ? null : level().privilege;

@@ -1,4 +1,4 @@
-import { effect, signal, untracked } from "nsh";
+import { effect, platform, signal, untracked } from "nsh";
 
 // Resume only after Vod has reconciled the account revisions. Readers may
 // outlive a mounted list, including one with no visible cells to wake it.
@@ -39,6 +39,7 @@ export function listViewport(list: {
     if (remaining <= ahead) prefetch();
   });
   return {
+    scrollbar: platform.os !== "android",
     initialScrollIndex: Math.min(position.firstVisible, Math.max(0, list.items().length - 1)),
     onViewableItemsChange({ viewableItems }: { viewableItems: readonly { index: number }[] }) {
       if (position !== list.position()) return;

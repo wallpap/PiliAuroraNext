@@ -1,6 +1,6 @@
 import { cleanup, List, Scroll, signal, Text, View } from "nsh";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, showScrollbars } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { LibraryTool, LibraryVideo } from "./LibraryRow";
 import { clearLabels, saveLater, type LaterEntry, type WatchLaterSession } from "./WatchLaterSession";
@@ -21,7 +21,7 @@ function ConfirmRemoval(props: { session: WatchLaterSession }) {
       {clear ? (
         <Text style={{ color: color.secondary }}>此操作对主账号的整个稍后再看列表生效，包含尚未加载的视频。</Text>
       ) : (
-        <List each={entries} keyExtractor={(item) => item.aid} estimatedItemSize={60} style={{ flex: 1 }}>
+        <List scrollbar={showScrollbars} each={entries} keyExtractor={(item) => item.aid} estimatedItemSize={60} style={{ flex: 1 }}>
           {(entry) => <Text style={{ color: color.text, paddingVertical: 8, numberOfLines: 2 }}>{entry().video.title}</Text>}
         </List>
       )}
@@ -65,7 +65,7 @@ export function WatchLater(props: Props) {
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 940, alignSelf: "center", padding: 12, gap: 10 }}>
       {confirmation() ? <ConfirmRemoval session={session} /> : editing() === "clear" ? (
-        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
+        <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ gap: 10 }}>
           <Text style={{ color: color.text }}>选择清空范围</Text>
           {(["invalid", "completed", "all"] as const).map((scope) => (
             <Action label={clearLabels[scope]} run={() => prepare({ kind: "clear", scope })} />

@@ -1,6 +1,6 @@
 import { cleanup, host, List, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 type Rule = { id: string; kind: number; filter: string };
@@ -102,7 +102,7 @@ export function DanmakuRules(props: { revision: number }) {
     {!!notice() && <Text style={{ color: color.text }}>{notice()}</Text>}
     {busy() ? <Loading label="正在同步规则…" /> :
       ready() && !rows().length && <Text style={{ color: color.secondary }}>暂无屏蔽规则</Text>}
-    <List each={rows()} keyExtractor={(row) => row.id} estimatedItemSize={56} style={{ flex: 1 }}>
+    <List scrollbar={showScrollbars} each={rows()} keyExtractor={(row) => row.id} estimatedItemSize={56} style={{ flex: 1 }}>
       {(row) => <View style={{ flexDirection: "row", alignItems: "center", minHeight: 56, gap: 8,
         borderBottomWidth: 1, borderBottomColor: color.divider }}>
         <Text style={{ flex: 1, minWidth: 0, color: color.text, numberOfLines: 2 }}>{row().filter}</Text>

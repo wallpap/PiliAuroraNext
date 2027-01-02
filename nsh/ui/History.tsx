@@ -1,5 +1,5 @@
 import { cleanup, List, Text, View } from "nsh";
-import { Action, color, dateLabel, Loading } from "./Controls";
+import { Action, color, dateLabel, Loading, showScrollbars } from "./Controls";
 import { listViewport } from "./FilteredList";
 import type { HistorySession } from "./HistorySession";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
@@ -20,7 +20,7 @@ function ConfirmHistory(props: { session: HistorySession }) {
     <View style={{ flex: 1, gap: 12 }}>
       <Text style={{ color: color.text, fontWeight: "600", fontSize: 17 }}>{title}</Text>
       {change.kind === "remove" ? (
-        <List each={items().filter((item) => selected.has(item.key))} keyExtractor={(item) => item.key}
+        <List scrollbar={showScrollbars} each={items().filter((item) => selected.has(item.key))} keyExtractor={(item) => item.key}
           estimatedItemSize={60} style={{ flex: 1 }}>
           {(item) => <Text style={{ color: color.text, paddingVertical: 8, numberOfLines: 2 }}>{item().video.title}</Text>}
         </List>

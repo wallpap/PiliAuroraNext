@@ -1,6 +1,6 @@
 import { Image, Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Paint";
+import { color, showScrollbars } from "./Controls";
 import type { Folder } from "./FavoritesSession";
 import { LineIcon } from "./HomeIcon";
 
@@ -32,7 +32,7 @@ export function PersonalFolders(props: { page: FolderPreview; open: (item: Folde
         <LineIcon size={18} stroke={color.secondaryColor} path="M8 4L16 12L8 20" />
       </Button>}
   </>;
-  return <Scroll horizontal style={{ height: count() > 1 ? 390 : 200 }}
+  return <Scroll scrollbar={showScrollbars} horizontal style={{ height: count() > 1 ? 390 : 200 }}
     contentStyle={{ flexDirection: "row", gap: 14, paddingHorizontal: 20, paddingTop: 10 }}>
     <Each of={columns()}>{(index) => <View>{tile(index())}{tile(index() + 1)}</View>}</Each>
   </Scroll>;

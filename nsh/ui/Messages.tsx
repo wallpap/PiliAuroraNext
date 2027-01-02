@@ -2,7 +2,7 @@ import { cleanup, effect, host, Image, List, signal, Text, untracked, View } fro
 import { Button } from "nsh/base";
 import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { badge, DirectMessages, messageTime } from "./DirectMessages";
 import { createDirectMessages, createMessageCursor, messageViewport } from "./DirectSession";
 import { paginationActive } from "./FilteredList";
@@ -201,7 +201,7 @@ function Notifications(props: { inbox: Inbox; category: Category; openVideo: (vi
   return (
     <View accessibilityElementsHidden={!!inbox.like()}
       style={{ flex: 1, flexDirection: "column", gap: 8, display: inbox.like() ? "none" : "flex" }}>
-      <List testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={124} style={{ flex: 1 }}
+      <List scrollbar={showScrollbars} testID="notices" each={items()} keyExtractor={(notice) => notice.id} estimatedItemSize={124} style={{ flex: 1 }}
         refreshing={refreshing()} onRefresh={() => void load(true)}
         onViewableItemsChange={onViewableItemsChange}
         header={<View style={{ alignItems: "flex-end" }}>

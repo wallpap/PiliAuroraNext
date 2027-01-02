@@ -1,6 +1,6 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { Switch } from "nsh/base";
-import { Action, BackButton, color, Loading } from "./Controls";
+import { Action, BackButton, color, Loading, showScrollbars } from "./Controls";
 import { SwitchArt } from "./Paint";
 
 const uploads = [
@@ -115,7 +115,7 @@ export function SpacePrivacy(props: {
       <View style={{ justifyContent: "center", paddingVertical: 8 }}>
         <Action label={review() ? "重新查询" : "重试"} run={() => void load()} />
       </View>}
-    <Scroll testID="space-privacy" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingBottom: 28, gap: 12 }}>
+    <Scroll scrollbar={showScrollbars} testID="space-privacy" style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingBottom: 28, gap: 12 }}>
       <Each of={groups}>{group => {
         const items = () => group().filter(([key]) => confirmed()[key] !== undefined);
         return <>{!!items().length && <View style={{ flexDirection: "column", backgroundColor: color.surface, borderRadius: 16 }}>

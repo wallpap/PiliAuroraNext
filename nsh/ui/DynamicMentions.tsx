@@ -2,7 +2,7 @@ import { cleanup, host, List, type ListRef, Scroll, signal, Text, View } from "n
 import { Button } from "nsh/base";
 import { compactPicker, DynamicPicker } from "./DynamicPicker";
 import type { VoteLink } from "./DynamicVote";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { createRouteList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
@@ -110,7 +110,7 @@ function GroupedResults(props: Selection & {
   }
   let list: ListRef | undefined;
   let restore = props.memory.offset;
-  return <List testID="mention-results" ref={node => { list = node; }} each={rows}
+  return <List scrollbar={showScrollbars} testID="mention-results" ref={node => { list = node; }} each={rows}
     stickyHeaderIndices={props.compact ? [] : headers} keyboardDismissMode="on-drag"
     estimatedItemSize={64} style={{ flex: 1 }} contentStyle={{ paddingBottom: props.compact ? 0 : 76 }}
     onLayout={() => {
@@ -192,7 +192,7 @@ export function MentionPicker(props: {
         <FollowingResults {...selection} revision={revision} keyword={query().keyword} />
       )}</Each>
       {!fallback() && (failure() || results()?.length === 0 ? (
-        <Scroll style={{ flex: 1 }} contentStyle={{ gap: 8, alignItems: "center", paddingVertical: 8 }} keyboardDismissMode="on-drag">
+        <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ gap: 8, alignItems: "center", paddingVertical: 8 }} keyboardDismissMode="on-drag">
           <Text style={{ color: color.secondary }}>{failure() || "没有找到可提及的用户"}</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
             <Action label="重试" run={() => search(input())} />

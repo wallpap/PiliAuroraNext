@@ -1,5 +1,5 @@
 import { cleanup, Clipboard, effect, host, List, signal, Text, View } from "nsh";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import { CommentBody } from "./CommentRow";
 import type { Comment, Subject } from "./CommentSession";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -127,7 +127,7 @@ export function SavedReplies(props: {
     {!!error() && <Action label={error()} run={() => void load()} />}
     {!!notice() && <Text style={{ paddingHorizontal: 16, color: color.text }}>{notice()}</Text>}
     {!busy() && !error() && !rows().length && <Text style={{ color: color.outline, alignSelf: "center", marginTop: 40 }}>暂无评论记录</Text>}
-    <List each={rows()} keyExtractor={item => item.id} estimatedItemSize={140} style={{ flex: 1 }}
+    <List scrollbar={showScrollbars} each={rows()} keyExtractor={item => item.id} estimatedItemSize={140} style={{ flex: 1 }}
       onRefresh={() => void load()} refreshing={busy()}>
       {(item) => <View style={{ padding: 16, borderBottomWidth: 1, borderColor: color.outlineVariant }}>
         <CommentBody item={item()} preview={props.preview} />

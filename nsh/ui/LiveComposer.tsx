@@ -1,6 +1,6 @@
 import { cleanup, host, Image, type InputRef, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import { LibraryTool } from "./LibraryRow";
 
 type Emote = { label: string; url: string; unique: string | null; available: boolean };
@@ -109,7 +109,7 @@ export function LiveComposer(props: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         {loading() || !!loadError() ? <Text style={{ flex: 1, color: color.secondary }}>
           {loading() ? "正在读取表情…" : loadError()}
-        </Text> : <Scroll horizontal style={{ flex: 1, minWidth: 0, height: 44 }}>
+        </Text> : <Scroll scrollbar={showScrollbars} horizontal style={{ flex: 1, minWidth: 0, height: 44 }}>
           <Each of={packages()}>{(pack, index) => <Button selected={group() === index()}
             accessibilityLabel={pack().name ?? "表情包 " + (index() + 1)} onPress={() => group.set(index())}
             style={{ minWidth: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 10,
@@ -119,7 +119,7 @@ export function LiveComposer(props: {
         </Scroll>}
         <LibraryTool name="refresh" label="刷新直播表情" disabled={loading()} run={() => void read()} />
       </View>
-      {!loading() && !loadError() && <Scroll style={{ maxHeight: 184 }} contentStyle={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+      {!loading() && !loadError() && <Scroll scrollbar={showScrollbars} style={{ maxHeight: 184 }} contentStyle={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
         <Each of={packages()[group()]?.items ?? []}>{item => <Button accessibilityLabel={
           (item().unique ? "发送表情 " : "插入表情 ") + item().label}
           disabled={!item().available || (!!item().unique && sending())} onPress={() => choose(item())}

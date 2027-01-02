@@ -1,3 +1,4 @@
+import { showScrollbars } from "./Controls";
 import { computed, Overlay, Scroll, signal, Text, View, type Signal, type ViewRef } from "nsh";
 import { Button, Switch } from "nsh/base";
 import { LineIcon } from "./HomeIcon";
@@ -51,7 +52,7 @@ export function ThemeModeMenu(props: ThemeProps & { dialog?: boolean }) {
       <View style={{ width: "100%", maxWidth: 320, maxHeight: "100%", minHeight: 0, borderRadius: 28,
         backgroundColor: color.surfaceContainerHigh, paddingVertical: 16 }}>
         <Text style={{ color: color.text, fontSize: 20, paddingHorizontal: 24, paddingBottom: 12 }}>主题模式</Text>
-        <Scroll style={{ flexShrink: 1, minHeight: 0 }}>
+        <Scroll scrollbar={showScrollbars} style={{ flexShrink: 1, minHeight: 0 }}>
           {themeModes.map((label, mode) => <Button accessibilityLabel={label} selected={current() === label} onPress={() => select(mode)}
             style={{ flexDirection: "row", minHeight: 48, alignItems: "center", paddingHorizontal: 24, gap: 16 }}
             hoverStyle={{ backgroundColor: color.divider }} focusVisibleStyle={{ backgroundColor: color.divider }}>
@@ -67,7 +68,7 @@ export function ThemeModeMenu(props: ThemeProps & { dialog?: boolean }) {
     {expanded() && !props.dialog && <Overlay anchor={anchor} margin={8} offset={7} onCancel={close} onPressOutside={close}
       style={{ width: 128, maxHeight: "90%", padding: 6, borderRadius: 16, borderWidth: 1,
         borderColor: color.divider, backgroundColor: color.surfaceContainerHigh }}>
-      <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 3 }}>
+      <Scroll scrollbar={showScrollbars} style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 3 }}>
         {themeModes.map((label, mode) => <Button accessibilityLabel={label} selected={current() === label}
           style={{ height: 37, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 9, borderRadius: 10,
             backgroundColor: current() === label ? color.accent + "1f" : "transparent" }}
@@ -131,7 +132,7 @@ export function ThemeSettings(props: ThemeProps) {
   const closeDialog = () => {
     if (!props.busy()) props.popup.set(null);
   };
-  return <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", paddingBottom: 100 }}>
+  return <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ alignItems: "center", paddingBottom: 100 }}>
     <View style={{ width: "100%", maxWidth: 680 }}>
       <ThemeModeMenu {...props} dialog />
       <Switch accessibilityLabel="动态取色" disabled={props.busy()} checked={dynamic()}

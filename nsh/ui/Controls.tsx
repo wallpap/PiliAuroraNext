@@ -1,9 +1,19 @@
 import { Hint } from "./Hint";
-import { Canvas, reduceMotion, Text, View } from "nsh";
+import { Canvas, createMotion, platform, reduceMotion, Text, View } from "nsh";
 import { Button } from "nsh/base";
 
 import { BackArrow, color, Surface, TabMark } from "./Paint";
 export { color };
+
+export const showScrollbars = platform.os !== "android";
+
+// NSH applies the system reduce-motion preference to createMotion.
+export function enterStyle(kind: "page" | "sheet" | "fade") {
+  const shift = kind === "page" ? { translateX: [24, 0] } : kind === "sheet" ? { translateY: [36, 0] } : {};
+  return createMotion({ enter: {
+    keyframes: { opacity: [0, 1], ...shift }, duration: kind === "fade" ? 140 : 220, easing: "easeOut",
+  } }).style;
+}
 
 export function Loading(props: { label: string; inset?: number }) {
   return (
@@ -31,7 +41,7 @@ export function Loading(props: { label: string; inset?: number }) {
 
 export function Tab(props: {
   label: string; caption?: string; hint?: string; disabled?: boolean;
-  compact?: boolean; width?: number; selected: boolean; run: () => void;
+  compact?: boolean; width?: number; sharedIndicator?: boolean; selected: boolean; run: () => void;
 }) {
   return (
     <Button accessibilityLabel={props.label} accessibilityHint={props.hint} disabled={props.disabled}
@@ -41,11 +51,11 @@ export function Tab(props: {
           : { width: props.width, flexShrink: 1, alignItems: "center" as const, paddingHorizontal: 2 }) }}
       hoverStyle={{ backgroundColor: color.onSurface + "14" }} activeStyle={{ backgroundColor: color.onSurface + "1a" }}
       disabledStyle={{ opacity: 0.6 }} focusVisibleStyle={{ backgroundColor: color.onSurface + "1a" }}>
-      <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: 14,
+      <Text style={{ color: props.selected ? color.accent : color.secondary, fontSize: props.sharedIndicator ? 13 : 14,
         numberOfLines: props.width === undefined ? undefined : 1, fontWeight: props.selected ? "600" : "400" }}>
         {props.caption ?? props.label}
       </Text>
-      {props.selected && <TabMark />}
+      {props.selected && !props.sharedIndicator && <TabMark />}
     </Button>
   );
 }

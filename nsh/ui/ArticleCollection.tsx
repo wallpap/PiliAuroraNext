@@ -1,6 +1,6 @@
 import { cleanup, host, Image, List, signal, Text, View } from "nsh";
 import { ReadingActions } from "./Article";
-import { color, dateLabel } from "./Controls";
+import { color, dateLabel, showScrollbars } from "./Controls";
 import { ArticleCard } from "./CreatorListings";
 import type { Preview } from "./Gallery";
 import { UserAvatar } from "./UserAvatar";
@@ -76,7 +76,7 @@ export function ArticleCollection(props: {
   </View>;
   return <View style={{ flex: 1, minWidth: 0, alignSelf: "center", width: "100%", maxWidth: 1120 }}
     onLayout={({ bounds }) => { if (bounds.size.width > 0) width.set(bounds.size.width); }}>
-    <List testID="article-collection" header={header} each={data().articles} keyExtractor={item => item.id}
+    <List scrollbar={showScrollbars} testID="article-collection" header={header} each={data().articles} keyExtractor={item => item.id}
       numColumns={Math.max(1, Math.floor((width() - 16) / 330))} estimatedItemSize={110}
       style={{ flex: 1 }} contentStyle={{ padding: 16, columnGap: 16 }} refreshing={busy()} onRefresh={() => void reload()}
       footer={(!data().articles.length || data().truncated) && <Text style={{ color: color.secondary, paddingVertical: 18, textAlign: "center" }}>

@@ -1,6 +1,6 @@
 import { cleanup, effect, Scroll, signal, untracked, View, type ScrollRef } from "nsh";
 import type { ChangeBlock } from "./Blacklist";
-import { Action, Tab } from "./Controls";
+import { Action, Tab, showScrollbars } from "./Controls";
 import { createArchive, CreatorVideos, type WatchedUpload } from "./CreatorArchive";
 import { createCreatorCollections, createCreatorPlaylist, CreatorCollections, CreatorPlaylist } from "./CreatorCollections";
 import { createCreatorFavorites, CreatorFavorites } from "./CreatorFavorites";
@@ -204,7 +204,7 @@ export function CreatorSpace(props: SpaceProps) {
   return <View style={{ flex: 1, flexDirection: "column" }} onLayout={({ bounds }) => {
     if (bounds.size.width > 32) width.set(Math.min(760, bounds.size.width - 32));
   }}>
-    <Scroll ref={(ref) => { scroll = ref; }} testID="creator-scroll" accessibilityElementsHidden={!!covered()}
+    <Scroll scrollbar={showScrollbars} ref={(ref) => { scroll = ref; }} testID="creator-scroll" accessibilityElementsHidden={!!covered()}
       style={{ flex: 1, width: "100%", maxWidth: 792, alignSelf: "center", display: covered() ? "none" : "flex" }}
       onRefresh={refresh} refreshing={current().refreshing()}
       contentStyle={{ padding: 16 }}>
@@ -221,7 +221,7 @@ export function CreatorSpace(props: SpaceProps) {
                   { viewer: props.viewer, preferences: props.followPreferences, changed: props.followingChanged }));
               } }} />}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginHorizontal: width() < 320 ? -14 : 0 }}>
-          <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
+          <Scroll scrollbar={showScrollbars} horizontal style={{ flex: 1, minWidth: 0 }}>
             <Tab label="主页" compact={compact()} selected={tab() === "overview"} run={() => show("overview")} />
             <Tab label="投稿" compact={compact()} selected={contributions()} run={() => show(lastContribution)} />
             <Tab label="全部合集/列表" compact={compact()} caption={compact() ? "合集" : "合集/列表"}

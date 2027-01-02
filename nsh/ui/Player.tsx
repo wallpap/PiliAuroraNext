@@ -9,7 +9,7 @@ import { createPlaybackRange } from "./PlaybackRange";
 import { createSeekUndo } from "./SeekUndo";
 import { TimeSeek } from "./TimeSeek";
 import { initialFit, pictureBounds, VideoFitMenu } from "./VideoFit";
-import { Action, BackButton, color, playbackTime } from "./Controls";
+import { Action, BackButton, color, playbackTime, showScrollbars } from "./Controls";
 import { danmakuControl } from "./Danmaku";
 import { qualityLabel, type PlayerSettings } from "./PlayerSettings";
 import type { PlaybackOrder } from "./PlaybackOrder";
@@ -620,7 +620,7 @@ export function Player(props: {
           onCancel={collapse} onPressOutside={collapse}
           style={{ width: Math.min(hit() ? 360 : 624, barWidth() - 12), backgroundColor: color.surface, borderRadius: 16,
             borderWidth: 1, borderColor: color.divider }}>
-            <Scroll style={{ maxHeight: fullscreen() ? Math.max(88, viewport().height - 112)
+            <Scroll scrollbar={showScrollbars} style={{ maxHeight: fullscreen() ? Math.max(88, viewport().height - 112)
               : panel() === "compose" ? 308 : 236 }}
               contentStyle={{ padding: 8, gap: 4 }}>
               {panel() === "time" && <Each of={seekGenerations()} key={(generation) => generation}>

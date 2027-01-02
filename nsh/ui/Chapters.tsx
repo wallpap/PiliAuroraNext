@@ -1,7 +1,7 @@
 import { Hint } from "./Hint";
 import { Canvas, computed, Image, List, Text, View } from "nsh";
 import { Button, Switch } from "nsh/base";
-import { color, playbackTime } from "./Controls";
+import { color, playbackTime, showScrollbars } from "./Controls";
 import { SwitchArt } from "./Paint";
 import { chapterAt, type Chapter } from "./PlaybackMetadata";
 import { PlaybackSheet } from "./PlaybackSheet";
@@ -49,7 +49,7 @@ export function ChapterPanel(props: {
           <SwitchArt checked={props.visible} disabled={false} />
         </Switch>
     }>
-      <List each={props.chapters} estimatedItemSize={82} keyExtractor={(chapter) => String(chapter.startMs)}
+      <List scrollbar={showScrollbars} each={props.chapters} estimatedItemSize={82} keyExtractor={(chapter) => String(chapter.startMs)}
         style={{ flex: 1, minHeight: 0 }} initialScrollIndex={initial}>
         {(item, index) => {
           const selected = () => active() === index();

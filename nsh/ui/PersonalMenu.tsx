@@ -1,7 +1,7 @@
 import { Hint } from "./Hint";
 import { cleanup, host, type JSX, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import { HomeIcon, libraryIcons, LineIcon } from "./HomeIcon";
 import { UserAvatar } from "./UserAvatar";
 import { MemberLevel, vipColor, VipBadge } from "./MemberBadge";
@@ -141,7 +141,7 @@ function AccountSwitch(props: Pick<Props, "onChange" | "registerBack"> & { origi
         <Text style={{ flex: 1, color: color.text, fontSize: 18, fontWeight: "600" }}>切换账号</Text>
         <Action quiet label={detailed() ? "快速" : "详细"} disabled={saving()} run={() => detailed.set(!detailed())} />
       </View>
-      <Scroll style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 6 }}>
+      <Scroll scrollbar={showScrollbars} style={{ flexShrink: 1, minHeight: 0 }} contentStyle={{ gap: 6 }}>
         {detailed() ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
           {roles.map((role, index) => <Action compact label={role.label} selected={selected() === index}
             primary={selected() === index} disabled={saving()} run={() => selected.set(index)} />)}
@@ -208,7 +208,7 @@ function DashboardBody(props: { menu: Props; revision: number | null; children: 
     </View>
   );
   void load();
-  return <Scroll style={{ flex: 1 }} contentStyle={{ paddingBottom: 100 }} onRefresh={main() ? load : undefined} refreshing={refreshing()}>
+  return <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ paddingBottom: 100 }} onRefresh={main() ? load : undefined} refreshing={refreshing()}>
     <Identity uid={main()} openSpace={menu.openSpace} open={menu.open} card={card()} data={data()}
       guestTitle={menu.status?.accounts.length ? "选择主账号" : "点击登录"} profile={menu.tools.profile} />
     {cardError() && <Action label="个人资料读取失败，点击重试" run={load} />}

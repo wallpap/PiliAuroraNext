@@ -1,6 +1,6 @@
 import { batch, cleanup, effect, host, List, Scroll, signal, Text, View, type ListRef, type Signal } from "nsh";
 import { Button } from "nsh/base";
-import { Action, BackButton, color, Tab } from "./Controls";
+import { Action, BackButton, color, Tab, showScrollbars } from "./Controls";
 import { createFilteredList, listViewport } from "./FilteredList";
 import { LibraryFooter } from "./LibraryControls";
 import { LibraryTool } from "./LibraryRow";
@@ -119,7 +119,7 @@ export function Bubble(props: {
       </Text>
       <LibraryTool name="refresh" label="刷新小站" disabled={current().list.loading()} run={() => current().list.refresh()} />
     </View>
-    {!!categories().length && <Scroll horizontal style={{ height: 44, flexShrink: 0 }} contentStyle={{ paddingHorizontal: 8 }}>
+    {!!categories().length && <Scroll scrollbar={showScrollbars} horizontal style={{ height: 44, flexShrink: 0 }} contentStyle={{ paddingHorizontal: 8 }}>
       <Each of={categories()} key={item => item.id}>{(item, index) => {
         const category = () => index() === 0 ? null : item().id;
         return <Tab label={item().name} selected={current().category === category()} run={() => select(category())} />;

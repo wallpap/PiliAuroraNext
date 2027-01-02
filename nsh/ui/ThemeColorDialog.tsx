@@ -1,6 +1,6 @@
 import { Canvas, computed, keyboardFrame, Overlay, safeArea, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Input, Slider } from "nsh/base";
-import { Action } from "./Controls";
+import { Action, showScrollbars } from "./Controls";
 import { HomeIcon } from "./HomeIcon";
 import { color, presetPalette } from "./Theme";
 
@@ -123,7 +123,7 @@ export function ThemeColorDialog(props: {
     paddingBottom: Math.max(safeArea().bottom, keyboardFrame().height) + 8 }}>
     <View style={{ width: "100%", maxWidth: 400, maxHeight: "100%", minHeight: 0, borderRadius: 28,
       paddingHorizontal: compact() ? 16 : 24, paddingVertical: 14, gap: 8, backgroundColor: color.surfaceContainerHigh }}>
-      <Scroll style={{ minHeight: 0, flexShrink: 1 }} contentStyle={{ gap: compact() ? 10 : 12 }}>
+      <Scroll scrollbar={showScrollbars} style={{ minHeight: 0, flexShrink: 1 }} contentStyle={{ gap: compact() ? 10 : 12 }}>
         <Text style={{ fontSize: 20, color: color.text, paddingBottom: 4 }}>自定义主题色</Text>
         <SaturationValue draft={draft()} busy={props.busy} height={compact() ? 120 : 144} pick={pick} />
         <View style={{ flexDirection: "row", alignItems: "center" }}>

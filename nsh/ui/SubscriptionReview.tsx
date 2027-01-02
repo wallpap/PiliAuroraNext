@@ -1,5 +1,5 @@
 import { List, Text, View } from "nsh";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import type { SubscriptionCleanup } from "./SubscriptionCleanup";
 
 export function SubscriptionReview(props: { cleanup: SubscriptionCleanup }) {
@@ -18,7 +18,7 @@ export function SubscriptionReview(props: { cleanup: SubscriptionCleanup }) {
             {hide ? "仅取消已失效或全部视频均已失效的订阅。其余失效视频仅在本机隐藏。" : "仅取消已失效或全部视频均已失效的订阅，保留空订阅。"}
           </Text>
           {plans().length > 0 && (
-            <List each={plans()} keyExtractor={(plan) => `${plan.row.kind}:${plan.row.id}`} estimatedItemSize={70} style={{ flex: 1 }}>
+            <List scrollbar={showScrollbars} each={plans()} keyExtractor={(plan) => `${plan.row.kind}:${plan.row.id}`} estimatedItemSize={70} style={{ flex: 1 }}>
               {(plan) => (
                 <View style={{ gap: 4, paddingVertical: 8 }}>
                   <Text style={{ color: color.text, numberOfLines: 2 }}>{plan().row.title}</Text>

@@ -1,7 +1,7 @@
 import { cleanup, Image, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import { HomeIcon } from "./HomeIcon";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { messageViewport, type Contact, type Direct, type VideoShare } from "./DirectSession";
 
 type Chat = ReturnType<Direct["chat"]>;
@@ -106,7 +106,7 @@ export function VideoSharing(props: { direct: Direct; card: VideoShare; openChat
         </View>
         <Text style={{ color: color.secondary, fontSize: 13 }}>选择最近的私信联系人</Text>
         {!!list.contacts().length && (
-          <List each={list.contacts()} onViewableItemsChange={onViewableItemsChange} keyExtractor={(row) => row.peer} estimatedItemSize={64}
+          <List scrollbar={showScrollbars} each={list.contacts()} onViewableItemsChange={onViewableItemsChange} keyExtractor={(row) => row.peer} estimatedItemSize={64}
             style={{ height: Math.min(240, list.contacts().length * 64) }}>
             {(row) => (
               <Button accessibilityLabel={`分享给${row().name || row().peer}`} disabled={props.direct.management.pending() === row().peer}

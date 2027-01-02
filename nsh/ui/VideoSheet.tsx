@@ -1,10 +1,11 @@
 import { Canvas, Overlay, Path2D, Scroll, Text, View, type JSX } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Controls";
+import { color, enterStyle, showScrollbars } from "./Controls";
 
 export function VideoSheet(props: {
   title: string; dismiss: string; close: () => void; locked?: boolean; children: JSX.Element; footer?: JSX.Element;
 }) {
+  const motion = enterStyle("sheet");
   const close = () => { if (!props.locked) props.close(); };
   return (
     <Overlay onCancel={close} style={{ left: 0, right: 0, top: 0, bottom: 0, alignItems: "center",
@@ -12,7 +13,7 @@ export function VideoSheet(props: {
       paddingBottom: "env(keyboard-inset-height)", backgroundColor: "#05060a99" }}>
       <Button testID="sheet-backdrop" accessible={false} focusable={false} onPress={close}
         style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} />
-      <View testID="video-sheet" style={{ width: "100%", maxWidth: 480, maxHeight: "100%", minHeight: 0,
+      <View testID="video-sheet" style={{ ...motion, width: "100%", maxWidth: 480, maxHeight: "100%", minHeight: 0,
         paddingHorizontal: 16, paddingBottom: "calc(env(safe-area-inset-bottom) + 14px)",
         borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: color.sheet,
         borderWidth: 1, borderColor: color.divider, gap: 6 }}>
@@ -29,7 +30,7 @@ export function VideoSheet(props: {
             }} />
           </Button>
         </View>
-        <Scroll testID="sheet-content" style={{ flexShrink: 1, minHeight: 0 }}>{props.children}</Scroll>
+        <Scroll scrollbar={showScrollbars} testID="sheet-content" style={{ flexShrink: 1, minHeight: 0 }}>{props.children}</Scroll>
         {props.footer}
       </View>
     </Overlay>

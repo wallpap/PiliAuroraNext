@@ -1,7 +1,7 @@
 import { computed, host, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, showScrollbars } from "./Controls";
 import type { CreatorCollection } from "./CreatorCollections";
 import type { DiscoveryVideo } from "./DiscoveryList";
 import { createFilteredList } from "./FilteredList";
@@ -120,7 +120,7 @@ export function WebPageBar(props: { pages: Pages; hidden: boolean }) {
         <Action quiet compact label="下一页" disabled={list.loading() || page() >= total()} run={() => jump(page() + 1)} />
       </View>}
     </View>}
-    {!!filters().length && <Scroll horizontal style={{ height: 44, flexShrink: 0 }}>
+    {!!filters().length && <Scroll scrollbar={showScrollbars} horizontal style={{ height: 44, flexShrink: 0 }}>
       <Each of={filters()}>{(item) => <Tab label={item().name + (item().count == null ? "" : " " + item().count)}
         selected={same(tag(), item())} run={() => {
           if (same(tag(), item())) return;

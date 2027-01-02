@@ -1,5 +1,5 @@
 import { Scroll, Text, View } from "nsh";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import type { Direct } from "./DirectSession";
 
 type Management = Direct["management"];
@@ -25,7 +25,7 @@ export function ContactSettings(props: { panel: Management }) {
   const panel = props.panel;
   const removing = () => panel.confirm() === "remove";
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12, padding: 8 }}>
+    <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ gap: 12, padding: 8 }}>
       <Text style={{ color: color.text, fontSize: 19, fontWeight: "600" }}>{panel.contact()?.name || "私信联系人"}</Text>
       <Text style={{ color: color.secondary }}>{`UID ${panel.contact()?.peer}`}</Text>
       {panel.confirm() ? (

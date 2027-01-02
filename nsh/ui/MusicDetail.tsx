@@ -2,7 +2,7 @@ import { Canvas, cleanup, Clipboard, host, Image, List, platform, Scroll, signal
 import { Button } from "nsh/base";
 import { Comments } from "./Comments";
 import { createCommentSession, type CommentSession } from "./CommentSession";
-import { Action, color, dateLabel, Loading } from "./Controls";
+import { Action, color, dateLabel, Loading, showScrollbars } from "./Controls";
 import type { Preview } from "./Gallery";
 import { LibraryTool } from "./LibraryRow";
 import { UserAvatar } from "./UserAvatar";
@@ -96,7 +96,7 @@ function MusicVideos(props: { id: string; revision?: number; open: OpenVideo }) 
       <Text style={{ flex: 1, color: color.secondary }}>{error() || (busy() ? "正在加载关联稿件…" : rows().length ? "推荐稿件" : "暂无关联稿件")}</Text>
       <Action quiet label={error() ? "重试关联稿件" : "刷新关联稿件"} disabled={busy()} run={() => void reload()} />
     </View>
-    <List each={rows()} keyExtractor={item => item.bvid + ":" + item.cid} estimatedItemSize={101}
+    <List scrollbar={showScrollbars} each={rows()} keyExtractor={item => item.bvid + ":" + item.cid} estimatedItemSize={101}
       style={{ flex: 1 }} refreshing={busy()} onRefresh={() => void reload()}>
       {item => <VideoRow responsive video={item()} open={() => props.open(item().bvid, item().cid)} />}
     </List>
@@ -262,7 +262,7 @@ export function MusicDetail(props: {
       </View>}
       {info() && <>
         <View style={{ flex: 1, minHeight: 0, flexDirection: "row", justifyContent: "center" }}>
-          {(!discussion() || wide()) && <Scroll style={{ flex: 1, maxWidth: 690 }} contentStyle={{ padding: 14 }}>
+          {(!discussion() || wide()) && <Scroll scrollbar={showScrollbars} style={{ flex: 1, maxWidth: 690 }} contentStyle={{ padding: 14 }}>
             <Header />
           </Scroll>}
           <Each of={discussion() ? [discussion()!] : []}>{session => <View style={{ flex: 1, minWidth: 0, maxWidth: 720 }}>

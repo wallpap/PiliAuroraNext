@@ -1,6 +1,6 @@
 import { effect, List, signal, untracked, View, type InputRef, type ListRef, type Signal } from "nsh";
 import { Button, Input } from "nsh/base";
-import { BackButton, color, Tab } from "./Controls";
+import { BackButton, color, Tab, showScrollbars } from "./Controls";
 import { HomeIcon } from "./HomeIcon";
 import { toolStyle } from "./HomeNavigation";
 import { createArchive } from "./CreatorArchive";
@@ -100,7 +100,7 @@ function SearchResults(props: SearchProps & { keyword: string; dynamics: Signal<
       style={{ display: dynamics() ? "none" : "flex", flex: 1, flexDirection: "column" }}>
       <Each of={[archive.page.position()]}>{() => {
         const viewport = listViewport(archive.page, columns);
-        return <List ref={(node) => { videos = node; }} each={archive.visibleItems()} keyExtractor={(row) => row.bvid}
+        return <List scrollbar={showScrollbars} ref={(node) => { videos = node; }} each={archive.visibleItems()} keyExtractor={(row) => row.bvid}
           onViewableItemsChange={viewport.onViewableItemsChange} onRefresh={archive.refresh}
           refreshing={archive.page.loading() && !!archive.visibleItems().length}
           numColumns={columns()} estimatedItemSize={101} style={{ flex: 1 }} contentStyle={{ columnGap: 16 }}>

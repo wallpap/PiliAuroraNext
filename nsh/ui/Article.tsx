@@ -2,7 +2,7 @@ import { cleanup, Clipboard, Image, List, openUrl, platform, signal, Text, View 
 import { Button } from "nsh/base";
 import type { Subject } from "./CommentSession";
 import type { Preview } from "./Gallery";
-import { Action, color, dateLabel } from "./Controls";
+import { Action, color, dateLabel, showScrollbars } from "./Controls";
 import { UserAvatar } from "./UserAvatar";
 import { LibraryTool } from "./LibraryRow";
 
@@ -93,7 +93,7 @@ export function Article(props: {
     <View selectable accessibilityElementsHidden={props.hidden} style={{
       flex: 1, minWidth: 0, maxWidth: 820,
     }}>
-      <List testID="article-body" each={data.blocks} keyExtractor={(_, index) => String(index)}
+      <List scrollbar={showScrollbars} testID="article-body" each={data.blocks} keyExtractor={(_, index) => String(index)}
         estimatedItemSize={64} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 20, paddingVertical: 16 }}
         header={<View style={{ gap: 10, paddingBottom: 14 }}>
           <Text style={{ fontWeight: "700", fontSize: 23, lineHeight: 32, color: color.text }}>{data.title}</Text>

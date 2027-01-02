@@ -1,6 +1,6 @@
 import { Canvas, cleanup, computed, effect, host, Image, List, Overlay, signal, Text, untracked, View, type ViewRef } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Controls";
+import { color, showScrollbars } from "./Controls";
 import { createFilteredList, listViewport } from "./FilteredList";
 import type { Preview } from "./Gallery";
 import { LineIcon } from "./HomeIcon";
@@ -131,7 +131,7 @@ function FilterPicker(props: { options: Filter[]; current: Filter; session: Retu
     {expanded() && <Overlay anchor={anchor} margin={12} offset={4} onCancel={close} onPressOutside={close}
       style={{ width: 224, height: Math.min(5, props.options.length) * 46 + 12, padding: 6,
         backgroundColor: color.surface, borderRadius: 12 }}>
-      <List each={props.options} keyExtractor={(entry) => entry.value} estimatedItemSize={46} style={{ flex: 1 }}>
+      <List scrollbar={showScrollbars} each={props.options} keyExtractor={(entry) => entry.value} estimatedItemSize={46} style={{ flex: 1 }}>
         {(entry) => {
           const selected = () => entry().value === props.current.value;
           return <Button accessibilityLabel={"图文筛选：" + entry().label} selected={selected()}

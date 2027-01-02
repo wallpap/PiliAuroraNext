@@ -1,6 +1,6 @@
 import { cleanup, computed, List, type ListRef, Overlay, safeArea, Text, View, windowSize } from "nsh";
 import { Button } from "nsh/base";
-import { color } from "./Controls";
+import { color, showScrollbars } from "./Controls";
 import type { createDiscoverySession } from "./DiscoverySession";
 import { Hint } from "./Hint";
 import { LineIcon } from "./HomeIcon";
@@ -31,7 +31,7 @@ function IssueDialog(props: { session: Session; index: number }) {
       style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
     <View testID="weekly-dialog" style={{ width: side(), height: side(), borderRadius: 28,
       overflow: "hidden", backgroundColor: color.surfaceContainerHigh }}>
-      <List testID="weekly-issues" ref={ref => { list = ref; }} onLayout={center} each={issues()} keyExtractor={entry => String(entry.number)}
+      <List scrollbar={showScrollbars} testID="weekly-issues" ref={ref => { list = ref; }} onLayout={center} each={issues()} keyExtractor={entry => String(entry.number)}
         estimatedItemSize={44} initialScrollIndex={Math.max(0, props.index - Math.floor(side() / 88))}
         style={{ flex: 1 }} contentStyle={{ paddingVertical: 12 }}>
         {entry => {

@@ -1,5 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import { LineIcon } from "./HomeIcon";
 import { OrderRows } from "./OrderRows";
 import { barOrder, channels, destinations, type BarKey } from "./Navigation";
@@ -22,7 +22,7 @@ export function BarSettings(props: {
       <Action quiet="accent" label="重置" disabled={props.busy} run={props.reset} />
       <Action quiet="accent" label="保存" disabled={props.busy} run={() => props.save(order().filter(id => checked().includes(id)))} />
     </View>
-    <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12 }}>
+    <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12 }}>
       <OrderRows order={order} busy={props.busy} label={id => items[id].label}>{(id, label) => {
         const selected = () => checked().includes(id);
         return <View role="checkbox" focusable={!props.busy} accessibilityLabel={label} accessibilityState={{ checked: selected(), disabled: props.busy }}

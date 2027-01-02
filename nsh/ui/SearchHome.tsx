@@ -1,7 +1,7 @@
 import { Canvas, effect, Image, List, Path2D, Scroll, signal, Text, untracked, View, type ScrollRef } from "nsh";
 import { listViewport } from "./FilteredList";
 import { Button, Switch } from "nsh/base";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { HomeIcon, LineIcon } from "./HomeIcon";
 import { Hint } from "./Hint";
@@ -137,7 +137,7 @@ function Landing(props: HomeProps) {
   let scroll: ScrollRef | undefined;
   let restore = boards.landing.offset;
   return (
-    <Scroll testID="search-home" style={{ flex: 1 }} ref={(node) => { scroll = node; }}
+    <Scroll scrollbar={showScrollbars} testID="search-home" style={{ flex: 1 }} ref={(node) => { scroll = node; }}
       contentStyle={{ paddingTop: props.wide ? 25 : 12, paddingBottom: 25, alignItems: "center" }}
       onScroll={({ offset }) => { boards.landing.offset = Math.max(0, offset.y); }}
       onLayout={() => {

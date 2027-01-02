@@ -1,6 +1,6 @@
 import { cleanup, effect, host, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { BackButton, color } from "./Controls";
+import { BackButton, color, showScrollbars } from "./Controls";
 import { DynamicPicker } from "./DynamicPicker";
 import { createNumberedList, createRouteList, listViewport } from "./FilteredList";
 import { LineIcon } from "./HomeIcon";
@@ -151,7 +151,7 @@ export function RecommendedTopics(props: {
       <Text style={{ flex: 1, color: color.text, fontWeight: "600", fontSize: 17 }}>话题</Text>
       <LibraryTool name="refresh" label="刷新推荐话题" disabled={list.loading()} run={list.refresh} />
     </View>
-    <List testID="recommended-topics" each={list.items()} keyExtractor={item => item.id}
+    <List scrollbar={showScrollbars} testID="recommended-topics" each={list.items()} keyExtractor={item => item.id}
       estimatedItemSize={64} style={{ flex: 1 }} onRefresh={list.refresh} refreshing={list.retaining() && list.loading()}>
       {item => <TopicRow item={item()} action="查看话题" select={props.select} />}
     </List>

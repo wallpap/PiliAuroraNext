@@ -2,7 +2,7 @@ import { cleanup, Image, List, Picker, signal, Text, View, type JSX } from "nsh"
 import { messageViewport, openTimeline, type Contact, type Direct } from "./DirectSession";
 import { Input } from "nsh/base";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { ContactSettings } from "./ContactSettings";
 import { ShareEditor } from "./VideoSharing";
 
@@ -51,7 +51,7 @@ function Conversation(props: DirectProps & { contact: Contact }) {
         <View style={{ flex: 1 }} />
         <Action label="刷新记录" disabled={loading()} run={() => void load(true)} />
       </View>
-      <List testID="conversation" each={items()} inverted keyboardDismissMode="on-drag" keyExtractor={(message) => message.id} estimatedItemSize={92}
+      <List scrollbar={showScrollbars} testID="conversation" each={items()} inverted keyboardDismissMode="on-drag" keyExtractor={(message) => message.id} estimatedItemSize={92}
         style={{ flex: 1 }} onViewableItemsChange={(event) => {
           timeline.rendered(event.viewableItems.map(({ item }) => item));
           loadOlder(event);
@@ -183,7 +183,7 @@ export function DirectMessages(props: DirectProps & { header: JSX.Element; refre
         ...(split() ? { width: 344, borderRightWidth: 1, borderRightColor: color.divider, paddingRight: 8 } : { flex: 1 }),
         flexDirection: "column", gap: 8, display: hidden() ? "none" : "flex",
       }}>
-        <List testID="sessions" header={props.header} onRefresh={props.refresh} refreshing={props.refreshing}
+        <List scrollbar={showScrollbars} testID="sessions" header={props.header} onRefresh={props.refresh} refreshing={props.refreshing}
           onViewableItemsChange={onViewableItemsChange}
           each={list.contacts()} estimatedItemSize={80} keyExtractor={(item) => item.peer} style={{ flex: 1 }}>
           {(item) => (

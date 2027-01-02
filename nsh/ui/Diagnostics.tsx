@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, computed, effect, host, lifecycle, List, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Action, color, dateLabel, Loading } from "./Controls";
+import { Action, color, dateLabel, Loading, showScrollbars } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const channels = { runtime: "应用", player: "播放" };
@@ -117,7 +117,7 @@ export function Diagnostics(props: { registerBack: (handler?: () => boolean) => 
   });
 
   return <View style={{ flex: 1, width: "100%", maxWidth: 800, alignSelf: "center" }}>
-    <List testID="diagnostic-records" each={filtered()} keyExtractor={(item, index) => item.time + "-" + index}
+    <List scrollbar={showScrollbars} testID="diagnostic-records" each={filtered()} keyExtractor={(item, index) => item.time + "-" + index}
       style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingVertical: 8 }} estimatedItemSize={74}
       header={<View style={{ gap: 8, paddingBottom: 8 }}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>

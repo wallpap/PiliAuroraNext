@@ -1,7 +1,7 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { MatchCard, type Contest } from "./MatchCard";
-import { color } from "./Controls";
+import { color, showScrollbars } from "./Controls";
 import type { SearchEntry } from "./DiscoverySession";
 import { SearchRow } from "./SearchRow";
 import { rowTitle } from "./VideoRow";
@@ -47,7 +47,7 @@ export function SearchHighlights(props: {
       </Each>
       <Each of={props.data.users ?? []}>{(user) => row(user())}</Each>
       {(props.data.media?.length ?? 0) > 1 ? (
-        <Scroll horizontal style={{ height: 168, flexGrow: 0 }} contentStyle={{ flexDirection: "row", gap: 10 }}
+        <Scroll scrollbar={showScrollbars} horizontal style={{ height: 168, flexGrow: 0 }} contentStyle={{ flexDirection: "row", gap: 10 }}
           onLayout={({ bounds }) => mediaWidth.set(Math.min(340, bounds.size.width))}>
           <Each of={props.data.media ?? []}>{(media) => <View style={{ width: mediaWidth() }}>{row(media())}</View>}</Each>
         </Scroll>

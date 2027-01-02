@@ -1,12 +1,12 @@
 import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { EmptyState } from "./EmptyState";
 import { LibraryTool } from "./LibraryRow";
 
 export function LibraryEmpty(props: { message: string; refresh?: () => void }) {
   if (!props.refresh) return <EmptyState message={props.message} />;
-  return <Scroll style={{ flex: 1 }} contentStyle={{ height: "100%" }} onRefresh={props.refresh}>
+  return <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ height: "100%" }} onRefresh={props.refresh}>
     <EmptyState message={props.message} />
   </Scroll>;
 }

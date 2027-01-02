@@ -1,6 +1,6 @@
 import { cleanup, Clipboard, host, Overlay, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
-import { Action, color, playbackTime, Tab } from "./Controls";
+import { Action, color, playbackTime, Tab, showScrollbars } from "./Controls";
 import { PlayerButton } from "./PlayerControls";
 import type { PlayerState } from "./Player";
 
@@ -147,7 +147,7 @@ export function PlaybackInfo(props: Snapshot & {
           }} />}</Each>
           <Text style={{ flex: 1, minWidth: 0, textAlign: "right", fontSize: 12, color: color.secondary }}>{notice() || "打开时快照"}</Text>
         </View>
-        <Each of={[tab()]}>{(key) => <Scroll style={{ flex: 1, minHeight: 0 }}>
+        <Each of={[tab()]}>{(key) => <Scroll scrollbar={showScrollbars} style={{ flex: 1, minHeight: 0 }}>
           <Each of={groups()[key()].rows}>{(row) => <Button accessibilityLabel={"复制" + row()[0]}
             accessibilityHint={row()[1]} onPress={() => void copy(row().join("："))}
             style={{ minHeight: 44, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 10,

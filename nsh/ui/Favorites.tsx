@@ -3,7 +3,7 @@ import { Button, Input } from "nsh/base";
 import { LibraryFooter, LibrarySearch, WriteActions } from "./LibraryControls";
 import { SymbolIcon } from "./HomeIcon";
 import { icon } from "./IconSource";
-import { Action, color, dateLabel, Tab, Loading } from "./Controls";
+import { Action, color, dateLabel, Tab, Loading, showScrollbars } from "./Controls";
 import { listViewport } from "./FilteredList";
 import { SubscriptionReview } from "./SubscriptionReview";
 import { folderKey, orders, type Folder, type FolderEditor, type FavoritesSession } from "./FavoritesSession";
@@ -19,7 +19,7 @@ function EditFolder(props: { editor: FolderEditor }) {
   const field = () => ({ minHeight: 44, borderRadius: 8, paddingHorizontal: 10, color: color.text,
     placeholderColor: color.secondary, backgroundColor: color.surface });
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ gap: 12 }}>
+    <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ gap: 12 }}>
       <Text style={{ fontWeight: "600", fontSize: 17, color: color.text }}>
         {deleting() ? `删除「${original()?.title}」？` : target() === "new" ? "新建收藏夹" : "编辑收藏夹"}
       </Text>

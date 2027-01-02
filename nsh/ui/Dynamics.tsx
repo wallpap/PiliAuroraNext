@@ -13,7 +13,7 @@ import { createCommentSession, type CommentSession, type Subject } from "./Comme
 import { Comments } from "./Comments";
 import { EmptyState } from "./EmptyState";
 import { LibraryTool } from "./LibraryRow";
-import { Action, BackButton, color, Tab, Loading } from "./Controls";
+import { Action, BackButton, color, Tab, Loading, showScrollbars } from "./Controls";
 import { DynamicComposer, type DraftPicker, type DynamicDraft, type PublishResult, type RepostTarget, type UploadedPicture } from "./DynamicComposer";
 import type { AuthorChecks } from "./DiscoveryList";
 import { createFilteredList, listViewport } from "./FilteredList";
@@ -258,7 +258,7 @@ export function DynamicDetail(props: CreatorLink & DetailNavigation & {
       {!props.hidden && <BackButton run={props.goBack} />}
       {post() && <View style={{ flex: 1, minWidth: 0 }}><PostHeading post={post()!} openCreator={props.openCreator} /></View>}
     </View>}
-    <Scroll accessibilityElementsHidden={covered()} contentStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}
+    <Scroll scrollbar={showScrollbars} accessibilityElementsHidden={covered()} contentStyle={{ paddingHorizontal: 16, paddingBottom: 16 }}
       onLayout={({ bounds }) => { if (bounds.size.width > 32) width.set(bounds.size.width - 32); }}
       style={{ flex: 1, display: covered() ? "none" : "flex", width: "100%", maxWidth: 752, alignSelf: "center" }}>
       <View style={{ width: width() || undefined, gap: 14 }}>
@@ -537,7 +537,7 @@ export function TimelineRows(props: CreatorLink & {
     <>
       <Each of={[position()]}>{() => {
         const viewport = listViewport({ ...props.timeline, items: visibleItems });
-        return <List testID={props.testID} ref={props.register}
+        return <List scrollbar={props.embedded ? undefined : showScrollbars} testID={props.testID} ref={props.register}
           each={visibleItems()} keyExtractor={(post) => post.id} estimatedItemSize={210}
           viewport={props.embedded ? "parent" : "own"} style={props.embedded ? undefined : { flex: 1 }}
           refreshing={refreshing()} onRefresh={props.refresh} onViewableItemsChange={viewport.onViewableItemsChange}
@@ -610,7 +610,7 @@ function TopicPanel(props: CreatorLink & {
         refresh();
         return <>
           <View style={{ flexDirection: "row", alignItems: "center", height: 44 }}>
-            <Scroll horizontal style={{ flex: 1, minWidth: 0 }}>
+            <Scroll scrollbar={showScrollbars} horizontal style={{ flex: 1, minWidth: 0 }}>
               <Each of={sorts()}>{(entry) => <Tab label={entry().label} selected={entry().sort === selected()}
                 run={() => {
                   if (entry().sort === selected()) return refresh();
@@ -635,7 +635,7 @@ function FeedHeader(props: { selected: FeedTab; choose: (tab: FeedTab) => void; 
   const width = signal(360);
   return <View style={{ flexDirection: "row", height: 50, alignItems: "center" }}
     onLayout={({ bounds }) => width.set(bounds.size.width)}>
-    <Scroll horizontal style={{ flex: 1, minWidth: 0, height: 48 }} contentStyle={{ flexDirection: "row" }}>
+    <Scroll scrollbar={showScrollbars} horizontal style={{ flex: 1, minWidth: 0, height: 48 }} contentStyle={{ flexDirection: "row" }}>
       {feedTabs.map(([id, label]) => (
         <Button accessibilityLabel={label} selected={props.selected === id} onPress={() => props.choose(id)}
           hoverStyle={{ backgroundColor: color.onSurface + "14" }} focusVisibleStyle={{ backgroundColor: color.onSurface + "1a" }}
@@ -659,7 +659,7 @@ function FeedHeader(props: { selected: FeedTab; choose: (tab: FeedTab) => void; 
 
 function FeedError(props: { message: string; retry: () => void; refresh: () => void; guest?: boolean }) {
   const height = signal(400);
-  return <Scroll style={{ flex: 1, minWidth: 0 }} onRefresh={props.refresh} onLayout={({ bounds }) => height.set(bounds.size.height)}>
+  return <Scroll scrollbar={showScrollbars} style={{ flex: 1, minWidth: 0 }} onRefresh={props.refresh} onLayout={({ bounds }) => height.set(bounds.size.height)}>
     <EmptyState scrollHeight={height()} message={props.message || "没有数据"}
       action={{ label: "点击重试", accessibilityLabel: props.guest ? "前往账号与备份" : "重试", run: props.retry }} />
     {!!props.message && <Button accessibilityLabel={props.message + " · 重试"} onPress={props.retry}

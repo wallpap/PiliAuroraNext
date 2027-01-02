@@ -1,6 +1,6 @@
 import { cleanup, host, Scroll, signal, Text, View } from "nsh";
 import { AccountLogin } from "./AccountLogin";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import type { DanmakuOptions } from "./Danmaku";
 import type { ControlPreferences } from "./PlayerSettings";
 
@@ -195,7 +195,7 @@ export function Profile(props: {
   void refresh();
 
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
+    <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ alignItems: "center", padding: 16 }}>
       <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
         {!!message() && <Text style={{ color: color.accent, fontSize: 14 }}>{message()}</Text>}
         {login() ? (

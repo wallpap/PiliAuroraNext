@@ -3,7 +3,7 @@ import { editRange, type Mention, type MentionMemory, MentionPicker, type Range,
 import { createTopicSearch, type Topic, TopicIcon, TopicPicker } from "./DynamicTopics";
 import { createVoteEditor, DynamicVote, type VoteEditor, type VoteLink } from "./DynamicVote";
 import { Button, Input } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LineIcon } from "./HomeIcon";
 
@@ -177,7 +177,7 @@ export function DynamicComposer(props: {
           </>
         )}
       </View>
-      <Scroll style={{ flex: 1 }} keyboardDismissMode="on-drag" contentStyle={{ padding: 16, gap: 12 }}>
+      <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} keyboardDismissMode="on-drag" contentStyle={{ padding: 16, gap: 12 }}>
         {!!draft().message && <Text style={{ color: color.accent, fontSize: 14, lineHeight: 21 }}>{draft().message}</Text>}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Button accessibilityLabel={draft().topic ? "更换话题" : "选择话题"} disabled={!editing()} hasPopup
@@ -214,7 +214,7 @@ export function DynamicComposer(props: {
           </View>
         ) : (
           <>
-            <Scroll horizontal style={{ height: 100 }} contentStyle={{ flexDirection: "row", gap: 10 }}>
+            <Scroll scrollbar={showScrollbars} horizontal style={{ height: 100 }} contentStyle={{ flexDirection: "row", gap: 10 }}>
               <Each of={draft().pictures}>
                 {(picture, index) => (
                   <View style={{ width: 100, height: 100, borderRadius: 12, overflow: "hidden" }}>

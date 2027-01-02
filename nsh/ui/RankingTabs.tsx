@@ -1,7 +1,7 @@
 import { Image, List, type ListRef, reduceMotion, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { rankKey, type RankCategory, type RankedSeason } from "./DiscoverySession";
-import { color } from "./Paint";
+import { color, showScrollbars } from "./Controls";
 import { RankBadge, VideoStats, videoRowHeight } from "./VideoRow";
 import type { Preview } from "./Gallery";
 
@@ -26,7 +26,7 @@ export function RankingTabs(props: { selected: RankCategory; select: (id: RankCa
     if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated });
   };
   return (
-    <List testID="ranking-tabs" ref={ref => { list = ref; }} each={categories} keyExtractor={item => item.title}
+    <List scrollbar={showScrollbars} testID="ranking-tabs" ref={ref => { list = ref; }} each={categories} keyExtractor={item => item.title}
       onLayout={() => center(false)} estimatedItemSize={48}
       style={{ width: rankingRailWidth }} contentStyle={{ paddingBottom: 105 }}>
       {(item) => (

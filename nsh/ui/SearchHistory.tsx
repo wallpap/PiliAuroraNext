@@ -1,6 +1,6 @@
 import { List, Scroll, signal, Text, View } from "nsh";
 import { Button, Switch } from "nsh/base";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { SearchAssist } from "./SearchAssist";
 import { SymbolIcon } from "./HomeIcon";
@@ -20,7 +20,7 @@ export function SearchHints(props: Props & { landing?: boolean }) {
         <View style={{ flexDirection: "row", flex: props.landing ? 1 : undefined, minHeight: 0,
           marginHorizontal: props.landing ? 4 : 0, borderRadius: 16,
           backgroundColor: props.landing ? "transparent" : color.surface }}>
-          <List testID="search-hints" each={hints()} keyExtractor={(item) => item.word} estimatedItemSize={48}
+          <List scrollbar={showScrollbars} testID="search-hints" each={hints()} keyExtractor={(item) => item.word} estimatedItemSize={48}
             style={{ flex: 1, minWidth: 0, height: props.landing ? undefined : Math.min(4, hints().length) * 48 }}>
             {(item) => (
               <Button accessibilityLabel={`${item().source}：${item().word}`} onPress={() => props.submit(item().word)}
@@ -75,7 +75,7 @@ export function SearchHistory(props: Props & RecordingProps) {
   const disabled = () => props.recordingDisabled || confirming() || props.assist.incognito();
   load();
   return (
-    <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 10 }}>
+    <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 10 }}>
       <Switch accessibilityLabel="记录本机搜索历史" checked={recording()} disabled={disabled()}
         onChange={({ checked }) => props.setRecording(checked)} trackStyle={{ display: "none" }}
         style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 16 }}

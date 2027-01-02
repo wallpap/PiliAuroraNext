@@ -2,7 +2,7 @@ import { cleanup, Clipboard, host, Image, openUrl, Picker, Scroll, signal, Text,
 import { Button, Input } from "nsh/base";
 import { CalendarDialog } from "./CalendarDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { Action, BackButton, color, Loading } from "./Controls";
+import { Action, BackButton, color, Loading, showScrollbars } from "./Controls";
 import { LineIcon } from "./HomeIcon";
 import { LibraryTool } from "./LibraryRow";
 import { UserAvatar } from "./UserAvatar";
@@ -200,7 +200,7 @@ export function ProfileEditor(props: {
       <Text style={{ flex: 1, color: color.text, fontSize: 20, fontWeight: "700" }}>编辑资料</Text>
       <LibraryTool name="refresh" label="刷新资料" disabled={busy() || !!editing()} run={() => void load()} />
     </View>
-    <Scroll style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingBottom: 28, gap: 12 }}>
+    <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ paddingHorizontal: 12, paddingBottom: 28, gap: 12 }}>
       {loading() && <Loading label="正在读取账号资料…" />}
       {!editing() && !!message() && feedback()}
       {!loading() && review() && <Text style={{ color: color.secondary }}>{"请先刷新核对" + labels[review()!] + "修改结果"}</Text>}

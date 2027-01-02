@@ -1,5 +1,5 @@
 import { host, Scroll, signal, Text, View } from "nsh";
-import { Action, color, Tab } from "./Controls";
+import { Action, color, Tab, showScrollbars } from "./Controls";
 import { LibraryTool } from "./LibraryRow";
 import { TabMark } from "./Paint";
 
@@ -52,7 +52,7 @@ export function FollowGroups(props: { groups: Groups; scrollToTop: () => void; m
     else select(id);
   };
   return <View style={{ flexDirection: "row", alignItems: "center" }}>
-  <Scroll horizontal style={{ height: 44, flex: 1, minWidth: 0 }}
+  <Scroll scrollbar={showScrollbars} horizontal style={{ height: 44, flex: 1, minWidth: 0 }}
     contentStyle={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
     <Tab label="全部关注" selected={selected() === null} run={() => choose(null)} />
     {!!error() && <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

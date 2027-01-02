@@ -1,6 +1,6 @@
 import { host, Image, Picker, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, Loading, showScrollbars } from "./Controls";
 import { createSchedule, ScheduleField } from "./DynamicSchedule";
 import { LineIcon } from "./HomeIcon";
 
@@ -174,7 +174,7 @@ export function DynamicVote(props: { editor: VoteEditor }) {
       {phase() === "unknown" && <Action quiet label={id ? "重新读取" : "继续编辑"} run={editor.retry} />}
     </View>}
     {phase() === "loading" && <Loading label="正在读取投票…" />}
-    {form() && <Scroll testID="vote-form" style={{ flex: 1 }} keyboardDismissMode="on-drag"
+    {form() && <Scroll scrollbar={showScrollbars} testID="vote-form" style={{ flex: 1 }} keyboardDismissMode="on-drag"
       contentStyle={{ padding: 16, paddingBottom: 64, gap: 18 }}>
       <View style={{ gap: 10 }}>
         <Text style={{ fontSize: 14, color: color.secondary }}>投票类型</Text>

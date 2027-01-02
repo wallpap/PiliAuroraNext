@@ -1,6 +1,6 @@
 import { Overlay, safeArea, Scroll, Text, View, windowSize } from "nsh";
 import { Button, Calendar, type CalendarEntry } from "nsh/base";
-import { color } from "./Controls";
+import { color, showScrollbars } from "./Controls";
 
 function calendarLabel(item: CalendarEntry) {
   switch (item.kind) {
@@ -27,7 +27,7 @@ export function CalendarDialog(props: {
       style={{ position: "absolute", top: 0, left: 0, bottom: 0, right: 0 }} />
     <View testID={props.testID} style={{ width: "100%", maxWidth: 310, maxHeight: "100%", padding: 8,
       borderRadius: 16, backgroundColor: color.surfaceContainerHigh }}>
-      <Scroll style={{ flexShrink: 1, minHeight: 0 }}>
+      <Scroll scrollbar={showScrollbars} style={{ flexShrink: 1, minHeight: 0 }}>
         <Calendar value={props.value} disabledMatcher={{ before: props.min, after: props.max }}
           yearRange={[Number(props.min.slice(0, 4)), Number(props.max.slice(0, 4)) + 1]}
           previousAccessibilityLabel="上一页" nextAccessibilityLabel="下一页"

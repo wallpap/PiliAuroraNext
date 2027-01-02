@@ -1,7 +1,7 @@
 import { Canvas, cleanup, computed, Overlay, Path2D, Scroll, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import { Button, Input } from "nsh/base";
 import { CalendarDialog } from "./CalendarDialog";
-import { Action, color } from "./Controls";
+import { Action, color, showScrollbars } from "./Controls";
 
 import { titleRules } from "./SearchAssist";
 import { LineIcon } from "./HomeIcon";
@@ -143,7 +143,7 @@ export function UserSearchFilters(props: {
   const draft = signal(props.current);
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
-      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
+      <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
         <Text style={{ color: color.accent, fontSize: 16 }}>{`搜索结果 · ${props.keyword}`}</Text>
         <Text style={heading()}>用户类型</Text>
         <View style={row}>
@@ -187,7 +187,7 @@ export function ArticleSearchFilters(props: {
   const draft = signal(props.current);
   return (
     <View style={{ flex: 1, width: "100%", maxWidth: 740, alignSelf: "center" }}>
-      <Scroll style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
+      <Scroll scrollbar={showScrollbars} style={{ flex: 1 }} contentStyle={{ padding: 16, gap: 12 }}>
         <Text style={{ color: color.accent, fontSize: 16 }}>{`搜索结果 · ${props.keyword}`}</Text>
         <Text style={heading()}>排序</Text>
         <View style={row}>
@@ -257,7 +257,7 @@ export function VideoSearchBar(props: { session: Session }) {
       {expanded() && <Overlay anchor={anchor} align="start" margin={8} offset={2} onCancel={close} onPressOutside={close}
         style={{ width: 144, maxHeight: "90%", padding: 6, borderRadius: 16, borderWidth: 1,
           borderColor: color.divider + "a3", backgroundColor: color.surfaceContainerHigh }}>
-        <Scroll style={{ flexShrink: 1, minHeight: 0 }}>
+        <Scroll scrollbar={showScrollbars} style={{ flexShrink: 1, minHeight: 0 }}>
           {orders.map(([order, label]) => <Button accessibilityLabel={label} selected={videoFilters().order === order}
             style={{ ...tool, height: 37, flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 12,
               backgroundColor: videoFilters().order === order ? color.accent + "1f" : "transparent" }}
@@ -296,7 +296,7 @@ export function VideoSearchBar(props: { session: Session }) {
         </Button>
       </View>
     </View>
-    {rules().length > 0 && <Scroll horizontal style={{ height: 28 }} contentStyle={{ flexDirection: "row", gap: 6, paddingVertical: 2 }}>
+    {rules().length > 0 && <Scroll scrollbar={showScrollbars} horizontal style={{ height: 28 }} contentStyle={{ flexDirection: "row", gap: 6, paddingVertical: 2 }}>
       {rules().map(label => <Text style={{ color: color.secondary, backgroundColor: color.surfaceContainer, fontSize: 12,
         lineHeight: 16, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8 }}>{label}</Text>)}
     </Scroll>}
@@ -368,7 +368,7 @@ export function SearchFilters(props: { session: Session; cancel: () => void }) {
         reset();
       }}>
       <View testID="search-filter-drag" style={{ height: 30 }} />
-      <Scroll style={{ flexShrink: 1, minHeight: 0 }} onScroll={({ offset }) => { scrollY = offset.y; }}
+      <Scroll scrollbar={showScrollbars} style={{ flexShrink: 1, minHeight: 0 }} onScroll={({ offset }) => { scrollY = offset.y; }}
         contentStyle={{ paddingHorizontal: 16, paddingBottom: "calc(env(safe-area-inset-bottom) + 100px)" }}>
         <Text style={{ ...heading(), marginBottom: 10 }}>发布时间</Text>
         <View style={row}>
