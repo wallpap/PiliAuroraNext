@@ -64,9 +64,7 @@ class SearchVideoController
     super.onInit();
     videoDurationType = .all;
     videoZoneType = .all;
-    DateTime now = DateTime.now();
-    pubBeginDate = DateTime(now.year, now.month, 1, 0, 0, 0);
-    pubEndDate = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    _resetPubDates(DateTime.now());
   }
 
   ArchiveFilterType selectedType = ArchiveFilterType.totalrank;
@@ -84,6 +82,41 @@ class SearchVideoController
   late DateTime pubEndDate;
   bool customPubBeginDate = false;
   bool customPubEndDate = false;
+
+  static final _firstDate = DateTime(2009, 6, 26);
+
+  void _resetPubDates(DateTime now) {
+    customPubBeginDate = false;
+    customPubEndDate = false;
+    pubBeginDate = DateTime(now.year, now.month);
+    pubEndDate = DateUtils.dateOnly(now);
+  }
+
+  void selectPubDate(DateTime date, {required bool isStart}) {
+    if (isStart) {
+      customPubBeginDate = true;
+      pubBeginDate = date;
+    } else {
+      customPubEndDate = true;
+      pubEndDate = date;
+      if (!customPubBeginDate || date.isBefore(pubBeginDate)) {
+        customPubBeginDate = false;
+        pubBeginDate = _firstDate;
+      }
+    }
+    pubTimeType = null;
+    pubBegin = DateUtils.dateOnly(pubBeginDate).millisecondsSinceEpoch ~/ 1000;
+    pubEnd =
+        DateTime(
+          pubEndDate.year,
+          pubEndDate.month,
+          pubEndDate.day,
+          23,
+          59,
+          59,
+        ).millisecondsSinceEpoch ~/
+        1000;
+  }
 
   void onShowFilterDialog(BuildContext context) {
     showModalBottomSheet(
@@ -110,39 +143,12 @@ class SearchVideoController
                 showDatePicker(
                   context: context,
                   initialDate: isFirst ? pubBeginDate : pubEndDate,
-                  firstDate: isFirst ? DateTime(2009, 6, 26) : pubBeginDate,
+                  firstDate: _firstDate,
                   lastDate: isFirst ? pubEndDate : DateTime.now(),
                 ).then((selectedDate) {
                   if (!isClosed && context.mounted && selectedDate != null) {
-                    if (isFirst) {
-                      customPubBeginDate = true;
-                      pubBeginDate = selectedDate;
-                    } else {
-                      customPubEndDate = true;
-                      pubEndDate = selectedDate;
-                    }
-                    pubTimeType = null;
+                    selectPubDate(selectedDate, isStart: isFirst);
                     SmartDialog.dismiss();
-                    pubBegin =
-                        DateTime(
-                          pubBeginDate.year,
-                          pubBeginDate.month,
-                          pubBeginDate.day,
-                          0,
-                          0,
-                          0,
-                        ).millisecondsSinceEpoch ~/
-                        1000;
-                    pubEnd =
-                        DateTime(
-                          pubEndDate.year,
-                          pubEndDate.month,
-                          pubEndDate.day,
-                          23,
-                          59,
-                          59,
-                        ).millisecondsSinceEpoch ~/
-                        1000;
                     setState(() {});
                     onSortSearch(getBack: false);
                   }
@@ -184,7 +190,8 @@ class SearchVideoController
                         ),
                         onTap: (text) {
                           pubTimeType = e;
-                          DateTime now = DateTime.now();
+                          final now = DateTime.now();
+                          _resetPubDates(now);
                           if (e == VideoPubTimeType.all) {
                             pubBegin = null;
                             pubEnd = null;

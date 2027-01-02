@@ -131,6 +131,34 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('短信输入框横向滚动保留焦点，切换登录方式收起键盘', (tester) async {
+    await mount(tester);
+    controller.tabController.animateTo(1);
+    await tester.pumpAndSettle();
+    final phone = find.byWidgetPredicate(
+      (widget) =>
+          widget is EditableText &&
+          widget.controller == controller.telTextController,
+    );
+    await tester.enterText(phone, '1234567890' * 10);
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(phone);
+    expect(field.focusNode.hasFocus, isTrue);
+    final scroll = find.descendant(
+      of: phone,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scroll).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    position.jumpTo(0);
+    await tester.pump();
+    expect(field.focusNode.hasFocus, isTrue);
+    controller.tabController.animateTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await finish(tester);
+  });
+
   testWidgets('加载、错误、过期二维码的保存和外部打开都明确拒绝', (tester) async {
     await mount(tester);
     for (final state in <LoadingState<({String authCode, String url})>>[
