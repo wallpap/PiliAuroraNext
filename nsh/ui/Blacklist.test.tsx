@@ -108,6 +108,7 @@ test("blacklist opens spaces and videos, retaining the list until a relationship
     }
   });
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理黑名单");
   const space = `label:打开 UID ${mid} 的空间`;
   await app.press(space);
@@ -138,6 +139,7 @@ test("continues through a duplicate blacklist page and skips repeated authors", 
     return { items: request.page === 3 ? [second] : [author], hasMore: request.page !== 3, total: null };
   });
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理黑名单");
   await app.waitFor("text:乙");
   expect(app.count("text:甲")).toBe(1);
@@ -153,6 +155,7 @@ test("bounds repeated blacklist pages without losing the next offset", async () 
     return { items: [author], hasMore: true, total: 2 };
   });
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理黑名单");
   await app.waitFor("text:连续多页没有新增内容，请重试");
   expect(pages.length).toBe(11);
@@ -179,6 +182,7 @@ test("replays the offset boundary after removing an earlier author and retries t
     }
   });
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理黑名单");
   await app.waitFor("text:乙");
   expect(app.count("label:加载更多")).toBe(0);
@@ -194,6 +198,7 @@ test("replays the offset boundary after removing an earlier author and retries t
   expect(writes).toEqual([{ action: "setAuthorBlocked", mid, blocked: false, roleRevision: 8 }]);
   await app.press("id:vod-back");
   await app.waitFor("label:管理黑名单");
+  await app.press("id:vod-back");
   await app.press("id:vod-back");
   await app.waitFor("id:vod-input");
 });
@@ -212,6 +217,7 @@ test("retains the list across rejection and failed verification, never replays a
     }
   });
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理黑名单");
   const button = `label:解除拉黑 UID ${mid}`;
   await app.press(button);
@@ -263,6 +269,7 @@ test("a block from video detail replaces an already open related list", async ()
 test("does not offer blacklist management to guests", async () => {
   const app = await launch(() => empty, false);
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.waitFor("text:指定主账号后可管理黑名单");
   expect(app.count("label:管理黑名单")).toBe(0);
 });

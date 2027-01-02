@@ -60,6 +60,7 @@ public final class MainActivity extends Activity {
     private boolean smoke;
     private boolean foreground;
     private int originalOrientation;
+    private boolean horizontalScreen = true;
     private String fullscreen;
     private boolean darkTheme = true;
     private boolean playerUnderStatusBar;
@@ -199,7 +200,12 @@ public final class MainActivity extends Activity {
             if (data instanceof Map<?, ?> bars && bars.get("dark") instanceof Boolean dark) {
                 darkTheme = dark;
                 playerUnderStatusBar = Boolean.TRUE.equals(bars.get("player"));
-                updateSystemBars();
+                if (bars.get("horizontalScreen") instanceof Boolean allow && horizontalScreen != allow) {
+                    horizontalScreen = allow;
+                    applyFullscreen();
+                } else {
+                    updateSystemBars();
+                }
             }
         }));
         nsh.handle("vod.fullscreen", (data, reply) -> runOnUiThread(() -> {
@@ -258,19 +264,22 @@ public final class MainActivity extends Activity {
                 controller.show(WindowInsets.Type.systemBars());
             }
         }
-        int orientation = enabled && !isInMultiWindowMode() ? switch (fullscreen) {
+        // Flutter restores portraitUp on phones unless horizontal layout was enabled.
+        boolean windowed = isInMultiWindowMode() || isInPictureInPictureMode();
+        int normal = horizontalScreen || windowed ? originalOrientation : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        int orientation = enabled && !windowed ? switch (fullscreen) {
             case "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
             case "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
             case "sensor" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
-            default -> originalOrientation;
-        } : originalOrientation;
+            default -> normal;
+        } : normal;
         if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
     }
 
     @Override
     public void onMultiWindowModeChanged(boolean inMultiWindow, Configuration configuration) {
         super.onMultiWindowModeChanged(inMultiWindow, configuration);
-        if (fullscreen != null) applyFullscreen();
+        if (fullscreen != null || !horizontalScreen) applyFullscreen();
     }
 
     private void query(Object data, NshHostReply reply) {
@@ -385,7 +394,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration configuration) {
         super.onPictureInPictureModeChanged(inPip, configuration);
-        if (fullscreen != null) applyFullscreen();
+        if (fullscreen != null || !horizontalScreen) applyFullscreen();
         else updateSystemBars();
         if (fixturePlayer != null) fixturePlayer.updateBrightness();
         if (nsh != null) nsh.send("vod.pip-state", inPip);

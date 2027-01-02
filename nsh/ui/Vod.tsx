@@ -40,7 +40,7 @@ import { badge } from "./DirectMessages";
 import type { Contact } from "./DirectSession";
 import { createInbox, Messages, type Inbox } from "./Messages";
 import { createPlaybackSession, partKey, partTitle, type Part, type PlaybackDetail } from "./PlaybackSession";
-import { createPlayerSettings } from "./PlayerSettings";
+import { controlDefaults, createPlayerSettings } from "./PlayerSettings";
 import { createPlaybackOrder, listQueue, type LibraryQueue, type OpenQueue } from "./PlaybackOrder";
 import { Player, type PlayerState } from "./Player";
 import { PlayerButton } from "./PlayerControls";
@@ -50,7 +50,7 @@ import { createSeasonSession, FollowSeason, Seasons } from "./Seasons";
 import { ArticleSearchFilters, SearchFilters, UserSearchFilters } from "./SearchFilters";
 import { createSleepTimer } from "./SleepTimer";
 import { SearchHistory } from "./SearchHistory";
-import { Settings, type SettingsSection } from "./Settings";
+import { Settings, SettingsSearchBar, settingsTitle, splitSettings, type SettingsSection } from "./Settings";
 import { Diagnostics } from "./Diagnostics";
 import { automaticDisplayMode } from "./DisplayModeSettings";
 import { createPlaybackMetadata, watchOnlineTotal, type MetadataTarget } from "./PlaybackMetadata";
@@ -169,7 +169,10 @@ export function Vod() {
   const screen = createFullscreen(viewport, () => settings.controls().fullScreenMode);
   const { active: fullScreen, inPip } = screen;
   if (platform.os === "android") {
-    effect(() => host.post("vod.system-bars", { dark: color.isDark, player: fullScreen() || inPip() }));
+    effect(() => host.post("vod.system-bars", {
+      dark: color.isDark, player: fullScreen() || inPip(),
+      horizontalScreen: accountStatus()?.preferences.horizontalScreen ?? controlDefaults.horizontalScreen,
+    }));
   }
   const pipError = signal("");
   const detached = signal(false);
@@ -182,7 +185,7 @@ export function Vod() {
   let settingsBack: (() => boolean) | undefined;
   let accountSwitchBack: (() => void) | undefined;
   let playerBack: (() => void) | null = null;
-  const settingsQuery = signal("");
+  const settingsQuery = signal<string | null>(null);
   const themeVisible = signal(false);
   const barEditor = signal<BarKey | null>(null);
   const settingsSection = signal<SettingsSection>("all");
@@ -618,11 +621,11 @@ export function Vod() {
         themeVisible.set(false);
         return;
       }
-      if (settingsQuery()) {
-        settingsQuery.set("");
+      if (settingsQuery() !== null) {
+        settingsQuery.set(null);
         return;
       }
-      if (settingsSection() !== "all") {
+      if (!splitSettings() && settingsSection() !== "all") {
         settingsSection.set("all");
         return;
       }
@@ -1046,7 +1049,7 @@ export function Vod() {
     settings: () => {
       barEditor.set(null);
       themeVisible.set(false);
-      settingsQuery.set("");
+      settingsQuery.set(null);
       settingsSection.set("all");
       settingsOpen.set("settings");
     },
@@ -1087,12 +1090,15 @@ export function Vod() {
     const tab = discovery.tab();
     return (tab === "article" || tab === "user") && discovery.editing() && discovery.search() ? tab : null;
   });
+  const searchingSettings = computed(() => settingsQuery() !== null && settingsOpen() === "settings" && !route() &&
+    !profileOpen() && !themeVisible() && !barEditor());
   const pageTitle = () => {
     if (profileOpen()) return "账号与备份";
     if (settingsOpen() === "settings" && !route() && themeVisible()) return "选择应用主题";
     if (settingsOpen() === "settings" && !route() && barEditor()) return barEditor() === "navBarSort" ? "Navbar编辑" : "首页标签页编辑";
     if (settingsOpen() === "diagnostics" && !route()) return "日志与诊断";
-    if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" : "设置";
+    if (settingsOpen() && !creator() && !route()) return settingsOpen() === "blacklist" ? "黑名单" : settingsOpen() === "rules" ? "弹幕屏蔽" :
+      searchingSettings() ? "搜索设置" : settingsTitle(settingsSection());
     if (route()) {
       const page = reading();
       if (page && "article" in page) return (page.article.opusSubject ? "图文" : "专栏") + (readingComments() ? "评论" : "详情");
@@ -1271,7 +1277,8 @@ export function Vod() {
     return Math.min(limit, playerWidth() * 9 / 16);
   };
   const order = createPlaybackOrder({
-    playback, media: detail, repeat: settings.repeat, checks, recommendations: relatedVideos, queue,
+    playback, media: detail, repeat: settings.repeat, checks, queue,
+    recommendations: relatedVideos, allowRelated: () => settings.controls().showRelatedVideo,
     open: (address) => void open(address, undefined, undefined, "advance"),
     // Do not discard an active discussion, gallery or draft just because the video ended.
     canLeave: () => alive && !commentsOpen() && !gallery.selection() && !videoPanel() && !allParts(),
@@ -1345,14 +1352,14 @@ export function Vod() {
         tools={library() || desktopHome() ? homeTools() : undefined} />}
       <View style={{ flex: 1, minWidth: 0 }}>
       {!!pageTitle() && <View testID="page-heading" accessibilityElementsHidden={fullScreen() || inPip()} style={{
-        flexDirection: "row", alignItems: "center", paddingHorizontal: 16, minHeight: 58,
-        gap: 12, borderBottomWidth: 1, borderBottomColor: color.divider,
+        flexDirection: "row", alignItems: "center", paddingLeft: 6, paddingRight: 16, minHeight: 56, gap: 6,
         display: fullScreen() || inPip() ? "none" : "flex",
       }}>
         <BackButton run={back} />
-        <Text style={{ color: color.text, fontSize: 20, fontWeight: "700", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
+        {searchingSettings() ? <SettingsSearchBar query={settingsQuery} /> :
+        <Text style={{ color: color.text, fontSize: 16, fontWeight: "500", minWidth: 0, flexShrink: 1, numberOfLines: 1 }}>
           {pageTitle()}
-        </Text>
+        </Text>}
         {article() && (
           <View style={{ flexGrow: 1, alignItems: "flex-end" }}>
             <Action label={readingComments() ? "收起评论" : "评论"}

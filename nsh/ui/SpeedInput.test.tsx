@@ -26,6 +26,7 @@ test("default and hold speed changes persist independently at phone width", asyn
   } } });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "自定义倍速");
   await app.type("label:自定义默认播放倍速", "1.35");
   await app.press("label:应用默认播放倍速");
@@ -56,6 +57,7 @@ test("speed list edits stay local until saved and retain both defaults across re
   } } });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "倍速列表");
   await app.press("label:管理倍速列表");
   for (const value of [1, 2, 3]) {

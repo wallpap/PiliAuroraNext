@@ -32,6 +32,7 @@ test("Android keeps the active mode separate from the confirmed preference and r
   const applied = () => app.host.posts().filter(event => event.name === "display.preferred").map(event => event.data);
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "刷新率");
   expect(reads).toBe(0);
   await app.press("label:屏幕帧率");
@@ -98,6 +99,7 @@ test(platform + " restores and imports display preferences only for Android wind
   const applied = () => app.host.posts().filter(event => event.name === "display.preferred").map(event => event.data);
   if (platform === "android") await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "显示模式");
   if (platform === "android") {
     expect(applied()).toEqual([otherScreen]);
@@ -113,6 +115,8 @@ test(platform + " restores and imports display preferences only for Android wind
     await app.waitFor("text:没有匹配的设置");
   }
   await app.press("label:清除设置搜索");
+  await app.press("label:关闭设置搜索");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理账号与备份");
   await app.press("id:profile-import-settings");
   await app.press("id:profile-confirm-import");

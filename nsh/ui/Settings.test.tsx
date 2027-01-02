@@ -10,23 +10,28 @@ test("settings keep the selected category across search, nested pages and resize
   });
   await app.press("label:我的");
   await app.press("label:设置");
-  await app.press("label:设置分类 内容过滤");
+  await app.press("label:设置分类 账号与隐私");
   expect(app.count("label:打开视频时自动播放")).toBe(0);
-  expect(app.layout("label:设置分类 内容过滤")!.x < app.layout("label:管理黑名单")!.x).toBe(true);
+  expect(app.layout("label:设置分类 账号与隐私")!.x < app.layout("label:管理黑名单")!.x).toBe(true);
   await app.press("label:管理黑名单");
   await app.waitFor("label:刷新黑名单");
   await app.press("id:vod-back");
-  expect(app.accessibility("label:设置分类 内容过滤")?.selected).toBe(true);
+  expect(app.accessibility("label:设置分类 账号与隐私")?.selected).toBe(true);
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "自动播放");
   await app.waitFor("label:打开视频时自动播放");
   await app.press("id:vod-back");
   await app.setViewport(320, 720);
   await app.waitFor("label:管理黑名单");
-  expect(app.layout("label:设置分类 内容过滤")?.clipped).toBe(false);
+  expect(app.count("id:settings-index")).toBe(0);
+  expect(app.count("text:账号与隐私")).toBe(1);
   expect(app.count("label:打开视频时自动播放")).toBe(0);
   await app.press("id:vod-back");
+  await app.waitFor("id:settings-index");
+  expect(app.count("id:settings-detail")).toBe(0);
+  await app.press("label:设置分类 播放器设置");
   await app.waitFor("label:打开视频时自动播放");
-  expect(app.accessibility("label:设置分类 全部")?.selected).toBe(true);
+  expect(app.count("id:settings-index")).toBe(0);
 });
 
 test("discovery settings apply confirmed grid widths and popular entrances to the current readers", async () => {
@@ -57,6 +62,7 @@ test("discovery settings apply confirmed grid widths and popular entrances to th
   expect(app.count("label:打开每周必看")).toBe(0);
   expect(row(1) > row(0)).toBe(true);
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "列表宽度");
   const widths = "label:列表宽度（dp）限制";
   await app.press(widths);
@@ -114,6 +120,7 @@ test("subtitle settings preview both sizes and persist only the changed slider",
   });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "描边宽度");
   await app.waitFor("label:描边宽度");
   const height = app.layout("id:subtitle-preview")!.height;
@@ -150,6 +157,7 @@ test("settings search applies sparse Flutter defaults and preserves explicit zer
   } } });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "字幕");
   expect(app.accessibility("label:静音时允许 AI 字幕")?.selected).toBe(true);
   expect(app.layout("label:静音时允许 AI 字幕")?.clipped).toBe(false);
@@ -178,6 +186,7 @@ test("settings search narrows individual controls and survives a round trip to a
     } },
   });
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "倍速");
   expect(app.count("label:打开视频时自动播放")).toBe(0);
   expect(app.layout("label:1.25×")?.clipped).toBe(false);
@@ -188,11 +197,19 @@ test("settings search narrows individual controls and survives a round trip to a
   await app.press("id:vod-back");
   expect(app.value("label:搜索设置")).toBe("备份");
   await app.press("id:vod-back");
+  await app.waitFor("id:settings-index");
+  await app.press("label:搜索设置");
   expect(app.value("label:搜索设置")).toBe("");
+  expect(app.count("id:settings-index")).toBe(0);
+  expect(app.count("id:settings-detail")).toBe(0);
+  expect(app.layout("label:搜索设置")!.y < 56).toBe(true);
   await app.type("label:搜索设置", "不存在的设置");
   await app.waitFor("text:没有匹配的设置");
   await app.press("label:清除设置搜索");
-  await app.waitFor("label:打开视频时自动播放");
+  expect(app.value("label:搜索设置")).toBe("");
+  expect(app.count("text:没有匹配的设置")).toBe(0);
+  await app.press("label:关闭设置搜索");
+  await app.waitFor("id:settings-index");
 });
 
 for (const platform of ["windows", "android"] as const)
@@ -218,6 +235,7 @@ test(platform + " appearance saves Flutter modes and dynamic colors, then refres
   } } });
   if (platform === "android") await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "跟随系统");
   expect(app.count("label:纯黑主题")).toBe(0);
   await app.press("label:主题模式");
@@ -247,15 +265,20 @@ test(platform + " appearance saves Flutter modes and dynamic colors, then refres
   await app.press("id:vod-back");
   await app.press("id:vod-back");
   await app.press("label:设置");
+  await app.press("label:设置分类 外观设置");
   await app.waitFor("text:浅色");
   await app.press("label:应用主题");
   expect(app.accessibility("label:粉红色")?.selected).toBe(true);
   await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.press("label:设置分类 账号与隐私");
   await app.press("label:管理账号与备份");
   await app.press("id:profile-import-settings");
   await app.press("id:profile-confirm-import");
   await app.waitFor("text:备份已导入");
   await app.press("id:vod-back");
+  await app.press("id:vod-back");
+  await app.press("label:设置分类 外观设置");
   await app.waitFor("text:深色");
   expect(app.accessibility("label:纯黑主题")?.checked).toBe("true");
   await app.waitFor("text:当前主题：动态取色");
@@ -286,6 +309,7 @@ test("custom theme validates hex, previews both modes, and remembers the saved s
   } } });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "自定义主题色");
   await app.press("label:应用主题");
   await app.press("label:自定义");
@@ -346,6 +370,7 @@ test("order search exposes the imported Flutter index and writes just the select
     } },
   });
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "循环");
   expect(app.accessibility("label:自动连播")?.selected).toBe(true);
   expect(app.count("label:打开视频时自动播放")).toBe(0);
@@ -369,26 +394,36 @@ test("painted controls expose confirmed switch and speed states at phone width",
     } },
   });
   await app.press("label:设置");
+  await app.press("label:设置分类 推荐与过滤");
   const filter = "label:按主账号黑名单过滤作者";
   await app.waitFor(filter);
   expect(app.accessibility(filter)?.checked).toBe("true");
   await app.press(filter);
   expect(app.accessibility(filter)?.checked).toBe("false");
   expect(app.enabled("label:检查合作视频作者")).toBe(false);
+  await app.press("id:vod-back");
+  await app.press("label:设置分类 播放器设置");
   expect(app.layout("label:1.25×")?.clipped).toBe(false);
   expect(app.layout("label:1.25×")?.height).toBe(app.layout("label:1×")?.height);
+  await app.press("id:vod-back");
+  await app.press("label:设置分类 外观设置");
   const theme = "label:纯黑主题";
   expect(app.accessibility(theme)?.checked).toBe("false");
   await app.press(theme);
   expect(app.accessibility(theme)?.checked).toBe("true");
   expect(preferences).toEqual({ filterBlockedAuthors: false, isPureBlackTheme: true });
+  await app.press("id:vod-back");
+  await app.press("label:设置分类 推荐与过滤");
   const hide = "label:隐藏订阅中的失效视频";
   expect(app.accessibility(hide)?.checked).toBe("false");
   await app.press(hide);
   expect(app.accessibility(hide)?.checked).toBe("true");
+  await app.press("id:vod-back");
+  await app.press("label:设置分类 播放器设置");
   await app.press("label:1.25×");
   expect(app.accessibility("label:1.25×")?.selected).toBe(true);
   expect(app.accessibility("label:1×")?.selected).toBe(false);
+  await app.press("id:vod-back");
   await app.press("label:返回");
   await app.waitFor("id:home-bar");
 });
@@ -409,6 +444,7 @@ test("default quality choices are searchable, fit narrow screens and preserve se
   } } });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "画质");
   expect(app.accessibility("label:默认画质 8K")?.selected).toBe(true);
   expect(app.layout("label:默认画质 1080P 高码率")?.clipped).toBe(false);
@@ -435,6 +471,7 @@ test("gesture settings preserve imported custom values and only replace confirme
   } } });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "手势");
   expect(app.accessibility("label:双击快退/快进")?.checked).toBe("false");
   expect(app.accessibility("label:启用键盘控制")?.checked).toBe("true");
@@ -474,4 +511,55 @@ test("gesture settings preserve imported custom values and only replace confirme
     [17, { useRelativeSlide: true }], [18, { sliderOffset: 50 }], [19, { enableSlideFS: false }],
     [20, { enableLongShowControl: true }], [21, { btmProgressBehavior: 3 }],
     [22, { fullScreenMode: 5 }], [23, { fullScreenMode: 0 }]]);
+});
+
+test("content settings change video and season replies independently of recommendations", async () => {
+  const preferences = { showVideoReply: false };
+  const edits: object[] = [];
+  const app = await open("./App.tsx", { platform: "android", width: 390, height: 844, host: { handlers: {
+    "profile.command": (request: unknown) => {
+      const patch = (request as { preferences?: object }).preferences;
+      if (patch) {
+        Object.assign(preferences, patch);
+        edits.push(patch);
+      }
+      return { revision: 1 + edits.length, accounts: [], roles: [], roleRevisions: [], preferences: { ...preferences } };
+    },
+    "vod.query": { items: [], hasMore: false },
+  } } });
+  await app.press("label:我的");
+  await app.press("label:设置");
+  await app.press("label:设置分类 内容与互动");
+  expect(app.accessibility("label:显示视频评论")?.checked).toBe("false");
+  expect(app.accessibility("label:显示番剧评论")?.checked).toBe("true");
+  await app.press("label:显示视频评论");
+  await app.press("label:显示番剧评论");
+  await app.press("label:视频页显示相关视频");
+  expect(edits).toEqual([{ showVideoReply: true }, { showBangumiReply: false }, { showRelatedVideo: false }]);
+});
+
+test("Android restores the saved non-fullscreen orientation independently of player direction", async () => {
+  const preferences = { horizontalScreen: true, fullScreenMode: 3 };
+  let revision = 1;
+  const app = await open("./App.tsx", { platform: "android", width: 390, height: 844, host: { handlers: {
+    "profile.command": (request: unknown) => {
+      const patch = (request as { preferences?: object }).preferences;
+      if (patch) {
+        Object.assign(preferences, patch);
+        revision++;
+      }
+      return { revision, accounts: [], roles: [], roleRevisions: [], preferences: { ...preferences } };
+    },
+    "vod.query": { items: [], hasMore: false },
+    "vod.system-bars": true,
+  } } });
+  const bars = () => app.host.posts().filter(event => event.name === "vod.system-bars").at(-1)?.data;
+  await app.press("label:我的");
+  await app.press("label:设置");
+  await app.press("label:设置分类 外观设置");
+  expect(app.accessibility("label:横屏适配")?.checked).toBe("true");
+  expect(bars()).toEqual({ dark: false, player: false, horizontalScreen: true });
+  await app.press("label:横屏适配");
+  expect(bars()).toEqual({ dark: false, player: false, horizontalScreen: false });
+  expect(preferences.fullScreenMode).toBe(3);
 });

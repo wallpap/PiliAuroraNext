@@ -131,6 +131,7 @@ test("settings search finds danmaku switches and persists slider releases in Flu
     } },
   });
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "显示区域");
   expect(app.count("label:不透明度")).toBe(0);
   expect(app.layout("text:65%")?.clipped).toBe(false);

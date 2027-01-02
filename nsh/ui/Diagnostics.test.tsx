@@ -40,6 +40,7 @@ async function launch(platform: "android" | "windows", fail = false) {
   });
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "性能记录");
   await app.press("label:查看日志与诊断");
   return { app, edits, exports, reads: () => reads };

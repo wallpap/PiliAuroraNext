@@ -39,7 +39,7 @@ for (const platform of ["android", "windows"] as const) {
     });
     await app.waitFor("label:测试视频");
     const bars = app.host.posts().filter(event => event.name === "vod.system-bars");
-    if (platform === "android") expect(bars.at(-1)?.data).toEqual({ dark: false, player: false });
+    if (platform === "android") expect(bars.at(-1)?.data).toEqual({ dark: false, player: false, horizontalScreen: false });
     else expect(bars.length).toBe(0);
     const assertHome = (tab: string) => {
       expect(app.accessibility("label:首页")?.selected).toBe(true);
@@ -191,7 +191,7 @@ test("a role change revokes a covered season request before the channel resumes"
   await app.setLifecycle("active");
   await app.clock!.runFor(100);
   expect(app.host.posts().filter(event => event.name === "vod.system-bars").at(-1)?.data)
-    .toEqual({ dark: true, player: false });
+    .toEqual({ dark: true, player: false, horizontalScreen: false });
   finish(page([{ id: "1", title: "旧账号影视" }]));
   await app.clock!.runFor(100);
   expect(reads).toEqual([1]);

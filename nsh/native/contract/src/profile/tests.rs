@@ -878,7 +878,8 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let setting = json!({
         "defaultVideoQa":80, "defaultAudioQa":30232,
         "enableTapDm":false, "enableQuickDouble":false, "enableSlideVolumeBrightness":false, "enableSlideFS":true, "enableShrinkVideoSize":false,
-        "fullScreenGestureReverse":true, "fullScreenMode":5, "useRelativeSlide":true, "keyboardControl":true,
+        "fullScreenGestureReverse":true, "horizontalScreen":true, "showRelatedVideo":false, "fullScreenMode":5, "useRelativeSlide":true, "keyboardControl":true,
+        "showVideoReply":false, "showBangumiReply":true,
         "enableAutoLongPressSpeed":true, "enableLongShowControl":true, "showFsLockBtn":false,
         "showFSActionItem":false, "enableOnlineTotal":true,
         "enableVerticalExpand":true, "enableAutoEnter":true, "enableAutoExit":false,
@@ -890,7 +891,7 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     let summary = profile
         .inspect(Kind::Settings, data.to_string().as_bytes())
         .unwrap();
-    assert_eq!(summary["summary"]["imported"], 26);
+    assert_eq!(summary["summary"]["imported"], 30);
     assert_eq!(summary["summary"]["skipped"], 0);
     let id = summary["id"].as_u64().unwrap().try_into().unwrap();
     let status = profile.command(Command::Commit { id }).unwrap();
@@ -898,6 +899,10 @@ fn player_controls_round_trip_flutter_partitions_and_merge_partial_edits() {
     assert_eq!(status["preferences"]["enableTapDm"], false);
     assert_eq!(status["preferences"]["enableSlideFS"], true);
     assert_eq!(status["preferences"]["enableShrinkVideoSize"], false);
+    assert_eq!(status["preferences"]["showRelatedVideo"], false);
+    assert_eq!(status["preferences"]["showVideoReply"], false);
+    assert_eq!(status["preferences"]["showBangumiReply"], true);
+    assert_eq!(status["preferences"]["horizontalScreen"], true);
     assert_eq!(status["preferences"]["fullScreenMode"], 5);
     let backup =
         || serde_json::from_slice::<Value>(&profile.export(Kind::Settings).unwrap()).unwrap();

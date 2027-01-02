@@ -207,7 +207,9 @@ test("personal retries the main card, keeps zero fans and reloads after settings
   expect(app.layout("label:我的订阅")!.y).toBe(app.layout("label:稍后再看")!.y);
   expect(app.layout("label:设置")!.y < app.layout("label:关注")!.y).toBe(true);
   await app.press("label:设置");
+  await app.press("label:设置分类 账号与隐私");
   await app.waitFor("label:管理黑名单");
+  await app.press("id:vod-back");
   await app.press("id:vod-back");
   await app.waitFor("text:夜航笔记");
   expect(reads).toEqual(["11", "11", "11"]);

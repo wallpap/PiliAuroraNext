@@ -46,6 +46,7 @@ test("search edits both bars with drag and keyboard alternatives, retries and ke
   const app = await launch();
   await app.press("label:我的");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "排序");
   await app.press("label:首页标签页");
   await app.waitFor("text:首页标签页编辑");
@@ -94,6 +95,7 @@ test("navigation uses first visible destination for back, and honors direct exit
   expect(reads.includes("recommendations")).toBe(false);
   await app.host.send("vod.back");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "返回时直接退出");
   await app.press("label:返回时直接退出");
   expect(back()).toBe(true);
@@ -112,6 +114,7 @@ test("a single destination keeps an escape to the editor and reset clears only t
   await app.host.send("vod.back");
   expect(app.count("id:vod-input")).toBe(0);
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "Navbar编辑");
   await app.press("label:Navbar编辑");
   expect(app.accessibility("label:动态")?.checked).toBe("true");
@@ -137,7 +140,7 @@ test("the side rail and floating bar share the saved order and preserve the sele
   expect(app.layout("label:动态")!.y < app.layout("label:首页")!.y).toBe(true);
   expect(app.accessibility("label:首页")?.selected).toBe(true);
   await app.press("label:设置");
-  await app.press("label:设置分类 布局与导航");
+  await app.press("label:设置分类 外观设置");
   await app.press("label:改用侧边栏");
   await app.press("label:动态");
   expect(writes).toEqual([

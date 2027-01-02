@@ -92,6 +92,7 @@ test("empty field focus allows fast typing and respects disabled boards and reco
   expect(requests).toEqual([]);
   await app.press("label:清除搜索输入");
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "大家都在搜");
   await app.press("label:大家都在搜");
   await app.press("id:vod-back"); // clear the settings filter

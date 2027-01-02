@@ -1,4 +1,4 @@
-import { cleanup, computed, host, List, platform, Scroll, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, host, platform, Scroll, signal, Text, View, windowSize } from "nsh";
 import { Button, Input, Switch } from "nsh/base";
 import { HomeIcon, LineIcon } from "./HomeIcon";
 import { Hint } from "./Hint";
@@ -21,7 +21,7 @@ import { repeatLabels } from "./PlaybackOrder";
 import { PlaybackOrderMenu } from "./PlaybackOrderMenu";
 import { controlDefaults, controlValues, qualityLabel } from "./PlayerSettings";
 import { fitLabels, VideoFitMenu } from "./VideoFit";
-import { Action, color, Loading } from "./Controls";
+import { Action, color, enterStyle, Loading, showScrollbars } from "./Controls";
 import { profileStatus, type AccountStatus, type Preferences } from "./Profile";
 
 type ToggleKey = { [K in keyof Preferences]-?: NonNullable<Preferences[K]> extends boolean ? K : never }[keyof Preferences];
@@ -30,7 +30,7 @@ const defaults: Partial<Preferences> = {
   ...controlDefaults, searchSuggestion: false, showHotRcmd: false, isPureBlackTheme: false, hideInvalidSubscriptionVideos: false,
 };
 type Group = {
-  id: "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "comments" | "search" | "appearance" | "navigation";
+  id: "quality" | "playback" | "controls" | "swipe" | "fullscreen" | "subtitles" | "filter" | "comments" | "search" | "appearance" | "navigation";
   title: string; items: { name: ToggleKey; label: string; hint?: string }[];
 };
 const groups: Group[] = [
@@ -38,10 +38,12 @@ const groups: Group[] = [
     { name: "autoplay", label: "打开视频时自动播放" },
     { name: "resumePart", label: "恢复上次播放的分 P" },
   ] },
+  { id: "quality", title: "音视频", items: [] },
   { id: "appearance", title: "外观", items: [
     { name: "isPureBlackTheme", label: "纯黑主题" },
   ] },
   { id: "navigation", title: "布局与导航", items: [
+    { name: "horizontalScreen", label: "横屏适配", hint: "允许非全屏页面横向显示，平板和折叠屏可开启。" },
     { name: "useSideBar", label: "改用侧边栏", hint: "使用侧边栏替换底栏和顶栏，重启生效" },
     { name: "optTabletNav", label: "优化平板导航栏", hint: "宽屏侧边栏同时显示图标和文字，重启生效" },
     { name: "enableMYBar", label: "MD3样式底栏", hint: "Material You 设计规范底栏，关闭可变窄，重启生效" },
@@ -53,7 +55,10 @@ const groups: Group[] = [
     { name: "hideInvalidSubscriptionVideos", label: "隐藏订阅中的失效视频", hint: "清理订阅时在本机隐藏失效视频，关闭并刷新后恢复显示。" },
     { name: "checkCooperativeAuthors", label: "检查合作视频作者", hint: "缺少作者名单时额外查询详情。关闭后只检查主投稿者。" },
   ] },
-  { id: "comments", title: "评论", items: [
+  { id: "comments", title: "视频详情与评论", items: [
+    { name: "showVideoReply", label: "显示视频评论" },
+    { name: "showBangumiReply", label: "显示番剧评论" },
+    { name: "showRelatedVideo", label: "视频页显示相关视频" },
     { name: "saveReply", label: "记录评论", hint: "按主账号在本机保存已发送的评论。关闭后保留已有记录。" },
   ] },
   { id: "search", title: "搜索与发现", items: [
@@ -91,15 +96,48 @@ const groups: Group[] = [
     { name: "inheritSubtitleState", label: "分 P 继承字幕状态", hint: "切换同一视频的分 P 时，沿用字幕开关和可用的语言。" },
   ] },
 ];
-export type SettingsSection = Group["id"] | "all" | "account" | "danmaku" | "diagnostics";
 export type SettingsPopup = "mode" | "color" | "widths" | "speeds" | "display" | null;
-const sections: { id: SettingsSection; title: string }[] = [
-  { id: "all", title: "全部" },
-  { id: "account", title: "账号与备份" },
-  ...groups,
-  { id: "danmaku", title: "弹幕设置" },
-  { id: "diagnostics", title: "日志与诊断" },
+type Category = Group["id"] | "account" | "danmaku" | "diagnostics";
+const sections: { id: Category; title: string; hint: string; path: string; groups: Category[] }[] = [
+  { id: "appearance", title: "外观设置", hint: "主题与颜色、布局与导航、图片", groups: ["appearance", "navigation"],
+    path: "M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 2-3q-2-4 2-4h1q4 0 3-4a9 9 0 0 0-9-7Z M7 11h1 M10 7h1 M15 7h1 M17 10h1" },
+  { id: "filter", title: "推荐与过滤", hint: "作者过滤、合作视频与失效订阅", groups: ["filter"],
+    path: "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20 M8 16l2-6 6-2-2 6Z" },
+  { id: "search", title: "内容与互动", hint: "搜索、评论与热门推荐", groups: ["comments", "search"],
+    path: "M3 4H17V14H7L3 18Z M8 17H17L21 21V8" },
+  { id: "quality", title: "音视频设置", hint: "默认画质与音质", groups: ["quality"],
+    path: "M2 5H16V19H2Z M16 10L22 6V18L16 14 M7 9L11 12 7 15Z" },
+  { id: "playback", title: "播放器设置", hint: "播放行为、手势、全屏控件、弹幕与字幕",
+    groups: ["playback", "controls", "swipe", "fullscreen", "subtitles", "danmaku"],
+    path: "M3 6H7 M11 6H21 M3 12H13 M17 12H21 M3 18H7 M11 18H21 M7 4H11V8H7Z M13 10H17V14H13Z M7 16H11V20H7Z" },
+  { id: "account", title: "账号与隐私", hint: "账号管理、备份与黑名单", groups: ["account"],
+    path: "M12 2L3 6V11Q3 18 12 22Q21 18 21 11V6Z M8 12L11 15 16 9" },
+  { id: "diagnostics", title: "日志与诊断", hint: "应用与播放日志、性能记录、导出诊断", groups: ["diagnostics"],
+    path: "M3 12H7L10 5 14 19 17 12H21 M4 5V3H20V5 M4 19V21H20V19" },
 ];
+export type SettingsSection = "all" | Category;
+export const splitSettings = () => windowSize().width >= 600 && windowSize().width > windowSize().height;
+const category = (id: SettingsSection) => sections.find(item => item.id === id) ?? sections[0];
+export const settingsTitle = (id: SettingsSection) => id === "all" && !splitSettings() ? "设置" : category(id).title;
+
+type SearchQuery = { (): string | null; set: (value: string | null) => void };
+
+export function SettingsSearchBar(props: { query: SearchQuery }) {
+  return <>
+    <Input accessibilityLabel="搜索设置" autoFocus placeholder="搜索" value={props.query() ?? ""}
+      onChange={({ value }) => props.query.set(value)}
+      style={{ flex: 1, minWidth: 0, minHeight: 44, fontSize: 16,
+        color: color.text, backgroundColor: color.background, placeholderColor: color.secondary }} />
+    <Button accessibilityLabel={props.query() ? "清除设置搜索" : "关闭设置搜索"}
+      tooltip={<Hint label={props.query() ? "清空" : "关闭"} />}
+      onPress={() => props.query.set(props.query() ? "" : null)}
+      style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22 }}
+      activeStyle={{ backgroundColor: color.divider }}>
+      <HomeIcon name="clear" />
+    </Button>
+  </>;
+}
+
 const progressModes = ["始终展示", "始终隐藏", "仅全屏时展示", "仅全屏时隐藏"];
 const subtitleModes = ["默认关闭", "优先人工字幕", "仅人工字幕", "静音时允许 AI 字幕"];
 
@@ -147,13 +185,15 @@ export function Settings(props: {
   themeVisible: { (): boolean; set: (value: boolean) => void };
   onChange: (next: AccountStatus) => void; manageRules: () => void; manageBlacklist: () => void; profile: () => void;
   diagnostics: () => void;
-  query: { (): string; set: (value: string) => void };
+  query: SearchQuery;
   section: { (): SettingsSection; set: (value: SettingsSection) => void };
 }) {
-  const wide = signal(false);
-  const searching = () => !!props.query().trim();
-  const includes = (id: SettingsSection) => searching() || props.section() === "all" || props.section() === id;
-  const matches = (text: string) => text.toLowerCase().includes(props.query().trim().toLowerCase());
+  const wide = splitSettings;
+  const searching = computed(() => props.query() !== null);
+  const keyword = () => props.query()?.trim().toLowerCase() ?? "";
+  const index = () => props.section() === "all" && !wide() && !searching();
+  const includes = (id: Category) => searching() || category(props.section()).groups.includes(id);
+  const matches = (text: string) => text.toLowerCase().includes(keyword());
   const showProfile = () => includes("account") && matches("账号与备份 扫码登录 用途 导入 导出");
   const showDiagnostics = () => includes("diagnostics") && matches("日志与诊断 应用日志等级 播放日志等级 性能记录 采样间隔 CPU 内存 导出诊断 清除记录 logs");
   const showVideoQuality = () => matches("播放 默认画质 清晰度 1080P 720P 4K");
@@ -180,20 +220,20 @@ export function Settings(props: {
   const showOrder = () => matches("播放顺序 " + repeatLabels.join(" "));
   const showRules = () => matches("弹幕设置 管理弹幕屏蔽 关键词 正则表达式 用户 UID");
   const showDanmaku = () => includes("danmaku") && (matches(danmakuSearch) || showRules());
-  const showBlacklist = () => matches("内容过滤 管理黑名单");
+  const showBlacklist = () => includes("account") && matches("账号与隐私 管理黑名单");
   const results = () => groups.filter((group) => includes(group.id)).map((group) => ({
     ...group,
-    items: group.items.filter((item) => (item.name !== "enableTapDm" || platform.os === "android") && (matches([group.title, item.label, item.hint].join(" ")) ||
+    items: group.items.filter((item) => (platform.os === "android" || (item.name !== "enableTapDm" && item.name !== "horizontalScreen")) && (matches([group.title, item.label, item.hint].join(" ")) ||
       (item.name === "isPureBlackTheme" && matches("深色页面的背景改为纯黑")) ||
       (item.name === "enableAutoLongPressSpeed" && showHoldSpeed()))),
-  })).filter((group) => group.items.length || (group.id === "filter" && showBlacklist()) ||
+  })).filter((group) => group.items.length || (group.id === "quality" && (showVideoQuality() || showAudioQuality())) ||
     (group.id === "navigation" && (showDefault() || matchingBars().length)) ||
     (group.id === "appearance" && (showThemeMode() || showTheme() || showWidths() || showDisplayMode())) ||
     (group.id === "controls" && (showHoldSpeed() || showFastSeek())) ||
     (group.id === "swipe" && showSlide()) ||
     (group.id === "subtitles" && (showSubtitles() || showSubtitleStyle())) ||
     (group.id === "fullscreen" && (showProgress() || showOrientation())) ||
-    (group.id === "playback" && (showSpeed() || showVideoQuality() || showAudioQuality() || showOrder() || showFit())));
+    (group.id === "playback" && (showSpeed() || showOrder() || showFit())));
   const status = signal<AccountStatus | null>(null);
   const controls = computed(() => controlValues(status()?.preferences));
   const busy = signal(false);
@@ -269,20 +309,7 @@ export function Settings(props: {
   const widthSummary = () => `主页 ${cardWidth(status()?.preferences.recommendCardWidth)}dp  其他 ${cardWidth(status()?.preferences.smallCardWidth)}dp  屏幕宽度 ${Math.round(windowSize().width)}dp`;
 
   return (
-    <View style={{ flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", flexDirection: "column" }}
-      onLayout={({ bounds }) => wide.set(bounds.size.width >= 800)}>
-      <View style={{ display: subpage() ? "none" : "flex", marginHorizontal: 16, marginVertical: 10, paddingLeft: 14, backgroundColor: color.surface,
-        borderRadius: 24, flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <HomeIcon name="search" />
-        <Input accessibilityLabel="搜索设置" placeholder="搜索设置" value={props.query()}
-          onChange={({ value }) => props.query.set(value)}
-          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingRight: 8, borderRadius: 22,
-            color: color.text, backgroundColor: color.surface, placeholderColor: color.secondary }} />
-        {!!props.query() && <Button accessibilityLabel="清除设置搜索" tooltip={<Hint label="清空" />}
-          onPress={() => props.query.set("")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-          <HomeIcon name="clear" />
-        </Button>}
-      </View>
+    <View style={{ flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", flexDirection: "column" }}>
       {!!error() && (!popup() || popup() === "mode") && (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, gap: 8 }}>
           <Text style={{ flex: 1, color: color.text }}>{error()}</Text>
@@ -300,26 +327,37 @@ export function Settings(props: {
       {popup() === "display" && status() && <DisplayModeSettings saved={status()!.preferences.displayMode}
         busy={busy()} error={error()} close={closePopup} save={displayMode => void run({ displayMode })} />}
       <View style={{ display: subpage() ? "none" : "flex", flex: 1, flexDirection: wide() ? "row" : "column" }}>
-      <Each of={searching() ? [] : [wide()]} key={(desktop) => String(desktop)}>{() =>
-        <List each={sections} keyExtractor={(item) => item.id} horizontal={!wide()}
-          initialScrollIndex={Math.max(0, sections.findIndex((item) => item.id === props.section()) - 1)}
-          estimatedItemSize={wide() ? 48 : 96}
-          style={wide() ? { width: 204, flexGrow: 0 } : { height: 44, flexGrow: 0 }}
-          contentStyle={{ gap: 4, paddingHorizontal: 12 }}>
-          {(section) =>
-          <Button accessibilityLabel={`设置分类 ${section().title}`} selected={props.section() === section().id}
-            onPress={() => props.section.set(section().id)}
-            style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: "center", borderRadius: 14,
-              backgroundColor: props.section() === section().id ? color.divider : "transparent" }}
-            hoverStyle={{ backgroundColor: color.surface }} focusVisibleStyle={{ backgroundColor: color.divider }}>
-            <Text style={{ fontSize: 15, color: props.section() === section().id ? color.accent : color.secondary }}>
-              {section().title}
-            </Text>
-          </Button>}
-        </List>}
-      </Each>
-      <Each of={[searching() ? "results" : props.section()]} key={(id) => id}>{() =>
-      <Scroll style={{ flex: 1, minWidth: 0 }} contentStyle={{ alignItems: "center", padding: 16 }}>
+      {!searching() && (index() || wide()) &&
+        <Scroll testID="settings-index" scrollbar={showScrollbars}
+          style={wide() ? { width: "40%", borderRightWidth: 1, borderRightColor: color.divider } : { flex: 1 }}
+          contentStyle={{ paddingBottom: 100 }}>
+          <Button accessibilityLabel="搜索设置" onPress={() => props.query.set("")}
+            style={{ marginHorizontal: 16, marginBottom: 8, minHeight: 44, borderRadius: 24, backgroundColor: color.surface,
+              flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 6 }}
+            activeStyle={{ backgroundColor: color.divider }} hoverStyle={{ backgroundColor: color.surfaceContainerHigh }}>
+            <HomeIcon name="search" />
+            <Text style={{ color: color.text, fontSize: 14 }}>搜索</Text>
+          </Button>
+          <Each of={sections}>{(section) => {
+            const selected = () => wide() && category(props.section()).id === section().id;
+            return <Button accessibilityLabel={`设置分类 ${section().title}`} accessibilityHint={section().hint}
+              selected={selected()} onPress={() => props.section.set(section().id)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 16, minHeight: 72, paddingHorizontal: 16,
+                paddingVertical: 10, backgroundColor: selected() ? color.surface : "transparent" }}
+              activeStyle={{ backgroundColor: color.divider }} hoverStyle={{ backgroundColor: color.surface }}
+              focusVisibleStyle={{ backgroundColor: color.divider }}>
+              <LineIcon size={24} stroke={selected() ? color.accent : color.text} path={section().path} />
+              <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                <Text style={{ fontSize: 16, color: color.text }}>{section().title}</Text>
+                <Text style={{ fontSize: 12, lineHeight: 17, color: color.secondary }}>{section().hint}</Text>
+              </View>
+            </Button>;
+          }}</Each>
+        </Scroll>}
+      <Each of={index() || (searching() && !keyword()) ? [] : [searching() ? "results" : props.section()]} key={(id) => id}>{() => {
+        const motion = enterStyle("page");
+        return <Scroll testID="settings-detail" scrollbar={showScrollbars}
+          style={{ flex: 1, minWidth: 0, ...motion }} contentStyle={{ alignItems: "center", padding: 16 }}>
         <View style={{ width: "100%", maxWidth: 680, gap: 16 }}>
           {status() ? (
             <>
@@ -335,7 +373,13 @@ export function Settings(props: {
                   <Action label="管理" accessibilityLabel="管理账号与备份" disabled={busy()} run={props.profile} />
                 </View>
               )}
-              {!showProfile() && !showDanmaku() && !showDiagnostics() && !results().length && (
+              {showBlacklist() && (
+                <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
+                  {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
+                    : <Text style={{ color: color.secondary, padding: 6, fontSize: 13 }}>指定主账号后可管理黑名单</Text>}
+                </View>
+              )}
+              {!showProfile() && !showBlacklist() && !showDanmaku() && !showDiagnostics() && !results().length && (
                 <Text style={{ color: color.secondary, textAlign: "center", padding: 24 }}>没有匹配的设置</Text>
               )}
               <Each of={results()}>
@@ -414,12 +458,6 @@ export function Settings(props: {
                           <Text style={{ color: color.text, fontSize: 15 }}>屏幕帧率</Text>
                         </Button>
                       )}
-                      {group().id === "filter" && showBlacklist() && (
-                        <View style={{ alignItems: "flex-start", paddingHorizontal: 8, paddingVertical: 4 }}>
-                          {status()?.roles[0] ? <Action label="管理黑名单" disabled={busy()} run={props.manageBlacklist} />
-                            : <Text style={{ color: color.secondary, padding: 6, fontSize: 13 }}>指定主账号后可管理黑名单</Text>}
-                        </View>
-                      )}
                       {group().id === "playback" && showFit() && (
                         <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
                           <VideoFitMenu value={status()?.preferences.cacheVideoFit ?? 1} disabled={busy()}
@@ -437,11 +475,11 @@ export function Settings(props: {
                           manage={() => { error.set(""); popup.set("speeds"); }}
                           disabled={busy()} change={(speed) => void run({ speed })} />
                       )}
-                      {group().id === "playback" && showVideoQuality() && (
+                      {group().id === "quality" && showVideoQuality() && (
                         <Presets title="默认画质" values={[16, 32, 64, 74, 80, 112, 116, 120]} format={qualityLabel}
                           value={controls().defaultVideoQa} disabled={busy()} change={(defaultVideoQa) => void run({ defaultVideoQa })} />
                       )}
-                      {group().id === "playback" && showAudioQuality() && (
+                      {group().id === "quality" && showAudioQuality() && (
                         <Presets title="默认音质" values={[30216, 30232, 30280]}
                           format={(id) => id === 30216 ? "64K" : id === 30232 ? "132K" : id === 30280 ? "192K" : "最高可用 AAC"}
                           value={controls().defaultAudioQa} disabled={busy()} change={(defaultAudioQa) => void run({ defaultAudioQa })} />
@@ -483,7 +521,7 @@ export function Settings(props: {
                   {showRules() && (status()?.roles[0] ?
                     <Action label="管理弹幕屏蔽" disabled={busy()} run={props.manageRules} /> :
                     <Text style={{ color: color.secondary }}>指定主账号后可管理弹幕屏蔽</Text>)}
-                  {matches(danmakuSearch) && <DanmakuMenu value={danmakuValues(status()?.preferences)} query={props.query()} disabled={busy()}
+                  {matches(danmakuSearch) && <DanmakuMenu value={danmakuValues(status()?.preferences)} query={keyword()} disabled={busy()}
                     change={(patch) => void run(patch)} />}
                 </View>
               </View>}
@@ -498,8 +536,8 @@ export function Settings(props: {
             <Action label="查看" accessibilityLabel="查看日志与诊断" run={props.diagnostics} />
           </View>}
         </View>
-      </Scroll>
-      }</Each>
+        </Scroll>;
+      }}</Each>
       </View>
     </View>
   );

@@ -62,7 +62,9 @@ test("ordinary input matches local history first; remote hints require opt-in an
   expect(app.count("label:历史：Rust 教程")).toBe(1);
   expect(app.count("label:历史：Rust")).toBe(0);
   await app.press("label:设置");
+  await app.press("label:设置分类 内容与互动");
   await app.press("label:在线搜索联想");
+  await app.press("id:vod-back");
   await app.press("id:vod-back");
   await wait(500);
   expect(suggestions).toEqual([]);
@@ -242,7 +244,9 @@ test("a late local read cannot replace a committed submission or revive a releas
 test("turning off local recording hides matches but still permits review, reuse, removal and confirmed clear", async () => {
   const { app, edits, searches } = await start({ history: ["旧词", "更多"] });
   await app.press("label:设置");
+  await app.press("label:设置分类 内容与互动");
   await app.press("label:记录本机搜索历史");
+  await app.press("id:vod-back");
   await app.press("id:vod-back");
   await app.type("id:vod-input", "旧");
   expect(app.count("label:历史：旧词")).toBe(0);

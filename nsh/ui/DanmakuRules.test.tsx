@@ -11,6 +11,7 @@ async function launch(query: (q: Query) => unknown) {
     } },
   });
   await app.press("label:设置");
+  await app.press("label:搜索设置");
   await app.type("label:搜索设置", "弹幕屏蔽");
   await app.press("label:管理弹幕屏蔽");
   await app.waitFor("text:暂无屏蔽规则");

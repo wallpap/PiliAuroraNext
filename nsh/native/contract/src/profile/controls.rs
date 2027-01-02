@@ -22,6 +22,14 @@ pub struct ControlPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_screen_gesture_reverse: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_related_video: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_video_reply: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_bangumi_reply: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horizontal_screen: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub full_screen_mode: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_relative_slide: Option<bool>,
@@ -141,6 +149,10 @@ impl ControlPreferences {
             .enable_shrink_video_size
             .or(self.enable_shrink_video_size);
         self.enable_slide_fs = next.enable_slide_fs.or(self.enable_slide_fs);
+        self.show_related_video = next.show_related_video.or(self.show_related_video);
+        self.show_video_reply = next.show_video_reply.or(self.show_video_reply);
+        self.show_bangumi_reply = next.show_bangumi_reply.or(self.show_bangumi_reply);
+        self.horizontal_screen = next.horizontal_screen.or(self.horizontal_screen);
         self.full_screen_mode = next.full_screen_mode.or(self.full_screen_mode);
         self.full_screen_gesture_reverse = next
             .full_screen_gesture_reverse
