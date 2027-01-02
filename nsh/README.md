@@ -37,6 +37,19 @@ pwsh -File tool/nsh/check.ps1 -Scope ui       # TSX 检查与测试
 pwsh -File tool/nsh/check.ps1 -Scope contract # preview-contract 格式、Clippy 与测试
 ```
 
+Windows 宿主测试依赖编译后的 UI 包。运行 `pwsh -File tool/nsh/build.ps1 -Platform windows -TestHost`，用同一份包测试宿主并构建预览程序。可加 `-Smoke` 验证启动。
+
+### 对照 Flutter 验收交互
+
+两端使用相同的视频、账号状态、窗口尺寸、字体缩放和导航模式。先比对首屏和展开后的截图，再用录屏核对手势、过渡与返回顺序。构建和启动冒烟不覆盖这些交互。
+
+| 路径 | 需要核对的行为 |
+| --- | --- |
+| [视频详情](../lib/pages/video/detail_layout.dart) → [简介](ui/VideoIntro.tsx) | 分别在播放和暂停时上滑、回到顶部、切换简介和评论。检查分集横滑、作者空间返回、游客登录提示和相关推荐。简介不能直接修改黑名单。 |
+| [评论](../lib/pages/video/reply/view.dart) → [楼中楼](ui/Comments.tsx) | 滚动后反向滑动，切换排序、下拉刷新、开关编辑器。检查草稿、表情、键盘、安全区和切换账号后的请求归属。 |
+| [设置](../lib/pages/setting/view.dart) → [分类和搜索](ui/Settings.tsx) | 竖屏逐级返回，横屏检查分栏。搜索后分别清空、退出和打开子页返回，核对关键词与已选分类。 |
+| 横屏适配 → 全屏 → 退出 | 分别测试系统锁定和自动旋转。横竖视频都要核对方向、首帧、暂停位置和系统栏，覆盖分屏、画中画和恢复前台。 |
+
 ## 样片播放
 
 普通[冒烟测试](../tool/nsh/smoke.ps1)只检查启动和桥接，不能代替播放验证。准备 FFmpeg（含 libx264）和 ffprobe，再按平台运行：
