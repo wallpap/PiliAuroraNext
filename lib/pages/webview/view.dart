@@ -11,6 +11,7 @@ import 'package:pili_aurora_next/services/webview_environment.dart';
 import 'package:pili_aurora_next/pages/webview/menu_type.dart';
 import 'package:pili_aurora_next/router/app_scheme.dart';
 import 'package:pili_aurora_next/features/account/application/account_scope.dart';
+import 'package:pili_aurora_next/features/media_catalog/domain/bilibili_toy.dart';
 import 'package:pili_aurora_next/services/cache/image_cache.dart';
 import 'package:pili_aurora_next/core/text/string_ext.dart';
 import 'package:pili_aurora_next/features/account/application/web_account_cookies.dart';
@@ -42,6 +43,7 @@ class WebviewPage extends StatefulWidget {
 
 class _WebviewPageState extends State<WebviewPage> with RouteAware {
   late final String _initialUrl;
+  late final bool _isToy;
   late final String userAgent;
   late final RxString _title;
   final RxDouble _progress = 1.0.obs;
@@ -58,7 +60,11 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
   void initState() {
     super.initState();
     final parameters = Get.parameters;
-    _initialUrl = (widget.url ?? parameters['url'] ?? 'about:blank').http2https;
+    final url = (widget.url ?? parameters['url'] ?? 'about:blank').http2https;
+    final toy = BilibiliToy.destination(Uri.tryParse(url));
+    _initialUrl = toy?.toString() ?? url;
+    _isToy = toy != null;
+    if (_isToy) AccountScope.changes.addListener(_resetToy);
     _title = _initialUrl.obs;
     userAgent = switch (parameters['uaType']) {
       'pc' => BrowserUa.pc,
@@ -95,8 +101,19 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
   @override
   void didPushNext() => _generation++;
 
+  void _resetToy() {
+    if (_isPop) return;
+    setState(() {
+      _generation++;
+      _webViewController = null;
+      _title.value = _initialUrl;
+      _progress.value = 1;
+    });
+  }
+
   @override
   void dispose() {
+    if (_isToy) AccountScope.changes.removeListener(_resetToy);
     routeObserver.unsubscribe(this);
     _generation++;
     _webViewController = null;
@@ -261,7 +278,8 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final toyRevision = _isToy ? AccountScope.changes.value : null;
+    final page = Scaffold(
       appBar: widget.url != null
           ? null
           : AppBar(
@@ -286,8 +304,11 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
           ? null
           : SafeArea(
               child: WebViewReady(
+                key: _isToy ? ValueKey(toyRevision) : null,
                 prepare: () async {
-                  final ready = Platform.isAndroid
+                  final ready = _isToy
+                      ? await WebAccountCookies.sync()
+                      : Platform.isAndroid
                       ? await WebAccountCookies.ensureAndroidSynced()
                       : !AppWebViewEnvironment.isConfigured ||
                             await WebAccountCookies.sync();
@@ -301,23 +322,29 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
                   webViewEnvironment: AppWebViewEnvironment.instance,
                   initialSettings: InAppWebViewSettings(
                     // Android 的自动清理也会删掉刚同步的 Cookie。
-                    clearCache: !Platform.isAndroid,
+                    clearCache: !_isToy && !Platform.isAndroid,
                     javaScriptEnabled: true,
-                    forceDark: ForceDark.AUTO,
+                    forceDark: _isToy ? ForceDark.OFF : ForceDark.AUTO,
                     useHybridComposition: true,
-                    algorithmicDarkeningAllowed: true,
+                    algorithmicDarkeningAllowed: !_isToy,
                     useShouldOverrideUrlLoading: true,
-                    userAgent: userAgent,
-                    mixedContentMode:
-                        MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                    userAgent: _isToy ? '' : userAgent,
+                    mixedContentMode: _isToy
+                        ? MixedContentMode.MIXED_CONTENT_NEVER_ALLOW
+                        : MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
                   ),
                   initialUrlRequest: URLRequest(
                     url: WebUri.uri(Uri.tryParse(_initialUrl) ?? Uri()),
                   ),
                   onWebViewCreated: (InAppWebViewController controller) {
                     if (!mounted || _isPop) return;
+                    if (_isToy && toyRevision != AccountScope.changes.value) {
+                      return;
+                    }
                     _generation++;
-                    _webViewController = controller
+                    _webViewController = controller;
+                    if (_isToy) return;
+                    controller
                       ..addJavaScriptHandler(
                         handlerName: 'finishButtonClicked',
                         callback: (args) {
@@ -500,6 +527,13 @@ document.styleSheets[0].insertRule('#app__display-area > div.control-panel {disp
                         if (!current()) return .CANCEL;
                         try {
                           final uri = navigationAction.request.url?.uriValue;
+                          // Toy 宿主页首跳、刷新及作品 iframe 由原网页自行加载。
+                          if (_isToy &&
+                              uri?.scheme == 'https' &&
+                              (!navigationAction.isForMainFrame ||
+                                  BilibiliToy.destination(uri) != null)) {
+                            return .ALLOW;
+                          }
                           if (_rewriteCopyrightReport &&
                               uri?.host == 'www.bilibili.com' &&
                               uri?.path == '/h5/community/copyright/init') {
@@ -564,6 +598,19 @@ document.styleSheets[0].insertRule('#app__display-area > div.control-panel {disp
                 ),
               ),
             ),
+    );
+    if (!_isToy) return page;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _isPop) return;
+        if (_webViewController == null) {
+          Navigator.of(context).pop();
+        } else {
+          _handleMenuItem(WebviewMenuItem.goBack);
+        }
+      },
+      child: page,
     );
   }
 }

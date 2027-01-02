@@ -156,6 +156,7 @@
                 <data android:host="live" />
                 <data android:host="catalog" />
                 <data android:host="browser" />
+                <data android:host="toy" />
                 <data android:host="user_center" />
                 <data android:host="login" />
                 <data android:host="space" />

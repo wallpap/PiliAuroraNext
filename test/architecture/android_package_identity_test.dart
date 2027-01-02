@@ -101,6 +101,7 @@ void main() {
       'history',
       'video',
       'browser',
+      'toy',
       'album',
       'medialist',
     ]) {

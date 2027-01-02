@@ -69,6 +69,10 @@ class RouteRequestFixture {
           },
         ),
         GetPage(
+          name: '/webview',
+          page: () => Scaffold(body: Text(Get.parameters['url']!)),
+        ),
+        GetPage(
           name: '/liveRoom',
           page: () => Scaffold(body: Text('直播间 ${Get.arguments}')),
         ),

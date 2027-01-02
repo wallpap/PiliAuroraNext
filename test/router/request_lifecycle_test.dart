@@ -595,6 +595,58 @@ void main() {
     await fixture.finish(tester);
   });
 
+  const toy =
+      'https://www.bilibili.com/toy/Example_1/index.html?open_mode=1&x=a%2Bb#start';
+  for (final link in [
+    toy,
+    'bilibili://toy/Example_1/index.html?open_mode=1&x=a%2Bb#start',
+    'bilibili://browser/?url=${Uri.encodeComponent(toy)}',
+    'bilibili://toy?url=${Uri.encodeComponent(toy)}',
+    shortLink,
+  ]) {
+    testWidgets('分享、扫码和短链直接打开 Toy 并保留作品参数 $link', (tester) async {
+      await fixture.mount(tester);
+      final uri = PiliScheme.parseSharedLink('我分享了一个 bilibili Toy：$link')!;
+      final operation = PiliScheme.routePush(uri, selfHandle: true);
+      if (link == shortLink) {
+        await fixture.until(tester, () => requests.isNotEmpty);
+        expect(requests.single.options.method, 'HEAD');
+        await fixture.complete(
+          tester,
+          operation,
+          0,
+          Headers.fromMap({
+            'location': [toy],
+          }),
+        );
+      }
+      expect(await operation, isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text(toy), findsOneWidget);
+      expect(openedVideos, isEmpty);
+      await fixture.finish(tester);
+    });
+  }
+
+  testWidgets('开启外部浏览器时只交给浏览器一次，保留 Toy 原始参数', (tester) async {
+    await fixture.mount(tester);
+    await GStorage.setting.put(SettingBoxKey.openInBrowser, true);
+    addTearDown(() => GStorage.setting.delete(SettingBoxKey.openInBrowser));
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final urls = <String>[];
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      if (call.method == 'launch') urls.add((call.arguments as Map)['url']);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(launcher, null));
+    await PageUtils.handleWebview(toy);
+    await tester.pumpAndSettle();
+    expect(urls, [toy]);
+    expect(find.text('来源页面'), findsOneWidget);
+    await fixture.finish(tester);
+  });
+
   testWidgets('分享卡片短链接解析后进入视频页', (tester) async {
     await fixture.mount(tester);
     final link = PiliScheme.parseScannedLink('https://b23.tv/short')!;

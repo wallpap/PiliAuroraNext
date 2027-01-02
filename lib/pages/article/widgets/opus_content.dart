@@ -6,6 +6,7 @@ import 'package:pili_aurora_next/common/assets.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:pili_aurora_next/common/widgets/emote_tooltip.dart';
+import 'package:pili_aurora_next/common/widgets/toy_card.dart';
 import 'package:pili_aurora_next/common/widgets/gesture/tap_gesture_recognizer.dart';
 import 'package:pili_aurora_next/common/widgets/image/cached_image.dart';
 import 'package:pili_aurora_next/common/widgets/image/content_image.dart';
@@ -379,6 +380,10 @@ class OpusContent extends StatelessWidget {
               final type = card.type;
               Widget child;
               switch (type) {
+                case 'LINK_CARD_TYPE_EVA3_TOY':
+                  final toy = card.toy;
+                  if (toy == null) return unavailableLink();
+                  return ToyCard(toy: toy);
                 case 'LINK_CARD_TYPE_UGC':
                   final ugc = card.ugc;
                   if (ugc == null) return unavailableLink();

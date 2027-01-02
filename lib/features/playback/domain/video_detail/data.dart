@@ -1,3 +1,4 @@
+import 'package:pili_aurora_next/features/media_catalog/domain/bilibili_toy.dart';
 import 'package:pili_aurora_next/features/media_catalog/domain/owner.dart';
 import 'package:pili_aurora_next/features/playback/domain/video_detail/argue_info.dart';
 import 'package:pili_aurora_next/features/playback/domain/video_detail/desc_v2.dart';
@@ -34,6 +35,15 @@ class VideoDetailData {
   List<Staff>? staff;
   String? redirectUrl;
   bool isPageReversed = false;
+
+  Iterable<BilibiliToy> get toys sync* {
+    final seen = <Uri>{};
+    for (final part in descV2 ?? const <DescV2>[]) {
+      for (final toy in part.toys.values) {
+        if (seen.add(toy.uri)) yield toy;
+      }
+    }
+  }
 
   VideoDetailData({
     this.bvid,
@@ -72,9 +82,7 @@ class VideoDetailData {
         pubdate: json['pubdate'] as int?,
         ctime: json['ctime'] as int?,
         desc: json['desc'] as String?,
-        descV2: (json['desc_v2'] as List<dynamic>?)
-            ?.map((e) => DescV2.fromJson(e as Map<String, dynamic>))
-            .toList(),
+        descV2: DescV2.parseList(json['desc_v2'], json['desc']),
         duration: json['duration'] as int?,
         rights: json['rights'] == null
             ? null

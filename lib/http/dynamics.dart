@@ -407,7 +407,7 @@ abstract final class DynamicsHttp {
         },
         queryParameters: await WbiSign.makSign({
           'timezone_offset': '-480',
-          'features': 'htmlNewStyle',
+          'features': 'htmlNewStyle,cardsEnhance,eva3CardToy',
           'id': opusId,
         }),
         options: Options(extra: {'account': account}),

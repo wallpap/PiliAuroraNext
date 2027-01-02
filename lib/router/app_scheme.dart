@@ -6,6 +6,7 @@ import 'dart:convert' show base64, utf8;
 import 'package:pili_aurora_next/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/common/widgets/view_safe_area.dart';
+import 'package:pili_aurora_next/features/media_catalog/domain/bilibili_toy.dart';
 import 'package:pili_aurora_next/features/playback/domain/audio_track.dart';
 import 'package:pili_aurora_next/http/search.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
@@ -304,6 +305,12 @@ abstract final class PiliScheme {
     int? oid,
   }) async {
     if (uri.scheme == 'bilibili' && !_isNativeLink(uri)) return false;
+    if (uri.scheme == 'bilibili' && uri.host == 'toy') {
+      final target = BilibiliToy.destination(uri);
+      if (target == null) return false;
+      PageUtils.inAppWebview(target.toString(), off: off);
+      return true;
+    }
     if (_h5VideoDestination(uri) case final video?) {
       uri = _withShareParameters(video, uri);
     }
@@ -756,6 +763,10 @@ abstract final class PiliScheme {
           break;
         }
       }
+    }
+    if (BilibiliToy.destination(uri) case final toy?) {
+      PageUtils.inAppWebview(toy.toString(), off: off);
+      return true;
     }
     if (_h5VideoDestination(uri) case final video?) {
       return _routePush(

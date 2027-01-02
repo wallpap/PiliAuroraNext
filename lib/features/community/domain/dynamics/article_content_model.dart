@@ -1,4 +1,5 @@
 import 'package:pili_aurora_next/common/style.dart' as common_style;
+import 'package:pili_aurora_next/features/media_catalog/domain/bilibili_toy.dart';
 import 'package:pili_aurora_next/features/community/domain/dynamics/result.dart';
 import 'package:pili_aurora_next/features/community/domain/vote.dart';
 import 'package:pili_aurora_next/core/parsing/hex_color.dart';
@@ -227,9 +228,10 @@ class Card {
   SimpleVoteInfo? vote;
   Music? music;
   Goods? goods;
+  BilibiliToy? toy;
 
   Card.fromJson(Map<String, dynamic> json) {
-    oid = json['oid'];
+    oid = json['oid']?.toString();
     type = json['type'];
     ugc = json['ugc'] == null ? null : Ugc.fromJson(json['ugc']);
     itemNull = json['item_null'] == null
@@ -241,6 +243,16 @@ class Card {
     vote = json['vote'] == null ? null : SimpleVoteInfo.fromJson(json['vote']);
     music = json['music'] == null ? null : Music.fromJson(json['music']);
     goods = json['goods'] == null ? null : Goods.fromJson(json['goods']);
+    if (json['eva3_toy'] case {'info': final Map info}) {
+      final up = info['up'];
+      toy = BilibiliToy.parse(
+        info['jump_uri'],
+        title: info['title'],
+        poster: info['poster'],
+        author: up is Map ? up['name'] : null,
+        stat: info['stat_text'],
+      );
+    }
   }
 }
 

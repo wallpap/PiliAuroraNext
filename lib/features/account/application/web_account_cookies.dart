@@ -50,21 +50,43 @@ abstract final class WebAccountCookies {
           ]);
           if (!owner.isCurrent) return false;
         }
+        // CookieJar 仅导出 bilibili.com 根路径。WebView2 需要有效的请求主机，
+        // 带前导点的 Cookie Domain 不能直接拼成 URL。
+        final origin = web.WebUri('https://www.bilibili.com/');
         final cookies = owner.account.cookieJar.toList();
+        if (AppWebViewEnvironment.isConfigured && !alreadySynced) {
+          // Windows 的网页目录会跨启动保留。移除旧账号独有的站内 Cookie，
+          // 避免游客或缺少某些字段的新凭据沿用上个账号的登录态。
+          final existing = await webManager.getCookies(url: origin);
+          if (!owner.isCurrent) return false;
+          final names = cookies.map((cookie) => cookie.name).toSet();
+          final removed = await Future.wait([
+            for (final cookie in existing)
+              if (cookie.path == '/' &&
+                  (cookie.domain == '.bilibili.com' ||
+                      cookie.domain == 'www.bilibili.com') &&
+                  (cookie.domain != '.bilibili.com' ||
+                      !names.contains(cookie.name)))
+                webManager.deleteCookie(
+                  url: origin,
+                  name: cookie.name,
+                  domain: cookie.domain,
+                ),
+          ]);
+          if (removed.contains(false)) {
+            throw const Error('网页 Cookie 清理失败，请重试');
+          }
+          if (!owner.isCurrent) return false;
+        }
         final results = await Future.wait(
           cookies.map(
             (cookie) => webManager.setCookie(
-              url: web.WebUri(
-                android
-                    ? 'https://bilibili.com'
-                    : '${Platform.isWindows ? 'https://' : ''}${cookie.domain}',
-              ),
+              url: origin,
               name: cookie.name,
               value: cookie.value,
-              path: cookie.path ?? '/',
-              domain: cookie.domain,
-              isSecure: cookie.secure,
-              isHttpOnly: cookie.httpOnly,
+              domain: '.bilibili.com',
+              isSecure: cookie.secure || cookie.name == 'SESSDATA',
+              isHttpOnly: cookie.httpOnly || cookie.name == 'SESSDATA',
             ),
           ),
         );

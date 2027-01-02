@@ -12,6 +12,7 @@ import 'package:pili_aurora_next/common/widgets/scroll_physics.dart'
 import 'package:pili_aurora_next/common/widgets/selection_text.dart';
 import 'package:pili_aurora_next/common/widgets/stat/stat.dart';
 import 'package:pili_aurora_next/common/widgets/translucent_column.dart';
+import 'package:pili_aurora_next/common/widgets/toy_card.dart';
 import 'package:pili_aurora_next/features/playback/domain/ai_conclusion/model_result.dart';
 import 'package:pili_aurora_next/features/playback/domain/video_detail/data.dart';
 import 'package:pili_aurora_next/features/playback/domain/video_detail/desc_v2.dart';
@@ -124,6 +125,11 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
                         when argueMsg.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       _buildArgueInfo(argueMsg),
+                    ],
+                  if (!isLoading)
+                    for (final toy in videoDetail.toys) ...[
+                      const SizedBox(height: 8),
+                      NoTranslucentArea(child: ToyCard(toy: toy)),
                     ],
                   if (isHorizontal && PlatformUtils.isDesktop)
                     ..._infos(videoDetail)
@@ -583,12 +589,15 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
               final matchStr = match[0]!;
               final matchStrLowerCase = matchStr.toLowerCase();
               if (matchStrLowerCase.startsWith('http')) {
+                final toy = currentDesc.toys[matchStr];
                 spanChildren.add(
                   TextSpan(
-                    text: matchStr,
+                    text: toy?.title ?? matchStr,
                     style: TextStyle(color: colorScheme.primary),
                     recognizer: NoDeadlineTapGestureRecognizer()
-                      ..onTap = () => _openDescriptionUrl(matchStr),
+                      ..onTap = () => _openDescriptionUrl(
+                        toy?.uri.toString() ?? matchStr,
+                      ),
                   ),
                 );
               } else if (matchStrLowerCase.startsWith('av')) {

@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pili_aurora_next/common/widgets/route_aware_mixin.dart';
+import 'package:pili_aurora_next/features/account/application/account.dart';
+import 'package:pili_aurora_next/features/account/application/accounts.dart';
+import 'package:pili_aurora_next/features/account/domain/account_type.dart';
 import 'package:pili_aurora_next/pages/webview/menu_type.dart';
 import 'package:pili_aurora_next/pages/webview/view.dart';
 import 'package:pili_aurora_next/services/settings/storage.dart';
@@ -101,9 +104,49 @@ class _View extends PlatformInAppWebViewWidget {
   void dispose() {}
 }
 
+class _Cookies extends PlatformCookieManager {
+  _Cookies()
+    : super.implementation(const PlatformCookieManagerCreationParams());
+
+  final sessions = <String>[];
+  bool accepted = true;
+
+  @override
+  Future<bool> setCookie({
+    required WebUri url,
+    required String name,
+    required String value,
+    String path = '/',
+    String? domain,
+    int? expiresDate,
+    int? maxAge,
+    bool? isSecure,
+    bool? isHttpOnly,
+    HTTPCookieSameSitePolicy? sameSite,
+    PlatformInAppWebViewController? iosBelow11WebViewController,
+    PlatformInAppWebViewController? webViewController,
+  }) async {
+    expect(url.toString(), 'https://www.bilibili.com/');
+    expect(domain, '.bilibili.com');
+    expect(path, '/');
+    if (name == 'SESSDATA') {
+      expect(isHttpOnly, isTrue);
+      expect(isSecure, isTrue);
+      sessions.add(value);
+    }
+    return accepted;
+  }
+}
+
 class _Platform extends InAppWebViewPlatform {
   final cache = _Controller();
+  final cookies = _Cookies();
   late _View view;
+
+  @override
+  PlatformCookieManager createPlatformCookieManager(
+    PlatformCookieManagerCreationParams params,
+  ) => cookies;
 
   @override
   PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
@@ -128,6 +171,9 @@ void main() {
     GStorage.localCache = MemoryBox<dynamic>();
   });
   setUp(() {
+    platform.cookies
+      ..accepted = true
+      ..sessions.clear();
     copied.clear();
     launched.clear();
     platform.cache
@@ -205,6 +251,61 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  const toy = 'https://www.bilibili.com/toy/Example/index.html?open_mode=1';
+  testWidgets('Toy 同步主账号后再加载，换凭据重建且不劫持 iframe 和页面自身导航', (tester) async {
+    final previous = Accounts.main;
+    addTearDown(() => Accounts.accountMode[AccountType.main.index] = previous);
+    LoginAccount login(String value) => LoginAccount(
+      BiliCookieJar.fromJson({'DedeUserID': '42', 'SESSDATA': value}),
+      null,
+      null,
+    );
+    Accounts.accountMode[AccountType.main.index] = login('fixture1');
+    platform.cookies.accepted = false;
+    await mount(tester, initialUrl: toy);
+    expect(find.byType(InAppWebView), findsNothing);
+    platform.cookies.accepted = true;
+    await tester.tap(find.text('网页初始化失败，点击重试'));
+    await tester.pumpAndSettle();
+    final view = platform.view;
+    expect(platform.cookies.sessions, ['fixture1', 'fixture1']);
+    expect(view.params.initialUrlRequest!.url.toString(), toy);
+    expect(view.params.initialSettings!.cacheEnabled, isTrue);
+    expect(platform.cache.calls, isEmpty);
+    expect(view.params.initialSettings!.userAgent, isEmpty);
+    expect(view.params.initialSettings!.algorithmicDarkeningAllowed, isFalse);
+    expect(view.params.initialSettings!.forceDark, ForceDark.OFF);
+    expect(view.native.handlers, isEmpty);
+    for (final (url, top) in [
+      (toy, true),
+      ('https://www.bilibilitoy.com/toy/Example/index.html', false),
+      ('https://www.bilibili.com/video/av42', false),
+    ]) {
+      expect(
+        await view.params.shouldOverrideUrlLoading!(
+          view.controller,
+          NavigationAction(
+            request: URLRequest(url: WebUri(url)),
+            isForMainFrame: top,
+          ),
+        ),
+        NavigationActionPolicy.ALLOW,
+      );
+    }
+    view.native.back = true;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(view.native.calls, ['canGoBack', 'goBack']);
+    Accounts.replaceCredentials(login('fixture2'));
+    await tester.pumpAndSettle();
+    expect(platform.cookies.sessions.last, 'fixture2');
+    expect(platform.view, isNot(same(view)));
+    view.params.onTitleChanged!(view.controller, '旧账号');
+    await tester.pump();
+    expect(find.text('旧账号'), findsNothing);
+    await finish(tester);
+  });
 
   testWidgets('reload失败被消费并安全提示，失败后允许重试', (tester) async {
     await mount(tester);

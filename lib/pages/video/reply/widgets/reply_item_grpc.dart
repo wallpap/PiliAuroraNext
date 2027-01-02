@@ -22,6 +22,7 @@ import 'package:pili_aurora_next/features/community/application/comments/saved_r
 import 'package:pili_aurora_next/features/community/domain/comment.dart';
 import 'package:pili_aurora_next/features/community/domain/comment_share_origin.dart';
 import 'package:pili_aurora_next/features/community/presentation/comment_video_tools.dart';
+import 'package:pili_aurora_next/features/media_catalog/domain/bilibili_toy.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comment_actions.dart';
 import 'package:pili_aurora_next/features/community/application/comments/comment_updates.dart';
@@ -831,6 +832,11 @@ class ReplyItemGrpc extends StatelessWidget {
                     '/searchResult',
                     parameters: {'keyword': url.title},
                   );
+                } else if (BilibiliToy.destination(
+                      Uri.tryParse(url.appUrlSchema),
+                    )
+                    case final toy?) {
+                  PiliScheme.routePush(toy);
                 } else {
                   PageUtils.handleWebview(matchStr);
                 }

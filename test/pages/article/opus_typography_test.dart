@@ -36,6 +36,36 @@ void main() {
     ),
   );
 
+  testWidgets('Toy 卡片展示作品、作者和统计，缺失或外站目标保留占位', (tester) async {
+    await mount(tester, [
+      for (final uri in [
+        'bilibili://toy/Example-1',
+        'https://example.org/toy/Other',
+        null,
+      ])
+        {
+          'para_type': 6,
+          'link_card': {
+            'card': {
+              'type': 'LINK_CARD_TYPE_EVA3_TOY',
+              'eva3_toy': {
+                'info': {
+                  'title': '拼图',
+                  'jump_uri': uri,
+                  'up': {'name': '作者'},
+                  'stat_text': '42 次游玩',
+                },
+              },
+            },
+          },
+        },
+    ]);
+    expect(find.text('拼图'), findsOneWidget);
+    expect(find.text('作者 · 42 次游玩'), findsOneWidget);
+    expect(find.text('去体验'), findsOneWidget);
+    expect(find.text('链接卡片暂不可用'), findsNWidgets(2));
+  });
+
   testWidgets('失效或未知链接卡片保留文章其余内容', (tester) async {
     await mount(tester, [
       for (final card in [
