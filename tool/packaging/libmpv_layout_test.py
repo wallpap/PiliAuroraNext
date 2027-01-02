@@ -4,13 +4,17 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from cmake_tool import find_cmake
+
 ROOT = Path(__file__).resolve().parents[2]
-CMAKE = shutil.which('cmake')
+CMAKE = find_cmake()
 
 
 @unittest.skipUnless(CMAKE, 'Requires CMake')

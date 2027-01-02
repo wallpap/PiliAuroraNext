@@ -22,6 +22,6 @@ uv run --locked python tool/packaging/prepare_windows_package.py --runtime build
 uv run --locked python tool/run_python_tests.py --suite packaging
 ```
 
-清单与 mpv 布局用例使用独占临时目录。Windows 安装回归需要 Inno Setup 6，进程关闭用例还需要 .NET Framework C# 编译器；缺少条件时明确跳过。安装器夹具关闭系统集成，仅操作临时安装目录，核对用户文件和其他目录的同名程序保持完整。
+清单与 mpv 布局用例使用独占临时目录。布局测试需要 PATH 或 Visual Studio 中的 CMake。Windows 安装回归需要 Inno Setup 6，进程关闭用例还需要 .NET Framework C# 编译器。缺少条件时明确跳过。安装器夹具关闭系统集成，仅操作临时安装目录，核对用户文件和其他目录的同名程序保持完整。
 
 原生 libmpv 下载、许可和分片音轨回归由 [`verify_libmpv.py`](../verify_libmpv.py) 维护，来源见[第三方登记](../../third_party/media_kit_libs_windows_video/UPSTREAM.md)。

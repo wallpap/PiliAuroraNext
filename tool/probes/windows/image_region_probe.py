@@ -1,31 +1,23 @@
 """Build the shipping worker and create deterministic, public test inputs."""
 import hashlib
 import json
-import os
-import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from cmake_tool import find_cmake
 
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / 'build/probes/image-region'
 
 
-def cmake_tool():
-    found = shutil.which('cmake')
-    if found:
-        return found
-    vswhere = Path(os.environ.get('ProgramFiles(x86)', 'C:/Program Files (x86)')) / 'Microsoft Visual Studio/Installer/vswhere.exe'
-    result = subprocess.check_output([str(vswhere), '-latest', '-products', '*', '-find',
-        'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'], text=True).strip()
-    if not result:
-        raise RuntimeError('Install Visual Studio C++ CMake tools')
-    return result.splitlines()[0]
-
-
 def prepare():
     from PIL import Image, ImageCms
+    cmake = find_cmake()
+    if not cmake:
+        raise RuntimeError('Install CMake or Visual Studio C++ CMake tools')
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    cmake = cmake_tool()
     subprocess.run([cmake, '-S', str(ROOT / 'windows/image_worker'), '-B', str(OUTPUT / 'native'), '-A', 'x64'], check=True)
     subprocess.run([cmake, '--build', str(OUTPUT / 'native'), '--config', 'Release'], check=True)
     specs = [

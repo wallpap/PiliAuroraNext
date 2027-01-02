@@ -2,12 +2,13 @@
 import argparse
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
 from pathlib import Path
+
+from cmake_tool import find_cmake
 
 
 def verify_notices(package: Path) -> None:
@@ -68,13 +69,14 @@ if __name__ == '__main__':
     if args.backward_seek:
         if sys.platform != 'win32':
             parser.error('--backward-seek requires Windows')
-        if not shutil.which('cmake'):
-            parser.error('--backward-seek requires CMake on PATH')
+        cmake = find_cmake()
+        if not cmake:
+            parser.error('--backward-seek requires CMake or Visual Studio C++ CMake tools')
     root = Path(__file__).resolve().parents[1]
     archive = verify(root / 'third_party/media_kit_libs_windows_video')
     if args.backward_seek:
         with tempfile.TemporaryDirectory(prefix='piliauroranext-mpv-seek-') as directory:
-            subprocess.run(['cmake', '-E', 'tar', 'xf', str(archive)],
+            subprocess.run([cmake, '-E', 'tar', 'xf', str(archive)],
                            cwd=directory, check=True)
             subprocess.run([
                 sys.executable, str(root / 'tool/probes/playback/native_backward_seek.py'),

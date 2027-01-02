@@ -113,7 +113,9 @@ uv run --locked python tool/probes/playback/native_cache_policy.py --library bui
 
 ## Windows 分片独立音轨回退回归
 
-`playback/native_backward_seek.py` 使用仓库内的微型分片 AV1/AAC 合成样片，从 16 秒续播后回退到 8.133 秒，检查原生落点、音画时间差、解码错误及音频时间戳重置。探针无需网络、FFmpeg、GPU 或声卡，使用真实 libmpv 与软件解码；Windows PR 和发布构建通过 `python tool/verify_libmpv.py --backward-seek` 自动执行三轮。校验入口需在 PATH 中提供 CMake，用于解压下载并校验过的上游包。
+`playback/native_backward_seek.py` 使用仓库内的微型分片 AV1/AAC 合成样片，从 16 秒续播后回退到 8.133 秒，检查原生落点、音画时间差、解码错误及音频时间戳重置。探针使用真实 libmpv 与软件解码，无需网络、FFmpeg、GPU 或声卡。
+
+[Windows 发布构建](../../.github/workflows/build.yml)自动执行三轮。手动运行 `uv run --locked python tool/verify_libmpv.py --backward-seek` 时，入口会在缓存缺失时下载归档，校验后用 CMake 解压。CMake 优先从 PATH 查找，Windows 上也可使用 Visual Studio 自带的版本。
 
 ```powershell
 python tool/probes/playback/native_backward_seek.py --library build/windows/x64/runner/Release/libmpv-2.dll
