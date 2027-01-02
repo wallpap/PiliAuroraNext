@@ -2,6 +2,14 @@
 
 本日志从 PiliAuroraNext 的独立版本序列开始记录。迁移前的版本与提交历史保留在 [PiliAurora 原仓库](https://github.com/wallpap/PiliAurora)，安装包与发布状态见 [PiliAuroraNext Releases](https://github.com/wallpap/PiliAuroraNext/releases)。
 
+## 1.5.1 — 2027-01-02
+
+### 哔哩哔哩 Toy
+
+- 修复 Android 开启「使用外部浏览器打开链接」并允许本应用打开 B 站链接时，点击「去体验」可能跳回首页、反复唤起应用的问题。现在可以从浏览器返回原视频，再次打开作品。
+
+[查看 1.5.0 至 1.5.1 的提交](https://github.com/wallpap/PiliAuroraNext/compare/1.5.0...1.5.1)
+
 ## 1.5.0 — 2027-01-02
 
 ### 哔哩哔哩 Toy
