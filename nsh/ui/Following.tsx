@@ -180,9 +180,9 @@ function FollowingRows(props: FollowingProps & { register: (node?: ListRef) => v
   );
 }
 
-type CreatorIdentity = { mid: string; revision?: number; changeBlock: ChangeBlock; followingChanged?: () => void };
+type CreatorIdentity = { mid: string; revision?: number; changeBlock?: ChangeBlock; followingChanged?: () => void };
 
-type InlineOwner = { name: string; avatar?: string | null; expanded: boolean; toggle: () => void };
+type InlineOwner = { name: string; avatar?: string | null; expanded: boolean; toggle: () => void; signIn: () => void };
 
 export function CreatorProfile(props: CreatorIdentity & {
   onCard?: (card: CreatorCard) => void; owner?: InlineOwner; space?: SpaceActions;
@@ -208,7 +208,7 @@ export function CreatorProfile(props: CreatorIdentity & {
         props.onCard?.(result);
         const missing = result.blocked == null && result.following != null;
         needsRefresh.set(missing);
-        if (missing) message.set("暂时无法核对黑名单状态");
+        if (missing) message.set(props.owner ? "暂时无法核对关注状态" : "暂时无法核对黑名单状态");
       }
     } catch (failure) {
       if (alive) message.set(errorText(failure));
@@ -243,7 +243,7 @@ export function CreatorProfile(props: CreatorIdentity & {
   const confirmBlock = async () => {
     const current = card();
     const revision = props.revision;
-    if (!alive || !confirming() || current?.blocked == null || revision === undefined || busy() || needsRefresh()) return;
+    if (!props.changeBlock || !alive || !confirming() || current?.blocked == null || revision === undefined || busy() || needsRefresh()) return;
     confirming.set(false);
     busy.set(true);
     message.set("");
@@ -286,7 +286,8 @@ export function CreatorProfile(props: CreatorIdentity & {
               </Text>
             </View>
           </Button>
-          {canFollow() && <FollowButton />}
+          {props.revision === undefined ? <Action label="关注" primary run={props.owner.signIn} /> :
+            canFollow() && <FollowButton />}
         </View>
       )}
       {(!props.owner || props.owner.expanded) && <>
@@ -299,12 +300,12 @@ export function CreatorProfile(props: CreatorIdentity & {
           </View>
         )}
         <View style={{ alignItems: "flex-start", gap: 8 }}>
-          {props.revision !== undefined && (confirming() ? (
+          {!props.owner && props.changeBlock && props.revision !== undefined && (confirming() ? (
             <ConfirmBlock mid={props.mid} name={card()!.name} blocked={card()!.blocked!}
               confirm={() => void confirmBlock()} cancel={() => confirming.set(false)} />
           ) : (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {!props.owner && canFollow() && <FollowButton />}
+              {canFollow() && <FollowButton />}
               {card()?.blocked != null && <Action label={card()?.blocked ? "解除拉黑" : "拉黑"}
                 disabled={busy() || needsRefresh()} run={() => { message.set(""); confirming.set(true); }} />}
               {card() && props.shared && <>
@@ -325,7 +326,7 @@ export function CreatorProfile(props: CreatorIdentity & {
   );
 }
 
-export function InlineCreator(props: CreatorIdentity & {
+export function InlineCreator(props: Omit<CreatorIdentity, "changeBlock"> & {
   owner: InlineOwner; open: (address: string) => void; currentVideo?: WatchedUpload;
 }) {
   return (

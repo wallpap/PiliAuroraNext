@@ -29,6 +29,7 @@ export type SpaceNavigation = {
 
 type SpaceProps = {
   mid: string;
+  currentVideo?: WatchedUpload;
   initialPosts?: boolean;
   goBack: () => void;
   viewer?: string;
@@ -58,7 +59,7 @@ function listingTab(label: string, feed: { reload: () => void; list: { loading: 
 export function CreatorSpace(props: SpaceProps) {
   const name = signal("");
   const width = signal(0);
-  const archive = createArchive(props.mid, props.revision);
+  const archive = createArchive(props.mid, props.revision, props.currentVideo);
   const overview = createCreatorOverview(props.mid, props.revision);
   const recent = signal<RecentKind | null>(null);
   const ranking = signal<Ranking | null>(null);
@@ -253,7 +254,7 @@ export function CreatorSpace(props: SpaceProps) {
           : tab() === "collections" ? <CreatorCollections directory={directory} width={width()} preview={props.preview}
               select={(collection) => playlist.set(createCreatorPlaylist(props.mid, props.revision, { collection }))} />
           : tab() === "favorites" ? <CreatorFavorites session={favorites} width={width()} preview={props.preview} select={openFolder} />
-          : <CreatorVideos mid={props.mid} archive={archive} width={width()} name={name()}
+          : <CreatorVideos mid={props.mid} archive={archive} width={width()} name={name()} currentVideo={props.currentVideo}
               open={props.open} openQueue={props.openQueue} searchPublic={props.searchPublic} />}
       </View>
     </Scroll>
@@ -289,6 +290,6 @@ export function CreatorSpace(props: SpaceProps) {
     </Each>
     {props.editor && !child() && !relations() && !playlist() && !recent() && !ranking() && <DynamicEditorPanel editor={props.editor}
       select={selected.set} viewOwn={props.viewOwn} />}
-    {child() && <CreatorSpace {...props} initialPosts={false} mid={child()!} register={nested.set} />}
+    {child() && <CreatorSpace {...props} currentVideo={undefined} initialPosts={false} mid={child()!} register={nested.set} />}
   </View>;
 }

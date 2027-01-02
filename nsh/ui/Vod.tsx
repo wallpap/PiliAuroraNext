@@ -1,8 +1,9 @@
 import { SeasonIntro, SeasonTabs, type SeasonInfo } from "./SeasonIntro";
 import { CourseIntro, type CourseInfo } from "./CourseIntro";
-import { batch, cleanup, computed, effect, host, lifecycle, platform, reduceMotion, Scroll, type ScrollRef, signal, type Signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, host, lifecycle, Overlay, platform, reduceMotion, Scroll, type ScrollRef, signal, type Signal, Text, untracked, View } from "nsh";
 import { VideoParts, VideoTabs, VideoTitle, type Intro } from "./VideoIntro";
 import { Window, isAvailable as desktopWindowAvailable } from "nsh/desktop";
+import type { WatchedUpload } from "./CreatorArchive";
 import { createFullscreen } from "./Fullscreen";
 import { createGallery, Gallery } from "./Gallery";
 import { Article, opusAddress, type ArticleData } from "./Article";
@@ -15,7 +16,7 @@ import { DanmakuRules } from "./DanmakuRules";
 import { Blacklist, blockWriter } from "./Blacklist";
 import { Comments, MainReply } from "./Comments";
 import { createCommentSession, type CommentSession, type Subject } from "./CommentSession";
-import { Action, BackButton, color, Loading } from "./Controls";
+import { Action, BackButton, color, enterStyle, Loading } from "./Controls";
 import { applyTheme } from "./Paint";
 import { Discovery, DiscoveryMenu, type EmbeddedChannel } from "./Discovery";
 import { createDiscoverySession } from "./DiscoverySession";
@@ -57,7 +58,7 @@ import { createPlaybackMetadata, watchOnlineTotal, type MetadataTarget } from ".
 import { VideoTool } from "./VideoTool";
 import { VideoCollection, type Collection } from "./VideoCollection";
 import type { Video } from "./VideoRow";
-import { createVideoActions, VideoActions, type VideoPanel } from "./VideoActions";
+import { createVideoActions, GuestVideoActions, VideoActions, type VideoPanel } from "./VideoActions";
 import { WatchLater } from "./WatchLater";
 import { createWatchLaterSession, type WatchLaterSession } from "./WatchLaterSession";
 
@@ -83,7 +84,8 @@ type MusicOrigin = { bvid: string; cid: string; positionMs?: number; queue?: Lib
 const musicPage = (music: string, origin?: MusicOrigin) => ({
   music, origin, videos: signal(false), discussion: signal<CommentSession | null>(null),
 });
-type ReadingPage = ReadingResult | { mid: string; navigation: Signal<SpaceNavigation | null> }
+type SpacePage = { mid: string; navigation: Signal<SpaceNavigation | null> };
+type ReadingPage = ReadingResult | SpacePage
   | ReturnType<typeof musicPage>
   | { bubble: string; sorting: Signal<boolean> }
   | { postId: string; postNavigation: Signal<DynamicNavigation | null> }
@@ -307,6 +309,25 @@ export function Vod() {
   };
   const dynamicNavigation = signal<DynamicNavigation | null>(null);
   const creatorOpen = signal(false);
+  const authorVersion = signal(0);
+  // A phone opens the same member page as an article. Keep the player mounted
+  // until a different item is selected, including while searching the space.
+  const videoSpace = signal<{ page: SpacePage; added: boolean; current?: WatchedUpload } | null>(null);
+  const showAuthor = (mid: string) => {
+    if (platform.os !== "android" || viewport().width > viewport().height) {
+      creatorOpen.set(!creatorOpen());
+      return;
+    }
+    const existing = pages().find((page): page is SpacePage => "mid" in page && page.mid === mid);
+    const page = existing ?? { mid, navigation: signal<SpaceNavigation | null>(null) };
+    const video = detail();
+    const current = video?.aid ? { aid: video.aid, bvid: video.video.bvid } : undefined;
+    batch(() => {
+      videoSpace.set({ page, added: !existing, current });
+      if (!existing) pages.set([...pages(), page]);
+      else if (current) existing.navigation()?.watched(mid, current);
+    });
+  };
   const videoPanel = signal<VideoPanel>(null);
   const relatedOpen = signal(false);
   const collectionOpen = signal(false);
@@ -402,7 +423,7 @@ export function Vod() {
       refreshDiscovery();
     }
   };
-  // List writes reconcile their own offset boundary; writes from a space or video invalidate it.
+  // List writes reconcile their own offset boundary; writes from a space invalidate it.
   const changeFromList = blockWriter(blocksChanged);
   const changeBlock = blockWriter((revision) => {
     blocksChanged(revision);
@@ -467,6 +488,7 @@ export function Vod() {
       editor()?.composing.set(false);
     }
     creatorOpen.set(false);
+    videoSpace.set(null);
     allParts.set(false);
     videoPanel.set(null);
     relatedOpen.set(false);
@@ -582,8 +604,20 @@ export function Vod() {
   };
 
   const back = () => {
+    const author = videoSpace();
+    if (author) {
+      if (gallery.selection()) return gallery.close();
+      if (author.page.navigation()?.back()) return;
+      if (author.added) pages.set(pages().filter(page => page !== author.page));
+      videoSpace.set(null);
+      return;
+    }
     if (fullScreen() && videoPanel()) {
       if (!actions()?.savingFavorite()) videoPanel.set(null);
+      return;
+    }
+    if (videoPanel() === "signin") {
+      if (!profileBack?.()) videoPanel.set(null);
       return;
     }
     if (playerBack) return playerBack();
@@ -703,6 +737,7 @@ export function Vod() {
   };
   const closeDetail = (remaining: ReadingPage[]) => {
     order.cancel();
+    videoSpace.set(null);
     playback.close();
     queue.set(undefined);
     relatedOpen.set(false);
@@ -778,6 +813,7 @@ export function Vod() {
     const recommendationChanged = previous?.roleRevisions[2] !== status.roleRevisions[2];
     const blockedFilterChanged = status.preferences.filterBlockedAuthors !== previous?.preferences.filterBlockedAuthors;
     if (mainChanged) {
+      videoSpace.set(null);
       if (queue()) {
         order.stop();
         queue.set(undefined);
@@ -957,10 +993,14 @@ export function Vod() {
     });
   });
   function ActionBar(props: { compact?: boolean }) {
-    return <Each of={actions() ? [actions()!] : []} key={(session) => session.aid + ":" + session.revision}>
+    return <>
+      {!props.compact && !actions() && interactiveVideo() && !detail()?.course && !detail()?.isSeason &&
+        mainRevision() === undefined && <GuestVideoActions intro={detail()?.intro} bvid={detail()!.video.bvid}
+          panel={videoPanel()} setPanel={videoPanel.set} />}
+      <Each of={actions() ? [actions()!] : []} key={(session) => session.aid + ":" + session.revision}>
       {(session) => <VideoActions session={session()} compact={props.compact}
         panel={videoPanel()} setPanel={videoPanel.set} />}
-    </Each>;
+    </Each></>;
   }
   const openFromLibrary = (address: string, cid?: string, positionMs?: number) => {
     void open(address, cid, positionMs, "library");
@@ -973,20 +1013,29 @@ export function Vod() {
   const viewOwn = () => {
     const current = editor();
     if (!current) return;
+    if (videoSpace()) closeDetail([]);
     current.viewOwn();
     if (reading()) showPages([]);
     selectedDynamic.set(null);
     topicRoute.set(null);
     openLibrary("dynamics");
   };
-  function Space(props: { mid: string; initialPosts?: boolean; hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
-    return <CreatorSpace goBack={back} mid={props.mid} initialPosts={props.initialPosts} revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
+  function Space(props: { mid: string; initialPosts?: boolean; currentVideo?: WatchedUpload;
+    hidden: boolean; register: (navigation: SpaceNavigation | null) => void }) {
+    const changed = onFollowingChanged();
+    const revision = mainRevision();
+    return <CreatorSpace goBack={back} mid={props.mid} initialPosts={props.initialPosts} currentVideo={props.currentVideo}
+      revision={mainRevision()} hidden={props.hidden} openQueue={openQueue}
       updateAvatar={src => { ++avatarRequest; initialCard = undefined; avatar.set(src); }}
       followPreferences={{ status: accountStatus, update: updateProfile }}
       viewer={accountStatus()?.roles[0] ?? undefined}
       checks={checks} filterRevision={filterRevision()} topicScope={topicScope} preview={gallery.preview} subscriptionsChanged={subscriptionsChanged}
       register={props.register} editor={editor()} viewOwn={viewOwn}
-      changeBlock={changeBlock} followingChanged={onFollowingChanged()} open={openFromLibrary} searchPublic={(keyword, mid) => {
+      changeBlock={changeBlock} followingChanged={() => {
+        changed();
+        if (alive && revision === mainRevision() && props.mid === detail()?.authorId) authorVersion.set(authorVersion() + 1);
+      }} open={openFromLibrary} searchPublic={(keyword, mid) => {
+        if (videoSpace()) closeDetail([]);
         if (reading()) showPages([]);
         settingsOpen.set(false);
         discovery.searchCreator(keyword, mid);
@@ -1093,6 +1142,7 @@ export function Vod() {
   const searchingSettings = computed(() => settingsQuery() !== null && settingsOpen() === "settings" && !route() &&
     !profileOpen() && !themeVisible() && !barEditor());
   const pageTitle = () => {
+    if (videoSpace()) return videoSpace()!.page.navigation()?.title();
     if (profileOpen()) return "账号与备份";
     if (settingsOpen() === "settings" && !route() && themeVisible()) return "选择应用主题";
     if (settingsOpen() === "settings" && !route() && barEditor()) return barEditor() === "navBarSort" ? "Navbar编辑" : "首页标签页编辑";
@@ -1140,10 +1190,10 @@ export function Vod() {
         {!detail()?.season && <View style={{ flexDirection: desktopVideo() ? "row" : "column", gap: 12 }}>
           <View style={{ flex: desktopVideo() ? 1 : undefined, minWidth: 0 }}>
             {detail()?.authorId && !detail()?.offline ? (
-              <Each of={[`${detail()!.authorId}:${mainRevision()}`]}>
-                {() => <InlineCreator mid={detail()!.authorId!} revision={mainRevision()} changeBlock={changeBlock}
+              <Each of={[`${detail()!.authorId}:${mainRevision()}:${authorVersion()}:${blacklistVersion()}`]}>
+                {() => <InlineCreator mid={detail()!.authorId!} revision={mainRevision()}
                   owner={{ name: detail()!.video.author, avatar: detail()!.intro?.avatar, expanded: creatorOpen(),
-                    toggle: () => creatorOpen.set(!creatorOpen()) }}
+                    toggle: () => showAuthor(detail()!.authorId!), signIn: () => videoPanel.set("signin") }}
                   followingChanged={onFollowingChanged()} open={openFromLibrary}
                   currentVideo={detail()!.aid ? { aid: detail()!.aid!, bvid: detail()!.video.bvid } : undefined} />}
               </Each>
@@ -1281,7 +1331,7 @@ export function Vod() {
     recommendations: relatedVideos, allowRelated: () => settings.controls().showRelatedVideo,
     open: (address) => void open(address, undefined, undefined, "advance"),
     // Do not discard an active discussion, gallery or draft just because the video ended.
-    canLeave: () => alive && !commentsOpen() && !gallery.selection() && !videoPanel() && !allParts(),
+    canLeave: () => alive && !commentsOpen() && !gallery.selection() && !videoPanel() && !allParts() && !videoSpace(),
     filterKey: () => `${filterRevision()}:${accountStatus()?.roleRevisions.join(":")}`,
   });
   cleanup(settings.dispose);
@@ -1320,7 +1370,7 @@ export function Vod() {
         markWatched = undefined;
         if (!awaitingFirstPlay) return true;
         awaitingFirstPlay = false;
-        if (settings.controls().enableAutoEnter && !detached() && !inPip()) setFullScreen(true);
+        if (settings.controls().enableAutoEnter && !detached() && !inPip() && !videoSpace() && !videoPanel()) setFullScreen(true);
       }
       return true;
     },
@@ -1404,10 +1454,12 @@ export function Vod() {
       <Each of={pages()} key={page => readingAddress(page) + ":" + mainRevision()}>
         {item => {
           const page = item();
-          const hidden = () => reading() !== page;
-          return <View accessibilityElementsHidden={hidden()} style={{ flex: 1, flexDirection: "column", minHeight: 0,
+          const hidden = () => reading() !== page && videoSpace()?.page !== page;
+          const motion = enterStyle("page");
+          return <View accessibilityElementsHidden={hidden()} style={{ ...motion, flex: 1, flexDirection: "column", minHeight: 0,
             display: hidden() ? "none" : "flex" }}>
-            {"mid" in page ? <Space mid={page.mid} hidden={hidden()} register={page.navigation.set} />
+            {"mid" in page ? <Space mid={page.mid} hidden={hidden()} register={page.navigation.set}
+              currentVideo={videoSpace()?.page === page ? videoSpace()?.current : undefined} />
               : "bubble" in page ? <Bubble id={page.bubble} revision={mainRevision()} hidden={hidden()}
                 sorting={page.sorting} goBack={back} openPost={openPost} />
               : "postId" in page ? <>
@@ -1526,8 +1578,9 @@ export function Vod() {
             <VideoInfo />
           </View>
         ) : detail() ? (
-          <View onLayout={({ bounds }) => detailSize.set(bounds.size)}
-            style={{ flex: 1, minHeight: 0, flexDirection: splitDetail() ? "row" : "column" }}>
+          <View accessibilityElementsHidden={!!videoSpace()} onLayout={({ bounds }) => {
+            if (!videoSpace()) detailSize.set(bounds.size);
+          }} style={{ display: videoSpace() ? "none" : "flex", flex: 1, minHeight: 0, flexDirection: splitDetail() ? "row" : "column" }}>
             <View testID="vod-player-column" style={{ minWidth: 0, minHeight: 0, width: playerWidth() }}>
               {detached() ? (
                 <View style={{ alignItems: "flex-start" }}>
@@ -1539,7 +1592,7 @@ export function Vod() {
                 {...playbackProps}
                 back={back}
                 actions={() => <ActionBar compact />} actionOpen={!!videoPanel()}
-                shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts()}
+                shortcutsDisabled={!!gallery.selection() || !!videoPanel() || !!allParts() || !!videoSpace()}
                 compact={inPip()}
                 registerBack={(handler) => { playerBack = handler; }}
                 enterPip={host.params.androidPip === true ? () => void enterPip() : undefined}
@@ -1588,6 +1641,14 @@ export function Vod() {
       {menuVideo() && <DiscoveryMenu video={menuVideo()!} revision={mainRevision()} close={closeCard}
         registerBack={(handler) => { cardBack = handler; }} preview={(url) => gallery.preview([url], 0)}
         openCreator={(mid) => { openLibrary("creator"); openCreator(mid); }} />}
+      {videoPanel() === "signin" && <Overlay onCancel={back} style={{ top: 0, bottom: 0, left: 0, right: 0,
+        backgroundColor: color.background, paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 56, paddingLeft: 6, gap: 6 }}>
+          <BackButton run={back} />
+          <Text style={{ color: color.text, fontSize: 16 }}>登录或选择主账号</Text>
+        </View>
+        <Profile onChange={updateProfile} registerBack={(handler) => { profileBack = handler; }} />
+      </Overlay>}
       <Gallery gallery={gallery} />
     </View>
   );

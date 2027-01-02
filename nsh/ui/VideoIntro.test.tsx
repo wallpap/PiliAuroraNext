@@ -3,13 +3,14 @@ import { expect, open, test } from "nsh/test";
 const video = { bvid: "BV1Kb411W75N", title: "很长的视频标题，测试简介未展开时两行文字是否影响其他控件的布局", author: "作者甲", cover: null };
 const parts = [{ cid: "11", number: 1, title: "第一节" }, { cid: "22", number: 2, title: "第二节" }];
 
-async function launch(entries = parts, selected = "11", withCollection = false, relatedCount = 1) {
+async function launch(entries = parts, selected = "11", withCollection = false, relatedCount = 1, platform?: "android",
+  safeArea?: { top: number; bottom: number; left: number; right: number }) {
   const media: string[] = [];
   const relations: unknown[] = [];
   const downloads: unknown[] = [];
   const reads: string[] = [];
   const app = await open("./App.tsx", {
-    width: 320, height: 840, clock: {},
+    width: 320, height: 840, clock: {}, platform, safeArea,
     host: { params: { startVideo: video.bvid }, handlers: {
       "profile.command": { revision: 1, accounts: ["1"], roles: ["1", null, null, null], roleRevisions: [9, 0, 0, 0], preferences: {} },
       "vod.query": (data: unknown) => {
@@ -24,17 +25,21 @@ async function launch(entries = parts, selected = "11", withCollection = false, 
             ...video, title: index ? "推荐视频" + index : "推荐视频", bvid: index ? "related-" + index : "BV1xx411c7mD",
             duration: 81, views: 300, danmaku: 7,
           }));
+          case "creatorOverview": {
+            const empty = { items: [], count: 0 };
+            return { filters: [], videos: empty, favorites: empty, articles: empty, bangumi: empty, coins: empty, likes: empty };
+          }
           case "creator":
             if (q.mid === "1") return { name: "主账号", avatar: null };
             reads.push(q.action);
-            return { name: video.author, fans: 0, following: false, blocked: false };
+            return { name: video.author, fans: 0, following: !!relations.length, blocked: false };
           case "setFollowing": relations.push(q); return true;
           case "media": return { ticket: media.push(q.cid), quality: 64, qualities: [32, 64, 80] };
           case "createDownload": downloads.push(q.job); return "job";
           case "startDownload": return true;
           case "resume": return null;
           case "messages": return q.request.kind === "unread" ? {} : 0;
-          case "videoReaction": return { state: "current", snapshot: { like: true, coin: 0, favorite: false } };
+          case "videoReaction": return { state: "current", snapshot: { like: true, dislike: false, coin: 0, favorite: false } };
           case "comments": case "creatorVideos": reads.push(q.action); return { items: [], hasMore: false, count: 0 };
           default: return { items: [], hasMore: false };
         }
@@ -114,7 +119,8 @@ test("narrow intro keeps owner, statistics and six tools in bounds; comments pre
   expect(app.count("text:展开后的正文")).toBe(0);
   expect(app.layout("label:关注")?.clipped).toBe(false);
   expect(app.accessibility("label:已点赞")?.selected).toBe(true);
-  for (const label of ["已点赞", "投币", "收藏到…", "加入稍后再看", "私信分享", "一键三连"]) {
+  expect(app.count("label:一键三连")).toBe(0);
+  for (const label of ["已点赞", "点踩", "投币", "收藏到…", "加入稍后再看", "私信分享"]) {
     const bounds = app.layout(`label:${label}`)!;
     expect(bounds.clipped).toBe(false);
     expect(bounds.width >= 44).toBe(true);
@@ -135,6 +141,27 @@ test("narrow intro keeps owner, statistics and six tools in bounds; comments pre
   await app.waitFor("text:暂无投稿");
   expect(app.count("label:取消关注")).toBe(1);
   expect(reads).toEqual(["creator", "comments", "creatorVideos"]);
+  expect(media).toEqual(["11"]);
+});
+
+test("Android opens the full creator space above the video and returns through search without reloading media", async () => {
+  const { app, media, relations } = await launch(parts, "11", false, 1, "android");
+  await app.press("label:展开视频简介");
+  expect(app.count("label:拉黑")).toBe(0);
+  await app.press("label:作者甲");
+  await app.waitFor("label:搜索空间");
+  expect(app.count("id:vod-intro")).toBe(0);
+  await app.press("label:关注");
+  await app.waitFor("label:取消关注");
+  await app.press("label:搜索空间");
+  await app.host.send("vod.back");
+  await app.waitFor("label:复制 UID");
+  await app.host.send("vod.back");
+  await app.waitFor("text:展开后的正文");
+  expect(app.count("label:取消关注")).toBe(1);
+  expect(app.count("label:拉黑")).toBe(0);
+  expect(app.count("label:搜索空间")).toBe(0);
+  expect(relations.length).toBe(1);
   expect(media).toEqual(["11"]);
 });
 

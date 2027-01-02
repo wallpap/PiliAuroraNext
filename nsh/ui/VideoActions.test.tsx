@@ -25,6 +25,7 @@ async function launch(handler: (request: ReactionRequest) => Receipt, limit = 2,
           case "media": return { ticket: 1, quality: 64, qualities: [64] };
           case "messages": return (query.request as { kind: string }).kind === "unread" ? {} : 0;
           case "resume": return null;
+          case "related": return [];
           case "folders": case "favorite":
             return [{ title: "默认收藏夹", selected: query.action === "favorite", id: "77", count: 1 }];
           case "onlineTotal":
@@ -139,13 +140,26 @@ test("online viewers share a timer across fullscreen, stop in PiP and resume on 
   expect(calls).toEqual(["44", "44", "44"]);
 });
 
-test("only exposes account reactions on authenticated video details", async () => {
+test("guest actions preserve the player, share public links and never submit account operations", async () => {
   let reads = 0;
   const app = await launch(() => { ++reads; return current; }, 2, false);
   expect(reads).toBe(0);
-  expect(app.count("label:点赞")).toBe(0);
-  expect(app.count("label:投币")).toBe(0);
+  await app.setViewport(320, 800);
+  for (const label of ["点赞", "点踩", "投币", "收藏", "加入稍后再看", "分享"]) {
+    expect(app.layout("label:" + label)?.y).toBe(app.layout("label:点赞")!.y);
+  }
+  await app.press("label:点赞");
+  await app.waitFor("label:扫码登录");
+  await app.host.send("vod.back");
+  await app.waitFor("label:分享");
+  await app.press("label:关注");
+  await app.waitFor("label:扫码登录");
+  await app.host.send("vod.back");
+  await app.press("label:分享");
+  await app.press("label:复制链接");
+  expect(app.clipboard()).toBe("https://www.bilibili.com/video/" + detail.video.bvid);
   expect(app.count("label:一键三连")).toBe(0);
+  expect(reads).toBe(0);
 });
 
 test("retries a failed read and changes like state only after confirmed writes", async () => {
@@ -222,8 +236,7 @@ test("preflight changes update the snapshot without charging and folder edits up
   expect(app.accessibility("label:添加到 默认收藏夹")?.selected).toBe(false);
   await app.press("label:添加到 默认收藏夹");
   expect(app.accessibility("label:移出 默认收藏夹")?.selected).toBe(true);
-  await app.waitFor("label:已三连");
-  expect(app.enabled("label:已三连")).toBe(false);
+  expect(app.count("label:已三连")).toBe(0);
   await app.press("label:关闭收藏");
   await app.waitFor("label:已收藏");
 });
@@ -233,7 +246,8 @@ test("keeps likes available but never offers spending without a known limit", as
   await app.waitFor("label:点赞");
   expect(app.enabled("label:点赞")).toBe(true);
   expect(app.enabled("label:投币")).toBe(false);
-  expect(app.enabled("label:一键三连")).toBe(false);
+  await app.longPress("label:点赞");
+  expect(app.count("label:确认三连")).toBe(0);
 });
 
 test("keeps completed triple steps and shows the actual spend", async () => {
@@ -243,9 +257,9 @@ test("keeps completed triple steps and shows the actual spend", async () => {
     writes.push(request);
     return { state: "partial", snapshot: { like: false, favorite: true, coin: 1 } };
   });
-  await app.press("label:一键三连");
+  await app.longPress("label:点赞");
   await app.press("label:取消");
-  await app.press("label:一键三连");
+  await app.longPress("label:点赞");
   expect(writes.length).toBe(0);
   await app.press("label:确认三连");
   await app.waitFor("text:三连未全部完成，本次投币 1 枚");
@@ -269,7 +283,9 @@ test("a lost receipt and failed readback allow only reads until manual review", 
   await app.press("label:确认投 1 枚");
   await app.waitFor("text:暂时无法核对");
   expect(app.enabled("label:投币")).toBe(false);
-  expect(app.enabled("label:一键三连")).toBe(false);
+  expect(app.enabled("label:点赞")).toBe(false);
+  expect(requests).toEqual(["read", "coin", "read"]);
+  expect(app.count("label:确认三连")).toBe(0);
   expect(app.count("label:已核对，继续操作")).toBe(0);
   await app.press("label:刷新互动状态");
   await app.waitFor("text:回执不明确，请核对最新状态：未点赞 · 已投 1 枚 · 未收藏");

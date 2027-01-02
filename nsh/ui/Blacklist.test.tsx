@@ -238,33 +238,31 @@ test("retains the list across rejection and failed verification, never replays a
   expect(writes).toBe(2);
 });
 
-test("a block from video detail replaces an already open related list", async () => {
-  const video = { bvid: "BV1Kb411W75N", title: "播放中的视频", author: "甲", cover: null };
-  let reads = 0;
-  const app = await launch((request) => {
-    switch (request.action) {
-      case "detail": return {
-        authorId: mid, description: "", selected: "44", video,
-        parts: [{ cid: "44", number: 1, title: "开头" }],
-      };
-      case "media": return { ticket: 1, quality: 64, qualities: [64] };
-      case "related": return ++reads === 1 ? [{ ...video, bvid: "BV1Kb411W75M", title: "同作者推荐", checkAuthors: 8 }] : [];
-      case "checkAuthors": return false;
-      case "creator": return card;
-      case "setAuthorBlocked": return { state: "saved" };
-    }
+for (const blocked of [false, true, null]) {
+  test("video intro never offers blacklist changes, blocked=" + blocked, async () => {
+    const video = { bvid: "BV1Kb411W75N", title: "播放中的视频", author: "甲", cover: null };
+    const writes: Query[] = [];
+    const app = await launch((request) => {
+      switch (request.action) {
+        case "detail": return { authorId: mid, description: "", selected: "44", video,
+          parts: [{ cid: "44", number: 1, title: "开头" }] };
+        case "media": return { ticket: 1, quality: 64, qualities: [64] };
+        case "creator": return { ...card, blocked };
+        case "setAuthorBlocked": writes.push(request); return { state: "saved" };
+      }
+    });
+    await app.type("id:vod-input", video.bvid);
+    await app.press("id:vod-submit");
+    await app.press("label:甲");
+    await app.waitFor("text:暂无投稿");
+    expect(app.count("label:拉黑")).toBe(0);
+    expect(app.count("label:解除拉黑")).toBe(0);
+    expect(app.count("text:暂时无法核对黑名单状态")).toBe(0);
+    if (blocked) expect(app.count("label:取消关注")).toBe(0);
+    else expect(app.enabled("label:取消关注")).toBe(blocked === false);
+    expect(writes).toEqual([]);
   });
-  await app.type("id:vod-input", video.bvid);
-  await app.press("id:vod-submit");
-  await app.press("label:相关推荐");
-  await app.waitFor("text:同作者推荐");
-  await app.press("label:甲");
-  await app.press("label:拉黑");
-  await app.press("label:确认拉黑");
-  await app.waitFor("text:暂无相关推荐");
-  expect(app.count("text:同作者推荐")).toBe(0);
-  expect(reads).toBe(2);
-});
+}
 
 test("does not offer blacklist management to guests", async () => {
   const app = await launch(() => empty, false);

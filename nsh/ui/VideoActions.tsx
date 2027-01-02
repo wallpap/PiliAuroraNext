@@ -1,4 +1,4 @@
-import { Canvas, cleanup, host, Path2D, signal, Text, View } from "nsh";
+import { Canvas, cleanup, Clipboard, host, Path2D, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { SwitchArt } from "./Paint";
 import { VideoSheet } from "./VideoSheet";
@@ -13,7 +13,7 @@ import { VideoSharing } from "./VideoSharing";
 import { createAddWatchLater } from "./WatchLater";
 import { VideoTool } from "./VideoTool";
 
-export type VideoPanel = "favorite" | "share" | "coin" | "triple" | "download" | null;
+export type VideoPanel = "favorite" | "share" | "coin" | "triple" | "download" | "signin" | null;
 
 type Owner = {
   intro?: Intro; isSeason: boolean;
@@ -117,6 +117,42 @@ export function createVideoActions(owner: Owner) {
   return { ...owner, reactions, later, savingFavorite: signal(false) };
 }
 
+export function GuestVideoActions(props: {
+  intro?: Intro; bvid: string; panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
+}) {
+  const signIn = () => props.setPanel("signin");
+  const caption = (count: number | null | undefined, label: string) => count == null ? label : compactCount(count);
+  return <>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", width: "100%" }}>
+      <VideoTool icon="like" label="点赞" caption={caption(props.intro?.likes, "点赞")} run={signIn} />
+      <VideoTool icon="dislike" label="点踩" caption="点踩" run={signIn} />
+      <VideoTool icon="coin" label="投币" caption={caption(props.intro?.coins, "投币")} run={signIn} />
+      <VideoTool icon="star" label="收藏" caption={caption(props.intro?.favorites, "收藏")} run={signIn} />
+      <VideoTool icon="later" label="加入稍后再看" caption="再看" run={signIn} />
+      <VideoTool icon="share" label="分享" caption={caption(props.intro?.shares, "分享")} run={() => props.setPanel("share")} />
+    </View>
+    {props.panel === "share" && <VideoSheet title="分享" dismiss="收起分享" close={() => props.setPanel(null)}>
+      <CopyVideoLink bvid={props.bvid} />
+    </VideoSheet>}
+  </>;
+}
+
+function CopyVideoLink(props: { bvid: string }) {
+  const message = signal("");
+  const copy = async () => {
+    try {
+      await Clipboard.writeText("https://www.bilibili.com/video/" + props.bvid);
+      message.set("链接已复制");
+    } catch {
+      message.set("复制失败，请重试");
+    }
+  };
+  return <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+    <Action label="复制链接" run={() => void copy()} />
+    {!!message() && <Text style={{ color: color.secondary }}>{message()}</Text>}
+  </View>;
+}
+
 export function VideoActions(props: {
   session: ReturnType<typeof createVideoActions>; compact?: boolean;
   panel: VideoPanel; setPanel: (panel: VideoPanel) => void;
@@ -164,11 +200,11 @@ export function VideoActions(props: {
           selected={!!snapshot()?.favorite || props.panel === "favorite"}
           disabled={phase() === "loading" || phase() === "writing" || checking() || savingFavorite()}
           run={() => toggle("favorite")} />
-        <VideoTool compact={props.compact} icon="later" caption={later.added() ? "已加入" : "稍后看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
+        <VideoTool compact={props.compact} icon="later" caption={later.added() ? "已加入" : "再看"} label={later.added() ? "已加入稍后再看" : "加入稍后再看"}
           selected={later.added()} disabled={later.disabled()} run={() => void later.add()} />
         {!props.compact && authorId && <VideoTool icon="share" caption={caption(intro?.shares, "分享")} label="私信分享"
           selected={props.panel === "share"} disabled={savingFavorite()} run={() => toggle("share")} />}
-        {snapshot() && <VideoTool compact={props.compact} icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
+        {snapshot() && (props.compact || isSeason) && <VideoTool compact={props.compact} icon="triple" caption={complete(snapshot()!) ? "已三连" : "三连"}
           label={complete(snapshot()!) ? "已三连" : "一键三连"} selected={complete(snapshot()!) || props.panel === "triple"}
           disabled={!canTriple()} run={() => toggle("triple")} />}
       </View>
@@ -191,6 +227,7 @@ export function VideoActions(props: {
       {props.panel === "triple" && snapshot() && <ConfirmSpend snapshot={snapshot()!} limit={limit}
         triple submit={submit} close={() => props.setPanel(null)} />}
       {props.panel === "share" && authorId && <VideoSheet title="私信分享" dismiss="收起分享" close={() => props.setPanel(null)}>
+        {!!video.bvid && <CopyVideoLink bvid={video.bvid} />}
         <VideoSharing direct={inbox.direct} card={{
           aid, authorId, title: video.title, author: video.author, cover: video.cover,
         }} openChat={(contact) => openChat(inbox, contact)} />
