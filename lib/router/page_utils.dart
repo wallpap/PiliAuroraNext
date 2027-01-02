@@ -1,11 +1,13 @@
 import 'dart:math';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:pili_aurora_next/common/widgets/fractionally_sized_box.dart';
 import 'package:pili_aurora_next/services/logger.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/gallery_viewer.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/grid_image_transition.dart';
 import 'package:pili_aurora_next/common/widgets/image_viewer/hero_dialog_route.dart';
 import 'package:pili_aurora_next/features/community/application/dynamic_details.dart';
+import 'package:pili_aurora_next/features/media_catalog/domain/bilibili_toy.dart';
 import 'package:pili_aurora_next/http/loading_state.dart';
 import 'package:pili_aurora_next/http/search.dart';
 import 'package:pili_aurora_next/http/video.dart';
@@ -475,8 +477,9 @@ abstract final class PageUtils {
   static void inAppWebview(
     String url, {
     bool off = false,
+    bool forceInApp = false,
   }) {
-    if (Pref.openInBrowser) {
+    if (!forceInApp && Pref.openInBrowser) {
       launchURL(url);
     } else {
       Get.offOrToNamed(
@@ -494,7 +497,17 @@ abstract final class PageUtils {
   }) async {
     try {
       final uri = Uri.parse(url);
-      if (!await launchUrl(uri, mode: mode)) {
+      // Android 可能把隐式 ACTION_VIEW 交回本应用，不能在失败后再发同一个隐式 Intent。
+      final toy =
+          PlatformUtils.isMobile && mode == LaunchMode.externalApplication
+          ? BilibiliToy.destination(uri)
+          : null;
+      final opened = toy == null
+          ? await launchUrl(uri, mode: mode)
+          : await const MethodChannel('piliauroranext/browser')
+                    .invokeMethod<bool>('open', toy.toString()) ??
+                false;
+      if (!opened) {
         SmartDialog.showToast('无法打开链接，请检查可用的浏览器或应用');
       }
     } catch (error, stackTrace) {

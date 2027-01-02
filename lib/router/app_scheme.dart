@@ -113,7 +113,7 @@ abstract final class PiliScheme {
         logger.w('显示应用窗口失败', error: error.runtimeType, stackTrace: stackTrace);
       }
     }
-    if (isActive()) await routePush(uri);
+    if (isActive()) await routePush(uri, fromAppLink: PlatformUtils.isMobile);
   }
 
   static int? _videoProgress(Map<String, String> queryParameters) {
@@ -274,6 +274,7 @@ abstract final class PiliScheme {
   /// 路由跳转
   static Future<bool> routePush(
     Uri uri, {
+    bool fromAppLink = false,
     bool selfHandle = false,
     bool off = false,
     Map? parameters,
@@ -281,6 +282,14 @@ abstract final class PiliScheme {
     int? oid,
   }) async {
     try {
+      // 系统已把作品网址交给本应用。浏览器再次唤起时只在当前应用消费一次。
+      if (fromAppLink) {
+        final toy = BilibiliToy.destination(uri);
+        if (toy != null) {
+          PageUtils.inAppWebview(toy.toString(), off: off, forceInApp: true);
+          return true;
+        }
+      }
       return await _routePush(
         uri,
         selfHandle: selfHandle,

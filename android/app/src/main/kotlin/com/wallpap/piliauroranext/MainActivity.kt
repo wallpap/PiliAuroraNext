@@ -1,8 +1,10 @@
 package com.wallpap.piliauroranext
 
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams
@@ -20,6 +22,15 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "piliauroranext/browser")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "open") {
+                    result.notImplemented()
+                } else {
+                    val url = call.arguments as? String
+                    result.success(url != null && runCatching { openBrowser(Uri.parse(url)) }.getOrDefault(false))
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "piliauroranext/app_icon")
             .setMethodCallHandler { call, result ->
                 val selectedAlias = (call.arguments as? String)?.let { appIconAliases[it] }
@@ -36,6 +47,28 @@ class MainActivity : AudioServiceActivity() {
                     }
                 }
             }
+    }
+
+    private fun openBrowser(uri: Uri): Boolean {
+        if (uri.scheme != "https" || uri.host.isNullOrEmpty()) return false
+        // 用无关联的域名查询浏览器，不访问该地址。直接解析作品链接会命中本应用的 App Links。
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val browsers = packageManager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            .map { it.activityInfo.packageName }.distinct().filterNot { it == packageName }
+        if (browsers.isEmpty()) return false
+        val preferred = probe.resolveActivity(packageManager)?.packageName
+        fun target(browser: String) = Intent(Intent.ACTION_VIEW, uri)
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(browser)
+        val intent = when {
+            preferred != null && preferred in browsers -> target(preferred)
+            browsers.size == 1 -> target(browsers.first())
+            else -> Intent.createChooser(target(browsers.first()), null).apply {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, browsers.drop(1).map(::target).toTypedArray())
+            }
+        }
+        startActivity(intent)
+        return true
     }
 
     private fun setAppIcon(selectedAlias: String) {

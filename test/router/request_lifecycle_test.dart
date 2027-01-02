@@ -647,6 +647,44 @@ void main() {
     await fixture.finish(tester);
   });
 
+  testWidgets('Android 把作品链接交回应用时终止外跳，返回来源后仍可再次打开', (tester) async {
+    const work =
+        'https://www.bilibili.com/toy/music-metro/index.html?open_mode=1';
+    await fixture.mount(tester);
+    await GStorage.setting.put(SettingBoxKey.openInBrowser, true);
+    addTearDown(() => GStorage.setting.delete(SettingBoxKey.openInBrowser));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final external = <String>[];
+    for (final channel in const [
+      MethodChannel('plugins.flutter.io/url_launcher'),
+      MethodChannel('piliauroranext/browser'),
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        external.add(call.method);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+    for (final incoming in [
+      work,
+      work,
+      'bilibili://toy/music-metro/index.html?open_mode=1',
+      'bilibili://browser/?url=${Uri.encodeComponent(work)}',
+    ]) {
+      expect(
+        await PiliScheme.routePush(Uri.parse(incoming), fromAppLink: true),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(work), findsOneWidget);
+      expect(external, isEmpty);
+      Get.back();
+      await tester.pumpAndSettle();
+      expect(find.text('来源页面'), findsOneWidget);
+    }
+    await fixture.finish(tester);
+  });
+
   testWidgets('分享卡片短链接解析后进入视频页', (tester) async {
     await fixture.mount(tester);
     final link = PiliScheme.parseScannedLink('https://b23.tv/short')!;
