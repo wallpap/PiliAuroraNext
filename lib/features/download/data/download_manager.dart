@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:pili_aurora_next/features/download/domain/download_entry.dart';
 import 'package:pili_aurora_next/features/download/data/response_adapter.dart';
@@ -63,21 +64,26 @@ class DownloadManager {
       final rangeEnd = partial == null ? -1 : int.parse(partial[2]!);
       final declaredTotal = partial == null ? null : int.tryParse(partial[3]!);
       // 不匹配的范围不能追加到已有媒体；416 只有长度一致才表示已完成。
-      if ((received > 0 && response.statusCode == 200) ||
+      final replay = received > 0 && response.statusCode == 200;
+      if ((replay && (range != null || data.contentLength < received)) ||
           (response.statusCode == 206 &&
               (partial == null ||
                   rangeStart != received ||
                   rangeEnd < rangeStart ||
+                  (declaredTotal != null && rangeEnd >= declaredTotal) ||
                   (data.contentLength >= 0 &&
                       data.contentLength != rangeEnd - rangeStart + 1))) ||
           (response.statusCode == 416 &&
               (received == 0 || range != 'bytes */$received'))) {
         throw StateError('服务器未返回匹配的下载范围，已保留本地文件');
       }
-      final total = response.statusCode == 416
-          ? received
-          : declaredTotal ??
-                (data.contentLength >= 0 ? received + data.contentLength : 0);
+      final total = switch (response.statusCode) {
+        416 => received,
+        200 => data.contentLength < 0 ? 0 : data.contentLength,
+        _ =>
+          declaredTotal ??
+              (data.contentLength >= 0 ? received + data.contentLength : 0),
+      };
       onReceiveProgress?.call(received, total);
       var written = received;
       if (response.statusCode == 416) {
@@ -86,7 +92,9 @@ class DownloadManager {
         final reportProgress = onReceiveProgress;
         int? last;
         written = await writeDownloadStream(
-          data.stream,
+          replay
+              ? _remainingBytes(data.stream, file, received, total)
+              : data.stream,
           sink,
           initialBytes: received,
           onProgress: reportProgress == null
@@ -125,6 +133,43 @@ class DownloadManager {
     }
     // 消费者回调的异常属于调用方，不能再次报告为传输失败或重复推进队列。
     onDone(failure);
+  }
+
+  // 部分节点忽略 Range 并重发整个文件。逐块比对已有部分，确认是同一份
+  // 媒体后才追加余下字节。切源、暂停或比对失败都不截断已有文件。
+  static Stream<Uint8List> _remainingBytes(
+    Stream<Uint8List> stream,
+    File file,
+    int received,
+    int total,
+  ) async* {
+    final local = await file.open();
+    var offset = 0;
+    try {
+      await for (final chunk in stream) {
+        if (offset + chunk.length > total) {
+          throw StateError('下载长度超过服务器声明，已保留本地文件');
+        }
+        final skip = (received - offset).clamp(0, chunk.length);
+        if (skip > 0) {
+          final prefix = await local.read(skip);
+          for (var i = 0; i < skip; i++) {
+            if (i >= prefix.length || prefix[i] != chunk[i]) {
+              throw StateError('下载内容与已有文件不匹配，已保留本地文件');
+            }
+          }
+        }
+        offset += chunk.length;
+        if (skip < chunk.length) {
+          yield skip == 0 ? chunk : Uint8List.sublistView(chunk, skip);
+        }
+      }
+      if (offset != total) {
+        throw StateError('下载长度与服务器声明不一致，已保留本地文件');
+      }
+    } finally {
+      await local.close();
+    }
   }
 
   Future<void> cancel({required bool isDelete}) {

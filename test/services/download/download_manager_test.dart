@@ -59,6 +59,107 @@ void main() {
     expect(adapter.lastRequest!.headers['range'], 'bytes=100-');
   });
 
+  for (final (label, chunks, length, success) in [
+    (
+      '跨块比对后追加',
+      [
+        [1],
+        [2, 3, 4],
+        [5],
+      ],
+      5,
+      true,
+    ),
+    (
+      '已有部分恰好是完整文件',
+      [
+        [1, 2, 3],
+      ],
+      3,
+      true,
+    ),
+    (
+      '同长度但内容不符',
+      [
+        [1, 2, 9],
+      ],
+      3,
+      false,
+    ),
+    (
+      '中途改变来源',
+      [
+        [1],
+        [9, 3, 4, 5],
+      ],
+      5,
+      false,
+    ),
+    (
+      '核对完成前中断',
+      [
+        [1, 2],
+      ],
+      3,
+      false,
+    ),
+    (
+      '未声明总长',
+      [
+        [1, 2, 3, 4],
+      ],
+      null,
+      false,
+    ),
+    (
+      '超过声明总长',
+      [
+        [1, 2, 3, 4, 5],
+      ],
+      4,
+      false,
+    ),
+  ]) {
+    test('服务器忽略 Range 时$label', () async {
+      final file = File('${directory.path}/resume.bin');
+      await file.writeAsBytes([1, 2, 3]);
+      client.httpClientAdapter = _Adapter((options) async {
+        expect(options.headers['range'], 'bytes=3-');
+        return ResponseBody(
+          Stream.fromIterable(chunks.map(Uint8List.fromList)),
+          200,
+          headers: {
+            if (length != null) 'content-length': ['$length'],
+          },
+        );
+      });
+      final progress = <(int, int)>[];
+      final results = <Object?>[];
+      final manager = DownloadManager(
+        url: 'https://example.test/video',
+        path: file.path,
+        client: client,
+        onReceiveProgress: (count, total) => progress.add((count, total)),
+        onDone: ([error]) => results.add(error),
+      );
+      await manager.task;
+      expect(results, hasLength(1));
+      expect(results.single == null, success);
+      expect(
+        manager.status,
+        success ? DownloadStatus.completed : DownloadStatus.failDownload,
+      );
+      if (success) {
+        expect(progress.first, (3, length));
+        expect(progress.last, (length, length));
+      }
+      expect(
+        await file.readAsBytes(),
+        success ? chunks.expand((e) => e) : [1, 2, 3],
+      );
+    });
+  }
+
   for (final status in [200, 206, 416, 500]) {
     test('invalid resume response $status preserves existing bytes', () async {
       final file = File('${directory.path}/resume.bin');
